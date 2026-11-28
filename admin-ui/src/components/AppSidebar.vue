@@ -31,6 +31,10 @@ async function signOut() {
         <span class="nav__dot" aria-hidden="true"></span>
         配置
       </RouterLink>
+      <RouterLink class="nav__link" :to="{ name: 'federation' }">
+        <span class="nav__dot" aria-hidden="true"></span>
+        跨服互联
+      </RouterLink>
     </nav>
 
     <div class="sidebar__footer">
