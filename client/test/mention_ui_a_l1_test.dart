@@ -219,10 +219,23 @@ class _FakeChatApiClient extends ChatApiClient {
         nextPosition: afterPosition,
       );
     }
+    final List<ChatMessage> candidates = state.allGroupMessages
+        .where(
+          (message) =>
+              beforePosition == null || message.position < beforePosition,
+        )
+        .toList();
+    final int start = (candidates.length - limit.clamp(1, 29)).clamp(
+      0,
+      candidates.length,
+    );
+    final List<ChatMessage> items = candidates.sublist(start);
     return MessagePage(
-      items: state.allGroupMessages.sublist(11),
-      hasMore: true,
-      nextPosition: 40,
+      items: items,
+      hasMore: start > 0,
+      nextPosition: items.isEmpty
+          ? (beforePosition ?? 0)
+          : items.first.position,
     );
   }
 

@@ -274,6 +274,67 @@ void main() {
     expect(tester.widget<Text>(times.last).data, endsWith(' 00:00'));
   });
 
+  testWidgets('the 21st bubble gets one time label and resets the count', (
+    WidgetTester tester,
+  ) async {
+    final DateTime start = DateTime(2026, 1, 1, 12);
+    DateTime timeOf(int position) => start.add(
+      Duration(
+        seconds: position,
+        minutes: (position >= 8 ? 31 : 0) + (position >= 50 ? 11 : 0),
+      ),
+    );
+    chat.conversations['10000002'] = <ChatMessage>[
+      for (int position = 1; position <= 71; position++)
+        if (position == 14)
+          ChatMessage(
+            id: 'm14',
+            position: 14,
+            senderAccount: '10000002',
+            targetAccount: _self.account,
+            createdAt: timeOf(14),
+            kind: ChatMessageKind.body,
+            parts: const <MessagePart>[
+              TextPart('before the image'),
+              ImagePart('mixed-photo'),
+              TextPart('after the image'),
+            ],
+          )
+        else
+          _text(
+            position,
+            sender: position < 50 ? '10000002' : _self.account,
+            text: 'message $position',
+            at: timeOf(position),
+          ),
+    ];
+    await pumpChat(tester);
+
+    final List<Widget> rows =
+        (tester.widget<ListView>(find.byKey(ChatPage.listKey)).childrenDelegate
+                as SliverChildListDelegate)
+            .children;
+    final List<Key> timeKeys = <Key>[
+      for (final int position in <int>[1, 8, 29, 50, 71])
+        ValueKey<String>('chat-time-column-m$position@$position'),
+    ];
+    // The early gap at 8 resets the count. Message 50 satisfies both the
+    // count and the sender-change gap, and must own exactly one label.
+    expect(
+      rows
+          .map((Widget row) => row.key)
+          .where(
+            (Key? key) =>
+                key is ValueKey<String> &&
+                key.value.startsWith('chat-time-column-'),
+          ),
+      timeKeys,
+    );
+    expect(find.byKey(timeKeys.last), findsOneWidget);
+    expect(find.text('message 71'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a picture-only message is a standalone rounded photo', (
     WidgetTester tester,
   ) async {
