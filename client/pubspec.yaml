@@ -16,12 +16,14 @@ dependencies:
   dart_markdown: ^3.1.7
   mermaid_core: ^0.3.0
   pure_svg: ^0.2.0
+  pure_ui: 0.1.7
   flutter_math_fork: ^0.7.4
   highlight: ^0.7.0
   url_launcher: ^6.3.2
   mermaid_flutter: ^0.3.0
 dev_dependencies:
   characters: ^1.4.1
+  image: 4.13.1
   flutter_test:
     sdk: flutter
   integration_test:

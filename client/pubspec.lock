@@ -299,7 +299,7 @@ packages:
     source: hosted
     version: "4.1.2"
   image:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: image
       sha256: bc13f61f0f5cb77936e78ae5dae3800f442718dac5d2bc4654f03c239230ed0c
@@ -576,7 +576,7 @@ packages:
     source: hosted
     version: "0.2.0"
   pure_ui:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: pure_ui
       sha256: "7d1680b75de161e98f246124061034f7e77174e54adc1991a7caef8be76788c9"
