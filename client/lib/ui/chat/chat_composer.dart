@@ -181,7 +181,9 @@ class _ChatComposerState extends State<ChatComposer> {
   bool _showContext = false;
   BuildContext get _actionContext {
     final focusContext = _focusPageContext;
-    return focusContext != null && focusContext.mounted ? focusContext : context;
+    return focusContext != null && focusContext.mounted
+        ? focusContext
+        : context;
   }
 
   bool get _expanded => _focusPage != null;
