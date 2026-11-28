@@ -61,6 +61,7 @@ ChatMessage _groupMsg(
   required String text,
   String? id,
   ReplyQuote? replyTo,
+  DateTime? at,
 }) {
   return ChatMessage(
     id: id ?? 'g-$position',
@@ -68,7 +69,7 @@ ChatMessage _groupMsg(
     senderAccount: sender,
     senderUsername: senderUsername,
     conversation: ConversationRef.group(_groupId),
-    createdAt: DateTime.utc(2026, 11, 28, 12, position % 60),
+    createdAt: at ?? DateTime.utc(2026, 11, 28, 12, position % 60),
     kind: ChatMessageKind.body,
     parts: <MessagePart>[TextPart(text)],
     replyTo: replyTo,
@@ -298,6 +299,84 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
+  });
+
+  testWidgets('group time follows the sending account with shared nicknames', (
+    WidgetTester tester,
+  ) async {
+    final DateTime start = DateTime(2026, 1, 1, 12);
+    const String nickname = '海盐';
+    final List<ChatMessage> messages = <ChatMessage>[
+      _groupMsg(
+        1,
+        sender: _bob.account,
+        senderUsername: nickname,
+        text: '周六去看海？',
+        at: start,
+      ),
+      _groupMsg(
+        2,
+        sender: '10000003',
+        senderUsername: nickname,
+        text: '好呀，几点？',
+        at: start.add(const Duration(minutes: 11)),
+        replyTo: const ReplyQuote(
+          messageId: 'g-1',
+          senderAccount: '10000002',
+          senderUsername: nickname,
+          preview: '周六去看海？',
+        ),
+      ),
+      _groupMsg(
+        3,
+        sender: _bob.account,
+        senderUsername: nickname,
+        text: '早上九点。',
+        at: start.add(const Duration(minutes: 12)),
+      ),
+    ];
+    final GroupConversationItem group = GroupConversationItem(
+      conversation: ConversationRef.group(_groupId),
+      groupNumber: '88880001',
+      displayName: '周末出游',
+      lastMessage: messages.last,
+      lastActivityAt: messages.last.createdAt,
+      latestPosition: messages.last.position,
+      historyThrough: 0,
+      membershipRevision: 1,
+      avatarUrl: '',
+      avatarVersion: 'v0',
+    );
+    final FakeChatService chat = FakeChatService(
+      self: _alice,
+      users: const <ChatUser>[_bob],
+    );
+    final _InMemorySharedService shared = _InMemorySharedService(
+      api: _InMemoryAlertApiClient(
+        selfAccount: _alice.account,
+        dmMessages: const <ChatMessage>[],
+        groupMessages: messages,
+      ),
+      chat: chat,
+      groups: <GroupConversationItem>[group],
+      groupMessages: messages,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatPage(
+          group: group,
+          chat: chat,
+          profile: FakeProfileGateway(),
+          shared: shared,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('好呀，几点？'), findsOneWidget);
+    expect(find.text('早上九点。'), findsOneWidget);
+    expect(find.text('12:11'), findsOneWidget);
+    expect(find.text('12:12'), findsNothing);
   });
 
   testWidgets(

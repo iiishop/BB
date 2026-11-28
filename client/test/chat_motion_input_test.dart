@@ -21,6 +21,9 @@ const ChatUser _bob = ChatUser(
   presence: Presence.online,
 );
 
+// Keep the history scrollable past a full drag even with short message gaps.
+const int _historyLength = 42;
+
 ChatMessage _text(int position, {required String sender, String? text}) {
   return ChatMessage(
     id: 'm$position',
@@ -44,7 +47,7 @@ void main() {
       users: const <ChatUser>[_bob],
       conversations: <String, List<ChatMessage>>{
         _bob.account: <ChatMessage>[
-          for (int position = 1; position <= 18; position += 1)
+          for (int position = 1; position <= _historyLength; position += 1)
             _text(
               position,
               sender: position.isEven ? _self.account : _bob.account,
@@ -166,7 +169,7 @@ void main() {
     );
 
     chat.conversations[_bob.account]!.add(
-      _text(19, sender: _bob.account, text: '刚来的新消息'),
+      _text(_historyLength + 1, sender: _bob.account, text: '刚来的新消息'),
     );
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
@@ -201,7 +204,7 @@ void main() {
     expect(listOffset(tester), closeTo(reading, 0.5));
 
     chat.conversations[_bob.account]!.add(
-      _text(19, sender: _bob.account, text: '键盘打开时到达'),
+      _text(_historyLength + 1, sender: _bob.account, text: '键盘打开时到达'),
     );
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();

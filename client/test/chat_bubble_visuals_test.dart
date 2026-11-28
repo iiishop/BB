@@ -164,17 +164,114 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('one centred timestamp per group, never per bubble', (
+  testWidgets('rapid alternating messages share the first centred time', (
     WidgetTester tester,
   ) async {
+    final DateTime start = DateTime(2026, 1, 1, 2, 32);
+    chat.conversations['10000002'] = <ChatMessage>[
+      _text(1, sender: '10000002', text: '刚从海边回来。', at: start),
+      _text(
+        2,
+        sender: _self.account,
+        text: '看到月亮了吗？',
+        at: start.add(const Duration(minutes: 1)),
+      ),
+      _text(
+        3,
+        sender: '10000002',
+        text: '看到了，在云后面。',
+        at: start.add(const Duration(minutes: 2)),
+      ),
+      _text(
+        4,
+        sender: _self.account,
+        text: '我也看见了。',
+        at: start.add(const Duration(minutes: 2)),
+      ),
+    ];
     await pumpChat(tester);
 
-    // Two runs (peer + own) => two centred group labels.
-    expect(find.byKey(ChatPage.groupTimeKey), findsNWidgets(2));
-    final Rect first = tester.getRect(find.byKey(ChatPage.groupTimeKey).first);
+    expect(find.text('我也看见了。'), findsOneWidget);
+    final Finder time = find.byKey(ChatPage.groupTimeKey);
+    expect(time, findsOneWidget);
+    expect(tester.widget<Text>(time).data, endsWith(' 02:32'));
+    final Rect first = tester.getRect(time);
     final Rect list = tester.getRect(find.byKey(ChatPage.listKey));
     expect(first.center.dx, closeTo(list.center.dx, 2));
+    expect(find.byKey(MessageBubble.tailKey), findsNWidgets(4));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('time labels use exact gaps between adjacent messages', (
+    WidgetTester tester,
+  ) async {
+    DateTime at = DateTime(2026, 1, 1, 2);
+    final List<ChatMessage> messages = <ChatMessage>[
+      _text(1, sender: '10000002', text: '出发了。', at: at),
+    ];
+    const String peer = '10000002';
+    final List<({String sender, Duration gap, bool showTime})> cases = [
+      (
+        sender: peer,
+        gap: const Duration(minutes: 30, microseconds: -1),
+        showTime: false,
+      ),
+      (sender: peer, gap: const Duration(minutes: 30), showTime: false),
+      (
+        sender: peer,
+        gap: const Duration(minutes: 30, microseconds: 1),
+        showTime: true,
+      ),
+      (
+        sender: _self.account,
+        gap: const Duration(minutes: 10, microseconds: -1),
+        showTime: false,
+      ),
+      (sender: peer, gap: const Duration(minutes: 10), showTime: false),
+      (
+        sender: _self.account,
+        gap: const Duration(minutes: 10, microseconds: 1),
+        showTime: true,
+      ),
+    ];
+    for (final entry in cases) {
+      at = at.add(entry.gap);
+      final int position = messages.length + 1;
+      messages.add(
+        _text(position, sender: entry.sender, text: '路况 $position', at: at),
+      );
+    }
+    chat.conversations[peer] = messages;
+    await pumpChat(tester);
+
+    for (final (index, entry) in cases.indexed) {
+      final int position = index + 2;
+      expect(find.text('路况 $position'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey<String>('chat-time-column-m$position@$position')),
+        entry.showTime ? findsOneWidget : findsNothing,
+        reason: 'message $position follows a gap of ${entry.gap}',
+      );
+    }
+  });
+
+  testWidgets('a new day keeps its date and time across a short gap', (
+    WidgetTester tester,
+  ) async {
+    chat.conversations['10000002'] = <ChatMessage>[
+      _text(
+        1,
+        sender: '10000002',
+        text: '今年第一场雪。',
+        at: DateTime(2026, 1, 1, 23, 59),
+      ),
+      _text(2, sender: '10000002', text: '雪停了。', at: DateTime(2026, 1, 2)),
+    ];
+    await pumpChat(tester);
+
+    final Finder times = find.byKey(ChatPage.groupTimeKey);
+    expect(times, findsNWidgets(2));
+    expect(tester.widget<Text>(times.last).data, endsWith(' 00:00'));
   });
 
   testWidgets('a picture-only message is a standalone rounded photo', (
