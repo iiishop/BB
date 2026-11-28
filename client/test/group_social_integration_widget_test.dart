@@ -33,6 +33,7 @@ import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
 import 'package:bb_client/ui/chat/user_directory_picker.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
+import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/notifications/notification_center.dart';
 import 'package:bb_client/ui/profile/avatar_picker.dart';
@@ -88,11 +89,10 @@ class _UiSocialServer {
   bool paginatedNoticesMode = false;
   bool paginatedPendingAccepted = false;
   bool paginatedPendingInvalidated = false;
-  bool paginatedPendingTwoPages = false;
-  bool paginatedSecondPendingAccepted = false;
   bool notificationEventPending = false;
   bool notificationEventArrived = false;
   String notificationEventType = 'notification.available';
+  int notificationEventId = 0;
   Completer<void>? holdNoticeRefresh;
   bool noticeRefreshHeldStarted = false;
   Completer<void>? holdNoticeLoadMore;
@@ -337,14 +337,14 @@ class _UiSocialServer {
       } else if (notificationEventPending) {
         notificationEventPending = false;
         notificationEventArrived = true;
+        nextEventId = ++notificationEventId;
         events.add(<String, dynamic>{
           'version': 1,
-          'event_id': 1,
+          'event_id': nextEventId,
           'type': notificationEventType,
           'occurred_at': '2026-11-27T11:13:00Z',
           'notification_id': 'notice-event-added-1',
         });
-        nextEventId = 1;
       } else if (accessRevokedEventPending) {
         accessRevokedEventPending = false;
         selfRole = null;
@@ -509,7 +509,9 @@ class _UiSocialServer {
                 'actions': const <Object>[],
               },
           ],
-          'next_cursor': pendingCount > 1 ? 'more-pending-notices' : null,
+          'next_cursor': pendingCount > 1 && !inviteNoticeAccepted
+              ? 'more-pending-notices'
+              : null,
           'unread_count': 23,
           'pending_count': inviteNoticeAccepted ? 0 : pendingCount,
         });
@@ -517,7 +519,6 @@ class _UiSocialServer {
       }
       noticeListCalls += 1;
       if (paginatedNoticesMode) {
-        final String filter = jsonBody?['filter'] as String? ?? 'all';
         final String? cursor = jsonBody?['cursor'] as String?;
         // The blocked response represents the request's pre-invalidation data.
         final bool inviteInvalidatedAtRequest = paginatedPendingInvalidated;
@@ -564,71 +565,6 @@ class _UiSocialServer {
               : const <Map<String, dynamic>>[],
           'link': <String, dynamic>{'type': 'group', 'id': '27973482'},
         };
-        final Map<String, dynamic> extraPending = <String, dynamic>{
-          'id': 'pending-page2-invite-2',
-          'type': 'group_invitation',
-          'title': '入群邀请',
-          'text': paginatedSecondPendingAccepted
-              ? 'Alice 邀请你加入「older-pending」\n处理结果：已接受'
-              : 'Alice 邀请你加入「older-pending」',
-          'created_at': '2026-11-27T21:37:49.000Z',
-          'read': true,
-          'state': paginatedSecondPendingAccepted ? 'processed' : 'pending',
-          'actions': paginatedSecondPendingAccepted
-              ? const <Map<String, dynamic>>[]
-              : <Map<String, dynamic>>[
-                  <String, dynamic>{
-                    'id': 'accept',
-                    'label': '接受',
-                    'available': true,
-                  },
-                  <String, dynamic>{
-                    'id': 'reject',
-                    'label': '拒绝',
-                    'available': true,
-                  },
-                ],
-          'link': <String, dynamic>{'type': 'group', 'id': '27973483'},
-        };
-        if (filter == 'pending') {
-          if (cursor == null) {
-            final List<Map<String, dynamic>> firstPending =
-                <Map<String, dynamic>>[
-                  if (!paginatedPendingAccepted) olderInvite,
-                ];
-            if (paginatedPendingTwoPages) {
-              await _json(request, 200, <String, dynamic>{
-                'items': firstPending,
-                'next_cursor': 'pending-cursor-2',
-                'unread_count': 100,
-                'pending_count':
-                    firstPending.length +
-                    (paginatedSecondPendingAccepted ? 0 : 1),
-              });
-              return;
-            }
-            await _json(request, 200, <String, dynamic>{
-              'items': firstPending,
-              'next_cursor': null,
-              'unread_count': 100,
-              'pending_count': firstPending.length,
-            });
-            return;
-          }
-          if (cursor == 'pending-cursor-2') {
-            await _json(request, 200, <String, dynamic>{
-              'items': <Map<String, dynamic>>[
-                if (!paginatedSecondPendingAccepted) extraPending,
-              ],
-              'next_cursor': null,
-              'unread_count': 100,
-              'pending_count':
-                  (paginatedPendingAccepted ? 0 : 1) +
-                  (paginatedSecondPendingAccepted ? 0 : 1),
-            });
-            return;
-          }
-        }
         if (cursor == null) {
           final List<Map<String, dynamic>> items = <Map<String, dynamic>>[
             if (notificationEventArrived)
@@ -674,35 +610,36 @@ class _UiSocialServer {
             'items': <Map<String, dynamic>>[olderInvite],
             'next_cursor': null,
             'unread_count': 100,
-            'pending_count': paginatedPendingAccepted ? 0 : 1,
+            'pending_count': inviteState == 'pending' ? 1 : 0,
           });
           return;
         }
       }
       await _json(request, 200, <String, dynamic>{
         'items': <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': 'notice-invite-1',
-            'type': 'group_invite',
-            'title': '群聊邀请',
-            'text': 'Bob 邀请你加入 Beta群',
-            'created_at': '2026-11-27T10:30:00Z',
-            'read': inviteNoticeRead,
-            'state': inviteNoticeAccepted ? 'processed' : 'pending',
-            'actions': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'id': 'accept',
-                'label': '同意',
-                'available': !inviteNoticeAccepted,
-              },
-              <String, dynamic>{
-                'id': 'reject',
-                'label': '拒绝',
-                'available': !inviteNoticeAccepted,
-              },
-            ],
-            'link': <String, dynamic>{'type': 'group', 'id': '10000002'},
-          },
+          if (pendingCount > 0 || inviteNoticeAccepted)
+            <String, dynamic>{
+              'id': 'notice-invite-1',
+              'type': 'group_invite',
+              'title': '群聊邀请',
+              'text': 'Bob 邀请你加入 Beta群',
+              'created_at': '2026-11-27T10:30:00Z',
+              'read': inviteNoticeRead,
+              'state': inviteNoticeAccepted ? 'processed' : 'pending',
+              'actions': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'accept',
+                  'label': '同意',
+                  'available': !inviteNoticeAccepted,
+                },
+                <String, dynamic>{
+                  'id': 'reject',
+                  'label': '拒绝',
+                  'available': !inviteNoticeAccepted,
+                },
+              ],
+              'link': <String, dynamic>{'type': 'group', 'id': '10000002'},
+            },
           <String, dynamic>{
             'id': 'notice-dissolved-1',
             'type': 'group_dissolved',
@@ -723,7 +660,7 @@ class _UiSocialServer {
         ],
         'next_cursor': null,
         'unread_count': inviteNoticeRead ? 0 : 1,
-        'pending_count': inviteNoticeAccepted ? 0 : 1,
+        'pending_count': inviteNoticeAccepted ? 0 : pendingCount,
       });
       return;
     }
@@ -748,8 +685,6 @@ class _UiSocialServer {
       executeActions.add('$id:$actionId');
       if (id == 'dcf091d4b3f941269deae8748a4fa894') {
         paginatedPendingAccepted = actionId == 'accept';
-      } else if (id == 'pending-page2-invite-2') {
-        paginatedSecondPendingAccepted = actionId == 'accept';
       } else {
         inviteNoticeAccepted = actionId == 'accept';
       }
@@ -995,34 +930,82 @@ void main() {
     await _settle(tester);
   }
 
-  testWidgets('pending notice count refreshes before opening notifications', (
+  testWidgets('notice badge follows account totals across the compact tabs', (
     WidgetTester tester,
   ) async {
-    await pumpHome(tester);
+    final Finder nav = find.byKey(HomeView.navNotificationsKey);
+    final Finder badge = find.byKey(HomeBottomNavBar.pendingBadgeKey);
+    final Finder label = find.descendant(of: nav, matching: find.text('通知'));
+    Finder badgeText(String value) =>
+        find.descendant(of: badge, matching: find.text(value));
+    void expectInline(String value) {
+      expect(badgeText(value), findsOneWidget);
+      expect(
+        tester.getRect(badge).left,
+        greaterThan(tester.getRect(label).right),
+      );
+      expect(tester.getRect(badge).right, lessThan(tester.getRect(nav).right));
+    }
+
+    Future<void> changeTotal(
+      int total,
+      String eventType,
+      String visible,
+    ) async {
+      server.pendingCount = total;
+      server.notificationEventType = eventType;
+      server.notificationEventPending = true;
+      await tester.pump(const Duration(seconds: 3));
+      await _waitFor(
+        tester,
+        () => badgeText(visible).evaluate().isNotEmpty,
+        reason: 'the badge to show $visible',
+      );
+      expectInline(visible);
+    }
+
+    server.pendingCount =
+        0; // The count endpoint still reports ordinary unreads.
+    await pumpHome(tester, size: const Size(320, 844));
     expect(server.pendingCountRequests, [
       {'filter': 'pending', 'limit': 1},
     ]);
+    expect(badge, findsNothing);
+    await changeTotal(100, 'notification.available', '99+');
     await tester.tap(find.byKey(HomeView.navSpaceKey));
     await _settle(tester);
     expect(find.text('BB空间暂不可用'), findsOneWidget);
+    expectInline('99+');
 
-    server.notificationEventType = 'notification.changed';
-    server.notificationEventPending = true;
-    await tester.pump(const Duration(seconds: 3));
-    await _waitFor(
-      tester,
-      () => server.pendingCountRequests.length == 2,
-      reason: 'pending total to be reread on the Space tab',
+    await changeTotal(99, 'notification.changed', '99');
+    expect(server.noticeReplayQuery, containsPair('include_groups', 'true'));
+    expect(
+      server.noticeReplayQuery,
+      containsPair('include_notice_changes', 'true'),
     );
-    expect(server.noticeReplayQuery, {
-      'include_groups': 'true',
-      'include_notice_changes': 'true',
-    });
     expect(server.pendingCountRequests.last, {'filter': 'pending', 'limit': 1});
     expect(find.text('BB空间暂不可用'), findsOneWidget);
 
-    await tester.tap(find.byKey(HomeView.navNotificationsKey));
+    await changeTotal(1, 'notification.changed', '1');
+    await tester.tap(nav);
     await _settle(tester);
+    expectInline('1');
+    expect(find.byKey(const Key('notifications-all')), findsNothing);
+    expect(find.byKey(const Key('notifications-pending')), findsNothing);
+    expect(find.text('需要你处理'), findsOneWidget);
+    expect(find.text('通知记录'), findsOneWidget);
+    await tester.tap(find.byKey(NotificationCenter.moreKey('notice-invite-1')));
+    await _settle(tester);
+    await tester.tap(find.text('标为已读'));
+    await _settle(tester);
+    expect(server.inviteNoticeRead, isTrue);
+    expectInline('1');
+    await tester.tap(find.byKey(HomeView.navChatKey));
+    await _settle(tester);
+    expectInline('1');
+    await tester.tap(nav);
+    await _settle(tester);
+    expectInline('1');
     final action = find.byKey(
       NotificationCenter.actionKey('notice-invite-1', 'accept'),
     );
@@ -1030,10 +1013,12 @@ void main() {
     await tester.tap(action);
     await _waitFor(
       tester,
-      () => server.pendingCountRequests.length == 3,
-      reason: 'a successful local action to refresh the total without an event',
+      () => badge.evaluate().isEmpty,
+      reason: 'processing the last notice to clear the badge without an event',
     );
     expect(server.executeActions, ['notice-invite-1:accept']);
+    expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 35));
   });
@@ -1193,32 +1178,27 @@ void main() {
         findsNothing,
       );
 
-      // Filtering pending before reading still keeps invite pending; marking read
-      // does not execute or remove it from pending!
+      // Mark read and keep both sections visible, with the invitation actionable.
       await tester.tap(find.text('标为已读'));
       await _settle(tester);
-      await tester.tap(find.byKey(NotificationCenter.pendingKey));
-      await _settle(tester);
       expect(
-        find.byKey(NotificationCenter.entryKey('notice-invite-1')),
+        find.byKey(NotificationCenter.actionKey('notice-invite-1', 'accept')),
         findsOneWidget,
       );
       expect(
         find.byKey(NotificationCenter.entryKey('notice-dissolved-1')),
-        findsNothing,
+        findsOneWidget,
       );
 
-      // Execute action 'accept' -> processed & cleared from pending filter.
+      // Execute action 'accept' -> processed in the history, with the pending list cleared.
       await tester.tap(
         find.byKey(NotificationCenter.actionKey('notice-invite-1', 'accept')),
       );
       await _settle(tester);
       expect(server.executeActions, <String>['notice-invite-1:accept']);
-      expect(find.text('没有待处理的通知'), findsOneWidget);
+      expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
 
-      // Switch back to All and open dissolved group's read-only profile via link.
-      await tester.tap(find.byKey(NotificationCenter.allKey));
-      await _settle(tester);
+      // Open the dissolved group's read-only profile from the history.
       await tester.tap(find.text('查看资料').last);
       await _settle(tester);
       expect(find.text('该群已解散'), findsOneWidget);
@@ -1484,7 +1464,7 @@ void main() {
   );
 
   testWidgets(
-    'A7: older read invitation past all page 1 remains actionable across pending filter, load more, and event refresh',
+    'A7: older read invitation past all page 1 remains actionable across load more and event refresh',
     (WidgetTester tester) async {
       server.paginatedNoticesMode = true;
       const String targetId = 'dcf091d4b3f941269deae8748a4fa894';
@@ -1496,49 +1476,10 @@ void main() {
       await _settle(tester);
       expect(find.byKey(NotificationCenter.entryKey(targetId)), findsNothing);
 
-      // Switching to "待处理" must query filter=pending and show the actionable
-      // older read invitation instead of reporting "没有待处理的通知".
-      await tester.tap(find.byKey(NotificationCenter.pendingKey));
-      await _settle(tester);
-      expect(find.text('没有待处理的通知'), findsNothing);
-      expect(find.byKey(NotificationCenter.entryKey(targetId)), findsOneWidget);
-      expect(
-        find.byKey(NotificationCenter.actionKey(targetId, 'accept')),
-        findsOneWidget,
-      );
-
-      // Pending filter itself supports subsequent pages (loadMoreKey) and acts
-      // by exact notification ID.
-      server.paginatedPendingTwoPages = true;
-      await tester.tap(find.byKey(NotificationCenter.allKey));
-      await _settle(tester);
-      await tester.tap(find.byKey(NotificationCenter.pendingKey));
-      await _settle(tester);
-      await tester.tap(find.byKey(NotificationCenter.loadMoreKey));
-      await _settle(tester);
-      expect(
-        find.byKey(NotificationCenter.entryKey('pending-page2-invite-2')),
-        findsOneWidget,
-      );
-      await tester.tap(
-        find.byKey(
-          NotificationCenter.actionKey('pending-page2-invite-2', 'accept'),
-        ),
-      );
-      await _settle(tester);
-      expect(server.executeActions, contains('pending-page2-invite-2:accept'));
-
-      // Switching back to "全部" can load page 2 via loadMoreKey, preserves
-      // page 2 across notification.available event refresh, and executes by ID.
-      await tester.tap(find.byKey(NotificationCenter.allKey));
-      await _settle(tester);
+      expect(find.text('还有 1 条待处理'), findsOneWidget);
+      expect(find.text('待处理已清空'), findsNothing);
+      expect(find.byKey(NotificationCenter.loadMoreKey), findsOneWidget);
       final Finder scrollable = find.byType(Scrollable).last;
-      await tester.scrollUntilVisible(
-        find.byKey(NotificationCenter.loadMoreKey),
-        600,
-        scrollable: scrollable,
-      );
-      await _settle(tester);
       await tester.tap(find.byKey(NotificationCenter.loadMoreKey));
       await _settle(tester);
       await tester.scrollUntilVisible(
@@ -1548,7 +1489,7 @@ void main() {
       );
       expect(find.byKey(NotificationCenter.entryKey(targetId)), findsOneWidget);
 
-      // Fire notification.available while viewing "全部" page 2 -> refreshes
+      // Fire notification.available while viewing page 2 -> refreshes
       // opened pages so page-2 entry stays present & actionable by current ID.
       server.notificationEventPending = true;
       await tester.pump(const Duration(seconds: 3));

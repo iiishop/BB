@@ -32,6 +32,7 @@ void main() {
     EdgeInsets padding = EdgeInsets.zero,
     bool disableAnimations = false,
     double textScale = 1.0,
+    Widget notifications = const NotificationCenter(),
   }) async {
     final HeartbeatController heartbeat = HeartbeatController(
       auth: AuthService(
@@ -82,8 +83,7 @@ void main() {
           heartbeat: heartbeat,
           chat: chat,
           space: space,
-          notificationBuilder: (BuildContext _, bool _) =>
-              const NotificationCenter(entries: <NotificationEntry>[]),
+          notificationBuilder: (BuildContext _, bool _) => notifications,
           onSignedOut: (_) {},
           onSessionExpired: () {},
         ),
@@ -453,7 +453,29 @@ void main() {
               FocusHighlightStrategy.automatic;
         });
 
-        await pumpShell(tester, size: size);
+        await pumpShell(
+          tester,
+          size: size,
+          notifications: NotificationCenter(
+            entries: [
+              NotificationEntry(
+                id: 'pending-invite',
+                type: 'group_invitation',
+                title: '入群邀请',
+                body: '邀请你加入群聊',
+                timeLabel: '今天',
+                statusLabel: '待处理',
+                actions: [
+                  NotificationEntryAction(
+                    id: 'accept',
+                    label: '接受',
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
 
         // Select Space (index 1); only Space participates in Tab traversal.
         await tester.tap(find.byKey(HomeView.navSpaceKey));

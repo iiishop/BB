@@ -110,14 +110,14 @@ class _HomeViewState extends State<HomeView>
     double size,
   ) => HomeSpaceNavIcon(color: color, selected: selected, size: size);
 
-  static const List<HomeNavItem> _navItems = <HomeNavItem>[
-    HomeNavItem(
+  static List<HomeNavItem> _navItems([int pendingCount = 0]) => <HomeNavItem>[
+    const HomeNavItem(
       itemKey: HomeView.navChatKey,
       label: '聊天',
       icon: Icons.chat_bubble_outline_rounded,
       selectedIcon: Icons.chat_bubble_rounded,
     ),
-    HomeNavItem(
+    const HomeNavItem(
       itemKey: HomeView.navSpaceKey,
       label: 'BB空间',
       icon: Icons.public_outlined,
@@ -129,6 +129,7 @@ class _HomeViewState extends State<HomeView>
       label: '通知',
       icon: Icons.notifications_none_rounded,
       selectedIcon: Icons.notifications_rounded,
+      badgeCount: pendingCount,
     ),
   ];
   Profile? _profile;
@@ -1099,7 +1100,7 @@ class _HomeViewState extends State<HomeView>
                                   0,
                                 ),
                                 child: HomeRailSpineMark(
-                                  itemCount: _navItems.length,
+                                  itemCount: _navItems().length,
                                   selectedIndex: _section,
                                 ),
                               ),
@@ -1108,20 +1109,29 @@ class _HomeViewState extends State<HomeView>
                   ),
                 ],
               ),
-              bottomNavigationBar: compact
-                  ? HomeBottomNavBar(
-                      key: HomeView.bottomNavKey,
-                      items: _navItems,
-                      selectedIndex: _section,
-                      onSelected: (int index) =>
-                          setState(() => _section = index),
-                    )
-                  : null,
+              bottomNavigationBar: compact ? _bottomNav() : null,
             );
           },
         );
       },
     );
+  }
+
+  Widget _bottomNav() {
+    Widget buildBar(int? pendingCount) => HomeBottomNavBar(
+      key: HomeView.bottomNavKey,
+      items: _navItems(pendingCount ?? 0),
+      selectedIndex: _section,
+      onSelected: (int index) => setState(() => _section = index),
+    );
+
+    final PendingNoticeCount? count = _pendingNoticeCount;
+    return count == null
+        ? buildBar(null)
+        : ValueListenableBuilder<int?>(
+            valueListenable: count,
+            builder: (context, value, child) => buildBar(value),
+          );
   }
 
   void _scheduleFoldReset() {
@@ -1158,7 +1168,7 @@ class _HomeViewState extends State<HomeView>
   Widget _rail(BuildContext context) {
     return HomeDesktopNavRail(
       width: HomeView.railWidth,
-      items: _navItems,
+      items: _navItems(),
       selectedIndex: _section,
       onSelected: (int index) => setState(() => _section = index),
       navLink: _railNavLink,

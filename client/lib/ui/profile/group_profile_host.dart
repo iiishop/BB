@@ -123,8 +123,7 @@ Future<void> openGroupProfileByNumber(
 
 /// Wired general notification center backed by [GroupService].
 ///
-/// Separate from Space notifications; reading or filtering never marks notices
-/// read or triggers actions automatically.
+/// Separate from Space notifications. Opening this page leaves notices unread.
 class NotificationCenterHost extends StatefulWidget {
   const NotificationCenterHost({
     super.key,
@@ -153,8 +152,8 @@ class NotificationCenterHost extends StatefulWidget {
   State<NotificationCenterHost> createState() => NotificationCenterHostState();
 }
 
-class _NoticeFilterFeed {
-  const _NoticeFilterFeed({
+class _NoticeFeed {
+  const _NoticeFeed({
     this.items = const <Notice>[],
     this.nextCursor,
     this.loaded = false,
@@ -172,31 +171,19 @@ class _NoticeFilterFeed {
 }
 
 class NotificationCenterHostState extends State<NotificationCenterHost> {
-  NoticeFilter _filter = NoticeFilter.all;
-  final Map<NoticeFilter, _NoticeFilterFeed> _feeds =
-      <NoticeFilter, _NoticeFilterFeed>{};
-  final Map<NoticeFilter, int> _reloadCommitEpoch = <NoticeFilter, int>{};
+  _NoticeFeed _feed = const _NoticeFeed();
+  int _reloadCommitEpoch = 0;
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
   String? _loadMoreError;
   bool _busyAction = false;
-  int _filterGeneration = 0;
   int _reloadGeneration = 0;
   int _loadMoreGeneration = 0;
   String? _inFlightLoadMoreCursor;
 
-  _NoticeFilterFeed get _currentFeed =>
-      _feeds[_filter] ?? const _NoticeFilterFeed();
-
-  List<Notice> get _notices => _currentFeed.items;
-
-  NoticeFilter get _otherFilter =>
-      _filter == NoticeFilter.all ? NoticeFilter.pending : NoticeFilter.all;
-
   void _onRefreshSignal() {
     if (mounted) {
-      _feeds.remove(_otherFilter);
       unawaited(reload(silent: true));
     }
   }
@@ -222,7 +209,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       widget.refreshTrigger?.addListener(_onRefreshSignal);
     }
     if (!oldWidget.active && widget.active) {
-      _feeds.remove(_otherFilter);
       unawaited(reload(silent: true));
     }
   }
@@ -246,33 +232,8 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
     return List<Notice>.unmodifiable(merged);
   }
 
-  void _onFilterChanged(bool pendingOnly) {
-    final NoticeFilter target = pendingOnly
-        ? NoticeFilter.pending
-        : NoticeFilter.all;
-    if (target == _filter && _error == null) {
-      return;
-    }
-    _filterGeneration += 1;
-    _reloadGeneration += 1;
-    _loadMoreGeneration += 1;
-    _inFlightLoadMoreCursor = null;
-    final bool hasCached = _feeds[target]?.loaded ?? false;
-    setState(() {
-      _filter = target;
-      _loading = !hasCached;
-      _loadingMore = false;
-      _error = null;
-      _loadMoreError = null;
-    });
-    unawaited(reload(silent: hasCached));
-  }
-
   Future<void> reload({bool silent = false}) async {
-    final NoticeFilter target = _filter;
-    final _NoticeFilterFeed previous =
-        _feeds[target] ?? const _NoticeFilterFeed();
-    final int filterGen = _filterGeneration;
+    final _NoticeFeed previous = _feed;
     final int reloadGen = ++_reloadGeneration;
     if ((!silent || !previous.loaded) && mounted) {
       _loadMoreGeneration += 1;
@@ -294,14 +255,10 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       int? pendingCount;
       while (true) {
         final NoticePage page = await widget.groups.listNotices(
-          filter: target,
           cursor: cursor,
           limit: 100,
         );
-        if (!mounted ||
-            filterGen != _filterGeneration ||
-            reloadGen != _reloadGeneration ||
-            target != _filter) {
+        if (!mounted || reloadGen != _reloadGeneration) {
           return;
         }
         for (final Notice item in page.items) {
@@ -317,7 +274,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         // loadMore() that completed while refresh was in flight keeps its pages.
         final int desiredPages = math.max(
           math.max(1, previous.pagesLoaded),
-          _feeds[target]?.pagesLoaded ?? 1,
+          _feed.pagesLoaded,
         );
         if (pagesLoaded >= desiredPages ||
             nextCursor == null ||
@@ -327,8 +284,8 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         cursor = nextCursor;
       }
       setState(() {
-        _reloadCommitEpoch[target] = (_reloadCommitEpoch[target] ?? 0) + 1;
-        _feeds[target] = _NoticeFilterFeed(
+        _reloadCommitEpoch += 1;
+        _feed = _NoticeFeed(
           items: List<Notice>.unmodifiable(collected),
           nextCursor: nextCursor,
           loaded: true,
@@ -344,10 +301,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         }
       });
     } on AuthFailure catch (failure) {
-      if (!mounted ||
-          filterGen != _filterGeneration ||
-          reloadGen != _reloadGeneration ||
-          target != _filter) {
+      if (!mounted || reloadGen != _reloadGeneration) {
         return;
       }
       if (failure.status == 401) {
@@ -357,21 +311,18 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       setState(() {
         _loading = false;
         _loadingMore = _inFlightLoadMoreCursor != null;
-        if (_notices.isEmpty) {
+        if (_feed.items.isEmpty) {
           _error = failure.message;
         }
       });
     } catch (_) {
-      if (!mounted ||
-          filterGen != _filterGeneration ||
-          reloadGen != _reloadGeneration ||
-          target != _filter) {
+      if (!mounted || reloadGen != _reloadGeneration) {
         return;
       }
       setState(() {
         _loading = false;
         _loadingMore = _inFlightLoadMoreCursor != null;
-        if (_notices.isEmpty) {
+        if (_feed.items.isEmpty) {
           _error = '通知加载失败，请重试';
         }
       });
@@ -379,13 +330,10 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   }
 
   Future<void> loadMore() async {
-    final NoticeFilter target = _filter;
-    final _NoticeFilterFeed feed = _feeds[target] ?? const _NoticeFilterFeed();
-    final String? initialCursor = feed.nextCursor;
+    final String? initialCursor = _feed.nextCursor;
     if (_loading || _loadingMore || initialCursor == null) {
       return;
     }
-    final int filterGen = _filterGeneration;
     final int loadMoreGen = ++_loadMoreGeneration;
     _inFlightLoadMoreCursor = initialCursor;
     setState(() {
@@ -395,23 +343,18 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
     String cursor = initialCursor;
     try {
       while (true) {
-        final int reloadCommitBefore = _reloadCommitEpoch[target] ?? 0;
+        final int reloadCommitBefore = _reloadCommitEpoch;
         final NoticePage page = await widget.groups.listNotices(
-          filter: target,
           cursor: cursor,
           limit: 100,
         );
-        if (!mounted ||
-            filterGen != _filterGeneration ||
-            loadMoreGen != _loadMoreGeneration ||
-            target != _filter) {
+        if (!mounted || loadMoreGen != _loadMoreGeneration) {
           return;
         }
-        final _NoticeFilterFeed latest =
-            _feeds[target] ?? const _NoticeFilterFeed();
+        final _NoticeFeed latest = _feed;
         final bool refreshedDuringFetch =
-            (_reloadCommitEpoch[target] ?? 0) != reloadCommitBefore;
-        // If a reload committed on this filter while this page fetch was in
+            _reloadCommitEpoch != reloadCommitBefore;
+        // If a reload committed while this page fetch was in
         // flight, invalidate the stale page response and re-fetch from
         // latest.nextCursor even if the cursor value itself stayed unchanged.
         if (refreshedDuringFetch ||
@@ -431,7 +374,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         }
         _inFlightLoadMoreCursor = null;
         setState(() {
-          _feeds[target] = _NoticeFilterFeed(
+          _feed = _NoticeFeed(
             items: _mergeNotices(latest.items, page.items),
             nextCursor: page.nextCursor,
             loaded: true,
@@ -445,10 +388,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         return;
       }
     } on AuthFailure catch (failure) {
-      if (!mounted ||
-          filterGen != _filterGeneration ||
-          loadMoreGen != _loadMoreGeneration ||
-          target != _filter) {
+      if (!mounted || loadMoreGen != _loadMoreGeneration) {
         return;
       }
       _inFlightLoadMoreCursor = null;
@@ -461,10 +401,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         _loadMoreError = failure.message;
       });
     } catch (_) {
-      if (!mounted ||
-          filterGen != _filterGeneration ||
-          loadMoreGen != _loadMoreGeneration ||
-          target != _filter) {
+      if (!mounted || loadMoreGen != _loadMoreGeneration) {
         return;
       }
       _inFlightLoadMoreCursor = null;
@@ -489,7 +426,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         return;
       }
       widget.onNoticeActionSucceeded?.call();
-      _feeds.remove(_otherFilter);
       widget.onGroupsChanged?.call();
       await reload(silent: true);
     } on AuthFailure catch (failure) {
@@ -497,12 +433,10 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         widget.onSessionExpired?.call();
       } else {
         _snack(failure.message);
-        _feeds.remove(_otherFilter);
         await reload(silent: true);
       }
     } catch (_) {
       _snack('处理通知失败，请重试');
-      _feeds.remove(_otherFilter);
       await reload(silent: true);
     } finally {
       if (mounted) {
@@ -514,7 +448,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   Future<void> _markRead(Notice notice) async {
     try {
       await widget.groups.markNoticeRead(notice.id);
-      _feeds.remove(_otherFilter);
       await reload(silent: true);
     } on AuthFailure catch (failure) {
       if (failure.status == 401) {
@@ -540,7 +473,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         onSessionExpired: widget.onSessionExpired,
       );
       if (mounted) {
-        _feeds.remove(_otherFilter);
         await reload(silent: true);
       }
     }
@@ -557,8 +489,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
 
   @override
   Widget build(BuildContext context) {
-    final _NoticeFilterFeed feed = _currentFeed;
-    final _NoticeFilterFeed? allFeed = _feeds[NoticeFilter.all];
+    final _NoticeFeed feed = _feed;
     final List<NotificationEntry> entries = <NotificationEntry>[
       for (final Notice notice in feed.items)
         NotificationEntry(
@@ -600,15 +531,10 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       loading: _loading && feed.items.isEmpty,
       error: _error,
       onRetry: reload,
-      pendingOnly: _filter == NoticeFilter.pending,
-      onFilterChanged: _onFilterChanged,
       hasMore: feed.nextCursor != null,
       loadingMore: _loadingMore,
       loadMoreError: _loadMoreError,
       onLoadMore: loadMore,
-      allCount: allFeed != null && allFeed.loaded && allFeed.nextCursor == null
-          ? allFeed.items.length
-          : null,
       pendingCount: feed.loaded ? feed.pendingCount : null,
       unreadCount: feed.loaded ? feed.unreadCount : null,
     );
