@@ -95,7 +95,7 @@ def allocate_number(db):
 
 def username(db, account):
     row = db.execute(
-        "SELECT username FROM users WHERE account=?", (account,)
+        "SELECT username FROM users WHERE account=? AND deleted_at IS NULL", (account,)
     ).fetchone()
     if row is None:
         chat_store.missing()
@@ -115,6 +115,8 @@ def link(group):
 
 
 def start_request(db, group, account, initiator, kind, now):
+    chat_store.require_active_account(db, account)
+    chat_store.require_active_account(db, initiator)
     conversation_id = group["conversation_id"]
     if db.execute(
         "SELECT 1 FROM chat_group_members WHERE conversation_id=? AND account=? AND active=1",
@@ -226,6 +228,87 @@ def update_group_fields(
             {"type": "group.renamed", "old_name": old_name, "new_name": name},
             f"群名称从「{old_name}」改为「{name}」",
             chat_store.timestamp(clock),
+        )
+
+
+def dissolve(db, group, actor_name, now):
+    """Apply the existing dissolve lifecycle once in the caller's transaction."""
+    if group["status"] != "active":
+        return False
+    conversation_id = group["conversation_id"]
+    db.execute(
+        """UPDATE chat_groups SET status='dissolved',
+        profile_revision=profile_revision+1 WHERE conversation_id=?""",
+        (conversation_id,),
+    )
+    notices.invalidate_for_group(db, conversation_id, now)
+    db.execute(
+        """UPDATE chat_group_join_requests SET state='invalidated'
+        WHERE conversation_id=? AND state='pending'""",
+        (conversation_id,),
+    )
+    for (member,) in db.execute(
+        "SELECT account FROM chat_group_members WHERE conversation_id=? AND active=1",
+        (conversation_id,),
+    ).fetchall():
+        chat_store.set_group_membership(db, conversation_id, member, False, now)
+        notices.insert(
+            db,
+            member,
+            "group_dissolved",
+            "群已解散",
+            f"{actor_name} 解散了「{group['name']}」",
+            now,
+            link=link(group),
+        )
+    db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
+    return True
+
+
+def successor(db, group):
+    row = db.execute(
+        """SELECT m.account FROM chat_group_members m JOIN users u USING(account)
+        WHERE m.conversation_id=? AND m.account!=? AND m.active=1 AND u.deleted_at IS NULL
+        ORDER BY m.history_through, (
+            SELECT MIN(e.event_id) FROM events e
+            WHERE e.active=1 AND e.conversation_id=m.conversation_id
+            AND e.account=m.account AND e.membership_revision=m.membership_revision
+        ), m.account LIMIT 1""",
+        (group["conversation_id"], group["owner"]),
+    ).fetchone()
+    return row["account"] if row is not None else None
+
+
+def transfer_ownership(db, group, new_owner, now):
+    """Advance the owner while retaining the creator and member history epochs."""
+    conversation_id = group["conversation_id"]
+    active(group)
+    chat_store.active_membership(db, new_owner, conversation_id)
+    successor_name = username(db, new_owner)
+    changed = db.execute(
+        """UPDATE chat_groups SET owner=?,profile_revision=profile_revision+1
+        WHERE conversation_id=? AND owner=? AND owner!=? AND status='active'""",
+        (new_owner, conversation_id, group["owner"], new_owner),
+    ).rowcount
+    if not changed:
+        return
+    notices.forward_group_applications(db, group, new_owner, now)
+    recipients = db.execute(
+        """SELECT m.account FROM chat_group_members m JOIN users u USING(account)
+        WHERE m.conversation_id=? AND m.active=1 AND m.account!=? AND u.deleted_at IS NULL
+        ORDER BY m.account""",
+        (conversation_id, group["owner"]),
+    )
+    for (recipient,) in recipients:
+        notices.insert(
+            db,
+            recipient,
+            "group_owner_transferred",
+            "群主已变更",
+            f"「{group['name']}」（群号 {group['group_number']}）的新群主是 {successor_name}（BB 号 {new_owner}）",
+            now,
+            link=link(group),
+            initiator=new_owner,
         )
 
 
@@ -480,39 +563,9 @@ class Groups:
         with connection(self.path, write=True) as db:
             group = by_id(db, conversation_id)
             require_owner(group, account)
-            if group["status"] == "active":
-                now = chat_store.timestamp(self.clock)
-                db.execute(
-                    """UPDATE chat_groups SET status='dissolved',
-                    profile_revision=profile_revision+1 WHERE conversation_id=?""",
-                    (conversation_id,),
-                )
-                notices.invalidate_for_group(db, conversation_id, now)
-                db.execute(
-                    """UPDATE chat_group_join_requests SET state='invalidated'
-                    WHERE conversation_id=? AND state='pending'""",
-                    (conversation_id,),
-                )
-                actor = username(db, account)
-                for (member,) in db.execute(
-                    "SELECT account FROM chat_group_members WHERE conversation_id=? AND active=1",
-                    (conversation_id,),
-                ).fetchall():
-                    chat_store.set_group_membership(
-                        db, conversation_id, member, False, now
-                    )
-                    notices.insert(
-                        db,
-                        member,
-                        "group_dissolved",
-                        "群已解散",
-                        f"{actor} 解散了「{group['name']}」",
-                        now,
-                        link=link(group),
-                    )
-                db.execute(
-                    "DELETE FROM messages WHERE conversation_id=?", (conversation_id,)
-                )
+            if group["status"] == "active" and dissolve(
+                db, group, username(db, account), chat_store.timestamp(self.clock)
+            ):
                 chat_media_gc.release(db)
             result = profile(db, by_id(db, conversation_id), account)
         # Logical deletion is already committed. Startup/maintenance retries GC.

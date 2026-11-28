@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 logger = logging.getLogger(__name__)
 
 
@@ -98,6 +98,7 @@ def migrate(path: Path):
             (17, "017_federation_recovery.sql"),
             (18, "018_federation_pair_generation.sql"),
             (19, "019_management_profiles.sql"),
+            (20, "020_account_deletion.sql"),
         ]:
             if version >= number:
                 continue
@@ -145,15 +146,20 @@ def insert_user(path: Path, username: str, password_hash: str) -> str:
 def find_user(path: Path, account: str):
     with connection(path) as db:
         return db.execute(
-            "SELECT account,username,password FROM users WHERE account=?", (account,)
+            """SELECT account,username,password FROM users
+            WHERE account=? AND deleted_at IS NULL""",
+            (account,),
         ).fetchone()
 
 
 def insert_session(path: Path, account: str, token_hash: str, now: float | None = None):
     with connection(path, write=True) as db:
-        db.execute(
-            "INSERT INTO sessions(token_hash,account,last_seen_at) VALUES (?,?,?)",
-            (token_hash, account, time.time() if now is None else now),
+        return bool(
+            db.execute(
+                """INSERT INTO sessions(token_hash,account,last_seen_at)
+            SELECT ?,account,? FROM users WHERE account=? AND deleted_at IS NULL""",
+                (token_hash, time.time() if now is None else now, account),
+            ).rowcount
         )
 
 
@@ -219,7 +225,8 @@ def delete_session(path: Path, token_hash: str):
 def get_profile(path: Path, account: str):
     with connection(path) as db:
         return db.execute(
-            "SELECT account,username,signature,avatar_path,avatar_version FROM users WHERE account=?",
+            """SELECT account,username,signature,avatar_path,avatar_version FROM users
+            WHERE account=? AND deleted_at IS NULL""",
             (account,),
         ).fetchone()
 
@@ -229,6 +236,6 @@ def update_profile(path: Path, account: str, changes: dict):
         for field in ("username", "signature"):
             if field in changes:
                 db.execute(
-                    f"UPDATE users SET {field}=? WHERE account=?",
+                    f"UPDATE users SET {field}=? WHERE account=? AND deleted_at IS NULL",
                     (changes[field], account),
                 )

@@ -5,6 +5,7 @@ from bb_auth_contract.federation_chat import BODY_LIMIT as CHAT_BODY_LIMIT
 from bb_auth_contract.federation_chat import CLIENT as CHAT_CLIENT
 from bb_auth_contract.federation_chat import PEER_PREFIX as CHAT_PEER_PREFIX
 from bb_auth_contract.federation_directory import CLIENT_PREFIX
+from bb_auth_contract.deletion import SELF_DELETE_PATH
 from bb_auth_contract.group import REMOTE
 from bb_auth_contract.profile import MAX_AVATAR_BYTES
 from starlette.responses import JSONResponse
@@ -25,7 +26,8 @@ class UploadLimit:
         if (
             scope["type"] != "http"
             or (
-                scope["path"] not in ("/me/avatar", "/media", UPLOAD_PATH)
+                scope["path"]
+                not in ("/me/avatar", "/media", UPLOAD_PATH, SELF_DELETE_PATH)
                 and scope["path"] not in _GROUP_AVATAR_ROUTES
                 and not scope["path"].startswith("/space/")
                 and not scope["path"].startswith(PUBLIC_PREFIX + "/")
@@ -39,7 +41,9 @@ class UploadLimit:
             UPLOAD_PATH: MAX_COVER_BYTES,
             "/media": 32 * 1024 * 1024,
         }.get(scope["path"], 0) + 64 * 1024  # bounded multipart overhead
-        if scope["path"] in _GROUP_AVATAR_ROUTES:
+        if scope["path"] == SELF_DELETE_PATH:
+            limit = 16 * 1024
+        elif scope["path"] in _GROUP_AVATAR_ROUTES:
             limit = _GROUP_AVATAR_BODY
         elif scope["path"].startswith("/space/"):
             limit = (

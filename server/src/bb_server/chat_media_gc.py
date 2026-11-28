@@ -1,4 +1,4 @@
-"""Durable reclamation of chat media after a group is dissolved."""
+"""Durable reclamation after group dissolution or account deletion."""
 
 import logging
 import os
@@ -10,12 +10,17 @@ logger = logging.getLogger(__name__)
 
 
 def release(db):
-    # A cover can outlive the group that uploaded it while another conversation
-    # references it. Reconsider those covers after each group deletion.
+    # Preserve anything still referenced from live chat, including shared covers.
     removed = db.execute(
         """WITH RECURSIVE retired(id) AS (
             SELECT m.id FROM chat_groups g JOIN media m ON m.group_id=g.conversation_id
             WHERE g.status='dissolved'
+            UNION
+            SELECT m.id FROM media m
+            WHERE m.group_id IS NULL AND (
+                m.owner IN (SELECT account FROM users WHERE deleted_at IS NOT NULL)
+                OR m.peer IN (SELECT account FROM users WHERE deleted_at IS NOT NULL)
+            )
         ), kept(id) AS (
             SELECT r.id FROM retired r WHERE (
                 EXISTS(SELECT 1 FROM chat_message_media x WHERE x.media_id=r.id)

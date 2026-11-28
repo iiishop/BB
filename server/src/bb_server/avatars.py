@@ -177,9 +177,12 @@ def avatar_write(directory: Path):
 def replace_avatar(database: Path, directory: Path, account: str, png: bytes | None):
     with avatar_write(directory) as stage, connection(database, write=True) as db:
         old = db.execute(
-            "SELECT avatar_path FROM users WHERE account=?", (account,)
-        ).fetchone()[0]
-        name, version = stage(old, png)
+            "SELECT avatar_path FROM users WHERE account=? AND deleted_at IS NULL",
+            (account,),
+        ).fetchone()
+        if old is None:
+            raise ContractError(404, "not_found", "用户不存在")
+        name, version = stage(old[0], png)
         db.execute(
             "UPDATE users SET avatar_path=?,avatar_version=? WHERE account=?",
             (name, version, account),
@@ -202,7 +205,9 @@ def read_avatar(
         # Serialize file lookup/read with replacement so the old file cannot be
         # removed between the lookup and read, including across server workers.
         row = db.execute(
-            "SELECT avatar_path,avatar_version FROM users WHERE account=?", (account,)
+            """SELECT avatar_path,avatar_version FROM users
+            WHERE account=? AND deleted_at IS NULL""",
+            (account,),
         ).fetchone()
         if row is None:
             raise ContractError(404, "not_found", "用户不存在")

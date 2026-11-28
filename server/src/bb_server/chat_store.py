@@ -25,13 +25,23 @@ def group_ref(conversation_id):
     return {"type": "group", "id": conversation_id}
 
 
+def require_active_account(db, account):
+    if (
+        db.execute(
+            "SELECT 1 FROM users WHERE account=? AND deleted_at IS NULL", (account,)
+        ).fetchone()
+        is None
+    ):
+        missing()
+
+
 def direct_peer(db, account, conversation_id):
     _, low, high = conversation_id.split(":")
     if low >= high or account not in (low, high):
         missing()
     peer = high if account == low else low
-    if db.execute("SELECT 1 FROM users WHERE account=?", (peer,)).fetchone() is None:
-        missing()
+    require_active_account(db, account)
+    require_active_account(db, peer)
     return peer
 
 
@@ -74,15 +84,16 @@ def ensure_direct(db, account, peer, created_at):
 
 def create_group_conversation(db, owner, group_number, name, description, created_at):
     """Establish an empty group and its owner atomically with lifecycle writes."""
+    require_active_account(db, owner)
     conversation_id = "group:" + uuid.uuid4().hex
     db.execute(
         "INSERT INTO chat_conversations(id,kind,created_at) VALUES (?,'group',?)",
         (conversation_id, created_at),
     )
     db.execute(
-        """INSERT INTO chat_groups(conversation_id,group_number,owner,name,description)
-        VALUES (?,?,?,?,?)""",
-        (conversation_id, group_number, owner, name, description),
+        """INSERT INTO chat_groups(conversation_id,group_number,owner,creator,name,description)
+        VALUES (?,?,?,?,?,?)""",
+        (conversation_id, group_number, owner, owner, name, description),
     )
     set_group_membership(db, conversation_id, owner, True, created_at)
     return conversation_id
@@ -99,6 +110,8 @@ def set_group_membership(db, conversation_id, account, active, occurred_at):
         missing()
     if active and group["status"] != "active":
         raise ContractError(409, "group_unavailable", "group_unavailable")
+    if active:
+        require_active_account(db, account)
     if not active and account == group["owner"] and group["status"] == "active":
         raise ContractError(403, "forbidden", "forbidden")
     prior = db.execute(

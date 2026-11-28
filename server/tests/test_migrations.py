@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bb_server.app import create_app
-from bb_server.chat_store import create_group_conversation
 from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
 
@@ -106,6 +105,7 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
                     "017_federation_recovery.sql",
                     "018_federation_pair_generation.sql",
                     "019_management_profiles.sql",
+                    "020_account_deletion.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -117,9 +117,17 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
             "INSERT INTO users(account,username,password) VALUES (?,'Owner','$argon2id$fixture')",
             (owner,),
         )
-        group = create_group_conversation(
-            db, owner, "10000002", "Existing", "Original description", "2026-11-27"
+        group = "group:" + "1" * 32
+        db.execute(
+            "INSERT INTO chat_conversations(id,kind,created_at) VALUES (?,'group','2026-11-27')",
+            (group,),
         )
+        db.execute(
+            """INSERT INTO chat_groups(conversation_id,group_number,owner,name,description)
+            VALUES (?,'10000002',?,'Existing','Original description')""",
+            (group, owner),
+        )
+        db.execute("INSERT INTO chat_group_members VALUES (?,?,1,0,1)", (group, owner))
     migrate(path)
     with connection(path, write=True) as db:
         db.execute(
@@ -129,11 +137,11 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
     migrate(path)
     with connection(path) as db:
         row = db.execute(
-            """SELECT name,description,profile_revision,invite_settings_revision
+            """SELECT name,description,profile_revision,invite_settings_revision,creator
             FROM chat_groups WHERE conversation_id=?""",
             (group,),
         ).fetchone()
-        assert tuple(row) == ("Existing", "Original description", 2, 1)
+        assert tuple(row) == ("Existing", "Original description", 2, 1, owner)
         membership = db.execute(
             "SELECT active,membership_revision FROM chat_group_members WHERE account=?",
             (owner,),
@@ -161,8 +169,10 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
                     "016_federation_chat.sql",
                     "017_federation_recovery.sql",
                     "018_federation_pair_generation.sql",
+                    "019_management_profiles.sql",
+                    "020_account_deletion.sql",
                 }
-                                else read_text(p, **kwargs)
+                else read_text(p, **kwargs)
             ),
         )
         migrate(path)
