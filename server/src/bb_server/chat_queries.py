@@ -252,15 +252,18 @@ def latest_direct_message(db, account, peer):
     return json.loads(row[0]) if row else None
 
 
-def event_head(db, account, *, include_groups):
+def event_head(db, account, *, include_groups, include_notice_changes=False):
     return db.execute(
         "SELECT COALESCE(MAX(event_id),0) FROM events WHERE account=?"
+        " AND (notification_changed=0 OR ?)"
         + ("" if include_groups else " AND peer IS NOT NULL"),
-        (account,),
+        (account, include_notice_changes),
     ).fetchone()[0]
 
 
-def event_page(path, account, after, limit, include_groups=False):
+def event_page(
+    path, account, after, limit, *, include_groups=False, include_notice_changes=False
+):
     group_filter = (
         """
         OR e.notification_id IS NOT NULL
@@ -283,15 +286,24 @@ def event_page(path, account, after, limit, include_groups=False):
     with connection(path) as db:
         rows = db.execute(
             f"""SELECT e.* FROM events e {joins}
-            WHERE e.account=? AND e.event_id>? AND (e.peer IS NOT NULL {group_filter})
+            WHERE e.account=? AND e.event_id>? AND (e.notification_changed=0 OR ?)
+                AND (e.peer IS NOT NULL {group_filter})
             ORDER BY e.event_id LIMIT ?""",
-            (account, after, limit + 1),
+            (account, after, include_notice_changes, limit + 1),
         ).fetchall()
         more = len(rows) > limit
         if more:
             cursor = rows[limit - 1]["event_id"]
         else:
-            cursor = max(after, event_head(db, account, include_groups=include_groups))
+            cursor = max(
+                after,
+                event_head(
+                    db,
+                    account,
+                    include_groups=include_groups,
+                    include_notice_changes=include_notice_changes,
+                ),
+            )
     items = []
     for row in rows[:limit]:
         item = {
@@ -301,7 +313,12 @@ def event_page(path, account, after, limit, include_groups=False):
         }
         if row["notification_id"] is not None:
             item.update(
-                type="notification.available", notification_id=row["notification_id"]
+                type=(
+                    "notification.changed"
+                    if row["notification_changed"]
+                    else "notification.available"
+                ),
+                notification_id=row["notification_id"],
             )
         elif row["message_id"] is not None:
             item.update(

@@ -212,14 +212,8 @@ def settle(db, account, body, now):
         "UPDATE chat_group_join_requests SET state=? WHERE id=?",
         ("accepted" if accepted else "rejected", request["id"]),
     )
-    db.execute(
-        "UPDATE bb_notices SET state='processed',chosen_action=? WHERE id=?",
-        (body.action_id, row["id"]),
-    )
-    db.execute(
-        "UPDATE bb_notices SET state='invalidated' WHERE request_id=? AND state='pending'",
-        (request["id"],),
-    )
+    notices.process(db, row, body.action_id, now)
+    notices.invalidate_for_request(db, request["id"], now)
 
     name = group["name"]
     if invitation:
@@ -486,12 +480,7 @@ class Groups:
                     profile_revision=profile_revision+1 WHERE conversation_id=?""",
                     (conversation_id,),
                 )
-                db.execute(
-                    """UPDATE bb_notices SET state='invalidated' WHERE state='pending'
-                    AND request_id IN (SELECT id FROM chat_group_join_requests
-                        WHERE conversation_id=? AND state='pending')""",
-                    (conversation_id,),
-                )
+                notices.invalidate_for_group(db, conversation_id, now)
                 db.execute(
                     """UPDATE chat_group_join_requests SET state='invalidated'
                     WHERE conversation_id=? AND state='pending'""",

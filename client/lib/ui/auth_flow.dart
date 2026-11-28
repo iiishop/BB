@@ -291,6 +291,9 @@ class _AuthFlowState extends State<AuthFlow> {
         final HeartbeatController? heartbeat = widget.heartbeat;
         if (profile != null && heartbeat != null) {
           return HomeView(
+            key: ValueKey(
+              widget.groups?.session.authGeneration ?? _user!.account,
+            ),
             user: _user!,
             profile: profile,
             auth: widget.gateway,

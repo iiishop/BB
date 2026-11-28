@@ -24,6 +24,7 @@ import '../models/chat_models.dart';
 import 'display_features.dart';
 import 'home_navigation.dart';
 import 'notifications/notification_center.dart';
+import 'notifications/pending_notice_count.dart';
 import 'chat/chat_page.dart';
 import 'chat/chat_workspace.dart';
 import 'chat/users_view.dart';
@@ -109,14 +110,14 @@ class _HomeViewState extends State<HomeView>
     double size,
   ) => HomeSpaceNavIcon(color: color, selected: selected, size: size);
 
-  static const List<HomeNavItem> _navItems = <HomeNavItem>[
-    HomeNavItem(
+  static List<HomeNavItem> _navItems([int pendingCount = 0]) => <HomeNavItem>[
+    const HomeNavItem(
       itemKey: HomeView.navChatKey,
       label: '聊天',
       icon: Icons.chat_bubble_outline_rounded,
       selectedIcon: Icons.chat_bubble_rounded,
     ),
-    HomeNavItem(
+    const HomeNavItem(
       itemKey: HomeView.navSpaceKey,
       label: 'BB空间',
       icon: Icons.public_outlined,
@@ -128,6 +129,7 @@ class _HomeViewState extends State<HomeView>
       label: '通知',
       icon: Icons.notifications_none_rounded,
       selectedIcon: Icons.notifications_rounded,
+      badgeCount: pendingCount,
     ),
   ];
   Profile? _profile;
@@ -157,6 +159,7 @@ class _HomeViewState extends State<HomeView>
   String? _selectedConversationId;
   final ValueNotifier<int> _groupsRefresh = ValueNotifier<int>(0);
   final ValueNotifier<int> _noticesRefresh = ValueNotifier<int>(0);
+  PendingNoticeCount? _pendingNoticeCount;
   Timer? _groupEventsTimer;
   WebSocket? _groupEventsSocket;
   StreamSubscription<dynamic>? _groupEventsSub;
@@ -182,29 +185,27 @@ class _HomeViewState extends State<HomeView>
       _presence = PresenceDirectory(chat: chat);
     }
     _followStore = _buildFollowStore();
+    _startPendingNoticeCount();
     if (widget.shared != null) {
       _mentionAlerts = MentionRecipientController(shared: widget.shared!);
       unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
       unawaited(_pollGroupEvents());
       unawaited(_ensureGroupEventSocket());
-      _groupEventsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-        if (!mounted) {
-          return;
-        }
-        if (!_groupEventsInFlight) {
-          unawaited(_pollGroupEvents());
-        }
-        if (_groupEventsSocket == null && !_groupSocketConnecting) {
-          unawaited(_ensureGroupEventSocket());
-        }
-      });
     }
+    _groupEventsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(_pendingNoticeCount?.retry());
+      unawaited(_pollGroupEvents());
+      unawaited(_ensureGroupEventSocket());
+    });
     unawaited(_load());
   }
 
   @override
   void didUpdateWidget(HomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.groups != widget.groups) {
+      _startPendingNoticeCount();
+    }
     if (oldWidget.shared != widget.shared) {
       _mentionAlerts?.dispose();
       _mentionAlerts = widget.shared == null
@@ -235,6 +236,7 @@ class _HomeViewState extends State<HomeView>
     _onlineFilter.dispose();
     _groupsRefresh.dispose();
     _noticesRefresh.dispose();
+    _pendingNoticeCount?.dispose();
     _foldController.dispose();
     super.dispose();
   }
@@ -245,25 +247,33 @@ class _HomeViewState extends State<HomeView>
     }
   }
 
-  void _bumpNoticesRefresh() {
-    if (mounted) {
-      _noticesRefresh.value += 1;
-    }
+  void _startPendingNoticeCount() {
+    _pendingNoticeCount?.dispose();
+    final GroupService? groups = widget.groups;
+    _pendingNoticeCount = groups == null ? null : PendingNoticeCount(groups);
+    _refreshPendingNoticeCount();
   }
 
-  Future<void> _applySharedEvent(String account, ServerEvent event) async {
-    final SharedConversationService? shared = widget.shared;
-    if (shared == null || event.eventId <= _lastGroupEventId) {
-      return;
-    }
-    _lastGroupEventId = event.eventId;
+  void _refreshPendingNoticeCount() =>
+      unawaited(_pendingNoticeCount?.refresh());
+
+  Future<void> _applySharedEvent(
+    SharedConversationService shared,
+    AuthIdentity identity,
+    ServerEvent event,
+  ) async {
     final ServerEventDisposition disposition = await shared.applyServerEvent(
-      account,
+      identity.account,
       event,
     );
+    if (!_eventSessionIsCurrent(shared, identity)) {
+      return;
+    }
     switch (disposition) {
       case ServerEventDisposition.notificationAvailable:
-        _bumpNoticesRefresh();
+      case ServerEventDisposition.notificationChanged:
+        _noticesRefresh.value += 1;
+        _refreshPendingNoticeCount();
       case ServerEventDisposition.groupAccessGranted:
       case ServerEventDisposition.groupAccessRevoked:
       case ServerEventDisposition.groupCurrentMessage:
@@ -282,6 +292,11 @@ class _HomeViewState extends State<HomeView>
     }
   }
 
+  bool _eventSessionIsCurrent(
+    SharedConversationService shared,
+    AuthIdentity identity,
+  ) => mounted && widget.shared == shared && shared.session.isCurrent(identity);
+
   Future<void> _ensureGroupEventSocket() async {
     final SharedConversationService? shared = widget.shared;
     final AuthIdentity? identity = shared?.session.identity;
@@ -297,26 +312,29 @@ class _HomeViewState extends State<HomeView>
       final WebSocket socket = await shared.api.connectAllEvents(
         identity.token,
         includeGroups: true,
+        includeNoticeChanges: true,
       );
-      if (!mounted || !shared.session.isCurrent(identity)) {
+      if (!_eventSessionIsCurrent(shared, identity)) {
         await socket.close();
         return;
       }
       _groupEventsSocket = socket;
       _groupEventsSub = socket.listen(
         (dynamic raw) {
-          if (!mounted || !shared.session.isCurrent(identity)) {
+          if (!_eventSessionIsCurrent(shared, identity)) {
             return;
           }
           if (raw is String) {
             try {
               final ServerEvent event = ServerEvent.fromJson(jsonDecode(raw));
-              unawaited(_applySharedEvent(identity.account, event));
-              return;
+              if (event.eventId <= _lastGroupEventId) {
+                return;
+              }
             } catch (_) {
-              // Fall back to HTTP event replay with shared cursor below.
+              // Replay also handles unrecognized hint payloads.
             }
           }
+          // Only HTTP replay advances the cursor. A hint may arrive first.
           unawaited(_pollGroupEvents());
         },
         onError: (_) {
@@ -330,7 +348,7 @@ class _HomeViewState extends State<HomeView>
         cancelOnError: true,
       );
     } catch (_) {
-      // Best-effort hint socket; HTTP /events?include_groups=true polling stays active.
+      // HTTP polling stays active when the hint socket is unavailable.
     } finally {
       _groupSocketConnecting = false;
     }
@@ -347,22 +365,35 @@ class _HomeViewState extends State<HomeView>
     }
     _groupEventsInFlight = true;
     try {
-      while (mounted && shared.session.isCurrent(identity)) {
+      while (_eventSessionIsCurrent(shared, identity)) {
+        final int after = _lastGroupEventId;
         final ServerEventPage page = await shared.api.events(
           token: identity.token,
-          afterEventId: _lastGroupEventId,
+          afterEventId: after,
           includeGroups: true,
+          includeNoticeChanges: true,
         );
         for (final ServerEvent event in page.items) {
-          await _applySharedEvent(identity.account, event);
-        }
-        if (!page.hasMore || page.nextEventId <= _lastGroupEventId) {
-          if (page.nextEventId > _lastGroupEventId) {
-            _lastGroupEventId = page.nextEventId;
+          if (event.eventId > _lastGroupEventId) {
+            if (!_eventSessionIsCurrent(shared, identity)) {
+              return;
+            }
+            await _applySharedEvent(shared, identity, event);
+            if (!_eventSessionIsCurrent(shared, identity)) {
+              return;
+            }
+            _lastGroupEventId = event.eventId;
           }
+        }
+        if (!_eventSessionIsCurrent(shared, identity)) {
+          return;
+        }
+        if (page.nextEventId > _lastGroupEventId) {
+          _lastGroupEventId = page.nextEventId;
+        }
+        if (!page.hasMore || _lastGroupEventId <= after) {
           break;
         }
-        _lastGroupEventId = page.nextEventId;
       }
     } catch (_) {
       // Background event polling is best effort and resumes on next tick.
@@ -1022,6 +1053,8 @@ class _HomeViewState extends State<HomeView>
                                 refreshTrigger: _noticesRefresh,
                                 onOpenDirectChat: _openChat,
                                 onGroupsChanged: _bumpGroupsRefresh,
+                                onNoticeActionSucceeded:
+                                    _refreshPendingNoticeCount,
                                 onSessionExpired: widget.onSessionExpired,
                               )
                             : const NotificationCenter(available: false)),
@@ -1067,7 +1100,7 @@ class _HomeViewState extends State<HomeView>
                                   0,
                                 ),
                                 child: HomeRailSpineMark(
-                                  itemCount: _navItems.length,
+                                  itemCount: _navItems().length,
                                   selectedIndex: _section,
                                 ),
                               ),
@@ -1076,20 +1109,29 @@ class _HomeViewState extends State<HomeView>
                   ),
                 ],
               ),
-              bottomNavigationBar: compact
-                  ? HomeBottomNavBar(
-                      key: HomeView.bottomNavKey,
-                      items: _navItems,
-                      selectedIndex: _section,
-                      onSelected: (int index) =>
-                          setState(() => _section = index),
-                    )
-                  : null,
+              bottomNavigationBar: compact ? _bottomNav() : null,
             );
           },
         );
       },
     );
+  }
+
+  Widget _bottomNav() {
+    Widget buildBar(int? pendingCount) => HomeBottomNavBar(
+      key: HomeView.bottomNavKey,
+      items: _navItems(pendingCount ?? 0),
+      selectedIndex: _section,
+      onSelected: (int index) => setState(() => _section = index),
+    );
+
+    final PendingNoticeCount? count = _pendingNoticeCount;
+    return count == null
+        ? buildBar(null)
+        : ValueListenableBuilder<int?>(
+            valueListenable: count,
+            builder: (context, value, child) => buildBar(value),
+          );
   }
 
   void _scheduleFoldReset() {
@@ -1126,7 +1168,7 @@ class _HomeViewState extends State<HomeView>
   Widget _rail(BuildContext context) {
     return HomeDesktopNavRail(
       width: HomeView.railWidth,
-      items: _navItems,
+      items: _navItems(),
       selectedIndex: _section,
       onSelected: (int index) => setState(() => _section = index),
       navLink: _railNavLink,

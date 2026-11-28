@@ -1,4 +1,4 @@
-// Wire types mirrored from server/contract/admin-openapi.json (contract 1.0.0).
+// Wire types mirrored from server/contract/admin-openapi.json.
 // tests/wire-contract.test.ts fails if these drift from the machine contract.
 // Do not add frontend-only semantics here; server DTOs are authoritative.
 
@@ -48,6 +48,28 @@ export interface AdminSession {
   must_change_password: boolean;
   csrf_token: string;
   expires_at: number;
+}
+
+export interface NetworkSample {
+  scope: 'host_network_interfaces';
+  status: 'warming_up' | 'available' | 'unavailable';
+  sampled_at: string;
+  window_seconds: number | null;
+  receive_bytes_per_second: number | null;
+  send_bytes_per_second: number | null;
+}
+
+export interface StorageSample {
+  scope: 'business_data_volume';
+  status: 'available' | 'unavailable';
+  sampled_at: string;
+  used_bytes: number | null;
+  available_bytes: number | null;
+}
+
+export interface HomeMetrics {
+  network: NetworkSample;
+  storage: StorageSample;
 }
 
 export interface ActiveConfig {

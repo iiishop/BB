@@ -885,6 +885,7 @@ enum ServerEventDisposition {
   groupAccessRevoked,
   staleAccessEvent,
   notificationAvailable,
+  notificationChanged,
 }
 
 /// Pure-Dart shared conversation queries & revocable media byte store.
@@ -1970,6 +1971,9 @@ class SharedConversationService {
   ) async {
     if (event.isNotificationAvailable) {
       return ServerEventDisposition.notificationAvailable;
+    }
+    if (event.isNoticeEvent) {
+      return ServerEventDisposition.notificationChanged;
     }
     final ConversationRef? conv = event.conversation;
     if (conv == null) {

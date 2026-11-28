@@ -782,11 +782,13 @@ class ChatApiClient {
     int afterEventId = 0,
     int limit = 100,
     bool includeGroups = false,
+    bool includeNoticeChanges = false,
   }) async {
     final Uri url = _query('/events', <String, String>{
       if (afterEventId > 0) 'after_event_id': '$afterEventId',
       if (limit != 100) 'limit': '$limit',
       if (includeGroups) 'include_groups': 'true',
+      if (includeNoticeChanges) 'include_notice_changes': 'true',
     });
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
@@ -797,15 +799,19 @@ class ChatApiClient {
   Future<WebSocket> connectEvents(String token) =>
       connectAllEvents(token, includeGroups: false);
 
-  /// Event-hint WebSocket with optional `include_groups=true`.
+  /// Event-hint WebSocket with optional group and notice change events.
   Future<WebSocket> connectAllEvents(
     String token, {
     bool includeGroups = true,
+    bool includeNoticeChanges = false,
   }) async {
     final Uri ws = baseUri.replace(
       scheme: baseUri.scheme == 'https' ? 'wss' : 'ws',
       path: '/events',
-      query: includeGroups ? 'include_groups=true' : '',
+      queryParameters: <String, String>{
+        if (includeGroups) 'include_groups': 'true',
+        if (includeNoticeChanges) 'include_notice_changes': 'true',
+      },
     );
     // Dedicated handshake client: unlike Future.timeout alone this closes a
     // stalled upgrade. Successful WebSockets detach their socket from the pool.
@@ -1087,6 +1093,9 @@ class ServerEvent {
 
   bool get isNotificationAvailable => type == 'notification.available';
 
+  bool get isNoticeEvent =>
+      isNotificationAvailable || type == 'notification.changed';
+
   bool get isGroupMessage =>
       type == 'message.available' && (conversation?.isGroup ?? false);
 
@@ -1108,7 +1117,7 @@ class ServerEvent {
       throw const FormatException('event occurred_at is invalid');
     }
 
-    if (type == 'notification.available') {
+    if (type == 'notification.available' || type == 'notification.changed') {
       final Object? notificationId = json['notification_id'];
       if (notificationId is! String || notificationId.isEmpty) {
         throw const FormatException('notification event has invalid fields');

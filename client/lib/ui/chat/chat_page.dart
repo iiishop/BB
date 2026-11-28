@@ -174,6 +174,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final GlobalKey _timelineSliverKey = GlobalKey();
   final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   final List<ChatMessage> _messages = <ChatMessage>[];
+  // A checkpoint per inspected page boundary, without retaining its bubbles.
+  final Map<int, _TimeLabelSeed> _timeLabelSeeds = <int, _TimeLabelSeed>{};
   final Set<String> _busyMedia = <String>{};
   final List<MediaStreamHandle> _streamHandles = <MediaStreamHandle>[];
   final Map<String, Uint8List> _localPreviews = <String, Uint8List>{};
@@ -276,10 +278,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Highest contiguous server position whose page has been fetched.
   int _fetchedThrough = 0;
 
-  /// True while older messages exist on the server. The list opens on the
-  /// newest window and pulls one older page at a time when the reader reaches
-  /// the top — the full-history loop this replaced cost one serial request per
-  /// 100 messages before the first bubble could render.
+  /// True while older messages can be added to the displayed history.
   bool _hasOlder = false;
   bool _loadingOlder = false;
 
@@ -505,6 +504,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         _messages.clear();
+        _timeLabelSeeds.clear();
         _pending = <PendingSend>[];
         _loading = false;
         _error = '已离开或无权访问该群会话';
@@ -676,6 +676,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _lookupGeneration.clear();
       _lookupInFlight.clear();
       _messages.clear();
+      _timeLabelSeeds.clear();
       _pending = <PendingSend>[];
       _operationByMessage.clear();
       _committedOperations.clear();
@@ -827,6 +828,93 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       beforePosition: beforePosition,
       limit: limit,
     );
+  }
+
+  static const int _timeLabelInterval = 21;
+
+  bool _hasTimeGap(
+    DateTime? previousTime,
+    String? previousSender,
+    ChatMessage message,
+  ) {
+    return shouldShowGapLabel(
+      previousTime,
+      message.createdAt,
+      sameSender: previousSender == message.senderAccount,
+    );
+  }
+
+  /// Resolve the count before a displayed page without adding older rows to it.
+  /// Number-based labels depend on the nearest date/gap label or history start.
+  Future<void> _prepareTimeLabelSeed(
+    MessagePage page, {
+    required bool Function() isCurrent,
+  }) async {
+    if (!isCurrent() || page.items.isEmpty) {
+      return;
+    }
+    int before = page.items.first.position;
+    if (_timeLabelSeeds.containsKey(before)) {
+      return;
+    }
+    final List<int> startsWithoutPreviousBubble = <int>[];
+    final Map<int, ({ChatMessage previous, int scanned})> starts =
+        <int, ({ChatMessage previous, int scanned})>{};
+    ChatMessage? newer = page.items
+        .where((message) => !message.isSystem)
+        .firstOrNull;
+    int scanned = 0;
+    bool hasMore = page.hasMore;
+    lookBack:
+    while (true) {
+      startsWithoutPreviousBubble.add(before);
+      if (!hasMore) {
+        break;
+      }
+      final MessagePage older = await _fetchHistory(beforePosition: before);
+      if (!isCurrent()) {
+        return;
+      }
+      hasMore = older.hasMore;
+      if (older.items.isEmpty && !hasMore) {
+        break;
+      }
+      if (older.items.isEmpty || older.items.last.position >= before) {
+        throw upstreamMalformed;
+      }
+      for (final ChatMessage earlier in older.items.reversed) {
+        if (earlier.isSystem) {
+          continue;
+        }
+        for (final int start in startsWithoutPreviousBubble) {
+          starts[start] = (previous: earlier, scanned: scanned);
+        }
+        startsWithoutPreviousBubble.clear();
+        if (newer != null &&
+            (shouldShowDaySeparator(earlier.createdAt, newer.createdAt) ||
+                _hasTimeGap(earlier.createdAt, earlier.senderAccount, newer))) {
+          break lookBack;
+        }
+        newer = earlier;
+        scanned += 1;
+      }
+      before = older.items.first.position;
+    }
+    for (final int start in startsWithoutPreviousBubble) {
+      _timeLabelSeeds[start] = (
+        previousTime: null,
+        previousSender: null,
+        count: 0,
+      );
+    }
+    for (final MapEntry(key: start, value: entry) in starts.entries) {
+      _timeLabelSeeds[start] = (
+        previousTime: entry.previous.createdAt,
+        previousSender: entry.previous.senderAccount,
+        // Count only the bubbles after the anchor and before this page.
+        count: math.max(0, scanned - entry.scanned - 1) % _timeLabelInterval,
+      );
+    }
   }
 
   void _endHistoryRequest(int ticket) {
@@ -991,12 +1079,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       });
     }
     try {
-      // Newest window only. Older pages load on demand from the top of the
-      // list; opening a long conversation no longer issues one serial request
-      // per 100 messages before the first bubble can render.
+      // Only the newest window becomes visible on open.
       final MessagePage page = await _fetchHistory(
         beforePosition: _historyCeiling,
         limit: _historyWindow,
+      );
+      await _prepareTimeLabelSeed(
+        page,
+        isCurrent: () => _historyRequestCurrent(ticket, epoch, scope),
       );
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
@@ -1078,6 +1168,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         beforePosition: _messages.first.position,
         limit: _historyWindow,
       );
+      await _prepareTimeLabelSeed(
+        page,
+        isCurrent: () => _historyRequestCurrent(ticket, epoch, scope),
+      );
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
       }
@@ -1106,7 +1200,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _scheduleViewportAlertCheck();
       }
     } catch (_) {
-      if (mounted) {
+      if (_historyRequestCurrent(ticket, epoch, scope)) {
         setState(() => _loadingOlder = false);
       }
     } finally {
@@ -2954,10 +3048,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             (_effectiveAlerts != null && alertConv != null && !_revoked)
             ? _effectiveAlerts!.alertsByMessageFor(alertConv.id)
             : const <String, UnreadAlert>{};
-        ChatMessage? previous;
+        DateTime? previousTime;
+        String? previousSender;
+        // Count across the merged history, before the sliver lays out any rows.
+        int messagesSinceTimeLabel = 0;
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
+          final _TimeLabelSeed? seed = entry.pending == null
+              ? _timeLabelSeeds[message.position]
+              : null;
+          if (seed != null) {
+            previousTime = seed.previousTime;
+            previousSender = seed.previousSender;
+            messagesSinceTimeLabel = seed.count;
+          }
           final String rowId = entry.operationId ?? message.identity;
           final bool highlighted = _highlightedMessageId == message.id;
           if (message.isSystem) {
@@ -2981,16 +3086,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final bool runEnd =
               index == entries.length - 1 || !sameRun(index, index + 1);
           if (committed) {
+            messagesSinceTimeLabel += 1;
             final bool firstOfDay = shouldShowDaySeparator(
-              previous?.createdAt,
+              previousTime,
               message.createdAt,
             );
             if (firstOfDay ||
-                shouldShowGapLabel(
-                  previous?.createdAt,
-                  message.createdAt,
-                  sameSender: previous?.senderAccount == message.senderAccount,
-                )) {
+                messagesSinceTimeLabel == _timeLabelInterval ||
+                _hasTimeGap(previousTime, previousSender, message)) {
+              messagesSinceTimeLabel = 0;
               final String label = firstOfDay
                   ? '${formatDaySeparator(message.createdAt)} '
                         '${formatClockTime(message.createdAt)}'
@@ -3014,7 +3118,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               );
             }
-            previous = message;
+            previousTime = message.createdAt;
+            previousSender = message.senderAccount;
           }
           final Attachment? attachment = message.attachment;
           final bool pendingFirstFrame =
@@ -3222,6 +3327,12 @@ class _ChatTimeline extends ListView {
   Widget buildChildLayout(BuildContext context) =>
       SliverList(key: sliverKey, delegate: childrenDelegate);
 }
+
+typedef _TimeLabelSeed = ({
+  DateTime? previousTime,
+  String? previousSender,
+  int count,
+});
 
 class _TimelineEntry {
   const _TimelineEntry({required this.message, this.operationId, this.pending});

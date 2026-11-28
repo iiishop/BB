@@ -301,9 +301,13 @@ void main() {
         .setMockMethodCallHandler(SystemChannels.platform, null);
   });
 
-  testWidgets('group time follows the sending account with shared nicknames', (
+  testWidgets('group time follows sender changes and counts only bubbles', (
     WidgetTester tester,
   ) async {
+    tester.view.physicalSize = const Size(1280, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final DateTime start = DateTime(2026, 1, 1, 12);
     const String nickname = '海盐';
     final List<ChatMessage> messages = <ChatMessage>[
@@ -334,6 +338,22 @@ void main() {
         text: '早上九点。',
         at: start.add(const Duration(minutes: 12)),
       ),
+      ChatMessage(
+        id: 'g-4',
+        position: 4,
+        createdAt: start.add(const Duration(minutes: 12, seconds: 1)),
+        kind: ChatMessageKind.system,
+        conversation: ConversationRef.group(_groupId),
+        systemText: '群公告已更新',
+      ),
+      for (int position = 5; position <= 24; position++)
+        _groupMsg(
+          position,
+          sender: _bob.account,
+          senderUsername: nickname,
+          text: '消息 $position',
+          at: start.add(Duration(minutes: 13, seconds: position)),
+        ),
     ];
     final GroupConversationItem group = GroupConversationItem(
       conversation: ConversationRef.group(_groupId),
@@ -377,6 +397,17 @@ void main() {
     expect(find.text('早上九点。'), findsOneWidget);
     expect(find.text('12:11'), findsOneWidget);
     expect(find.text('12:12'), findsNothing);
+    expect(find.text('群公告已更新'), findsOneWidget);
+    expect(find.text('消息 23'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('chat-time-column-g-23@23')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('chat-time-column-g-24@24')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

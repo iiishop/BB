@@ -240,8 +240,6 @@ void main() {
             .where((NotificationEntry e) => !e.pending)
             .toList(),
       );
-      await tester.tap(find.byKey(NotificationCenter.pendingKey));
-      await tester.pumpAndSettle();
       await capture('dea507-mobile-390x844-pending-empty.png');
 
       // 5. Mobile 320x568

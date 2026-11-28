@@ -307,7 +307,7 @@ void main() {
   }
 
   testWidgets(
-    'pending includes read actions, excludes informational and invalidated entries; supports three actions',
+    'read pending notices stay actionable beside informational and invalidated history',
     (tester) async {
       int calls = 0;
       final entries = [
@@ -357,14 +357,15 @@ void main() {
         find.byKey(NotificationCenter.actionKey('expired', 'old')),
         findsNothing,
       );
-      await tester.tap(find.byKey(NotificationCenter.pendingKey));
-      await tester.pumpAndSettle();
       expect(
         find.byKey(NotificationCenter.entryKey('pending')),
         findsOneWidget,
       );
-      expect(find.byKey(NotificationCenter.entryKey('info')), findsNothing);
-      expect(find.byKey(NotificationCenter.entryKey('expired')), findsNothing);
+      expect(find.byKey(NotificationCenter.entryKey('info')), findsOneWidget);
+      expect(
+        find.byKey(NotificationCenter.entryKey('expired')),
+        findsOneWidget,
+      );
       await tester.ensureVisible(
         find.byKey(NotificationCenter.actionKey('pending', 'another')),
       );
@@ -372,7 +373,7 @@ void main() {
         find.byKey(NotificationCenter.actionKey('pending', 'another')),
       );
       await tester.pump();
-      expect(calls, 1); // Displaying and filtering never executes an action.
+      expect(calls, 1); // Displaying the entries never executes an action.
       expect(find.text('已读未处理'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
