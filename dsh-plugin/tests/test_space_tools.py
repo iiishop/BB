@@ -8,6 +8,7 @@ import sys
 import httpx
 import pytest
 from bb_auth_contract import ContractError, space
+from bb_auth_contract import chat_v2 as v2
 from mcp.types import CallToolRequest, CallToolRequestParams, ListToolsRequest
 
 from bb_dsh_plugin.guarded import AwaitingBinding, GuardedTransport
@@ -58,6 +59,21 @@ IDENTITY = {
 }
 
 
+def active_binding(request):
+    assert request.url.path == v2.BOOTSTRAP["consumer_get"][0]
+    assert json.loads(request.content) == {
+        "expected_auth": {
+            "account": IDENTITY["account"],
+            "auth_generation": IDENTITY["auth_generation"],
+        },
+        "consumer_id": IDENTITY["consumer_id"],
+    }
+    assert request.headers[v2.OWNER_HEADER] == "A" * 43
+    return httpx.Response(
+        200, json={"identity": IDENTITY, "session_id": "test-session", "active": True}
+    )
+
+
 @pytest.mark.asyncio
 async def test_discovery_exact_contract_and_no_internal_replay():
     server = create_server(LocalClient("http://127.0.0.1"))
@@ -77,13 +93,9 @@ async def test_discovery_exact_contract_and_no_internal_replay():
     for name, model in SPACE_TOOLS.items():
         assert model is space.REQUESTS[name.removeprefix("space_")]
         if name == "space_add_image":
-            # The single tool whose input is not the wire shape: a model cannot
-            # push megabytes of base64 through a tool call, so it hands over a
-            # path and the adapter reads the bytes. Every contract field must
-            # still be offered, plus the file source.
             properties = tools[name].inputSchema["properties"]
             assert set(model.model_json_schema()["properties"]) <= set(properties)
-            assert {"path", "base64", "filename"} <= set(properties)
+            assert {"path", "url", "base64", "filename"} <= set(properties)
             continue
         if name == "space_list_profile_posts":
             schema = model.model_json_schema()
@@ -240,6 +252,8 @@ async def test_add_image_reads_a_local_path_into_wire_base64(tmp_path):
     seen = {}
 
     def handle(request):
+        if request.url.path == v2.BOOTSTRAP["consumer_get"][0]:
+            return active_binding(request)
         assert request.url.path == "/v2/space/add_image"
         body = json.loads(request.content)
         space.LOCAL_REQUESTS["add_image"].model_validate(body)
@@ -279,14 +293,11 @@ async def test_add_image_reads_a_local_path_into_wire_base64(tmp_path):
 
 @pytest.mark.asyncio
 async def test_add_image_rejects_unusable_path_and_ambiguous_source(tmp_path):
-    def unreachable(request):
-        raise AssertionError("no request may reach the client")
-
     client = GuardedTransport(
         "http://127.0.0.1",
         "A" * 43,
         IDENTITY,
-        transport=httpx.MockTransport(unreachable),
+        transport=httpx.MockTransport(active_binding),
     )
     base = {
         "operation_id": "operation-1",

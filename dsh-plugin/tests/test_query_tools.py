@@ -184,6 +184,8 @@ async def test_guarded_tool_inventory_keeps_auth_profile_and_hides_internal_comm
     )
     assert set(next(t for t in tools if t.name == "update_cover").inputSchema["properties"]) == {
         "base64",
+        "path",
+        "url",
     }
 
 

@@ -133,7 +133,7 @@ def create_server(client: LocalClient, guarded=None) -> Server:
                 name=name,
                 description=mention_queries.get(name) or {
                     "view_cover": "View a BB profile's current display cover, including the default. Omit account to view your own cover.",
-                    "update_cover": "Replace the signed-in BB account's profile cover with a PNG, JPEG or WebP supplied as raw base64 (8 MiB decoded maximum).",
+                    "update_cover": "Replace the bound BB account's profile cover with a PNG, JPEG or WebP (8 MiB maximum). Supply exactly one of a local file path, a public HTTP(S) URL, or raw base64.",
                     "get_notifications": "Query this account’s persistent notification setting. Does not mark messages read.",
                     "set_notifications": "Enable/disable account notifications. Off leaves queries, waits and sends available. Manually enabling skips notifications from the disabled interval.",
                     "create_group": "Create a group with your account as owner. Optional invitees must accept. Retry an uncertain create with the same operation ID and intent.",
