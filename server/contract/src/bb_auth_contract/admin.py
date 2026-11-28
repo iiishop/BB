@@ -1,6 +1,6 @@
 """DEA-469 management wire types. No database, network or shell operations."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -169,3 +169,58 @@ class CurrentTask(AdminModel):
 
 class TaskAuthorization(AdminModel):
     management_token: SecretStr = Field(min_length=1, max_length=4096)
+
+
+CommitSha = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{40}$")]
+
+
+class UpdateCheckRequest(AdminModel):
+    pass
+
+
+class UpdatePlan(AdminModel):
+    plan_id: UUID
+    running_sha: CommitSha
+    target_sha: CommitSha
+    expires_at: float
+
+
+class UpdateCheck(AdminModel):
+    state: Literal[
+        "available", "up_to_date", "remote_unreachable", "version_unknown",
+        "local_diverged", "local_modified", "unavailable", "update_in_progress",
+    ]
+    running_sha: CommitSha | None
+    main_sha: CommitSha | None
+    plan: UpdatePlan | None
+
+
+class UpdateExecute(AdminModel):
+    plan_id: UUID
+    target_sha: CommitSha
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def exact_confirmation(cls, value):
+        if value is not True:
+            raise ValueError("Explicit confirmation is required")
+        return value
+
+
+class UpdateTask(AdminModel):
+    plan_id: UUID
+    from_sha: CommitSha
+    target_sha: CommitSha
+    state: Literal[
+        "queued", "deploying", "succeeded", "failed", "rolled_back", "recovery_required",
+    ]
+    issue_code: Literal[
+        "interrupted", "target_changed", "source_unavailable", "preparation_failed",
+        "backup_failed", "startup_failed", "recovery_failed",
+    ] | None
+
+
+class CurrentUpdate(AdminModel):
+    running_sha: CommitSha | None
+    task: UpdateTask | None

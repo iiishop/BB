@@ -1,0 +1,13 @@
+## 本机服务端更新接口
+
+管理端沿用 DEA-469 的同源 Cookie、Host、Origin、CSRF 及首次改密边界。更新源固定为 `https://github.com/iiishop/BB` 的 `refs/heads/main`。接口位于业务监听之外，路径均以 `/admin/api` 开头。字段和标准错误体以 `server/contract/admin-openapi.json` 为准。
+
+| 请求 | 响应和用途 |
+| --- | --- |
+| `POST /updates/check`，JSON `{}` | 200。检查实际运行 SHA 与可信 main。只有 `state: available` 带有 `plan`，含 `plan_id`、`running_sha`、`target_sha` 和 Unix 秒 `expires_at`。该请求不会部署。 |
+| `POST /updates`，JSON `{plan_id,target_sha,confirmed:true}` | 202。提交确认弹窗中显示的同一完整目标 SHA。已有相同请求返回同一任务当前状态。新查计划取代未确认旧计划。 |
+| `GET /updates/current` | 200。`{running_sha,task}`，用于刷新恢复、轮询及请求结果未知时查询。无已确认任务时 `task` 为 null，无法证明正在运行的版本时 `running_sha` 为 null。 |
+
+检查结果包括 `up_to_date`、`remote_unreachable`、`version_unknown`、`local_diverged`、`local_modified`、`unavailable`（普通独立进程启动模式）和 `update_in_progress`。这些状态均无计划。计划过期、失效、目标不匹配、存在其他执行或待恢复任务返回 409。更新能力未配置时执行返回 503。计划只保留到重启或下一次检查，已确认任务和幂等记录跨重启保留。
+
+任务由 `queued` 进入 `deploying`。终态为 `succeeded`（目标进程已运行）、`failed`（切换前失败）、`rolled_back`（失败后旧版已运行）或 `recovery_required`（服务尚待恢复）。终态可带 `issue_code`。请求超时后从 `current` 读取，无需新建任务。只有收到 `succeeded` 且当前运行 SHA 等于该任务目标时才显示目标版本正在运行。

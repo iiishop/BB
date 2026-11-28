@@ -27,6 +27,7 @@ from bb_server.admin_storage import AdminStore, unauthenticated
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
+from bb_server.update_routes import register_update_routes
 
 
 def error_response(error):
@@ -162,6 +163,7 @@ def create_admin_app(
     port: int,
     clock=time.time,
     public_runtime=None,
+    update_runtime=None,
     ui_directory=None,
 ):
     if not 1 <= port <= 65535:
@@ -258,6 +260,7 @@ def create_admin_app(
         public_runtime,
         ui_directory or Path(__file__).resolve().parents[3] / "admin-ui/dist",
     )
+    register_update_routes(app, store, update_runtime)
 
     original_openapi = app.openapi
 
