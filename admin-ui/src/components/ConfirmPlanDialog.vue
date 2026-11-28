@@ -4,9 +4,11 @@ import type { ActionPlan } from '../api/types';
 import type { BusyAction } from '../stores/admin-state';
 
 const props = defineProps<{
-  plan: ActionPlan;
   busy: BusyAction;
-}>();
+} & (
+  | { plan: ActionPlan; update?: never }
+  | { update: { runningSha: string; targetSha: string }; plan?: never }
+)>();
 
 const emit = defineEmits<{
   confirm: [managementToken?: string];
@@ -14,6 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const acknowledged = ref(false);
+const updateSubmitted = ref(false);
 const managementToken = ref('');
 const panel = ref<HTMLElement | null>(null);
 let previousFocus: HTMLElement | null = null;
@@ -26,19 +29,21 @@ const resourceKindLabels = {
 } as const;
 const operationLabels = { create: '新建', reuse: '复用' } as const;
 
-const expiry = computed(() =>
-  new Date(props.plan.expires_at * 1000).toLocaleString('zh-CN', {
-    hour12: false,
-  }),
+const expiry = computed(() => props.plan
+  ? new Date(props.plan.expires_at * 1000).toLocaleString('zh-CN', { hour12: false })
+  : '',
 );
-const shortDigest = computed(() => props.plan.digest.slice(0, 12));
+const shortDigest = computed(() => props.plan?.digest.slice(0, 12));
+const controlsDisabled = computed(() => props.busy !== null || updateSubmitted.value);
 
 function cancel() {
+  if (props.update && controlsDisabled.value) return;
   emit('cancel');
 }
 
 function confirm() {
-  if (!acknowledged.value || props.busy !== null) return;
+  if (!acknowledged.value || controlsDisabled.value) return;
+  if (props.update) updateSubmitted.value = true;
   emit('confirm', managementToken.value.trim() || undefined);
   managementToken.value = '';
 }
@@ -94,13 +99,29 @@ onBeforeUnmount(() => {
         aria-describedby="plan-dialog-lede"
       >
         <header class="dialog__header">
-          <h2 id="plan-dialog-title" class="dialog__title">确认公网执行计划</h2>
-          <p id="plan-dialog-lede" class="dialog__lede">
+          <h2 id="plan-dialog-title" class="dialog__title">
+            {{ update ? '确认服务端更新' : '确认公网执行计划' }}
+          </h2>
+          <p v-if="update" id="plan-dialog-lede" class="dialog__lede">
+            将部署下方指定的提交并重启 BB 服务端，服务可能短暂中断。
+          </p>
+          <p v-else id="plan-dialog-lede" class="dialog__lede">
             只有确认下方这一份计划后才会执行。计划绑定当前配置版本与目标，任一变化都会使确认失效。
           </p>
         </header>
 
         <div class="dialog__body">
+        <template v-if="update">
+          <section class="dialog__section">
+            <span class="dialog__label">当前运行提交</span>
+            <span class="dialog__value mono update-sha">{{ update.runningSha }}</span>
+          </section>
+          <section class="dialog__section">
+            <span class="dialog__label">目标提交</span>
+            <span class="dialog__value mono update-sha">{{ update.targetSha }}</span>
+          </section>
+        </template>
+        <template v-else-if="plan">
         <section class="dialog__section">
           <span class="dialog__label">域名</span>
           <span class="dialog__value">{{ plan.domain }}</span>
@@ -154,13 +175,15 @@ onBeforeUnmount(() => {
             </span>
           </label>
         </section>
+        </template>
 
         <label class="dialog__checkbox">
           <input v-model="acknowledged" type="checkbox" />
-          <span>我已核对域名、目标服务、资源与公开范围，并确认执行这份计划。</span>
+          <span v-if="update">我已核对目标提交，并确认更新和重启服务端。</span>
+          <span v-else>我已核对域名、目标服务、资源与公开范围，并确认执行这份计划。</span>
         </label>
 
-        <p class="dialog__footnote">
+        <p v-if="plan" class="dialog__footnote">
           计划 {{ shortDigest }} · 配置 v{{ plan.config_version }} · 有效期至 {{ expiry }}。
           确认不代表 Cloudflare 账号授权、sudo/UAC 或后续修改的授权。
         </p>
@@ -170,7 +193,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn btn--secondary"
-            :disabled="busy !== null"
+            :disabled="controlsDisabled"
             @click="cancel"
           >
             取消
@@ -178,13 +201,19 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn"
-            :disabled="!acknowledged || busy !== null"
+            :disabled="!acknowledged || controlsDisabled"
             @click="confirm"
           >
-            {{ busy === 'execute' ? '正在提交…' : '确认并执行' }}
+            {{ busy === 'execute' || (update && controlsDisabled) ? '正在提交…' : update ? '确认并更新' : '确认并执行' }}
           </button>
         </footer>
       </div>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.update-sha {
+  overflow-wrap: anywhere;
+}
+</style>

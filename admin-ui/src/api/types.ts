@@ -118,6 +118,35 @@ export interface CurrentTask {
   task: AdminTask | null;
 }
 
+export interface UpdatePlan {
+  plan_id: string;
+  running_sha: string;
+  target_sha: string;
+  expires_at: number;
+}
+
+export interface UpdateCheck {
+  state: 'available' | 'up_to_date' | 'remote_unreachable' | 'version_unknown' |
+    'local_diverged' | 'local_modified' | 'unavailable' | 'update_in_progress';
+  running_sha: string | null;
+  main_sha: string | null;
+  plan: UpdatePlan | null;
+}
+
+export interface UpdateTask {
+  plan_id: string;
+  from_sha: string;
+  target_sha: string;
+  state: 'queued' | 'deploying' | 'succeeded' | 'failed' | 'rolled_back' | 'recovery_required';
+  issue_code: 'interrupted' | 'target_changed' | 'source_unavailable' | 'preparation_failed' |
+    'backup_failed' | 'startup_failed' | 'recovery_failed' | null;
+}
+
+export interface CurrentUpdate {
+  running_sha: string | null;
+  task: UpdateTask | null;
+}
+
 export interface ResourceIntent {
   kind: ResourceKind;
   operation: 'create' | 'reuse';
