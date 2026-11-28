@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 logger = logging.getLogger(__name__)
 
 
@@ -40,12 +40,15 @@ def _lock_statement(db, statement):
 
 
 @contextmanager
-def connection(path: Path, *, write=False):
+def connection(path: Path, *, write=False, existing=False):
     # `timeout` is SQLite's busy_timeout: the lock wait happens inside the C
     # layer, so a collision no longer unwinds to Python and re-runs the statement.
     # Every route in this server is a sync `def`, so FastAPI dispatches it to the
     # threadpool — a waiting connection never blocks the event loop.
-    db = sqlite3.connect(path, timeout=LOCK_WAIT_SECONDS, isolation_level=None)
+    target = path.resolve().as_uri() + "?mode=rw" if existing else path
+    db = sqlite3.connect(
+        target, uri=existing, timeout=LOCK_WAIT_SECONDS, isolation_level=None
+    )
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys=ON")
@@ -94,6 +97,7 @@ def migrate(path: Path):
             (16, "016_federation_chat.sql"),
             (17, "017_federation_recovery.sql"),
             (18, "018_federation_pair_generation.sql"),
+            (19, "019_management_profiles.sql"),
         ]:
             if version >= number:
                 continue
@@ -128,7 +132,9 @@ def insert_user(path: Path, username: str, password_hash: str) -> str:
         for _ in range(100):
             account = str(10_000_000 + secrets.randbelow(90_000_000))
             cursor = db.execute(
-                "INSERT INTO users(account,username,password) VALUES (?,?,?) ON CONFLICT(account) DO NOTHING",
+                """INSERT INTO users(account,username,password,registered_at)
+                VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(account) DO NOTHING""",
                 (account, username, password_hash),
             )
             if cursor.rowcount:

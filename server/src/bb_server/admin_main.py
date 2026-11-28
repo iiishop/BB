@@ -1,12 +1,14 @@
 """Explicit local listener; no environment-controlled host or proxy trust."""
 
 import os
+import time
 from pathlib import Path
 
 import uvicorn
 
 from bb_server.admin import create_admin_app
 from bb_server.federation_store import FederationStore
+from bb_server.admin_profiles import AdminProfiles
 from bb_server.public_challenge import directory_for
 from bb_server.public_runtime import PublicRuntime
 
@@ -38,6 +40,12 @@ def main(*, federation_https=None):
     ui_directory = os.environ.get("BB_ADMIN_UI_DIRECTORY")
     if ui_directory and not Path(ui_directory).is_absolute():
         raise ValueError("BB_ADMIN_UI_DIRECTORY must be absolute")
+    avatar_directory = os.environ.get("BB_AVATAR_DIRECTORY")
+    profiles = (
+        AdminProfiles(business_database, Path(avatar_directory).resolve(), time.time)
+        if avatar_directory
+        else None
+    )
     runtime = PublicRuntime(
         database,
         business_port=business_port,
@@ -52,6 +60,7 @@ def main(*, federation_https=None):
             business_database=business_database,
             business_port=business_port,
             federation_https=federation_https,
+            business_profiles=profiles,
         ),
         host="127.0.0.1",
         port=port,

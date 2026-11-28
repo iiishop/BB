@@ -105,6 +105,7 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
                     "016_federation_chat.sql",
                     "017_federation_recovery.sql",
                     "018_federation_pair_generation.sql",
+                    "019_management_profiles.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -161,7 +162,7 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
                     "017_federation_recovery.sql",
                     "018_federation_pair_generation.sql",
                 }
-                else read_text(p, **kwargs)
+                                else read_text(p, **kwargs)
             ),
         )
         migrate(path)
@@ -222,6 +223,13 @@ def test_upgrade_step1_preserves_old_accounts_and_sessions(tmp_path):
             "account": "12345678",
             "username": "Old user",
         }
+        with connection(path) as db:
+            assert (
+                db.execute(
+                    "SELECT registered_at FROM users WHERE account='12345678'"
+                ).fetchone()[0]
+                is None
+            )
         assert (
             api.get("/users/12345678/profile", headers=headers).json()["signature"]
             is None

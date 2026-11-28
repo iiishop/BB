@@ -71,6 +71,9 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
         db.execute("DROP TRIGGER users_keep_federation_id")
         db.execute("DROP INDEX users_federation_id")
         db.execute("ALTER TABLE users DROP COLUMN federation_id")
+        db.execute("DROP INDEX messages_by_sender_time")
+        db.execute("DROP INDEX messages_by_conversation_user_time")
+        db.execute("ALTER TABLE users DROP COLUMN registered_at")
         db.execute("PRAGMA user_version=11")
     with TestClient(create_app(path)) as reopened:
         assert reopened.post(SUMMARY_PATH, headers=recipient[1], json={}).json() == {
@@ -223,9 +226,12 @@ def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
     api, path, (owner, recipient, bystander) = chat
     group = make_group(path, owner, "10000001", "Inline", recipient, bystander)
     for account in (recipient, bystander):
-        assert api.patch(
-            "/me/profile", headers=account[1], json={"username": "Same"}
-        ).status_code == 200
+        assert (
+            api.patch(
+                "/me/profile", headers=account[1], json={"username": "Same"}
+            ).status_code
+            == 200
+        )
 
     text = "a" * 20000
     mention = {"type": "mention", "account": recipient[0]}
@@ -239,19 +245,27 @@ def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
         return api.post("/messages", headers=owner[1], json=request)
 
     assert submit({**body, "mentioned_accounts": [bystander[0]]}).status_code == 422
-    assert submit({
-        "target_account": recipient[0],
-        "client_nonce": "direct",
-        "content": body["content"],
-    }).status_code == 422
+    assert (
+        submit(
+            {
+                "target_account": recipient[0],
+                "client_nonce": "direct",
+                "content": body["content"],
+            }
+        ).status_code
+        == 422
+    )
     sent = submit(body)
     assert sent.status_code == 200
     message = sent.json()
     assert message["content"] == [{"type": "text", "text": f"@Same{text}@Same"}]
 
-    assert api.patch(
-        "/me/profile", headers=recipient[1], json={"username": "Renamed"}
-    ).status_code == 200
+    assert (
+        api.patch(
+            "/me/profile", headers=recipient[1], json={"username": "Renamed"}
+        ).status_code
+        == 200
+    )
     with TestClient(create_app(path)) as reopened:
         replay = reopened.post("/messages", headers=owner[1], json=body)
         assert replay.status_code == 200 and replay.json() == message
@@ -261,12 +275,21 @@ def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
         assert [(row["message_id"], row["content"]) for row in detail] == [
             (message["id"], message["content"])
         ]
-        assert reopened.post(
-            DETAIL_PATH, headers=bystander[1], json={"conversation_id": group}
-        ).json()["items"] == []
-    assert submit({
-        **body, "content": [*body["content"][:2], {**mention, "account": bystander[0]}]
-    }).status_code == 409
+        assert (
+            reopened.post(
+                DETAIL_PATH, headers=bystander[1], json={"conversation_id": group}
+            ).json()["items"]
+            == []
+        )
+    assert (
+        submit(
+            {
+                **body,
+                "content": [*body["content"][:2], {**mention, "account": bystander[0]}],
+            }
+        ).status_code
+        == 409
+    )
 
 
 def test_shared_alerts_deduplicate_mixed_message_and_include_reply_only_direct(chat):

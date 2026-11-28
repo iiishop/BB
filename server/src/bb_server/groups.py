@@ -174,16 +174,59 @@ def change_avatar(db, directory, conversation_id, png):
         avatars.write_avatar_files(directory, png) if png is not None else (None, None)
     )
     try:
-        db.execute(
-            """UPDATE chat_groups SET avatar_path=?,avatar_version=?,
-            profile_revision=profile_revision+(avatar_version IS NOT ?)
-            WHERE conversation_id=?""",
-            (name, version, version, conversation_id),
-        )
+        set_avatar(db, conversation_id, name, version)
     except BaseException:
         avatars.remove_file(directory, name)
         raise
     return name
+
+
+def set_avatar(db, conversation_id, path, version):
+    db.execute(
+        """UPDATE chat_groups SET avatar_path=?,avatar_version=?,
+        profile_revision=profile_revision+(avatar_version IS NOT ?)
+        WHERE conversation_id=?""",
+        (path, version, version, conversation_id),
+    )
+
+
+def update_group_fields(
+    db, group, clock, *, name, description=None, allow_member_invites=None
+):
+    profile_changed = any(
+        value is not None and value != group[field]
+        for field, value in (("name", name), ("description", description))
+    )
+    settings_changed = (
+        allow_member_invites is not None
+        and allow_member_invites != group["allow_member_invites"]
+    )
+    conversation_id = group["conversation_id"]
+    db.execute(
+        """UPDATE chat_groups SET name=COALESCE(?,name),
+        description=COALESCE(?,description),
+        allow_member_invites=COALESCE(?,allow_member_invites),
+        profile_revision=profile_revision+?,
+        invite_settings_revision=invite_settings_revision+?
+        WHERE conversation_id=?""",
+        (
+            name,
+            description,
+            allow_member_invites,
+            profile_changed,
+            settings_changed,
+            conversation_id,
+        ),
+    )
+    if name is not None and name != group["name"]:
+        old_name = group["name"]
+        chat_store.append_system_message(
+            db,
+            conversation_id,
+            {"type": "group.renamed", "old_name": old_name, "new_name": name},
+            f"群名称从「{old_name}」改为「{name}」",
+            chat_store.timestamp(clock),
+        )
 
 
 def settle(db, account, body, now):
@@ -299,66 +342,26 @@ class Groups:
 
     def update_group(self, account, body):
         conversation_id = body.conversation.id
-        new_avatar = removed_avatar = None
-        try:
-            with connection(self.path, write=True) as db:
-                group = by_id(db, conversation_id)
-                active(group)
-                require_owner(group, account)
-                profile_changed = any(
-                    value is not None and value != group[field]
-                    for field, value in (
-                        ("name", body.name),
-                        ("description", body.description),
-                    )
-                )
-                settings_changed = (
-                    body.allow_member_invites is not None
-                    and body.allow_member_invites != group["allow_member_invites"]
-                )
-                db.execute(
-                    """UPDATE chat_groups SET name=COALESCE(?,name),
-                    description=COALESCE(?,description),
-                    allow_member_invites=COALESCE(?,allow_member_invites),
-                    profile_revision=profile_revision+?,
-                    invite_settings_revision=invite_settings_revision+?
-                    WHERE conversation_id=?""",
-                    (
-                        body.name,
-                        body.description,
-                        body.allow_member_invites,
-                        profile_changed,
-                        settings_changed,
-                        conversation_id,
-                    ),
-                )
-                if body.avatar is not None or body.reset_avatar:
-                    png = (
-                        decode_avatar(body.avatar) if body.avatar is not None else None
-                    )
-                    new_avatar = change_avatar(
-                        db, self.avatar_directory, conversation_id, png
-                    )
-                    removed_avatar = group["avatar_path"]
-                if body.name is not None and body.name != group["name"]:
-                    old_name = group["name"]
-                    chat_store.append_system_message(
-                        db,
-                        conversation_id,
-                        {
-                            "type": "group.renamed",
-                            "old_name": old_name,
-                            "new_name": body.name,
-                        },
-                        f"群名称从「{old_name}」改为「{body.name}」",
-                        chat_store.timestamp(self.clock),
-                    )
-                result = profile(db, by_id(db, conversation_id), account)
-        except BaseException:
-            avatars.remove_file(self.avatar_directory, new_avatar)
-            raise
-        avatars.remove_file(self.avatar_directory, removed_avatar)
-        return result
+        with (
+            avatars.avatar_write(self.avatar_directory) as stage,
+            connection(self.path, write=True) as db,
+        ):
+            group = by_id(db, conversation_id)
+            active(group)
+            require_owner(group, account)
+            update_group_fields(
+                db,
+                group,
+                self.clock,
+                name=body.name,
+                description=body.description,
+                allow_member_invites=body.allow_member_invites,
+            )
+            if body.avatar is not None or body.reset_avatar:
+                png = decode_avatar(body.avatar) if body.avatar is not None else None
+                path, version = stage(group["avatar_path"], png)
+                set_avatar(db, conversation_id, path, version)
+            return profile(db, by_id(db, conversation_id), account)
 
     def list_directory(self, account, body):
         with connection(self.path) as db:
