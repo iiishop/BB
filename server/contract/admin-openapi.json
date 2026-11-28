@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BB Local Management",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "paths": {
     "/admin/api/login": {
@@ -256,6 +256,121 @@
           }
         ],
         "x-implementation-stage": "A"
+      }
+    },
+    "/admin/api/home-metrics": {
+      "get": {
+        "summary": "Home Metrics",
+        "description": "Network rates aggregate the interfaces visible to the local server, including loopback and virtual interfaces. Storage is for the entire filesystem containing the configured business database. Metrics without an available sample carry null values.",
+        "operationId": "home_metrics_admin_api_home_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeMetrics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-stage": "DEA-537",
+        "security": [
+          {
+            "AdminCookie": []
+          }
+        ]
       }
     },
     "/admin/api/password": {
@@ -2705,6 +2820,94 @@
         ],
         "title": "FieldError"
       },
+      "HomeMetrics": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/NetworkSample"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/StorageSample"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "network",
+          "storage"
+        ],
+        "title": "HomeMetrics"
+      },
+      "NetworkSample": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "host_network_interfaces",
+            "title": "Scope"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "warming_up",
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "sampled_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sampled At",
+            "description": "UTC time of the latest sampling attempt"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Seconds"
+          },
+          "receive_bytes_per_second": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receive Bytes Per Second"
+          },
+          "send_bytes_per_second": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Bytes Per Second"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "status",
+          "sampled_at",
+          "window_seconds",
+          "receive_bytes_per_second",
+          "send_bytes_per_second"
+        ],
+        "title": "NetworkSample"
+      },
       "OwnedResource": {
         "properties": {
           "kind": {
@@ -2962,6 +3165,63 @@
         ],
         "title": "ResourceIntent"
       },
+      "StorageSample": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "business_data_volume",
+            "title": "Scope"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "sampled_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sampled At",
+            "description": "UTC time of the latest sampling attempt"
+          },
+          "used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Bytes"
+          },
+          "available_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "status",
+          "sampled_at",
+          "used_bytes",
+          "available_bytes"
+        ],
+        "title": "StorageSample"
+      },
       "TaskAuthorization": {
         "properties": {
           "management_token": {
@@ -3176,5 +3436,5 @@
       }
     }
   },
-  "x-bb-admin-contract": "1.1.0"
+  "x-bb-admin-contract": "1.2.0"
 }

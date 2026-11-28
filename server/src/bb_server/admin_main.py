@@ -49,6 +49,7 @@ def main():
             public_runtime=runtime,
             ui_directory=ui_directory,
             update_runtime=UpdateRuntime.configured(database),
+            business_database_path=business_database,
         ),
         host="127.0.0.1",
         port=port,
