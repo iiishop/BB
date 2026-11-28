@@ -1,8 +1,9 @@
 import 'package:dart_markdown/dart_markdown.dart' as md;
 
-import 'outgoing_part.dart';
-import 'mermaid_snapshot.dart';
+import 'chat_markdown_syntax.dart';
 import 'media_source.dart';
+import 'mermaid_snapshot.dart';
+import 'outgoing_part.dart';
 
 /// Finds media in the source document, while keeping all untouched text verbatim.
 Future<List<OutgoingPart>> expandMarkdownMedia(
@@ -15,20 +16,23 @@ Future<List<OutgoingPart>> expandMarkdownMedia(
     if (part is OutgoingText) {
       source.write(part.text);
     } else {
+      final token = part is OutgoingImage && part.markdownSource == null
+          ? '\n\n\uFFFC\n\n'
+          : '\uFFFC';
       replacements.add((
         start: source.length,
-        end: source.length + 1,
+        end: source.length + token.length,
         part: part,
       ));
-      source.write('\uFFFC');
+      source.write(token);
     }
   }
   final text = source.toString();
-  final boundParts = replacements.map((part) => part.start).toList();
-  for (final node in _mediaNodes(md.Markdown().parse(text))) {
+  final boundParts = List.of(replacements);
+  for (final node in _mediaNodes(chatMarkdown().parse(text))) {
     final start = node.start.offset;
     final end = node.end.offset;
-    if (boundParts.any((offset) => start <= offset && offset < end)) {
+    if (boundParts.any((part) => start < part.end && part.start < end)) {
       continue;
     }
     final markdownSource = text.substring(start, end);

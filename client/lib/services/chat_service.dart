@@ -143,7 +143,11 @@ class ChatService {
 
   final _groupAccess = ConversationAccessController();
   late final SharedConversationService sharedConversations = SharedConversationService(
-    api: api, session: session, access: _groupAccess, resolver: _resolver,
+    api: api,
+    session: session,
+    access: _groupAccess,
+    resolver: _resolver,
+    durableChat: this,
   );
   late final GroupService groups = GroupService(
     api: GroupApiClient(baseUri: api.baseUri, timeout: api.timeout, transport: api.transport),
@@ -1537,6 +1541,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationId,
+    bool markdown = false,
     ExpectedIdentity? expectedIdentity,
   }) => InstallSafetyGate.instance.protect(
     () => _sendBody(
@@ -1545,6 +1550,7 @@ class ChatService {
       mentionedAccounts: mentionedAccounts,
       replyToMessageId: replyToMessageId,
       operationId: operationId,
+      markdown: markdown,
       expectedIdentity: expectedIdentity,
     ),
   );
@@ -1556,16 +1562,14 @@ class ChatService {
     String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
-  }) => InstallSafetyGate.instance.protect(
-    () => _sendBody(
-      targetAccount: targetAccount,
-      content: content,
-      mentionedAccounts: mentionedAccounts,
-      replyToMessageId: replyToMessageId,
-      operationId: operationId,
-      expectedIdentity: expectedIdentity,
-      markdown: true,
-    ),
+  }) => sendBody(
+    targetAccount: targetAccount,
+    content: content,
+    mentionedAccounts: mentionedAccounts,
+    replyToMessageId: replyToMessageId,
+    operationId: operationId,
+    expectedIdentity: expectedIdentity,
+    markdown: true,
   );
 
   Future<SendOutcome> _sendBody({
@@ -2490,6 +2494,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
   }) => InstallSafetyGate.instance.protect(
     () => _sendComposed(
       targetAccount: targetAccount,
@@ -2498,6 +2503,7 @@ class ChatService {
       mentionedAccounts: mentionedAccounts,
       replyToMessageId: replyToMessageId,
       operationSeed: operationSeed,
+      markdown: markdown,
     ),
   );
 
@@ -2508,6 +2514,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
   }) async {
     validateMentionAccounts(
       mentionedAccounts,
@@ -2543,6 +2550,7 @@ class ChatService {
             mentionedAccounts: frozenMentions,
             replyToMessageId: replyToMessageId,
             operationId: '$seed-b',
+            markdown: markdown,
           );
         } on AuthFailure catch (failure) {
           bodyOutcome = SendOutcome(

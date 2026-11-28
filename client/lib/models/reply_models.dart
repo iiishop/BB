@@ -110,6 +110,7 @@ class ReplyMessage {
     'created_at': createdAt.toUtc().toIso8601String(),
     'kind': kind.wire,
     'body_format': ?bodyFormat,
+    ...messageMentionFields(parts),
     'content': kind == ChatMessageKind.body
         ? parts.map((MessagePart part) => part.toJson()).toList()
         : null,

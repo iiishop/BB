@@ -1392,6 +1392,7 @@ class SharedConversationService {
     required String operationId,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    bool markdown = false,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1414,7 +1415,8 @@ class SharedConversationService {
       validateMentionAccounts(frozenMentions, isGroup: true);
       final ChatService? sender = durableChat;
       if (sender != null &&
-          (frozenMentions.isNotEmpty ||
+          (markdown ||
+              frozenMentions.isNotEmpty ||
               replyToMessageId != null ||
               content.any((part) => part is OutgoingMention))) {
         final SendOutcome outcome = await sender.sendBody(
@@ -1423,6 +1425,7 @@ class SharedConversationService {
           mentionedAccounts: frozenMentions,
           replyToMessageId: replyToMessageId,
           operationId: operationId,
+          markdown: markdown,
         );
         _requireIdentity(identity);
         return outcome;
@@ -1541,6 +1544,7 @@ class SharedConversationService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1558,6 +1562,7 @@ class SharedConversationService {
         replyToMessageId: replyToMessageId,
         operationId: '$seed-b',
         mentionedAccounts: mentionedAccounts,
+        markdown: markdown,
         captured: identity,
       );
     }

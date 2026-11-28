@@ -3,14 +3,18 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:mermaid_core/mermaid_core.dart';
-import 'package:pure_svg/svg.dart';
 
-/// Rasterizes a generated scene in a killable isolate. The renderer receives
-/// only source text and does not load fonts, images or scripts from that source.
+import 'mermaid_raster.dart'
+    if (dart.library.ui) 'mermaid_raster_flutter.dart'
+    as raster;
+
+/// Lays out untrusted diagram text in a killable isolate. Flutter paints the
+/// bounded scene on the engine isolate so the diagram can use platform fonts.
 Future<Uint8List?> renderMermaidSnapshot(
   String source,
   Duration timeout,
 ) async {
+  final elapsed = Stopwatch()..start();
   final result = ReceivePort();
   final isolate = await Isolate.spawn(
     _render,
@@ -20,8 +24,13 @@ Future<Uint8List?> renderMermaidSnapshot(
   );
   try {
     final value = await result.first.timeout(timeout);
+    if (value is RenderScene) {
+      final remaining = timeout - elapsed.elapsed;
+      if (remaining <= Duration.zero) return null;
+      return await raster.rasterMermaid(value).timeout(remaining);
+    }
     return value is Uint8List ? value : null;
-  } on TimeoutException {
+  } catch (_) {
     return null;
   } finally {
     isolate.kill(priority: Isolate.immediate);
@@ -45,12 +54,7 @@ Future<void> _render((String, SendPort) request) async {
         height > maxSide) {
       return;
     }
-    // The SVG rasterizer expects numeric rect sizes.
-    final svgSource = renderSceneToSvg(scene).replaceFirst(
-      '<rect width="100%" height="100%"',
-      '<rect width="$width" height="$height"',
-    );
-    final png = await svg.toPng(SvgStringLoader(svgSource));
-    Isolate.exit(reply, png);
+    if (raster.requiresRootIsolate) Isolate.exit(reply, scene);
+    Isolate.exit(reply, await raster.rasterMermaid(scene));
   }, zoneSpecification: ZoneSpecification(print: (_, _, _, _) {}));
 }

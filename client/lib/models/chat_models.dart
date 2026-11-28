@@ -223,7 +223,6 @@ sealed class MessagePart extends BodySendPart {
 
 /// A bound account and its visible range in a [TextPart], in Dart string units.
 ///
-/// Presentation input. The existing wire text part carries only visible text.
 class MessageMention {
   const MessageMention({
     required this.account,
@@ -234,6 +233,12 @@ class MessageMention {
   final String account;
   final int start;
   final int end;
+
+  Map<String, dynamic> toJson() => {
+    'account': account,
+    'start': start,
+    'end': end,
+  };
 }
 
 class TextPart extends MessagePart {
@@ -421,10 +426,14 @@ parseMessageContentAndAttachment(
   if (kind == ChatMessageKind.attachment && attachment == null) {
     throw const FormatException('attachment message without attachment');
   }
-  return (
-    parts: List<MessagePart>.unmodifiable(parts),
-    attachment: attachment,
-  );
+  final spans = json['mention_spans'];
+  if (spans != null) {
+    if (kind != ChatMessageKind.body) {
+      throw const FormatException('mentions require a body message');
+    }
+    _bindMessageMentions(parts, spans);
+  }
+  return (parts: List<MessagePart>.unmodifiable(parts), attachment: attachment);
 }
 
 String? parseBodyFormat(Map<String, dynamic> json, ChatMessageKind kind) {
@@ -433,6 +442,69 @@ String? parseBodyFormat(Map<String, dynamic> json, ChatMessageKind kind) {
     throw const FormatException('invalid body format');
   }
   return value as String?;
+}
+
+void _bindMessageMentions(List<MessagePart> parts, Object raw) {
+  if (raw is! List || raw.isEmpty) {
+    throw const FormatException('invalid message mention spans');
+  }
+  final byPart = <int, List<MessageMention>>{};
+  int previousPart = -1;
+  int previousEnd = 0;
+  for (final Object? span in raw) {
+    if (span is! Map<String, dynamic>) {
+      throw const FormatException('invalid message mention span');
+    }
+    final Object? index = span['part_index'];
+    final Object? start = span['start'];
+    final Object? end = span['end'];
+    final Object? account = span['account'];
+    if (index is! int ||
+        index < 0 ||
+        index < previousPart ||
+        index >= parts.length ||
+        start is! int ||
+        start < 0 ||
+        end is! int ||
+        end <= start ||
+        (index == previousPart && start < previousEnd) ||
+        account is! String ||
+        !isValidAccount(account)) {
+      throw const FormatException('invalid message mention span');
+    }
+    final MessagePart part = parts[index];
+    if (part is! TextPart ||
+        part is MentionPart ||
+        end > part.text.length ||
+        part.text.codeUnitAt(start) != 0x40 ||
+        (end < part.text.length &&
+            (part.text.codeUnitAt(end) & 0xFC00) == 0xDC00)) {
+      throw const FormatException('invalid message mention text range');
+    }
+    byPart
+        .putIfAbsent(index, () => <MessageMention>[])
+        .add(MessageMention(account: account, start: start, end: end));
+    previousPart = index;
+    previousEnd = end;
+  }
+  for (final entry in byPart.entries) {
+    final TextPart part = parts[entry.key] as TextPart;
+    parts[entry.key] = TextPart(
+      part.text,
+      mentions: List<MessageMention>.unmodifiable(entry.value),
+    );
+  }
+}
+
+/// The message wire stores selections next to the original ordered content.
+Map<String, dynamic> messageMentionFields(List<MessagePart> parts) {
+  final spans = <Map<String, dynamic>>[
+    for (final (index, part) in parts.indexed)
+      if (part is TextPart)
+        for (final mention in part.mentions)
+          <String, dynamic>{'part_index': index, ...mention.toJson()},
+  ];
+  return <String, dynamic>{if (spans.isNotEmpty) 'mention_spans': spans};
 }
 
 /// A committed server message (direct, group, or system entry).
@@ -1604,6 +1676,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
       'conversation': message.conversation!.toJson(),
       'kind': message.kind.wire,
       'body_format': ?message.bodyFormat,
+      ...messageMentionFields(message.parts),
       if (message.kind == ChatMessageKind.body)
         'content': message.parts
             .map((MessagePart part) => part.toJson())

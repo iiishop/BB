@@ -50,13 +50,13 @@ const ChatUser _carol = ChatUser(
 
 final String _groupId = 'group:${'a1b2c3d4' * 4}';
 
-GroupConversationItem _group() => GroupConversationItem(
+GroupConversationItem _group({int latestPosition = 3}) => GroupConversationItem(
   conversation: ConversationRef.group(_groupId),
   groupNumber: '20000001',
   displayName: '测试群聊',
   lastMessage: null,
   lastActivityAt: DateTime.utc(2026, 11, 28, 12),
-  latestPosition: 3,
+  latestPosition: latestPosition,
   historyThrough: 3,
   membershipRevision: 1,
   avatarUrl: '',

@@ -18,9 +18,10 @@ class OutgoingText extends OutgoingPart {
 }
 
 class OutgoingMention extends OutgoingPart {
-  const OutgoingMention(this.account);
+  const OutgoingMention(this.account, {this.displayText});
 
   final String account;
+  final String? displayText;
 
   @override
   MentionSendPart toWirePart(String? mediaId) => MentionSendPart(account);
