@@ -8834,6 +8834,18 @@
       },
       "AssociatedGroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8869,12 +8881,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -8942,6 +8958,18 @@
       },
       "AssociatedMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8977,12 +9005,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -10772,6 +10804,18 @@
       },
       "GroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10807,12 +10851,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -11117,6 +11165,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,
@@ -11364,6 +11425,18 @@
       },
       "MentionMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "message_id": {
             "type": "string",
             "maxLength": 200,
@@ -11398,12 +11471,16 @@
                 },
                 {
                   "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                },
+                {
+                  "$ref": "#/components/schemas/RenderedMention"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                  "mention": "#/components/schemas/RenderedMention",
                   "text": "#/components/schemas/RenderedText"
                 }
               }
@@ -11492,6 +11569,18 @@
       },
       "Message": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11527,12 +11616,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -13136,6 +13229,34 @@
         ],
         "title": "RemoteGroupUpdate"
       },
+      "RenderedMention": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mention",
+            "title": "Type"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "description": "Eight-digit account of a current group member."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "account",
+          "text"
+        ],
+        "title": "RenderedMention"
+      },
       "RenderedText": {
         "properties": {
           "type": {
@@ -13159,6 +13280,18 @@
       },
       "ReplyMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -13194,12 +13327,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -13350,6 +13487,18 @@
       },
       "SendMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "target_account": {
             "anyOf": [
               {
@@ -14026,6 +14175,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,

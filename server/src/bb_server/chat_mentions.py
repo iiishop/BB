@@ -25,20 +25,22 @@ def member_names(db, conversation_id, accounts):
     return {row["account"]: row["username"] for row in rows}
 
 
-def render_inline(content, names):
-    """Materialize display text for the existing bubble and history readers."""
+def render_inline(content, names, *, markdown):
+    """Freeze the visible display name at commit, preserving Markdown bindings."""
     rendered = []
     text = []
     for part in content:
-        if part["type"] == "image":
-            if text:
-                rendered.append({"type": "text", "text": "".join(text)})
-                text.clear()
-            rendered.append(part)
-        elif part["type"] == "mention":
-            text.append("@" + " ".join(names[part["account"]].splitlines()))
-        else:
+        if part["type"] == "mention":
+            account = part["account"]
+            label = "@" + " ".join(names[account].splitlines())
+            part = {**part, "text": label} if markdown else {"type": "text", "text": label}
+        if not markdown and part["type"] == "text":
             text.append(part["text"])
+            continue
+        if text:
+            rendered.append({"type": "text", "text": "".join(text)})
+            text.clear()
+        rendered.append(part)
     if text:
         rendered.append({"type": "text", "text": "".join(text)})
     return rendered
@@ -64,6 +66,8 @@ def details(path, account, body):
     for row in rows[: body.limit]:
         fields = dict(row)
         message = json.loads(fields.pop("payload"))
+        if "body_format" in message:
+            fields["body_format"] = message["body_format"]
         items.append(
             {
                 **fields,

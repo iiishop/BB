@@ -10,6 +10,8 @@ from .wire import Wire
 Account = Annotated[str, Field(pattern=r"^[1-9][0-9]{7}$")]
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 OpaqueId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")]
+BodyFormat = Literal["markdown"]
+MarkdownSource = Annotated[str, Field(min_length=1, max_length=20000)]
 
 
 class SendTarget(Wire):
@@ -35,6 +37,9 @@ class Text(RenderedText):
 class Image(Wire):
     type: Literal["image"]
     media_id: str
+    markdown_source: MarkdownSource | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class InlineMention(Wire):
@@ -42,7 +47,20 @@ class InlineMention(Wire):
     account: Account = Field(description="Eight-digit account of a current group member.")
 
 
-class SendMessage(SendTarget):
+class RenderedMention(InlineMention):
+    text: str = Field(min_length=1)
+
+
+MessagePart = Annotated[RenderedText | Image | RenderedMention, Field(discriminator="type")]
+
+
+class FormattedBody(Wire):
+    body_format: BodyFormat | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class SendMessage(SendTarget, FormattedBody):
     client_nonce: OperationId
     reply_to_message_id: OpaqueId | None = None
     content: list[Annotated[Text | Image | InlineMention, Field(discriminator="type")]] = Field(
@@ -57,12 +75,19 @@ class SendMessage(SendTarget):
         inline = any(isinstance(part, InlineMention) for part in self.content)
         if inline and self.mentioned_accounts:
             raise ValueError("use either inline mentions or mentioned_accounts")
+        if self.body_format and self.mentioned_accounts:
+            raise ValueError("Markdown mentions require inline mention parts")
         if (inline or self.mentioned_accounts) and (
             self.conversation is None or self.conversation.type != "group"
         ):
             raise ValueError("mentions require a group conversation")
         if len(set(self.mentioned_accounts)) != len(self.mentioned_accounts):
             raise ValueError("mention accounts must be unique")
+        if self.body_format is None and any(
+            isinstance(part, Image) and part.markdown_source is not None
+            for part in self.content
+        ):
+            raise ValueError("image Markdown source requires Markdown body format")
         return self
 
 
@@ -94,10 +119,10 @@ class ReplyQuote(Wire):
     preview: str
 
 
-class UserMessage(MessageEntry):
+class UserMessage(MessageEntry, FormattedBody):
     sender_account: Account
     kind: Literal["body", "attachment"]
-    content: list[Annotated[RenderedText | Image, Field(discriminator="type")]] | None = None
+    content: list[MessagePart] | None = None
     attachment: Media | None = None
     reply_to: ReplyQuote | None = None
 
@@ -245,13 +270,43 @@ class Source(Wire):
 class LocalImage(Wire):
     type: Literal["image"]
     source: Source
-
-
-class LocalSend(SendTarget):
-    operation_id: OperationId
-    content: list[Annotated[Text | LocalImage, Field(discriminator="type")]] = Field(
-        min_length=1, max_length=100
+    markdown_source: MarkdownSource | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
+    timeout_fallback: MarkdownSource | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def fallback_requires_source(self):
+        if self.timeout_fallback is not None and self.markdown_source is None:
+            raise ValueError("image fallback requires Markdown source")
+        return self
+
+
+LocalPart = Annotated[Text | LocalImage | InlineMention, Field(discriminator="type")]
+
+
+class LocalBody(FormattedBody):
+    content: list[LocalPart] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def part_formats(self):
+        if self.body_format is None and any(
+            isinstance(part, LocalImage) and part.markdown_source is not None
+            for part in self.content
+        ):
+            raise ValueError("image Markdown source requires Markdown body format")
+        conversation = self.conversation
+        if (conversation is None or conversation.type != "group") and any(
+            isinstance(part, InlineMention) for part in self.content
+        ):
+            raise ValueError("mentions require a group conversation")
+        return self
+
+
+class LocalSend(SendTarget, LocalBody):
+    operation_id: OperationId
 
 
 class LocalAttachment(SendTarget):
