@@ -1837,7 +1837,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       (ChatMessage? m) => m?.id == messageId,
       orElse: () => null,
     );
-    if (target == null || target.isSystem) {
+    if (target == null) {
       return false;
     }
     final GlobalKey key = _rowKeyFor(target.identity);
@@ -2858,13 +2858,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
+          final String rowId = entry.operationId ?? message.identity;
+          final bool highlighted = _highlightedMessageId == message.id;
           if (message.isSystem) {
             timeline.add(
               _readingColumn(
-                key: ValueKey<String>('chat-system-column-${message.identity}'),
-                child: ChatSystemEntry(
-                  key: ValueKey<String>('chat-system-${message.identity}'),
-                  text: message.systemText ?? '',
+                key: _messageColumnKey(rowId),
+                child: KeyedSubtree(
+                  key: _rowKeyFor(message.identity),
+                  child: ChatSystemEntry(
+                    key: ValueKey<String>('chat-system-${message.identity}'),
+                    text: message.systemText ?? '',
+                    highlighted: highlighted,
+                  ),
                 ),
               ),
             );
@@ -2910,7 +2916,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             previous = message.createdAt;
           }
           final Attachment? attachment = message.attachment;
-          final String bubbleKey = entry.operationId ?? message.identity;
           final bool pendingFirstFrame =
               entry.pending != null &&
               !_pendingEntered.contains(entry.operationId);
@@ -2919,7 +2924,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               entry.pending?.state == SendFeedbackState.failed &&
               !_confirmedFailedOperations.contains(entry.operationId);
           final Widget bubble = MessageBubble(
-            key: ValueKey<String>('chat-bubble-$bubbleKey'),
+            key: ValueKey<String>('chat-bubble-$rowId'),
             message: message,
             selfAccount: widget.chat.selfAccount,
             peerUsername: (message.senderUsername?.isNotEmpty ?? false)
@@ -2939,9 +2944,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 : null,
             onReply: committed && !_revoked ? () => _enterReply(message) : null,
             onTapQuote: committed ? _jumpToQuotedOriginal : null,
-            highlightKind: committed && _highlightedMessageId == message.id
-                ? _highlightedKind
-                : null,
+            highlightKind: committed && highlighted ? _highlightedKind : null,
             composingReplyTarget:
                 committed && _composingReplyTargetId == message.id,
             showAvatar: runStart,
@@ -2976,12 +2979,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               // The keyed wrapper (not the inner row) is the ListView child, so a
               // day separator inserted above must not recreate the message element
               // and reset its entrance/feedback state.
-              key: _messageColumnKey(bubbleKey),
+              key: _messageColumnKey(rowId),
               child: Padding(
-                key: ValueKey<String>('chat-row-$bubbleKey'),
+                key: ValueKey<String>('chat-row-$rowId'),
                 padding: EdgeInsets.only(top: runStart ? 10 : 2),
                 child: MessageEntrance(
-                  key: ValueKey<String>('chat-entrance-$bubbleKey'),
+                  key: ValueKey<String>('chat-entrance-$rowId'),
                   animate: entry.pending != null
                       ? pendingFirstFrame
                       : _animateIdentities.contains(message.identity),

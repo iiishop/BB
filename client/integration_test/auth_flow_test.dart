@@ -25,6 +25,7 @@ import 'package:bb_client/ui/chat/media_actions.dart';
 import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
+import 'package:bb_client/ui/chat/chat_system_entry.dart';
 import 'package:bb_client/ui/chat/chat_workspace.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
@@ -910,7 +911,7 @@ void main() {
 
   // The opt-in server must use a fresh database. This case seeds synthetic accounts.
   const replyTestApi = String.fromEnvironment('BB_REPLY_TEST_API');
-  testWidgets('DEA-519 real FastAPI: mixed alert, historical quote and reply', (
+  testWidgets('DEA-519 real FastAPI: mixed alert, quotes and reply', (
     WidgetTester tester,
   ) async {
     final Uri base = Uri.parse(replyTestApi);
@@ -971,6 +972,14 @@ void main() {
       'notification_id': invitation['id'],
       'action_id': 'accept',
     }, token: bob.token);
+    final ChatApiClient api = ChatApiClient(baseUri: base);
+    final history = await api.conversationHistory(
+      token: bob.token,
+      conversation: ConversationRef.group(groupId),
+    );
+    final ChatMessage systemOriginal = history.items.firstWhere(
+      (message) => message.isSystem,
+    );
     Future<Map<String, dynamic>> send(
       String text,
       String token, [
@@ -997,6 +1006,21 @@ void main() {
     for (int i = 0; i < 105; i += 1) {
       await send('plain-entry-$i', bob.token);
     }
+    final ChatMessage systemReply = ChatMessage.fromJson(
+      await send('reply-to-group-event', bob.token, {
+        'reply_to_message_id': systemOriginal.id,
+      }),
+    );
+    expect(systemReply.replyTo?.messageId, systemOriginal.id);
+    expect(systemReply.replyTo?.preview, systemOriginal.systemText);
+    final context = await api.messageContext(
+      token: alice.token,
+      messageId: systemOriginal.id,
+    );
+    expect(
+      context?.items.any((row) => row.id == systemOriginal.id && row.isSystem),
+      isTrue,
+    );
     Future<List<dynamic>> unread() async =>
         (await post('/chat/alerts/list', {
               'conversation_id': groupId,
@@ -1009,7 +1033,7 @@ void main() {
         user: AuthUser(account: alice.account, username: 'Reply Alice'),
       );
     final ChatService chat = ChatService(
-      api: ChatApiClient(baseUri: base),
+      api: api,
       session: auth,
       ledger: ChatLedger.atPath('${directory.path}/reply-ledger.json'),
       cacheRoot: Directory('${directory.path}/reply-cache'),
@@ -1029,20 +1053,24 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(),
-        home: ChatPage(
-          group: group,
-          chat: chat,
-          shared: shared,
-          groups: chat.groups,
-          profile: FakeProfileGateway(),
-          alerts: alerts,
+    Future<void> openGroup() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: ChatPage(
+            group: group,
+            chat: chat,
+            shared: shared,
+            groups: chat.groups,
+            profile: FakeProfileGateway(),
+            alerts: alerts,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openGroup();
     expect((await unread()).map((row) => row['message_id']), [
       mixed['id'],
       olderReply['id'],
@@ -1106,6 +1134,32 @@ void main() {
         waitForCommit.elapsed < const Duration(seconds: 6));
     expect(replies, hasLength(1));
     expect(replies.single['content'].single['text'], 'linux-ui-reply');
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Reopen so the system message starts outside the loaded history again.
+    await openGroup();
+    final Finder systemRow = find.byKey(
+      ValueKey<String>('chat-system-${systemOriginal.identity}'),
+    );
+    expect(systemRow, findsNothing);
+    final Finder systemQuote = find.byKey(
+      MessageBubble.quoteKeyFor(systemReply.identity),
+    );
+    expect(systemQuote.hitTestable(), findsOneWidget);
+    await tester.tap(systemQuote);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原消息定位失败'), findsNothing);
+    expect(
+      find
+          .descendant(
+            of: systemRow,
+            matching: find.text(systemOriginal.systemText!),
+          )
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.widget<ChatSystemEntry>(systemRow).highlighted, isTrue);
+    expect((await unread()).single['message_id'], olderReply['id']);
     await tester.pumpWidget(const SizedBox.shrink());
   }, skip: replyTestApi.isEmpty);
 
