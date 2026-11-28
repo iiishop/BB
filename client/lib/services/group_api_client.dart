@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import 'http_transport.dart';
 import 'profile_api_client.dart';
@@ -211,6 +212,108 @@ class GroupApiClient {
       },
     );
     return _parse(() => Notice.fromJson(json));
+  }
+
+  Future<FederatedUserSearchResult> searchFederatedUsers({
+    required String token,
+    required String query,
+    int limit = 15,
+    String? instanceId,
+    String? afterAccount,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/users/search',
+      token: token,
+      payload: <String, dynamic>{
+        'query': query,
+        'limit': limit,
+        'instance_id': ?instanceId,
+        'after_account': ?afterAccount,
+      },
+    );
+    return _parse(() => FederatedUserSearchResult.fromJson(json));
+  }
+
+  Future<FederatedGroupSearchResult> searchFederatedGroups({
+    required String token,
+    required String groupNumber,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/search',
+      token: token,
+      payload: <String, dynamic>{'group_number': groupNumber},
+    );
+    return _parse(() => FederatedGroupSearchResult.fromJson(json));
+  }
+
+  Future<FederatedLocatedGroup> fetchFederatedGroupProfile({
+    required String token,
+    required FederatedGroupRef group,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/profile',
+      token: token,
+      payload: <String, dynamic>{'group': group.toJson()},
+    );
+    return _parse(() => FederatedLocatedGroup.fromJson(json));
+  }
+
+  Future<FederatedGroupAvatar> fetchFederatedGroupAvatar({
+    required String token,
+    required FederatedGroupRef group,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/avatar',
+      token: token,
+      payload: <String, dynamic>{'group': group.toJson()},
+    );
+    return _parse(() => FederatedGroupAvatar.fromJson(json));
+  }
+
+  Future<FederatedGroupRequest> inviteFederatedUser({
+    required String token,
+    required FederatedGroupRef group,
+    required FederatedUserRef user,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/invite',
+      token: token,
+      payload: <String, dynamic>{
+        'group': group.toJson(),
+        'user': user.toJson(),
+      },
+    );
+    return _parse(() => FederatedGroupRequest.fromJson(json));
+  }
+
+  Future<FederatedGroupRequest> applyToFederatedGroup({
+    required String token,
+    required FederatedGroupRef group,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/apply',
+      token: token,
+      payload: <String, dynamic>{'group': group.toJson()},
+    );
+    return _parse(() => FederatedGroupRequest.fromJson(json));
+  }
+
+  Future<FederatedInboxResult> fetchFederatedInbox({
+    required String token,
+    String? instanceId,
+    int limit = 15,
+    String? beforeRequestId,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/inbox',
+      token: token,
+      payload: <String, dynamic>{
+        'instance_id': ?instanceId,
+        'limit': limit,
+        'before_request_id': ?beforeRequestId,
+      },
+    );
+    return _parse(() => FederatedInboxResult.fromJson(json));
   }
 
   /// Fetches a group avatar from its server-issued [avatarUrl] with optional

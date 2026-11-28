@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../models/auth_models.dart';
+import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import '../models/profile_models.dart';
 import '../services/auth_service.dart';
@@ -31,6 +32,7 @@ import 'chat/users_view.dart';
 import 'updates/update_scope.dart';
 import 'updates/update_settings_host.dart';
 import 'profile/avatar_picker.dart';
+import 'profile/federated_directory_ui.dart';
 import 'profile/group_profile_host.dart';
 import 'profile/profile_panel.dart';
 import 'space/space_follow_store.dart';
@@ -62,6 +64,8 @@ class HomeView extends StatefulWidget {
     this.notificationBuilder,
     this.onCreateGroup,
     this.onFindGroup,
+    this.onFindUser,
+    this.onSelectFederatedDirectChat,
   });
 
   final AuthUser user;
@@ -79,6 +83,8 @@ class HomeView extends StatefulWidget {
   final Widget Function(BuildContext context, bool active)? notificationBuilder;
   final VoidCallback? onCreateGroup;
   final VoidCallback? onFindGroup;
+  final VoidCallback? onFindUser;
+  final ValueChanged<FederatedDirectChatSelection>? onSelectFederatedDirectChat;
   final void Function(LogoutResult? result) onSignedOut;
   final void Function() onSessionExpired;
 
@@ -91,6 +97,7 @@ class HomeView extends StatefulWidget {
   static const Key navSpaceKey = Key('home-nav-space');
   static const Key navNotificationsKey = Key('home-nav-notifications');
   static const Key bottomNavKey = Key('home-bottom-nav');
+  static const Key findUserKey = Key('home-find-users');
   static const Key groupMenuKey = Key('home-group-menu');
   static const Key railAvatarKey = Key('home-rail-avatar');
   static const double railWidth = 92;
@@ -671,6 +678,25 @@ class _HomeViewState extends State<HomeView>
     );
   }
 
+  Future<void> _handleFindUser() async {
+    if (widget.onFindUser != null) {
+      widget.onFindUser!.call();
+      return;
+    }
+    final GroupService? groups = widget.groups;
+    if (groups == null) {
+      return;
+    }
+    await openFindUserDialog(
+      context,
+      groups: groups,
+      profile: widget.profile,
+      onOpenDirectChat: _openChat,
+      onSelectFederatedDirectChat: widget.onSelectFederatedDirectChat,
+      onSessionExpired: widget.onSessionExpired,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return _appScaffold(context, widget.space);
@@ -813,26 +839,39 @@ class _HomeViewState extends State<HomeView>
               _BrandRow(
                 account: widget.user.account,
                 avatarEntry: showHeaderAvatar ? _headerAvatar() : null,
-                trailing: PopupMenuButton<String>(
-                  key: HomeView.groupMenuKey,
-                  tooltip: '添加',
-                  icon: const Icon(Icons.add_rounded),
-                  onSelected: (value) => value == 'create'
-                      ? unawaited(_handleCreateGroup())
-                      : unawaited(_handleFindGroup()),
-                  itemBuilder: (_) => <PopupMenuEntry<String>>[
-                    PopupMenuItem(
-                      value: 'create',
-                      enabled:
-                          widget.onCreateGroup != null ||
-                          (widget.groups != null && widget.chat != null),
-                      child: const Text('创建群'),
-                    ),
-                    PopupMenuItem(
-                      value: 'find',
-                      enabled:
-                          widget.onFindGroup != null || widget.groups != null,
-                      child: const Text('申请加入群'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (widget.onFindUser != null || widget.groups != null)
+                      IconButton(
+                        key: HomeView.findUserKey,
+                        tooltip: '找用户',
+                        icon: const Icon(Icons.search_rounded),
+                        onPressed: () => unawaited(_handleFindUser()),
+                      ),
+                    PopupMenuButton<String>(
+                      key: HomeView.groupMenuKey,
+                      tooltip: '添加',
+                      icon: const Icon(Icons.add_rounded),
+                      onSelected: (value) => value == 'create'
+                          ? unawaited(_handleCreateGroup())
+                          : unawaited(_handleFindGroup()),
+                      itemBuilder: (_) => <PopupMenuEntry<String>>[
+                        PopupMenuItem(
+                          value: 'create',
+                          enabled:
+                              widget.onCreateGroup != null ||
+                              (widget.groups != null && widget.chat != null),
+                          child: const Text('创建群'),
+                        ),
+                        PopupMenuItem(
+                          value: 'find',
+                          enabled:
+                              widget.onFindGroup != null ||
+                              widget.groups != null,
+                          child: const Text('申请加入群'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
