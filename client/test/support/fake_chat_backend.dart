@@ -41,6 +41,8 @@ class FakeChatBackend {
 
   /// One-shot injected failure for retry tests.
   int failNextSendStatus = 0;
+  bool timeOutNextUpload = false;
+  final List<Map<String, dynamic>> bodySendRequests = [];
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -377,6 +379,7 @@ class FakeChatBackend {
     sendRequests += 1;
     sendRequestAccounts.add(account);
     final Map<String, dynamic> body = await _json(request);
+    bodySendRequests.add(body);
     final Object? target = body['target_account'];
     final Object? nonce = body['client_nonce'];
     final Object? content = body['content'];
@@ -777,6 +780,11 @@ class FakeChatBackend {
       return;
     }
     final Uint8List body = await _readBytes(request);
+    if (timeOutNextUpload) {
+      timeOutNextUpload = false;
+      await _error(request, 504, 'upstream_timeout');
+      return;
+    }
     final _Multipart multipart = _parseMultipart(body, boundary);
     final String? target = multipart.fields['target_account'];
     final _MultipartPart? file = multipart.file;

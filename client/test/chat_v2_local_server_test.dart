@@ -205,6 +205,44 @@ void main() {
     },
   );
 
+  test('a send receipt timeout retries the exact upload fallback', () async {
+    final (_, _, identity) = await enroll(ownerOne);
+    final png = File('test/fixtures/media/horizon.png').readAsBytesSync();
+    const mermaid = '```mermaid\nflowchart LR\nA --> B\n```';
+    backend.timeOutNextUpload = true;
+    backend.failNextSendStatus = 504;
+    final response = await call(
+      '/v2/chat/send_message',
+      {
+        'expected_identity': identity,
+        'operation_id': 'markdown-receipt-timeout',
+        'target_account': _peer,
+        'body_format': 'markdown',
+        'content': [
+          {
+            'type': 'image',
+            'source': {
+              'base64': base64Encode(png),
+              'filename': 'prepared.png',
+              'mime_type': 'image/png',
+            },
+            'markdown_source': mermaid,
+            'timeout_fallback': mermaid,
+          },
+          {'type': 'text', 'text': 'after'},
+        ],
+      },
+      owner: ownerOne,
+    );
+    final first = backend.bodySendRequests.first;
+    expect(backend.bodySendRequests, [first, first]);
+    expect(first['content'], [
+      {'type': 'text', 'text': mermaid},
+      {'type': 'text', 'text': 'after'},
+    ]);
+    expect(response['result']['content'], first['content']);
+  });
+
   test('negotiate and status keep the strict v2 envelope', () async {
     final Map<String, dynamic> negotiated = await call(
       '/v2/protocol/negotiate',
