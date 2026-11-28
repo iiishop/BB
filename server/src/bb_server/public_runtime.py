@@ -66,6 +66,9 @@ class PublicRuntime:
                     if error.code == "public_target_mismatch"
                     else "failed"
                 )
+            except OSError:
+                # The verifier can fail while creating or cleaning up the local proof.
+                status = "failed"
             else:
                 status = "reachable"
             return self.store.record_verification(

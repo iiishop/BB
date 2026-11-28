@@ -1,14 +1,19 @@
+import errno
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from public_fixture import FakeCloud, FakePlatform, FakeVerifier
+from test_public_challenge import answer
 
 from bb_server.admin import create_admin_app
+from bb_server.public_challenge import InstanceVerifier
 from bb_server.public_cloud import PublicFailure
 from bb_server.public_runtime import PublicRuntime
 from bb_server.public_store import PublicStore
@@ -178,6 +183,99 @@ def test_manual_verification_rejects_caller_target_and_csrf_or_forwarding(api):
             ).status_code
             == 403
         )
+
+
+@pytest.mark.parametrize("previously_reachable", [False, True])
+def test_manual_verification_records_unwritable_proof_directory(
+    api, tmp_path, monkeypatch, previously_reachable
+):
+    client, headers, runtime = api
+    domain = "bb.correct.test"
+    request = {"expected_version": 1}
+    saved = client.put(
+        BASE + "/public-config",
+        json={"expected_version": 0, "domain": domain},
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    if previously_reachable:
+        runtime.store.clock = lambda: 1000.0
+        runtime.store.record_verification(
+            1, runtime.manual_target, "reachable", auth=lambda db: None
+        )
+    assert client.get(MANUAL).json()["status"] == (
+        "reachable" if previously_reachable else "not_checked"
+    )
+
+    directory = tmp_path / "challenge"
+
+    def unexpected_connection(*args, **kwargs):
+        pytest.fail("Challenge connections require a local proof file")
+
+    runtime.verifier = InstanceVerifier(
+        directory,
+        8000,
+        resolver=lambda *args, **options: answer("1.1.1.1"),
+        local_connection=unexpected_connection,
+        public_connection=unexpected_connection,
+    )
+    real_open = os.open
+
+    def unwritable_proof(path, flags, *args, **kwargs):
+        # Only inject EACCES when creating the proof. The management DB stays writable.
+        if isinstance(path, Path) and path.parent == directory and flags & os.O_EXCL:
+            raise PermissionError(errno.EACCES, "Challenge directory is not writable")
+        return real_open(path, flags, *args, **kwargs)
+
+    runtime.store.clock = lambda: 2000.0
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", unwritable_proof)
+        result = client.post(MANUAL, json=request, headers=headers)
+    assert result.status_code == 200, result.text
+    failed = {
+        "config_version": 1,
+        "domain": domain,
+        "status": "failed",
+        "checked_at": 2000.0,
+    }
+    assert result.json() == client.get(MANUAL).json() == failed
+    restarted = PublicStore(runtime.store.path, time.time)
+    restarted.migrate()
+    assert restarted.manual_verification(runtime.manual_target).model_dump() == failed
+    assert list(directory.iterdir()) == []
+    assert client.get(BASE + "/tasks/current").json() == {"task": None}
+
+
+def test_manual_verification_database_write_failure_preserves_previous_result(api):
+    client, headers, runtime = api
+    assert (
+        client.put(
+            BASE + "/public-config",
+            json={"expected_version": 0, "domain": "bb.correct.test"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    prior = runtime.store.record_verification(
+        1, runtime.manual_target, "reachable", auth=lambda db: None
+    )
+    with connection(runtime.store.path, write=True) as db:
+        db.execute(
+            "CREATE TRIGGER fail_verification_write BEFORE INSERT ON public_verification "
+            "BEGIN SELECT RAISE(ABORT, 'injected write failure'); END"
+        )
+
+    class Verifier:
+        def verify(self, domain, *, distinguish_failures):
+            assert distinguish_failures
+            raise PermissionError(errno.EACCES, "Challenge directory is not writable")
+
+    runtime.verifier = Verifier()
+    result = client.post(MANUAL, json={"expected_version": 1}, headers=headers)
+    assert result.status_code == 503
+    assert result.json()["error"]["code"] == "storage_unavailable"
+    assert "injected write failure" not in result.text
+    assert client.get(MANUAL).json() == prior.model_dump()
 
 
 @pytest.mark.parametrize("invalidate_by", ["domain_save", "logout"])
