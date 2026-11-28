@@ -232,4 +232,89 @@ describe('federation pairing state', () => {
     state.dismissConflict();
     expect(state.keyConflict.value).toBeNull();
   });
+
+  it('paginates persistent federation events across reloads and distinguishes conflicts from trusted peers', async () => {
+    const api = new FakeApi();
+    const peerV1 = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    const peerV2 = { ...peerV1, domain: 'new-alpha.bb.test', revision: 2 };
+    const charlie = makeInstanceBinding({
+      identity: { instance_id: 'c'.repeat(64), public_key: '9'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerV2] });
+    api.federationEventsResult = async (afterSequence) => {
+      if (afterSequence === 0) {
+        return {
+          items: [
+            {
+              sequence: 1,
+              kind: 'peer_rebound',
+              recorded_at: 1_700_000_001,
+              previous: peerV1,
+              observed: peerV2,
+            },
+          ],
+          next_after_sequence: 1,
+          has_more: true,
+        };
+      }
+      return {
+        items: [
+          {
+            sequence: 2,
+            kind: 'peer_identity_conflict',
+            recorded_at: 1_700_000_002,
+            previous: peerV2,
+            observed: charlie,
+          },
+        ],
+        next_after_sequence: 2,
+        has_more: false,
+      };
+    };
+
+    const state = createFederationState(api);
+    await state.loadStatus();
+
+    expect(api.calls.getFederationEvents).toEqual([
+      [0, 50],
+      [1, 50],
+    ]);
+    expect(state.peers.value).toEqual([peerV2]);
+    expect(state.rebindNotices.value).toEqual([
+      {
+        instanceId: peerV2.identity.instance_id,
+        fromDomain: 'alpha.bb.test',
+        toDomain: 'new-alpha.bb.test',
+        revision: 2,
+        via: 'auto',
+        detectedAt: 1_700_000_001_000,
+        sequence: 1,
+      },
+    ]);
+    expect(state.keyConflict.value).toEqual({
+      action: 'refresh',
+      domain: 'alpha.bb.test',
+      expectedInstanceId: peerV2.identity.instance_id,
+      observedInstanceId: charlie.identity.instance_id,
+      message: 'alpha.bb.test 应答了与预期不一致的实例身份密钥',
+      existingPeer: peerV2,
+      detectedAt: 1_700_000_002_000,
+      sequence: 2,
+    });
+    expect(state.bindingEvents.value.map((ev) => ev.sequence)).toEqual([2, 1]);
+
+    // Dismissing hides the active banners in-session while keeping event history intact.
+    state.dismissRebindNotice(peerV2.identity.instance_id);
+    state.dismissConflict();
+    await state.loadStatus();
+    expect(state.rebindNotices.value).toEqual([]);
+    expect(state.keyConflict.value).toBeNull();
+    expect(state.bindingEvents.value).toHaveLength(2);
+  });
 });

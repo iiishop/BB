@@ -10,6 +10,7 @@ import '../../models/federation_directory_models.dart';
 import '../../services/group_service.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
+import '../chat/federated_chat_pages.dart';
 import 'group_profile_panel.dart';
 import 'profile_panel.dart';
 
@@ -20,6 +21,8 @@ Future<void> openFindUserDialog(
   ProfileGateway? profile,
   Future<void> Function(ChatUser user)? onOpenDirectChat,
   ValueChanged<FederatedDirectChatSelection>? onSelectFederatedDirectChat,
+  Future<void> Function(FederatedDirectChatSelection selection)?
+  onOpenFederatedDirectChat,
   VoidCallback? onSessionExpired,
 }) => openProfileSurface<void>(
   context,
@@ -29,6 +32,7 @@ Future<void> openFindUserDialog(
     profile: profile,
     onOpenDirectChat: onOpenDirectChat,
     onSelectFederatedDirectChat: onSelectFederatedDirectChat,
+    onOpenFederatedDirectChat: onOpenFederatedDirectChat,
     onSessionExpired: onSessionExpired,
   ),
 );
@@ -40,6 +44,7 @@ Future<void> openFederatedGroupProfile(
   required FederatedGroupRef group,
   FederatedLocatedGroup? initialProfile,
   String? localInstanceId,
+  VoidCallback? onGroupsChanged,
   VoidCallback? onSessionExpired,
 }) => openProfileSurface<void>(
   context,
@@ -54,6 +59,7 @@ Future<void> openFederatedGroupProfile(
     group: group,
     initialProfile: initialProfile,
     localInstanceId: localInstanceId,
+    onGroupsChanged: onGroupsChanged,
     onSessionExpired: onSessionExpired,
   ),
 );
@@ -273,6 +279,7 @@ class FederatedUserSearchSheet extends StatefulWidget {
     this.profile,
     this.onOpenDirectChat,
     this.onSelectFederatedDirectChat,
+    this.onOpenFederatedDirectChat,
     this.onSessionExpired,
   });
 
@@ -280,6 +287,8 @@ class FederatedUserSearchSheet extends StatefulWidget {
   final ProfileGateway? profile;
   final Future<void> Function(ChatUser user)? onOpenDirectChat;
   final ValueChanged<FederatedDirectChatSelection>? onSelectFederatedDirectChat;
+  final Future<void> Function(FederatedDirectChatSelection selection)?
+  onOpenFederatedDirectChat;
   final VoidCallback? onSessionExpired;
 
   static const Key queryInputKey = Key('find-user-query-input');
@@ -288,6 +297,7 @@ class FederatedUserSearchSheet extends StatefulWidget {
   static const Key sendMessageKey = Key('federated-user-send-message');
   static const Key disambiguationSheetKey = Key('same-number-pick-sheet');
   static const Key pendingRemoteCardKey = Key('federated-direct-pending-card');
+  static const Key openDirectChatKey = Key('federated-open-direct-chat');
 
   @override
   State<FederatedUserSearchSheet> createState() =>
@@ -533,12 +543,42 @@ class _FederatedUserSearchSheetState extends State<FederatedUserSearchSheet> {
       card: entry.card,
       origin: entry.origin,
     );
-    widget.onSelectFederatedDirectChat?.call(selection);
-    setState(() {
-      _selectedEntry = entry;
-      _pendingRemoteSelection = selection;
-      _step = _UserSearchStep.pendingRemote;
-    });
+    widget.groups.rememberFederatedPeer(selection);
+    if (widget.onSelectFederatedDirectChat != null) {
+      widget.onSelectFederatedDirectChat!.call(selection);
+      setState(() {
+        _selectedEntry = entry;
+        _pendingRemoteSelection = selection;
+        _step = _UserSearchStep.pendingRemote;
+      });
+      return;
+    }
+    await _openRemoteDirectChat(selection);
+  }
+
+  Future<void> _openRemoteDirectChat(
+    FederatedDirectChatSelection selection,
+  ) async {
+    if (!mounted) {
+      return;
+    }
+    final NavigatorState navigator = Navigator.of(context);
+    navigator.pop();
+    if (widget.onOpenFederatedDirectChat != null) {
+      await widget.onOpenFederatedDirectChat!.call(selection);
+      return;
+    }
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => FederatedDirectChatPage(
+          groups: widget.groups,
+          peer: selection.user,
+          peerCard: selection.card,
+          origin: selection.origin,
+          onSessionExpired: widget.onSessionExpired,
+        ),
+      ),
+    );
   }
 
   void _snack(String message) {
@@ -891,88 +931,88 @@ class _FederatedUserSearchSheetState extends State<FederatedUserSearchSheet> {
             ),
           ),
           Expanded(
-            child: Padding(
+            child: ListView(
               padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Container(
-                    key: FederatedUserSearchSheet.pendingRemoteCardKey,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(AppRadius.card),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            const Icon(
-                              Icons.link_rounded,
-                              color: AppColors.accent,
-                              size: 20,
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                            const Expanded(
-                              child: Text(
-                                '已选定跨服联系人（待接阶段③）',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.ink,
-                                ),
+              children: <Widget>[
+                Container(
+                  key: FederatedUserSearchSheet.pendingRemoteCardKey,
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          const Icon(
+                            Icons.link_rounded,
+                            color: AppColors.accent,
+                            size: 20,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          const Expanded(
+                            child: Text(
+                              '已选定跨服联系人（待接阶段③）',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.ink,
                               ),
                             ),
-                            OriginBadgeChip(
-                              origin: selection.origin,
-                              localInstanceId: localId,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        _FactRow(label: '昵称', value: selection.card.username),
-                        const SizedBox(height: 8),
-                        _FactRow(label: 'BB 号', value: selection.card.account),
-                        const SizedBox(height: 8),
-                        _FactRow(label: '归属服', value: originLabel),
-                        const SizedBox(height: 8),
-                        _FactRow(
-                          label: 'instance_id',
-                          value: selection.user.instanceId,
-                        ),
-                        const SizedBox(height: 8),
-                        _FactRow(
-                          label: 'user_id',
-                          value: selection.user.userId,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        Container(
-                          padding: const EdgeInsets.all(AppSpacing.sm + 2),
-                          decoration: BoxDecoration(
-                            color: AppColors.accentSoft,
-                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Text(
-                            '待接动作：跨服私聊会话与消息收发接口将在阶段③接入；客户端已保留完整的 {instance_id, user_id} 引用，不会误发给同号用户。',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.45,
-                              color: AppColors.accentDeep,
-                            ),
+                          OriginBadgeChip(
+                            origin: selection.origin,
+                            localInstanceId: localId,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      _FactRow(label: '昵称', value: selection.card.username),
+                      const SizedBox(height: 8),
+                      _FactRow(label: 'BB 号', value: selection.card.account),
+                      const SizedBox(height: 8),
+                      _FactRow(label: '归属服', value: originLabel),
+                      const SizedBox(height: 8),
+                      _FactRow(
+                        label: 'instance_id',
+                        value: selection.user.instanceId,
+                      ),
+                      const SizedBox(height: 8),
+                      _FactRow(label: 'user_id', value: selection.user.userId),
+                      const SizedBox(height: AppSpacing.md),
+                      Container(
+                        padding: const EdgeInsets.all(AppSpacing.sm + 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.accentSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          '已锁定完整 {instance_id, user_id} 引用，点击下方按钮可立即开始跨服私聊（首条消息送达后即建立双方会话）。',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.45,
+                            color: AppColors.accentDeep,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const Spacer(),
-                  OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('返回'),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                FilledButton(
+                  key: FederatedUserSearchSheet.openDirectChatKey,
+                  onPressed: () => unawaited(_openRemoteDirectChat(selection)),
+                  child: const Text('进入跨服私聊'),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('返回'),
+                ),
+              ],
             ),
           ),
         ],
@@ -1203,6 +1243,7 @@ class FederatedGroupProfileSheet extends StatefulWidget {
     required this.group,
     this.initialProfile,
     this.localInstanceId,
+    this.onGroupsChanged,
     this.onSessionExpired,
   });
 
@@ -1210,10 +1251,12 @@ class FederatedGroupProfileSheet extends StatefulWidget {
   final FederatedGroupRef group;
   final FederatedLocatedGroup? initialProfile;
   final String? localInstanceId;
+  final VoidCallback? onGroupsChanged;
   final VoidCallback? onSessionExpired;
 
   static const Key applyButtonKey = Key('federated-group-apply-button');
   static const Key appliedBannerKey = Key('federated-group-applied-banner');
+  static const Key openChatButtonKey = Key('federated-group-open-chat');
 
   @override
   State<FederatedGroupProfileSheet> createState() =>
@@ -1460,6 +1503,34 @@ class _FederatedGroupProfileSheetState
                           onPressed: _applying ? null : _apply,
                           child: Text(_applying ? '正在提交…' : '申请加入'),
                         ),
+                      const SizedBox(height: AppSpacing.sm),
+                      OutlinedButton.icon(
+                        key: FederatedGroupProfileSheet.openChatButtonKey,
+                        icon: const Icon(Icons.forum_outlined, size: 18),
+                        label: const Text('进入跨服群聊'),
+                        onPressed: () {
+                          final NavigatorState navigator = Navigator.of(
+                            context,
+                          );
+                          navigator.pop();
+                          unawaited(
+                            navigator.push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => FederatedGroupChatPage(
+                                  groups: widget.groups,
+                                  group: group.group,
+                                  name: group.name,
+                                  groupNumber: group.groupNumber,
+                                  origin: group.origin,
+                                  localInstanceId: widget.localInstanceId,
+                                  onGroupsChanged: widget.onGroupsChanged,
+                                  onSessionExpired: widget.onSessionExpired,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
           ),

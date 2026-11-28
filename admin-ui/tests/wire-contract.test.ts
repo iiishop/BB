@@ -158,6 +158,12 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(sorted(Object.keys(schema('ConfirmInvitation').properties ?? {}))).toEqual(
       sorted(['invitation', 'issuer_domain']),
     );
+    expect(sorted(Object.keys(schema('FederationBindingEvent').properties ?? {}))).toEqual(
+      sorted(['sequence', 'kind', 'recorded_at', 'previous', 'observed']),
+    );
+    expect(sorted(Object.keys(schema('FederationBindingEvents').properties ?? {}))).toEqual(
+      sorted(['items', 'next_after_sequence', 'has_more']),
+    );
   });
 
   it('keeps federation required fields identical to the OpenAPI contract', () => {
@@ -183,6 +189,15 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
       sorted(['payload', 'signature']),
     );
     expect(sorted(schema('ConfirmInvitation').required ?? [])).toEqual(['invitation']);
+    expect(sorted(schema('FederationBindingEvent').required ?? [])).toEqual(
+      sorted(['sequence', 'kind', 'recorded_at', 'previous', 'observed']),
+    );
+    expect(sorted(schema('FederationBindingEvents').required ?? [])).toEqual(
+      sorted(['items', 'next_after_sequence', 'has_more']),
+    );
+    expect(sorted(schema('FederationBindingEvent').properties?.kind?.enum ?? [])).toEqual(
+      sorted(['peer_rebound', 'peer_identity_conflict']),
+    );
   });
 
   it('keeps classification, stage, action and check vocabularies identical', () => {

@@ -12,6 +12,7 @@ import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
+import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_query.dart';
@@ -31,6 +32,7 @@ import 'chat_header.dart';
 import 'chat_reply_helpers.dart';
 import 'chat_system_entry.dart';
 import 'clipboard_paste.dart';
+import 'federated_chat_pages.dart';
 import 'media_actions.dart';
 import 'media_save.dart';
 import 'media_viewer.dart';
@@ -2677,6 +2679,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openFederatedGroupView() async {
+    final GroupConversationItem? group = widget.group;
+    final GroupService? groups = widget.groups;
+    if (group == null || groups == null) {
+      return;
+    }
+    try {
+      final String localId = await groups.resolveLocalInstanceId();
+      if (!mounted) {
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => FederatedGroupChatPage(
+            groups: groups,
+            group: FederatedGroupRef(
+              instanceId: localId,
+              groupId: group.conversation.id,
+            ),
+            name: group.displayName,
+            groupNumber: group.groupNumber,
+            localInstanceId: localId,
+            onGroupsChanged: widget.onGroupsChanged,
+          ),
+        ),
+      );
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        _snack(failure.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        _snack('打开跨服群聊失败，请重试');
+      }
+    }
+  }
+
   Future<void> _openSenderProfile(String senderAccount) async {
     if (_modalCovers > 0 ||
         senderAccount.isEmpty ||
@@ -2745,6 +2784,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         peerPresence: _isGroup ? null : _presenceOfPeer,
         embedded: widget.embedded,
         leading: widget.leading,
+        extraAction: _isGroup && widget.groups != null && !_revoked
+            ? IconButton(
+                key: const Key('chat-open-federated-group'),
+                tooltip: '跨服群聊视图',
+                icon: const Icon(Icons.public_rounded),
+                onPressed: () => unawaited(_openFederatedGroupView()),
+              )
+            : null,
       ),
       body: AnimatedPadding(
         key: ChatPage.keyboardBodyKey,

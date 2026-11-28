@@ -83,7 +83,13 @@ onBeforeUnmount(() => {
               <div class="fed-diff__arrow">≠</div>
               <div class="fed-diff__side">
                 <span>{{ conflict.domain }} 实际应答</span>
-                <b>另一密钥（未匹配）</b>
+                <b>
+                  {{
+                    conflict.observedInstanceId
+                      ? shortFingerprint(conflict.observedInstanceId)
+                      : '另一密钥（未匹配）'
+                  }}
+                </b>
               </div>
               <span class="fed-tag fed-tag--rust">不同实例</span>
             </div>
@@ -104,6 +110,11 @@ onBeforeUnmount(() => {
             <div class="fed-dsec">
               <span class="fed-cap">预期完整身份密钥</span>
               <div class="fed-fp">{{ formatFingerprint(conflict.expectedInstanceId) }}</div>
+            </div>
+
+            <div v-if="conflict.observedInstanceId" class="fed-dsec">
+              <span class="fed-cap">实际观察到的异钥指纹</span>
+              <div class="fed-fp">{{ formatFingerprint(conflict.observedInstanceId) }}</div>
             </div>
 
             <div class="fed-dsec fed-dsec--risk">

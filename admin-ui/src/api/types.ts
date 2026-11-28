@@ -151,6 +151,22 @@ export interface FederationStatus {
   peers: InstanceBinding[];
 }
 
+export type FederationBindingEventKind = 'peer_rebound' | 'peer_identity_conflict';
+
+export interface FederationBindingEvent {
+  sequence: number;
+  kind: FederationBindingEventKind;
+  recorded_at: number;
+  previous: InstanceBinding;
+  observed: InstanceBinding;
+}
+
+export interface FederationBindingEvents {
+  items: FederationBindingEvent[];
+  next_after_sequence: number;
+  has_more: boolean;
+}
+
 export interface BindDomain {
   domain: string;
   expected_revision: number;

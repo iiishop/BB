@@ -5,6 +5,7 @@ import type {
   AdminSession,
   AdminTask,
   CurrentTask,
+  FederationBindingEvents,
   FederationStatus,
   InstanceBinding,
   PublicConfig,
@@ -110,6 +111,14 @@ export class FakeApi implements AdminApi {
   authorizeResult: () => Promise<AdminTask> = async () =>
     makeTask({ seq: 2, stage: 'verifying', classification: 'running', allowed_actions: [] });
   federationStatusResult: () => Promise<FederationStatus> = async () => makeFederationStatus();
+  federationEventsResult: (
+    afterSequence: number,
+    limit: number,
+  ) => Promise<FederationBindingEvents> = async (afterSequence) => ({
+    items: [],
+    next_after_sequence: afterSequence,
+    has_more: false,
+  });
   bindFederationResult: (expectedRevision: number, domain: string) => Promise<InstanceBinding> =
     async (expectedRevision, domain) =>
       makeInstanceBinding({ domain, revision: expectedRevision + 1 });
@@ -142,6 +151,7 @@ export class FakeApi implements AdminApi {
     authorizeTask: [] as unknown[][],
     subscribeTask: [] as unknown[][],
     getFederationStatus: 0,
+    getFederationEvents: [] as unknown[][],
     bindFederationDomain: [] as unknown[][],
     inviteFederationPeer: [] as unknown[][],
     confirmFederationInvitation: [] as unknown[][],
@@ -215,6 +225,11 @@ export class FakeApi implements AdminApi {
   getFederationStatus = vi.fn(async () => {
     this.calls.getFederationStatus += 1;
     return this.federationStatusResult();
+  });
+
+  getFederationEvents = vi.fn(async (afterSequence = 0, limit = 50) => {
+    this.calls.getFederationEvents.push([afterSequence, limit]);
+    return this.federationEventsResult(afterSequence, limit);
   });
 
   bindFederationDomain = vi.fn(async (expectedRevision: number, domain: string) => {

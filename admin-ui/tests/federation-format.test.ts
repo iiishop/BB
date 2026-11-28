@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   computeSasWords,
@@ -41,6 +43,32 @@ describe('federation formatting and verification helpers', () => {
     expect(new Set(a).size).toBe(4);
     expect(a).toEqual(b);
     expect(a).not.toEqual(c);
+  });
+
+  it('matches official bb-zh-cn-64-v1 vectors from server/contract/federation-pairing-words-v1.json', () => {
+    const raw = readFileSync(
+      resolve(process.cwd(), '../server/contract/federation-pairing-words-v1.json'),
+      'utf8',
+    );
+    const spec = JSON.parse(raw) as {
+      word_list_version: string;
+      words: string[];
+      vectors: Array<{
+        name: string;
+        issuer_id: string;
+        recipient_id: string;
+        issuer_domain: string;
+        words: string[];
+      }>;
+    };
+    expect(spec.word_list_version).toBe('bb-zh-cn-64-v1');
+    expect(spec.words).toHaveLength(64);
+    for (const vec of spec.vectors) {
+      expect(
+        computeSasWords(vec.issuer_id, vec.recipient_id, vec.issuer_domain),
+        vec.name,
+      ).toEqual(vec.words);
+    }
   });
 
   it('parses valid SignedInvitation JSON and rejects malformed or mismatched recipients', () => {

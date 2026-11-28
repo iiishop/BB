@@ -7,6 +7,7 @@ import type {
   ConfirmInvitation,
   CurrentTask,
   ErrorField,
+  FederationBindingEvents,
   FederationStatus,
   InstanceBinding,
   PeerEndpoint,
@@ -129,6 +130,7 @@ export interface AdminApi {
   authorizeTask(taskId: string, managementToken: string): Promise<AdminTask>;
   subscribeTask(taskId: string, afterSeq: number, handlers: TaskStreamHandlers): () => void;
   getFederationStatus(): Promise<FederationStatus>;
+  getFederationEvents(afterSequence?: number, limit?: number): Promise<FederationBindingEvents>;
   bindFederationDomain(expectedRevision: number, domain: string): Promise<InstanceBinding>;
   inviteFederationPeer(domain: string, instanceId: string): Promise<SignedInvitation>;
   confirmFederationInvitation(
@@ -264,6 +266,15 @@ export function createAdminApi(
       };
     },
     getFederationStatus: () => request<FederationStatus>('/federation'),
+    getFederationEvents: (afterSequence = 0, limit = 50) => {
+      const normalizedAfter = Math.max(0, Math.floor(afterSequence));
+      const normalizedLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+      const params = new URLSearchParams({
+        after_sequence: String(normalizedAfter),
+        limit: String(normalizedLimit),
+      });
+      return request<FederationBindingEvents>(`/federation/events?${params.toString()}`);
+    },
     bindFederationDomain: (expectedRevision, domain) =>
       request<InstanceBinding>('/federation/binding', {
         method: 'PUT',
