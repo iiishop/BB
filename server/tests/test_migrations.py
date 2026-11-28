@@ -50,10 +50,13 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
             "read_text",
             lambda p, **kwargs: (
                 ""
-                if p.name in {
+                if p.name
+                in {
                     "011_group_profile_revision.sql",
                     "012_chat_alerts.sql",
                     "013_chat_replies.sql",
+                    "014_notice_changes.sql",
+                    "015_management_profiles.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -101,7 +104,9 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
             Path,
             "read_text",
             lambda p, **kwargs: (
-                "" if p.name == "014_notice_changes.sql" else read_text(p, **kwargs)
+                ""
+                if p.name in {"014_notice_changes.sql", "015_management_profiles.sql"}
+                else read_text(p, **kwargs)
             ),
         )
         migrate(path)
@@ -162,6 +167,13 @@ def test_upgrade_step1_preserves_old_accounts_and_sessions(tmp_path):
             "account": "12345678",
             "username": "Old user",
         }
+        with connection(path) as db:
+            assert (
+                db.execute(
+                    "SELECT registered_at FROM users WHERE account='12345678'"
+                ).fetchone()[0]
+                is None
+            )
         assert (
             api.get("/users/12345678/profile", headers=headers).json()["signature"]
             is None

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import secrets
+from contextlib import contextmanager
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -98,6 +99,19 @@ class AdminStore:
     def session(self, token):
         with connection(self.path) as db:
             return self._response(self._session(db, token, self.clock()))
+
+    @contextmanager
+    def profile_edit(self, token, csrf):
+        # Serialize with logout/password changes until the separate business
+        # transaction commits. This transaction changes no management rows.
+        with connection(self.path, write=True) as db:
+            session = self._session(db, token, self.clock())
+            self._csrf(session, csrf)
+            if session["must_change_password"]:
+                raise ContractError(
+                    403, "password_change_required", "请先修改管理员初始密码"
+                )
+            yield
 
     def login(self, username, password):
         with connection(self.path, write=True) as db:

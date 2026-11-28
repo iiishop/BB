@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from argon2 import PasswordHasher
 from bb_auth_contract.cover import DEFAULT_HEADER, MAX_COVER_BYTES, MAX_DISPLAY_BYTES
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont, ImageOps, PngImagePlugin
@@ -275,12 +276,24 @@ def test_legacy_wrong_hash_alias_is_rechecked_after_restart(
             if int(file.name[:3]) <= schema_version:
                 db.executescript(file.read_text())
         db.execute(f"PRAGMA user_version={schema_version}")
+        alice, bob = "10000001", "10000002"
+        password_hash = PasswordHasher().hash("Abc123")
+        db.executemany(
+            "INSERT INTO users(account,username,password) VALUES (?,?,?)",
+            [(alice, "Alice", password_hash), (bob, "Other", password_hash)],
+        )
     with monkeypatch.context() as patch:
         # Populate using the profile routes before running the real upgrade.
         patch.setattr("bb_server.app.migrate", lambda _path: None)
         with TestClient(create_app(path)) as api:
-            alice, a = login(api)
-            bob, b = login(api, "Other")
+            headers = []
+            for account in (alice, bob):
+                logged_in = api.post(
+                    "/auth/login", json={"account": account, "password": "Abc123"}
+                )
+                assert logged_in.status_code == 200, logged_in.text
+                headers.append({"Authorization": f"Bearer {logged_in.json()['token']}"})
+            a, b = headers
             saved = upload(api, a, first)
             assert saved.status_code == 200
     with closing(sqlite3.connect(path)) as db, db:

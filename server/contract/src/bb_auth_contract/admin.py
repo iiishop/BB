@@ -3,7 +3,19 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
+
+from .chat import Account
+from .conversation import GroupNumber
+from .group import AvatarBytes, Name
+from .profile import nickname
 
 PREFIX = "/admin/api"
 COOKIE = "bb_admin_session"
@@ -29,6 +41,102 @@ class AdminSession(AdminModel):
     must_change_password: bool
     csrf_token: str = Field(repr=False)
     expires_at: float
+
+
+class AdminProfilePageQuery(AdminModel):
+    after: Account | None = Field(
+        default=None, description="Previous page's next_cursor."
+    )
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class AdminProfileAvatar(AdminModel):
+    avatar_url: str
+    avatar_version: str
+
+
+class AdminGroupCreator(AdminModel):
+    account: Account
+    username: str
+
+
+class AdminUser(AdminGroupCreator, AdminProfileAvatar):
+    registered_at: str | None = Field(
+        description="UTC. Null for accounts predating registration timestamps."
+    )
+    last_spoke_at: str | None = Field(
+        description="UTC. Null if no retained user-authored chat message exists."
+    )
+
+
+class AdminGroup(AdminProfileAvatar):
+    group_number: GroupNumber
+    name: Name
+    creator: AdminGroupCreator
+    created_at: str = Field(description="UTC creation time.")
+    last_spoke_at: str | None = Field(
+        description="UTC. Null if no retained user-authored group message exists."
+    )
+    status: Literal["active", "dissolved"]
+
+
+class AdminGroupMember(AdminGroupCreator, AdminProfileAvatar):
+    role: Literal["owner", "member"]
+
+
+class AdminUserPage(AdminModel):
+    items: list[AdminUser]
+    next_cursor: Account | None
+
+
+class AdminGroupPage(AdminModel):
+    items: list[AdminGroup]
+    next_cursor: GroupNumber | None
+
+
+class AdminGroupMemberPage(AdminModel):
+    items: list[AdminGroupMember]
+    next_cursor: Account | None
+
+
+class _AdminAvatarEdit(AdminModel):
+    avatar: AvatarBytes | None = Field(
+        default=None, description="PNG, JPEG or WebP, at most 5 MiB decoded."
+    )
+    reset_avatar: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_avatar_action(self):
+        if self.avatar is not None and self.reset_avatar:
+            raise ValueError("select one avatar action")
+        return self
+
+
+class AdminUserEdit(_AdminAvatarEdit):
+    username: str | None = Field(
+        default=None, description="Omit to preserve; trims to 3–24 characters."
+    )
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value):
+        return nickname(value)
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.username is None and self.avatar is None and not self.reset_avatar:
+            raise ValueError("select at least one profile field")
+        return self
+
+
+class AdminGroupEdit(_AdminAvatarEdit):
+    name: Name | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.name is None and self.avatar is None and not self.reset_avatar:
+            raise ValueError("select at least one profile field")
+        return self
 
 
 class DraftSave(AdminModel):
