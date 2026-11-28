@@ -14,6 +14,7 @@ from bb_auth_contract.federation_chat import (
 from . import chat_store
 from .chat import fail
 from .federation import payload_digest
+from .federation_tombstones import require_local_user, require_remote_user
 from .storage import connection
 
 
@@ -25,10 +26,8 @@ def conversation_id(first, second):
 
 
 def _session(db, local_user, peer, sid):
-    if not db.execute(
-        "SELECT 1 FROM users WHERE federation_id=?", (local_user.user_id,)
-    ).fetchone():
-        fail(404, "not_found")
+    require_local_user(db, local_user.user_id)
+    require_remote_user(db, peer)
     db.execute(
         """INSERT INTO federation_direct_sessions(id,local_user_id,peer_instance,peer_user_id)
            VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING""",

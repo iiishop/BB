@@ -17,6 +17,7 @@ from bb_auth_contract.media import THUMB_MAX_BYTES
 
 from . import avatars, chat_store, groups
 from .chat import fail
+from .federation_tombstones import require_remote_user
 from .storage import connection
 
 
@@ -64,7 +65,7 @@ class DirectoryStore:
     @staticmethod
     def viewer_card(db, instance_id, account):
         row = db.execute(
-            "SELECT account,username,federation_id FROM users WHERE account=?",
+            "SELECT account,username,federation_id FROM users WHERE account=? AND deleted_at IS NULL",
             (account,),
         ).fetchone()
         if row is None:
@@ -80,7 +81,7 @@ class DirectoryStore:
             db.create_function("bb_casefold", 1, str.casefold, deterministic=True)
             rows = db.execute(
                 """SELECT account,username,federation_id FROM users
-                   WHERE account>? AND (account=? OR instr(bb_casefold(username),?)>0)
+                   WHERE deleted_at IS NULL AND account>? AND (account=? OR instr(bb_casefold(username),?)>0)
                    ORDER BY account LIMIT ?""",
                 (
                     body.after_account or "",
@@ -99,7 +100,7 @@ class DirectoryStore:
     def user(self, instance_id, body):
         with connection(self.path) as db:
             row = db.execute(
-                "SELECT account,username,federation_id FROM users WHERE federation_id=?",
+                "SELECT account,username,federation_id FROM users WHERE federation_id=? AND deleted_at IS NULL",
                 (body.user_id,),
             ).fetchone()
         return user_card(instance_id, row) if row else None
@@ -140,6 +141,7 @@ class DirectoryStore:
             )
 
     def _record(self, db, instance_id, group, user, actor, kind):
+        require_remote_user(db, user)
         if db.execute(
             """SELECT 1 FROM federation_group_members
                WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
@@ -222,7 +224,11 @@ class DirectoryStore:
     def applications(self, instance_id, account, body):
         with connection(self.path) as db:
             return self._page(
-                db, instance_id, body, "r.kind='application' AND g.owner=?", (account,)
+                db,
+                instance_id,
+                body,
+                "r.kind='application' AND g.owner=? AND g.federation_owner_instance IS NULL",
+                (account,),
             )
 
     def invitations(self, instance_id, body):

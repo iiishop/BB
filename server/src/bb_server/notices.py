@@ -165,6 +165,8 @@ def forward_group_applications(db, group, new_owner, now):
     publish_changes(db, rows, now)
     for row in rows:
         db.execute("UPDATE bb_notices SET request_id=NULL WHERE id=?", (row["id"],))
+        if new_owner is None:
+            continue
         insert(
             db,
             new_owner,

@@ -160,21 +160,30 @@ def create_app(
                     except (sqlite3.Error, OSError) as error:
                         storage_failure(error, route="federation_rebind")
 
-        async def recover_chat():
+        async def recover_federation(steps, route):
             while not stop.is_set():
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
                 except TimeoutError:
-                    for step in (recovery.deliver_next, recovery.sync_next):
+                    for step in steps:
                         try:
                             await run_in_threadpool(step)
                         except (sqlite3.Error, OSError) as error:
-                            storage_failure(error, route="federation_recovery")
+                            storage_failure(error, route=route)
 
         workers = [
             asyncio.create_task(maintain()),
             asyncio.create_task(announce_bindings()),
-            asyncio.create_task(recover_chat()),
+            asyncio.create_task(
+                recover_federation(
+                    (recovery.deliver_next, recovery.sync_next), "federation_recovery"
+                )
+            ),
+            asyncio.create_task(
+                recover_federation(
+                    (cross_chat.lifecycle.sync_next,), "federation_lifecycle"
+                )
+            ),
         ]
         try:
             yield

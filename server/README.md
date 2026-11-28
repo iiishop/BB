@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=20` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=21` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -99,3 +99,5 @@ uv run --project server --locked python -m bb_server.export_admin_openapi server
 主动解除后保留已获准的历史，重新配对使用新代际。见 [主动解除与重新配对](contract/federation-unpair-v1.md)。
 
 群主服既有附件的分块读取及设备缓存见 [跨服群媒体](contract/federation-media-v1.md)。
+
+跨服注销、群主继任、群解散和离线删除同步见 [跨服生命周期](contract/federation-lifecycle-v1.md)。

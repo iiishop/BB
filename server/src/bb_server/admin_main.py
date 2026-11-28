@@ -7,8 +7,8 @@ from pathlib import Path
 import uvicorn
 
 from bb_server.admin import create_admin_app
-from bb_server.federation_store import FederationStore
 from bb_server.admin_profiles import AdminProfiles
+from bb_server.federation_store import FederationStore
 from bb_server.public_challenge import directory_for
 from bb_server.public_runtime import PublicRuntime
 

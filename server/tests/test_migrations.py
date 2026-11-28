@@ -21,7 +21,7 @@ def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeyp
             "read_text",
             lambda p, **kwargs: (
                 ""
-                if p.name.startswith(("016_", "017_", "018_"))
+                if p.name.startswith(("016_", "017_", "018_", "019_", "020_", "021_"))
                 else read_text(p, **kwargs)
             ),
         )
@@ -31,8 +31,15 @@ def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeyp
         db.execute(
             "INSERT INTO users(account,username,password) VALUES ('12345678','Owner','$argon2id$fixture')"
         )
-        group = create_group_conversation(
-            db, "12345678", "12345678", "Original", "", "time"
+        group = "group:" + "d" * 32
+        db.execute(
+            "INSERT INTO chat_conversations(id,kind,created_at) VALUES (?,'group','time')",
+            (group,),
+        )
+        db.execute(
+            """INSERT INTO chat_groups(conversation_id,group_number,owner,name,description)
+               VALUES (?,'12345678','12345678','Original','')""",
+            (group,),
         )
         old = (
             "a" * 32,
@@ -106,6 +113,7 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
                     "018_federation_pair_generation.sql",
                     "019_management_profiles.sql",
                     "020_account_deletion.sql",
+                    "021_federation_lifecycle.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -171,6 +179,7 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
                     "018_federation_pair_generation.sql",
                     "019_management_profiles.sql",
                     "020_account_deletion.sql",
+                    "021_federation_lifecycle.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -470,3 +479,59 @@ def test_v8_chat_migration_rollback_and_retry_preserve_live_wire_state(
     with sqlite3.connect(path) as db:
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("standalone_version", [15, 16])
+def test_upgrade_standalone_dea538_layout_preserves_deletions(
+    tmp_path, monkeypatch, standalone_version
+):
+    path = tmp_path / "standalone-dea538.sqlite"
+    read_text = Path.read_text
+    with monkeypatch.context() as old_schema:
+        old_schema.setattr(
+            Path,
+            "read_text",
+            lambda p, **kwargs: (
+                ""
+                if p.name.startswith(
+                    ("015_", "016_", "017_", "018_", "019_", "020_", "021_")
+                )
+                else read_text(p, **kwargs)
+            ),
+        )
+        migrate(path)
+    scripts = Path(__file__).parents[1] / "src/bb_server/migrations"
+    with sqlite3.connect(path) as db:
+        db.executescript((scripts / "019_management_profiles.sql").read_text())
+        db.execute(
+            "INSERT INTO users(account,username,password,registered_at) VALUES ('12345678','Founder','$argon2id$fixture','original-time')"
+        )
+        if standalone_version == 16:
+            db.executescript((scripts / "020_account_deletion.sql").read_text())
+            db.execute(
+                "UPDATE users SET deleted_at='retired-time' WHERE account='12345678'"
+            )
+        db.execute(f"PRAGMA user_version={standalone_version}")
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        user = db.execute(
+            "SELECT federation_id,registered_at,deleted_at FROM users"
+        ).fetchone()
+        assert user["registered_at"] == "original-time"
+        assert user["deleted_at"] == (
+            "retired-time" if standalone_version == 16 else None
+        )
+        assert len(user["federation_id"]) == 32
+        assert not db.execute("SELECT * FROM federation_group_messages").fetchall()
+        events = [
+            json.loads(row["payload"])
+            for row in db.execute("SELECT payload FROM federation_lifecycle_events")
+        ]
+        assert events == (
+            [{"kind": "account_deleted", "user_id": user["federation_id"]}]
+            if standalone_version == 16
+            else []
+        )
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()

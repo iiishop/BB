@@ -30,6 +30,11 @@ from fastapi import Depends, Response
 
 from .chat import fail
 from .federation import payload_digest
+from .federation_tombstones import (
+    require_local_user,
+    require_remote_group,
+    require_remote_user,
+)
 from .storage import connection
 
 _UNFINISHED = ("pending", "sending", "uncertain")
@@ -115,6 +120,17 @@ class Recovery:
         key = (viewer.user_id, target, target_id, body.kind, message.client_nonce)
         digest = payload_digest("outbox", body)
         with connection(self.path, write=True) as db:
+            require_local_user(db, viewer.user_id)
+            if body.kind == "direct":
+                require_remote_user(db, message.peer)
+            elif generation == "local":
+                if not db.execute(
+                    "SELECT 1 FROM chat_groups WHERE conversation_id=? AND status='active'",
+                    (target_id,),
+                ).fetchone():
+                    fail(404, "not_found")
+            else:
+                require_remote_group(db, message.group)
             row = db.execute(
                 """SELECT * FROM federation_outbox
                    WHERE viewer_id=? AND target_instance=? AND target_id=? AND kind=? AND nonce=?""",

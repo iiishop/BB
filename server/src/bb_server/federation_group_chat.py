@@ -12,13 +12,19 @@ from bb_auth_contract.federation_chat import (
     GroupHistoryPage,
     GroupRoster,
 )
-from bb_auth_contract.federation_directory import UserRef
+from bb_auth_contract.federation_directory import RequestPage, UserRef
+from bb_auth_contract.federation_lifecycle import GroupDissolution
 
-from . import chat_store, groups
+from . import chat_media_gc, chat_store, groups, notices
 from .chat import fail, media_view
 from .federation import payload_digest
 from .federation_directory_store import group_request
 from .federation_media import read_chunk
+from .federation_tombstones import (
+    require_local_user,
+    require_remote_group,
+    require_remote_user,
+)
 from .storage import connection
 
 
@@ -57,12 +63,26 @@ def _require_grant(db, local, group_id, viewer):
     return grant
 
 
-def _enrollment(db, group_id, request_id):
+_APPLICATIONS = """
+    SELECT r.*,NULL AS native_account,g.name,g.owner,g.status,
+           g.federation_owner_instance,g.federation_owner_user_id
+    FROM federation_group_requests r JOIN chat_groups g ON g.conversation_id=r.group_id
+    WHERE r.group_id=?
+    UNION ALL
+    SELECT r.id,r.conversation_id,?,u.federation_id,?,u.federation_id,'application',
+           r.application_at,r.state,r.account,g.name,g.owner,g.status,
+           g.federation_owner_instance,g.federation_owner_user_id
+    FROM chat_group_join_requests r JOIN chat_groups g ON g.conversation_id=r.conversation_id
+    JOIN users u ON u.account=r.account
+    WHERE r.conversation_id=? AND r.application_at IS NOT NULL
+      AND g.federation_owner_instance IS NOT NULL
+"""
+
+
+def _enrollment(db, local, group_id, request_id):
     row = db.execute(
-        """SELECT r.*,g.name,g.owner,g.status FROM federation_group_requests r
-           JOIN chat_groups g ON g.conversation_id=r.group_id
-           WHERE r.group_id=? AND r.id=?""",
-        (group_id, request_id),
+        f"SELECT * FROM ({_APPLICATIONS}) WHERE id=?",
+        (group_id, local, local, group_id, request_id),
     ).fetchone()
     if row is None:
         fail(404, "not_found")
@@ -71,25 +91,42 @@ def _enrollment(db, group_id, request_id):
     return row
 
 
+def _remote_owner(group, viewer):
+    return viewer is not None and _ref_key(viewer) == (
+        group["federation_owner_instance"],
+        group["federation_owner_user_id"],
+    )
+
+
 def _authorize_decision(row, owner, target):
-    if owner is not None:
-        if row["kind"] != "application" or row["owner"] != owner:
+    if row["kind"] == "application":
+        authorized = (
+            _remote_owner(row, owner)
+            if isinstance(owner, UserRef)
+            else owner is not None and groups.local_owner(row) == owner
+        )
+        if not authorized:
             fail(403, "forbidden")
-    elif row["kind"] != "invitation" or _ref_key(target) != (
-        row["user_instance"],
-        row["user_id"],
+    elif (
+        owner is not None
+        or target is None
+        or _ref_key(target) != (row["user_instance"], row["user_id"])
     ):
         fail(403, "forbidden")
 
 
 def _join(db, group_id, card):
+    require_remote_user(db, card.user)
     db.execute(
         """INSERT INTO federation_group_members
-           (group_id,user_instance,user_id,account,username,active,revision,visible_after)
-           VALUES (?,?,?,?,?,1,1,(SELECT last_position FROM chat_conversations WHERE id=?))
+           (group_id,user_instance,user_id,account,username,active,revision,visible_after,joined_after_event,join_order)
+           VALUES (?,?,?,?,?,1,1,(SELECT last_position FROM chat_conversations WHERE id=?),
+                   coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0),
+                   (SELECT coalesce(max(join_order),0)+1 FROM federation_group_members))
            ON CONFLICT(group_id,user_instance,user_id) DO UPDATE SET
              account=excluded.account,username=excluded.username,active=1,
-             revision=federation_group_members.revision+1,visible_after=excluded.visible_after
+             revision=federation_group_members.revision+1,visible_after=excluded.visible_after,
+             joined_after_event=excluded.joined_after_event,join_order=excluded.join_order
            WHERE federation_group_members.active=0""",
         (group_id, *_ref_key(card.user), card.account, card.username, group_id),
     )
@@ -166,12 +203,46 @@ class GroupChat:
         self.clock = clock
         self.media_root = media_root
 
-    def approval_target(self, local, account, body):
+    def applications(self, local, body, owner):
+        group_id = body.group.group_id
+        with connection(self.path) as db:
+            group = groups.by_id(db, group_id)
+            groups.active(group)
+            if isinstance(owner, UserRef):
+                if not _remote_owner(group, owner):
+                    fail(403, "forbidden")
+            else:
+                groups.require_owner(group, owner)
+            rows = db.execute(
+                f"""SELECT * FROM ({_APPLICATIONS})
+                    WHERE kind='application' AND state='pending' AND id<?
+                    ORDER BY id DESC LIMIT ?""",
+                (
+                    group_id,
+                    local,
+                    local,
+                    group_id,
+                    body.before_request_id or "g",
+                    body.limit + 1,
+                ),
+            ).fetchall()
+        return RequestPage(
+            items=[group_request(local, row) for row in rows[: body.limit]],
+            next_before_request_id=rows[body.limit - 1]["id"]
+            if len(rows) > body.limit
+            else None,
+        )
+
+    def enrollment_kind(self, local, body):
+        with connection(self.path) as db:
+            return _enrollment(db, local, body.group.group_id, body.request_id)["kind"]
+
+    def approval_target(self, local, owner, body):
         """Check owner and state before contacting the applicant's home."""
         with connection(self.path) as db:
-            row = _enrollment(db, body.group.group_id, body.request_id)
-            _authorize_decision(row, account, None)
-            if row["state"] != "pending" or not body.accept:
+            row = _enrollment(db, local, body.group.group_id, body.request_id)
+            _authorize_decision(row, owner, None)
+            if row["state"] != "pending" or not body.accept or row["native_account"]:
                 return None
             if row["user_instance"] == local:
                 fail(409, "local_group_operation")
@@ -181,12 +252,29 @@ class GroupChat:
         group_id = body.group.group_id
         state = "accepted" if body.accept else "rejected"
         with connection(self.path, write=True) as db:
-            row = _enrollment(db, group_id, body.request_id)
+            row = _enrollment(db, local, group_id, body.request_id)
             _authorize_decision(row, owner, card.user if card else None)
             if row["state"] == state:
                 return EnrollmentResult(request=group_request(local, row), state=state)
             if row["state"] != "pending":
                 fail(409, "decision_conflict")
+            if row["native_account"] is not None:
+                now = chat_store.timestamp(self.clock)
+                if body.accept:
+                    groups.join_member(db, group_id, row["native_account"], now)
+                db.execute(
+                    "UPDATE chat_group_join_requests SET state=? WHERE id=?",
+                    (state, row["id"]),
+                )
+                notices.invalidate_for_request(db, row["id"], now)
+                groups.application_result(
+                    db,
+                    groups.by_id(db, group_id),
+                    row["native_account"],
+                    body.accept,
+                    now,
+                )
+                return EnrollmentResult(request=group_request(local, row), state=state)
             if body.accept:
                 if card is None or _ref_key(card.user) != (
                     row["user_instance"],
@@ -206,22 +294,63 @@ class GroupChat:
             return EnrollmentResult(request=group_request(local, row), state=state)
 
     def leave(self, local, group, viewer, *, owner=None):
-        if viewer.instance_id == local:
-            fail(409, "local_group_operation")
         with connection(self.path, write=True) as db:
             row = groups.by_id(db, group.group_id)
             groups.active(row)
-            if owner is not None:
+            if isinstance(owner, UserRef):
+                if not _remote_owner(row, owner):
+                    fail(403, "forbidden")
+            elif owner is not None:
                 groups.require_owner(row, owner)
+            if _remote_owner(row, viewer):
+                fail(409, "group_owner_required")
             before = _grant(db, local, group.group_id, viewer)
             if before.revision == 0:
                 fail(404, "not_found")
-            db.execute(
-                """UPDATE federation_group_members SET active=0,revision=revision+1
-                   WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
-                (group.group_id, *_ref_key(viewer)),
-            )
+            if viewer.instance_id == local:
+                if not isinstance(owner, UserRef):
+                    fail(409, "local_group_operation")
+                account = db.execute(
+                    "SELECT account FROM users WHERE federation_id=?", (viewer.user_id,)
+                ).fetchone()[0]
+                now = chat_store.timestamp(self.clock)
+                if chat_store.set_group_membership(
+                    db, group.group_id, account, False, now
+                ):
+                    notices.insert(
+                        db,
+                        account,
+                        "group_member_removed",
+                        "移出群聊",
+                        f"你已被移出「{row['name']}」",
+                        now,
+                        link=groups.link(row),
+                    )
+            else:
+                db.execute(
+                    """UPDATE federation_group_members SET active=0,revision=revision+1
+                       WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
+                    (group.group_id, *_ref_key(viewer)),
+                )
             return _grant(db, local, group.group_id, viewer)
+
+    def dissolve(self, local, body, *, owner=None):
+        with connection(self.path, write=True) as db:
+            group = groups.by_id(db, body.group.group_id)
+            if owner is None:
+                if not _remote_owner(group, body.viewer):
+                    fail(403, "forbidden")
+                actor = db.execute(
+                    """SELECT username FROM federation_group_members
+                       WHERE group_id=? AND user_instance=? AND user_id=?""",
+                    (body.group.group_id, *_ref_key(body.viewer)),
+                ).fetchone()[0]
+            else:
+                groups.require_owner(group, owner)
+                actor = groups.username(db, owner)
+            if groups.dissolve(db, group, actor, chat_store.timestamp(self.clock)):
+                chat_media_gc.release(db)
+        return GroupDissolution(group=body.group)
 
     def send(self, local, body, *, expected_revision=None):
         group_id, viewer = body.group.group_id, body.viewer
@@ -343,13 +472,17 @@ class GroupChat:
             rows = db.execute(
                 """SELECT * FROM (
                     SELECT ? AS instance_id,u.federation_id AS user_id,m.account,u.username,
-                           CASE WHEN m.account=g.owner THEN 'owner' ELSE 'member' END AS role
+                           CASE WHEN m.account=g.owner AND g.federation_owner_instance IS NULL
+                                THEN 'owner' ELSE 'member' END AS role
                     FROM chat_group_members m JOIN users u USING(account)
                     JOIN chat_groups g ON g.conversation_id=m.conversation_id
                     WHERE m.conversation_id=? AND m.active=1
                     UNION ALL
-                    SELECT user_instance,user_id,account,username,'member'
-                    FROM federation_group_members WHERE group_id=? AND active=1
+                    SELECT user_instance,user_id,account,username,
+                           CASE WHEN user_instance=g.federation_owner_instance AND user_id=g.federation_owner_user_id
+                                THEN 'owner' ELSE 'member' END
+                    FROM federation_group_members JOIN chat_groups g ON g.conversation_id=group_id
+                    WHERE group_id=? AND active=1
                 ) WHERE (instance_id,user_id)>(?,?) ORDER BY instance_id,user_id LIMIT ?""",
                 (
                     local,
@@ -395,6 +528,8 @@ class GroupChat:
         ):
             fail(502, "invalid_group_history")
         with connection(self.path, write=True) as db:
+            require_local_user(db, viewer.user_id)
+            require_remote_group(db, group)
             prior = db.execute(
                 """SELECT active,revision,visible_after,verified_generation,sync_after
                    FROM federation_group_cache_grants

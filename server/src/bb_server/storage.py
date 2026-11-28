@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 logger = logging.getLogger(__name__)
 
 
@@ -78,6 +78,14 @@ def migrate(path: Path):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise RuntimeError("Database schema is newer than this server")
+        # Standalone DEA-538 used versions 15/16 for different migrations.
+        # Detect that layout by columns before replaying the federation steps.
+        imported = {}
+        if version in (15, 16):
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+            if "federation_id" not in columns:
+                version = 14
+                imported = {19: "registered_at" in columns, 20: "deleted_at" in columns}
         for number, filename in [
             (1, "001_auth.sql"),
             (2, "002_profile.sql"),
@@ -99,8 +107,9 @@ def migrate(path: Path):
             (18, "018_federation_pair_generation.sql"),
             (19, "019_management_profiles.sql"),
             (20, "020_account_deletion.sql"),
+            (21, "021_federation_lifecycle.sql"),
         ]:
-            if version >= number:
+            if version >= number or imported.get(number):
                 continue
             if number == 8:
                 # Rebuild the auxiliary alias index from the surviving source

@@ -3,7 +3,12 @@
 from bb_auth_contract import ContractError, ErrorResponse
 from bb_auth_contract.federation import Signed
 from bb_auth_contract.federation_chat import (
-    CLIENT,
+    CLIENT as CHAT_CLIENT,
+)
+from bb_auth_contract.federation_chat import (
+    PEER as CHAT_PEER,
+)
+from bb_auth_contract.federation_chat import (
     PEER_PREFIX,
     REPLY_LIMIT,
     ChatDenial,
@@ -16,10 +21,17 @@ from bb_auth_contract.federation_chat import (
     PeerGroupMembers,
     PeerGroupSend,
 )
-from bb_auth_contract.federation_chat import (
-    PEER as CHAT_PEER,
+from bb_auth_contract.federation_directory import (
+    CLIENT_PREFIX,
+    PeerCall,
+    PeerResult,
 )
-from bb_auth_contract.federation_directory import CLIENT_PREFIX, PeerCall, PeerResult
+from bb_auth_contract.federation_lifecycle import (
+    LIFECYCLE_CLIENT,
+    LIFECYCLE_PEER,
+    GroupOwnerRemoval,
+    PeerGroupApplications,
+)
 from bb_auth_contract.federation_media import PeerGroupMedia
 from bb_auth_contract.federation_recovery import (
     RECOVERY_PEER,
@@ -32,12 +44,15 @@ from .chat import fail
 from .federation_direct_chat import DirectChat, conversation_id
 from .federation_directory_store import DirectoryStore
 from .federation_group_chat import GroupChat
+from .federation_lifecycle import Lifecycle
 from .federation_media import check_chunk
 from .federation_store import wrong_identity
+from .federation_tombstones import require_remote_group, require_remote_user
 from .storage import connection
 
 _AUTHORIZED_ERRORS = {403, 404, 409, 416, 422}
-PEER = CHAT_PEER | RECOVERY_PEER
+PEER = CHAT_PEER | RECOVERY_PEER | LIFECYCLE_PEER
+CLIENT = CHAT_CLIENT | LIFECYCLE_CLIENT
 
 
 class FederationChat:
@@ -49,6 +64,7 @@ class FederationChat:
             self.federation.database, self.federation.clock, media_root
         )
         self.direct = DirectChat(self.federation.database, self.federation.clock)
+        self.lifecycle = Lifecycle(self)
 
     def _local(self):
         _, identity, _ = self.federation.store.local()
@@ -78,7 +94,12 @@ class FederationChat:
         target = body.group.instance_id
         if local == target:
             return getattr(self.group, operation.removeprefix("group-"))(local, body)
-        return self._call(target, operation, body)
+        with connection(self.federation.database) as db:
+            require_remote_group(db, body.group)
+        result = self._call(target, operation, body)
+        with connection(self.federation.database) as db:
+            require_remote_group(db, body.group)
+        return result
 
     def decide(self, account, body):
         local = self._local()
@@ -99,7 +120,10 @@ class FederationChat:
         )
         if (
             result.request.group != body.group
-            or result.request.user != actor.user
+            or (
+                result.request.kind == "invitation"
+                and result.request.user != actor.user
+            )
             or result.request.request_id != body.request_id
         ):
             raise wrong_identity()
@@ -188,9 +212,41 @@ class FederationChat:
 
     def group_remove(self, account, body):
         local = self._local()
-        if body.group.instance_id != local:
-            fail(403, "group_owner_instance_required")
-        return self.group.leave(local, body.group, body.user, owner=account)
+        if body.group.instance_id == local:
+            return self.group.leave(local, body.group, body.user, owner=account)
+        viewer = self._viewer(local, account).user
+        return self._call(
+            body.group.instance_id,
+            "group-remove",
+            GroupOwnerRemoval(group=body.group, user=body.user, viewer=viewer),
+        )
+
+    def group_applications(self, account, body):
+        local = self._local()
+        if body.group.instance_id == local:
+            return self.group.applications(local, body, account)
+        viewer = self._viewer(local, account).user
+        result = self._call(
+            body.group.instance_id,
+            "group-applications",
+            PeerGroupApplications(**body.model_dump(), viewer=viewer),
+        )
+        if any(
+            row.group != body.group or row.kind != "application" for row in result.items
+        ):
+            raise wrong_identity()
+        return result
+
+    def group_dissolve(self, account, body):
+        local = self._local()
+        viewer = self._viewer(local, account).user
+        request = GroupViewer(group=body.group, viewer=viewer)
+        if body.group.instance_id == local:
+            return self.group.dissolve(local, request, owner=account)
+        result = self._call(body.group.instance_id, "group-dissolve", request)
+        if result.group != body.group:
+            raise wrong_identity()
+        return result
 
     @staticmethod
     def _check_direct_message(message, body):
@@ -211,6 +267,8 @@ class FederationChat:
         remote = body.peer.instance_id
         if remote == local:
             fail(409, "local_direct_operation")
+        with connection(self.federation.database) as db:
+            require_remote_user(db, body.peer)
         peer = self._peer(remote)
         current = self.federation.store.generation(remote)
         if generation is not None and generation != current:
@@ -251,6 +309,8 @@ class FederationChat:
         return self.direct.sessions(self._viewer(self._local(), account).user, body)
 
     def _perform(self, operation, local, sender, body, generation):
+        if operation == "lifecycle":
+            return self.lifecycle.page(sender, body)
         if operation in ("direct-send", "direct-replica"):
             if body.sender.instance_id != sender or body.recipient.instance_id != local:
                 raise wrong_identity()
@@ -267,9 +327,24 @@ class FederationChat:
         if operation == "enrollment":
             if body.actor.user.instance_id != sender:
                 raise wrong_identity()
-            return self.group.decide(local, body, card=body.actor)
+            row = self.group.enrollment_kind(local, body)
+            if row == "invitation":
+                return self.group.decide(local, body, card=body.actor)
+            user = self.group.approval_target(local, body.actor.user, body)
+            card = (
+                self.directory.lookup_user(self._peer(user.instance_id), user)
+                if user
+                else None
+            )
+            return self.group.decide(local, body, owner=body.actor.user, card=card)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "group-dissolve":
+            return self.group.dissolve(local, body)
+        if operation == "group-applications":
+            return self.group.applications(local, body, body.viewer)
+        if operation == "group-remove":
+            return self.group.leave(local, body.group, body.user, owner=body.viewer)
         if operation == "group-queued-send":
             original = PeerGroupSend(**body.model_dump(exclude={"expected_revision"}))
             return self.group.send(
