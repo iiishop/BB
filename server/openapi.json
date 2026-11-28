@@ -8865,7 +8865,7 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -8875,7 +8875,7 @@
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -8973,7 +8973,7 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -8983,7 +8983,7 @@
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -10803,7 +10803,7 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -10813,7 +10813,7 @@
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -11159,6 +11159,28 @@
         ],
         "title": "ImageContent"
       },
+      "InlineMention": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mention",
+            "title": "Type"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "description": "Eight-digit account of a current group member."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "account"
+        ],
+        "title": "InlineMention"
+      },
       "LoginRequest": {
         "properties": {
           "password": {
@@ -11372,7 +11394,7 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -11382,7 +11404,7 @@
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/RenderedText"
                 }
               }
             },
@@ -11501,7 +11523,7 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -11511,7 +11533,7 @@
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -13114,6 +13136,27 @@
         ],
         "title": "RemoteGroupUpdate"
       },
+      "RenderedText": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "RenderedText"
+      },
       "ReplyMessage": {
         "properties": {
           "id": {
@@ -13147,7 +13190,7 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
@@ -13157,7 +13200,7 @@
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -13354,12 +13397,16 @@
                 },
                 {
                   "$ref": "#/components/schemas/Image-Input"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/Image-Input",
+                  "mention": "#/components/schemas/InlineMention",
                   "text": "#/components/schemas/Text"
                 }
               }

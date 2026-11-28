@@ -189,9 +189,18 @@ def submit(path, account, body, clock, association=False):
             return chat_queries.find_message(
                 db, account, prior["message_id"], association
             )[0]
-        recipients = chat_mentions.recipients(
-            db, conversation_id, account, request.get("mentioned_accounts", [])
+        inline_accounts = {
+            part["account"]
+            for part in request.get("content", [])
+            if part["type"] == "mention"
+        }
+        mention_accounts = (
+            sorted(inline_accounts) if inline_accounts else request.get("mentioned_accounts", [])
         )
+        member_names = chat_mentions.member_names(
+            db, conversation_id, mention_accounts
+        )
+        recipients = [recipient for recipient in mention_accounts if recipient != account]
         scope = {"peer": peer} if peer else {"group_id": conversation_id}
         created_at = chat_store.timestamp(clock)
         fields = {"sender_account": account, "content": None, "attachment": None}
@@ -217,8 +226,11 @@ def submit(path, account, body, clock, association=False):
             )
         media_ids = []
         if isinstance(body, SendMessage):
-            fields.update(kind="body", content=request["content"])
-            for part in request["content"]:
+            content = request["content"]
+            if inline_accounts:
+                content = chat_mentions.render_inline(content, member_names)
+            fields.update(kind="body", content=content)
+            for part in content:
                 if part["type"] == "image":
                     media_id = part["media_id"]
                     if (
