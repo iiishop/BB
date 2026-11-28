@@ -445,7 +445,8 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   void _persistDraft() {
-    final bool hasText = _controller.text.trim().isNotEmpty;
+    final TextEditingValue editor = _controller.value;
+    final bool hasText = editor.text.trim().isNotEmpty;
     if (mounted && hasText != _hadText) {
       _hadText = hasText;
       // The send affordance follows "is there anything sendable" without a
@@ -459,14 +460,14 @@ class _ChatComposerState extends State<ChatComposer> {
       _draftSession,
       _draftAccount,
       ChatDraft(
-        text: stored?.text ?? _controller.text,
+        text: stored?.text ?? editor.text,
         parts: stored?.parts ?? List<ChatDraftPart>.of(_parts),
         attachments:
             stored?.attachments ?? List<ChatDraftAttachment>.of(_attachments),
         replyTarget: mounted ? _replyTarget : stored?.replyTarget,
         mentionSpans:
             stored?.mentionSpans ??
-            List<MentionSpan>.of(_mentionController.spans),
+            List<MentionSpan>.of(_mentionSpansFor(editor)),
         pending: [
           if (stored != null)
             ...stored.pending.where(
@@ -868,14 +869,25 @@ class _ChatComposerState extends State<ChatComposer> {
 
   bool get _usesSendShortcut => _isDesktop;
 
+  List<MentionSpan> _mentionSpansFor(TextEditingValue editor) {
+    // The picker waits for the IME to commit. Saving can happen mid-composition
+    // and must use spans that match the exact editor snapshot being saved.
+    return GroupMentionComposerController.reconcileSpans(
+      oldValue: _lastControllerValue,
+      newValue: editor,
+      spans: _mentionController.spans,
+    );
+  }
+
   void _commitCurrentText() {
-    final String raw = _controller.text;
+    final TextEditingValue editor = _controller.value;
+    final String raw = editor.text;
     final String text = raw.trim();
     if (text.isNotEmpty) {
       final int leadingTrim = raw.length - raw.trimLeft().length;
       final mentions = <MessageMention>[];
       if (_isGroup) {
-        for (final MentionSpan span in _mentionController.spans) {
+        for (final MentionSpan span in _mentionSpansFor(editor)) {
           // The picker inserts one trailing space after the selected name.
           // Keep that separator in the surrounding text, outside the binding.
           final int start = span.start - leadingTrim;

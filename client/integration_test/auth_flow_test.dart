@@ -1338,12 +1338,28 @@ void main() {
 
       for (final (index, order) in orders.indexed) {
         await tester.tap(input);
-        await append('  🙂 @小林');
+        await append(index == 0 ? '  @小林' : '  🙂 @小林');
         await pick(order.first);
         await append('/ @小林');
         await pick(order.last);
         await append('/ @小林');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        if (index == 0) {
+          // The first send commits an active IME edit before both selected names.
+          final draft = editable.textEditingValue;
+          const prefix = '  🙂 ';
+          final composing = TextRange(start: 2, end: prefix.length);
+          editable.userUpdateTextEditingValue(
+            TextEditingValue(
+              text: prefix + draft.text.substring(2),
+              selection: TextSelection.collapsed(offset: prefix.length),
+              composing: composing,
+            ),
+            SelectionChangedCause.keyboard,
+          );
+          await tester.pumpAndSettle();
+          expect(editable.textEditingValue.composing, composing);
+        }
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await waitFor(
           tester,
