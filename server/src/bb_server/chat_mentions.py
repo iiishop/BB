@@ -9,20 +9,41 @@ from .chat_store import active_membership
 from .storage import connection
 
 
-def recipients(db, conversation_id, sender, accounts):
+def member_names(db, conversation_id, accounts):
     if not accounts:
-        return []
+        return {}
     markers = ",".join("?" for _ in accounts)
     rows = db.execute(
-        f"""SELECT account FROM chat_group_members
-        WHERE conversation_id=? AND active=1 AND account IN ({markers})""",
+        f"""SELECT m.account, u.username FROM chat_group_members m JOIN users u USING(account)
+        WHERE m.conversation_id=? AND m.active=1 AND m.account IN ({markers})""",
         (conversation_id, *accounts),
     ).fetchall()
     if len(rows) != len(accounts):
         raise ContractError(
             422, "validation_error", "Mentioned account is not a group member"
         )
-    return [account for account in accounts if account != sender]
+    return {row["account"]: row["username"] for row in rows}
+
+
+def render_inline(content, names, *, markdown):
+    """Freeze the visible display name at commit, preserving Markdown bindings."""
+    rendered = []
+    text = []
+    for part in content:
+        if part["type"] == "mention":
+            account = part["account"]
+            label = "@" + " ".join(names[account].splitlines())
+            part = {**part, "text": label} if markdown else {"type": "text", "text": label}
+        if not markdown and part["type"] == "text":
+            text.append(part["text"])
+            continue
+        if text:
+            rendered.append({"type": "text", "text": "".join(text)})
+            text.clear()
+        rendered.append(part)
+    if text:
+        rendered.append({"type": "text", "text": "".join(text)})
+    return rendered
 
 
 def details(path, account, body):
@@ -45,6 +66,8 @@ def details(path, account, body):
     for row in rows[: body.limit]:
         fields = dict(row)
         message = json.loads(fields.pop("payload"))
+        if "body_format" in message:
+            fields["body_format"] = message["body_format"]
         items.append(
             {
                 **fields,

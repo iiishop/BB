@@ -8834,6 +8834,18 @@
       },
       "AssociatedGroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8865,17 +8877,21 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -8942,6 +8958,18 @@
       },
       "AssociatedMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8973,17 +9001,21 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -10772,6 +10804,18 @@
       },
       "GroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10803,17 +10847,21 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -11117,6 +11165,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,
@@ -11158,6 +11219,27 @@
           "base64"
         ],
         "title": "ImageContent"
+      },
+      "InlineMention": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mention",
+            "title": "Type"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "account"
+        ],
+        "title": "InlineMention"
       },
       "LoginRequest": {
         "properties": {
@@ -11342,6 +11424,18 @@
       },
       "MentionMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "message_id": {
             "type": "string",
             "maxLength": 200,
@@ -11372,17 +11466,21 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                },
+                {
+                  "$ref": "#/components/schemas/RenderedMention"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                  "text": "#/components/schemas/Text"
+                  "mention": "#/components/schemas/RenderedMention",
+                  "text": "#/components/schemas/RenderedText"
                 }
               }
             },
@@ -11470,6 +11568,18 @@
       },
       "Message": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11501,17 +11611,21 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -13114,8 +13228,68 @@
         ],
         "title": "RemoteGroupUpdate"
       },
+      "RenderedMention": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mention",
+            "title": "Type"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "account",
+          "text"
+        ],
+        "title": "RenderedMention"
+      },
+      "RenderedText": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "RenderedText"
+      },
       "ReplyMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -13147,17 +13321,21 @@
                 "items": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     }
                   }
                 },
@@ -13307,6 +13485,18 @@
       },
       "SendMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "target_account": {
             "anyOf": [
               {
@@ -13354,12 +13544,16 @@
                 },
                 {
                   "$ref": "#/components/schemas/Image-Input"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/Image-Input",
+                  "mention": "#/components/schemas/InlineMention",
                   "text": "#/components/schemas/Text"
                 }
               }
@@ -13979,6 +14173,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,

@@ -8909,6 +8909,19 @@
       "GroupMessage": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -8941,16 +8954,20 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ]
                 },
@@ -9041,6 +9058,20 @@
           "media_id": {
             "title": "Media Id",
             "type": "string"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markdown Source"
           }
         },
         "required": [
@@ -9132,6 +9163,19 @@
       "Message": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -9164,16 +9208,20 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ]
                 },
@@ -9223,6 +9271,54 @@
           "target_account"
         ],
         "title": "Message",
+        "type": "object"
+      },
+      "RenderedMention": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "mention",
+            "title": "Type",
+            "type": "string"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "account",
+          "text"
+        ],
+        "title": "RenderedMention",
+        "type": "object"
+      },
+      "RenderedText": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "RenderedText",
         "type": "object"
       },
       "ReplyQuote": {
@@ -9326,28 +9422,6 @@
           "text"
         ],
         "title": "SystemMessage",
-        "type": "object"
-      },
-      "Text": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "text",
-            "title": "Type",
-            "type": "string"
-          },
-          "text": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "text"
-        ],
-        "title": "Text",
         "type": "object"
       },
       "Reply_ConsumerConversationPage": {
@@ -9472,13 +9546,13 @@
               "discriminator": {
                 "mapping": {
                   "image": "#/components/schemas/VisibleImage",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/RenderedText"
                 },
                 "propertyName": "type"
               },
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/VisibleImage"
@@ -9915,6 +9989,19 @@
       "ReplyMessage": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -9947,16 +10034,20 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ]
                 },
@@ -10173,6 +10264,27 @@
         "title": "Reply[DirectReplyPage]",
         "type": "object"
       },
+      "InlineMention": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "mention",
+            "title": "Type",
+            "type": "string"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "account"
+        ],
+        "title": "InlineMention",
+        "type": "object"
+      },
       "LocalImage": {
         "additionalProperties": false,
         "properties": {
@@ -10183,6 +10295,34 @@
           },
           "source": {
             "$ref": "#/components/schemas/Source"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markdown Source"
+          },
+          "timeout_fallback": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Fallback"
           }
         },
         "required": [
@@ -10247,9 +10387,71 @@
         "title": "Source",
         "type": "object"
       },
+      "Text": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "Text",
+        "type": "object"
+      },
       "SendReply": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "content": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "image": "#/components/schemas/LocalImage",
+                  "mention": "#/components/schemas/InlineMention",
+                  "text": "#/components/schemas/Text"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Text"
+                },
+                {
+                  "$ref": "#/components/schemas/LocalImage"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Content",
+            "type": "array"
+          },
           "conversation": {
             "$ref": "#/components/schemas/ConversationRef"
           },
@@ -10265,38 +10467,15 @@
             "title": "Operation Id",
             "type": "string"
           },
-          "content": {
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "image": "#/components/schemas/LocalImage",
-                  "text": "#/components/schemas/Text"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Text"
-                },
-                {
-                  "$ref": "#/components/schemas/LocalImage"
-                }
-              ]
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Content",
-            "type": "array"
-          },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           }
         },
         "required": [
+          "content",
           "conversation",
           "reply_to_message_id",
           "operation_id",
-          "content",
           "expected_identity"
         ],
         "title": "SendReply",
@@ -10333,6 +10512,46 @@
       "Send": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "content": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "image": "#/components/schemas/LocalImage",
+                  "mention": "#/components/schemas/InlineMention",
+                  "text": "#/components/schemas/Text"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Text"
+                },
+                {
+                  "$ref": "#/components/schemas/LocalImage"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Content",
+            "type": "array"
+          },
           "target_account": {
             "anyOf": [
               {
@@ -10362,36 +10581,13 @@
             "title": "Operation Id",
             "type": "string"
           },
-          "content": {
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "image": "#/components/schemas/LocalImage",
-                  "text": "#/components/schemas/Text"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Text"
-                },
-                {
-                  "$ref": "#/components/schemas/LocalImage"
-                }
-              ]
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Content",
-            "type": "array"
-          },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           }
         },
         "required": [
-          "operation_id",
           "content",
+          "operation_id",
           "expected_identity"
         ],
         "title": "Send",
@@ -11926,6 +12122,19 @@
       "MentionMessage": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
           "message_id": {
             "maxLength": 200,
             "minLength": 1,
@@ -11957,16 +12166,20 @@
               "discriminator": {
                 "mapping": {
                   "image": "#/components/schemas/Image",
-                  "text": "#/components/schemas/Text"
+                  "mention": "#/components/schemas/RenderedMention",
+                  "text": "#/components/schemas/RenderedText"
                 },
                 "propertyName": "type"
               },
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/Image"
+                },
+                {
+                  "$ref": "#/components/schemas/RenderedMention"
                 }
               ]
             },
@@ -12036,6 +12249,46 @@
       "SendGroupMention": {
         "additionalProperties": false,
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "content": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "image": "#/components/schemas/LocalImage",
+                  "mention": "#/components/schemas/InlineMention",
+                  "text": "#/components/schemas/Text"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Text"
+                },
+                {
+                  "$ref": "#/components/schemas/LocalImage"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Content",
+            "type": "array"
+          },
           "conversation": {
             "$ref": "#/components/schemas/GroupConversationRef"
           },
@@ -12050,43 +12303,18 @@
               "type": "string"
             },
             "maxItems": 100,
-            "minItems": 1,
             "title": "Mentioned Accounts",
             "type": "array",
             "uniqueItems": true
-          },
-          "content": {
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "image": "#/components/schemas/LocalImage",
-                  "text": "#/components/schemas/Text"
-                },
-                "propertyName": "type"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Text"
-                },
-                {
-                  "$ref": "#/components/schemas/LocalImage"
-                }
-              ]
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Content",
-            "type": "array"
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           }
         },
         "required": [
+          "content",
           "conversation",
           "operation_id",
-          "mentioned_accounts",
-          "content",
           "expected_identity"
         ],
         "title": "SendGroupMention",
