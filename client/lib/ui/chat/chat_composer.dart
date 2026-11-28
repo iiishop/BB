@@ -1822,76 +1822,75 @@ class _ChatComposerState extends State<ChatComposer> {
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
-                            child: Container(
-                              // Same height as the round + and send buttons on
-                              // one line; it still grows with a multi-line
-                              // draft.
-                              constraints: const BoxConstraints(minHeight: 44),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: AppColors.surface,
-                                borderRadius: BorderRadius.circular(22),
-                                border: Border.all(color: AppColors.border),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.md,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: _compactPreview
-                                        ? MarkdownFocusEditor(
-                                            draft: _controller,
-                                            focusNode: _focus,
-                                            compact: true,
-                                            compactHint: hint,
-                                            fieldKey: ChatComposer.inputKey,
-                                            mentions: _mentionController.spans,
-                                            enabled:
-                                                widget.enabled &&
-                                                !InstallSafetyGate
-                                                    .instance
-                                                    .installing,
-                                          )
-                                        : TextField(
-                                            key: ChatComposer.inputKey,
-                                            controller: _controller,
-                                            focusNode: _focus,
-                                            enabled:
-                                                widget.enabled &&
-                                                !InstallSafetyGate
-                                                    .instance
-                                                    .installing,
-                                            minLines: 1,
-                                            maxLines: 5,
-                                            textInputAction:
-                                                TextInputAction.newline,
-                                            // The pill is the field's own outline; the
-                                            // theme's focus border must not draw a second
-                                            // one inside it.
-                                            decoration: InputDecoration(
-                                              hintText: hint,
-                                              isDense: true,
-                                              filled: false,
-                                              border: InputBorder.none,
-                                              enabledBorder: InputBorder.none,
-                                              focusedBorder: InputBorder.none,
-                                              disabledBorder: InputBorder.none,
-                                              contentPadding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: AppSpacing.xs,
-                                                  ),
-                                            ),
-                                          ),
+                            child: Stack(
+                              children: [
+                                Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 44,
                                   ),
-                                  IconButton(
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  padding: const EdgeInsets.only(
+                                    left: AppSpacing.md,
+                                    right: AppSpacing.md + 44,
+                                  ),
+                                  child: _compactPreview
+                                      ? MarkdownFocusEditor(
+                                          draft: _controller,
+                                          focusNode: _focus,
+                                          compact: true,
+                                          compactHint: hint,
+                                          fieldKey: ChatComposer.inputKey,
+                                          mentions: _mentionController.spans,
+                                          enabled:
+                                              widget.enabled &&
+                                              !InstallSafetyGate
+                                                  .instance
+                                                  .installing,
+                                        )
+                                      : TextField(
+                                          key: ChatComposer.inputKey,
+                                          controller: _controller,
+                                          focusNode: _focus,
+                                          enabled:
+                                              widget.enabled &&
+                                              !InstallSafetyGate
+                                                  .instance
+                                                  .installing,
+                                          minLines: 1,
+                                          maxLines: 5,
+                                          textInputAction:
+                                              TextInputAction.newline,
+                                          // The outer pill paints both fill and outline.
+                                          decoration: InputDecoration(
+                                            hintText: hint,
+                                            hintMaxLines: 1,
+                                            isDense: true,
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            disabledBorder: InputBorder.none,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: AppSpacing.xs,
+                                                ),
+                                          ),
+                                        ),
+                                ),
+                                Positioned(
+                                  top: 0,
+                                  right: AppSpacing.sm,
+                                  width: 44,
+                                  height: 44,
+                                  child: IconButton(
                                     key: ChatComposer.expandKey,
                                     tooltip: '全屏编辑',
-                                    style: IconButton.styleFrom(
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      fixedSize: const Size(44, 42),
-                                      padding: EdgeInsets.zero,
-                                    ),
+                                    padding: EdgeInsets.zero,
                                     icon: const Icon(
                                       Icons.open_in_full,
                                       size: 17,
@@ -1900,8 +1899,8 @@ class _ChatComposerState extends State<ChatComposer> {
                                         ? _openFocusPage
                                         : null,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: AppSpacing.sm),
