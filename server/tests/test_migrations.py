@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from bb_server.app import create_app
 from bb_server.chat_store import create_group_conversation
+from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
 
 
@@ -86,6 +87,57 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
             (owner,),
         ).fetchone()
         assert tuple(membership) == (1, 1)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_notice_change_migration_preserves_events_and_cursor_high_water(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "v13-events.db"
+    account = "10000001"
+    read_text = Path.read_text
+    with monkeypatch.context() as old_schema:
+        old_schema.setattr(
+            Path,
+            "read_text",
+            lambda p, **kwargs: (
+                "" if p.name == "014_notice_changes.sql" else read_text(p, **kwargs)
+            ),
+        )
+        migrate(path)
+
+    with connection(path, write=True) as db:
+        db.execute("PRAGMA user_version=13")
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES (?,'Owner','$argon2id$fixture')",
+            (account,),
+        )
+        db.execute(
+            """INSERT INTO bb_notices(id,recipient,kind,title,text,created_at,state)
+            VALUES ('notice',?,'group_invitation','Invitation','Text','2026-11-28','pending'),
+                   ('deleted_event',?,'group_invitation','Invitation','Text','2026-11-28','pending')""",
+            (account, account),
+        )
+        db.execute(
+            """INSERT INTO events(event_id,account,occurred_at,notification_id)
+            VALUES (7,?,'2026-11-28','notice'),(17,?,'2026-11-28','deleted_event')""",
+            (account, account),
+        )
+        db.execute("DELETE FROM events WHERE event_id=17")
+
+    migrate(path)
+    migrate(path)
+    with connection(path, write=True) as db:
+        rows = db.execute("SELECT recipient,id FROM bb_notices WHERE id='notice'")
+        publish_changes(db, rows.fetchall(), "2026-11-28")
+        events = db.execute(
+            "SELECT event_id,account,notification_id,notification_changed FROM events ORDER BY event_id"
+        ).fetchall()
+        assert [tuple(row) for row in events] == [
+            (7, account, "notice", 0),
+            (18, account, "notice", 1),
+        ]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 

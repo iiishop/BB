@@ -56,14 +56,17 @@ def act(api, who, item, action, *, status=200):
     )
 
 
-def replay(api, who, after=0, limit=100, *, include_groups=True):
+def replay(api, who, after=0, limit=100, *, include_groups=True, changes=False):
+    params = {
+        "include_groups": str(include_groups).lower(),
+        "after_event_id": after,
+        "limit": limit,
+    }
+    if changes:
+        params["include_notice_changes"] = "true"
     response = api.get(
         "/events",
-        params={
-            "include_groups": str(include_groups).lower(),
-            "after_event_id": after,
-            "limit": limit,
-        },
+        params=params,
         headers=who[1],
     )
     assert response.status_code == 200
@@ -353,6 +356,112 @@ def test_crossed_actions_are_atomic_and_authorized(chat):
     call(api, other, "list_notices", status=404, cursor=first_page["next_cursor"])
 
 
+def test_pending_total_is_account_wide_and_independent_of_read_and_pagination(chat):
+    api, _, (owner, recipient, other) = chat
+    call(api, None, "list_notices", status=401)
+    assert call(api, recipient, "list_notices", limit=1)["pending_count"] == 0
+
+    for index in range(1, 101):
+        call(
+            api,
+            owner,
+            "create_group",
+            operation_id=f"badge-{index}",
+            name=f"Badge {index}",
+            invitees=[recipient[0]],
+        )
+        if index in (1, 99, 100):
+            page = call(api, recipient, "list_notices", limit=1)
+            assert len(page["items"]) == 1
+            assert page["pending_count"] == index
+
+    first = call(api, recipient, "list_notices", filter="pending", limit=1)
+    second = call(
+        api,
+        recipient,
+        "list_notices",
+        filter="pending",
+        limit=1,
+        cursor=first["next_cursor"],
+    )
+    assert first["items"][0]["id"] != second["items"][0]["id"]
+    assert second["pending_count"] == 100
+    assert call(api, other, "list_notices", limit=1)["pending_count"] == 0
+
+    invitation = first["items"][0]
+    call(api, recipient, "mark_notice_read", notification_id=invitation["id"])
+    viewed = call(api, recipient, "list_notices", limit=1)
+    assert viewed["unread_count"] == 99 and viewed["pending_count"] == 100
+    assert act(api, recipient, invitation, "reject")["state"] == "processed"
+    processed = call(api, recipient, "list_notices", limit=1)
+    assert processed["items"][0]["state"] == "processed"
+    assert processed["unread_count"] == processed["pending_count"] == 99
+    informational = call(api, owner, "list_notices", limit=1)
+    assert informational["unread_count"] == 1
+    assert informational["pending_count"] == 0
+
+
+def test_pending_exit_events_reach_each_recipient_without_reannouncing_notices(chat):
+    api, _, (owner, inviter, applicant) = chat
+    group = call(
+        api,
+        owner,
+        "create_group",
+        operation_id="badge-crossed",
+        name="Badge Crossed",
+        invitees=[inviter[0]],
+    )
+    target = {"conversation": group["conversation"]}
+    act(api, inviter, notice(api, inviter, "group_invitation"), "accept")
+    call(api, owner, "update_group", allow_member_invites=True, **target)
+    call(api, inviter, "invite_to_group", accounts=[applicant[0]], **target)
+    call(api, applicant, "apply_to_group", **target)
+    invitation = notice(api, applicant, "group_invitation")
+    application = notice(api, owner, "group_application")
+    assert call(api, owner, "list_notices", limit=1)["pending_count"] == 1
+    assert call(api, applicant, "list_notices", limit=1)["pending_count"] == 1
+    before_owner = replay(api, owner, changes=True)["next_event_id"]
+    before_applicant = replay(api, applicant, changes=True)["next_event_id"]
+    before_inviter = replay(api, inviter, changes=True)["next_event_id"]
+
+    call(api, applicant, "mark_notice_read", notification_id=invitation["id"])
+    assert replay(api, applicant, before_applicant, changes=True)["items"] == []
+    assert act(api, applicant, invitation, "reject")["state"] == "processed"
+    assert act(api, applicant, invitation, "reject")["state"] == "processed"
+
+    for who, cursor, item in (
+        (owner, before_owner, application),
+        (applicant, before_applicant, invitation),
+    ):
+        assert call(api, who, "list_notices", limit=1)["pending_count"] == 0
+        events = replay(api, who, cursor, limit=1, changes=True)["items"]
+        assert [(event["type"], event["notification_id"]) for event in events] == [
+            ("notification.changed", item["id"])
+        ]
+        change_id = events[0]["event_id"]
+        assert change_id > cursor
+        assert replay(api, who, change_id, changes=True)["items"] == []
+        assert (
+            replay(api, who, cursor, include_groups=False, changes=True)["items"] == []
+        )
+        assert replay(api, who, cursor)["items"] == []
+        for params, head in (
+            ({"include_groups": "true", "include_notice_changes": "true"}, change_id),
+            ({"include_groups": "true"}, cursor),
+        ):
+            response = api.get("/events/head", params=params, headers=who[1])
+            assert response.status_code == 200
+            assert response.json() == {"event_id": head}
+
+    result = replay(api, inviter, before_inviter, changes=True)["items"]
+    assert [event["type"] for event in result] == ["notification.available"]
+    feed = replay(api, applicant, changes=True)["items"]
+    with api.websocket_connect(
+        "/events?include_groups=true&include_notice_changes=true", headers=applicant[1]
+    ) as socket:
+        assert [socket.receive_json() for _ in feed] == feed
+
+
 def test_current_permissions_and_invitation_survives_issuer_leaving(chat):
     api, _, (owner, member, applicant) = chat
     group = call(api, owner, "create_group", operation_id="group", name="Team")
@@ -563,6 +672,7 @@ def test_dissolve_http_cleanup_retries_after_process_restart(tmp_path):
         target = {"conversation": group["conversation"]}
         avatar_content = api.get(group["avatar_url"], headers=outsider[1]).content
         invitation = notice(api, outsider, "group_invitation")
+        before_dissolve = replay(api, outsider, changes=True)["next_event_id"]
         act(api, member, notice(api, member, "group_invitation"), "accept")
         message = group_send(api, owner, cid, "before").json()
         call(api, outsider, "apply_to_group", **target)
@@ -644,6 +754,7 @@ def test_dissolve_http_cleanup_retries_after_process_restart(tmp_path):
                     == 0
                 )
             assert call(api, owner, "list_notices", filter="pending")["items"] == []
+            assert call(api, outsider, "list_notices", limit=1)["pending_count"] == 0
             assert notice(api, outsider, "group_invitation")["state"] == "invalidated"
             assert notice(api, outsider, "group_invitation")["actions"] == []
             act(api, outsider, invitation, "accept", status=409)
@@ -653,6 +764,11 @@ def test_dissolve_http_cleanup_retries_after_process_restart(tmp_path):
             thumb.write_bytes(b"simulated leftover derivative")
 
     with running("bb-server", env, origin, tmp_path / "restart.log") as api:
+        changes = replay(api, outsider, before_dissolve, changes=True)["items"]
+        assert [(event["type"], event["notification_id"]) for event in changes] == [
+            ("notification.changed", invitation["id"])
+        ]
+        assert call(api, outsider, "list_notices", limit=1)["pending_count"] == 0
         assert not thumb.exists()
         with connection(path) as db:
             assert db.execute("SELECT count(*) FROM chat_media_gc").fetchone()[0] == 0

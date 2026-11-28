@@ -195,8 +195,22 @@ class NotificationEvent(Wire):
     notification_id: OpaqueId
 
 
+class NotificationChangedEvent(Wire):
+    version: Literal[1] = 1
+    event_id: int
+    type: Literal["notification.changed"] = "notification.changed"
+    occurred_at: str
+    notification_id: OpaqueId
+
+
 class EventPage(Wire):
-    items: list[Event | GroupMessageEvent | ConversationAccessEvent | NotificationEvent]
+    items: list[
+        Event
+        | GroupMessageEvent
+        | ConversationAccessEvent
+        | NotificationEvent
+        | NotificationChangedEvent
+    ]
     next_event_id: int
     has_more: bool
 
