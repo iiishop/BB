@@ -262,14 +262,16 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
     page.screenshot({ path: `.evidence/screens/${name}.png`, fullPage: false });
 
   // --- Real stage A: initial login, forced password change, session restore.
-  await page.goto('/admin/login');
+  await page.goto('/admin/');
   await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '登录' })).toHaveCSS('background-color', 'rgb(239, 106, 76)');
   await shot('01-login');
 
   await page.getByLabel('用户名').fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(INITIAL_PASSWORD);
-  await page.getByRole('button', { name: '登录' }).click();
+  await page.getByLabel('密码', { exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: '修改管理员密码' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
   await shot('02-forced-password-change');
 
   await page.getByLabel('当前密码').fill(INITIAL_PASSWORD);
@@ -292,6 +294,8 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await expect(page.locator('nav .nav__link').nth(0)).toHaveText('Home');
   await expect(page.locator('nav .nav__link').nth(1)).toHaveText('配置');
   await shot('04-home');
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('管理概览 / Overview')).toBeVisible();
 
   // Real stage B config/probe routes are available on the current baseline.
   const liveConfig = page.waitForResponse(
@@ -314,6 +318,26 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.reload();
   expect((await restoredConfig).status()).toBe(200);
   await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
+  await expect(page.getByText('管理设置 / Settings')).toBeVisible();
+
+  const workspaceReadsAfterLogout: string[] = [];
+  const logoutResponse = page.waitForResponse((response) => response.url().endsWith('/admin/api/logout'));
+  const countWorkspaceReads = (request: { url(): string }) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith('/admin/api/logout')) workspaceReadsAfterLogout.length = 0;
+    if (pathname.endsWith('/admin/api/public-config') || pathname.endsWith('/admin/api/tasks/current')) {
+      workspaceReadsAfterLogout.push(pathname);
+    }
+  };
+  page.on('request', countWorkspaceReads);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  expect((await logoutResponse).status()).toBe(204);
+  await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible();
+  page.off('request', countWorkspaceReads);
+  expect(workspaceReadsAfterLogout).toEqual([]);
+  await page.getByLabel('密码', { exact: true }).fill(NEW_PASSWORD);
+  await page.getByRole('button', { name: '登录' }).click();
+  await page.getByRole('link', { name: '配置', exact: true }).click();
 
   // --- Stage B contract preview: real stage A session/auth, mocked B routes.
   const mock: MockState = {
@@ -350,10 +374,23 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await shot('06-capsule-awaiting-authorization');
 
   // Authorization resume seam (addendum) then server-selected action.
-  await page.getByRole('button', { name: '补充管理凭据' }).click();
+  const openToken = page.getByRole('button', { name: '补充管理凭据' });
+  await openToken.click();
   const tokenDialog = page.getByRole('dialog', { name: '补充管理凭据' });
   await expect(tokenDialog).toBeVisible();
-  await tokenDialog.getByLabel(/^管理 API Token/).fill('e2e-secret-token');
+  const tokenInput = tokenDialog.getByLabel(/^管理 API Token/);
+  await expect(tokenInput).toBeFocused();
+  await tokenInput.fill('discarded-fake-token');
+  await page.keyboard.press('Escape');
+  await expect(tokenDialog).toBeHidden();
+  await expect(openToken).toBeFocused();
+  expect(mock.authorizations).toBe(0);
+  await openToken.press('Enter');
+  await expect(tokenInput).toBeFocused();
+  await expect(tokenInput).toHaveValue('');
+  await expect(tokenInput).toHaveAttribute('type', 'password');
+  await shotViewport('06-token-dialog');
+  await tokenInput.fill('e2e-secret-token');
   await tokenDialog.getByRole('button', { name: '提交凭据并恢复任务' }).click();
   await expect(page.getByRole('button', { name: '创建并连接 Tunnel' })).toBeVisible();
   expect(mock.authorizations).toBe(1);
@@ -376,6 +413,7 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.getByRole('button', { name: '创建并连接 Tunnel' }).click();
   const secondDialog = page.getByRole('dialog', { name: '确认公网执行计划' });
   await expect(secondDialog).toBeVisible();
+  await expect(secondDialog.getByRole('button', { name: '确认并执行' })).toBeDisabled();
   await secondDialog.getByRole('checkbox').check();
   const confirmButton = secondDialog.getByRole('button', { name: '确认并执行' });
   await confirmButton.evaluate((element) => {

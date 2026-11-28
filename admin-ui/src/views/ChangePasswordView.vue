@@ -39,13 +39,13 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth-card">
+  <section class="auth-card" aria-labelledby="password-title">
     <header class="stack">
       <div class="auth-card__brand">
         <span class="brand__mark" aria-hidden="true">BB</span>
-        <span class="brand__meta">Local management</span>
+        <span class="eyebrow">本机管理 / Local management</span>
       </div>
-      <h1 class="auth-title">修改管理员密码</h1>
+      <h1 id="password-title" class="auth-title">修改管理员密码</h1>
       <p class="auth-lede">{{ ruleHint }}</p>
     </header>
 
@@ -98,5 +98,5 @@ async function submit() {
     <p class="auth-foot">
       密码以带盐 Argon2id 哈希保存。修改成功后不会自动登录；旧密码与旧会话立即失效，冷启动后仍保持。
     </p>
-  </div>
+  </section>
 </template>
