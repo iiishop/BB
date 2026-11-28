@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -79,6 +80,8 @@ class _FakeAlertServer {
 
   bool failContextForOld = false;
   bool groupBHasAlert = true;
+  final Completer<void> summaryStarted = Completer<void>();
+  Completer<void>? summaryGate;
 
   Uri get baseUri => Uri.parse('http://127.0.0.1:${_server.port}');
 
@@ -110,6 +113,8 @@ class _FakeAlertServer {
         : jsonDecode(bodyText) as Map<String, dynamic>;
 
     if (request.method == 'POST' && path == '/chat/alerts/summary') {
+      if (!summaryStarted.isCompleted) summaryStarted.complete();
+      await summaryGate?.future;
       final List<Map<String, dynamic>> items = <Map<String, dynamic>>[
         if (unreadInGroupA.isNotEmpty)
           <String, dynamic>{
@@ -480,6 +485,45 @@ void main() {
   });
 
   group('MentionRecipientController', () {
+    test(
+      'disposing a controller fences queued refresh and late viewport work',
+      () async {
+        final server = await _FakeAlertServer.start();
+        final gate = server.summaryGate = Completer<void>();
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          await server.close();
+        });
+        final shared = SharedConversationService(
+          api: ChatApiClient(baseUri: server.baseUri),
+          session: AuthSession()..establish(token: 'tok-1', user: _alice),
+          access: ConversationAccessController(),
+        );
+        addTearDown(shared.dispose);
+        final controller = MentionRecipientController(shared: shared);
+        final refresh = controller.refreshSummary();
+        await server.summaryStarted.future;
+        controller.dispose();
+        gate.complete();
+        await refresh;
+        final result = await controller.reportVisibleMessages(
+          conversation: ConversationRef.group(_groupA),
+          visibleMessages: [
+            _groupMsg(
+              id: 'msg-30',
+              position: 30,
+              senderAccount: '10000002',
+              text: 'Already released',
+            ),
+          ],
+          isForegroundActive: true,
+        );
+        expect(result, isNull);
+        expect(controller.summaries, isEmpty);
+        expect(server.markSeenCalls, isEmpty);
+      },
+    );
+
     test('out-of-order manual visibility + reverse jump + context fetch + failure safety', () async {
       final _FakeAlertServer server = await _FakeAlertServer.start();
       addTearDown(server.close);

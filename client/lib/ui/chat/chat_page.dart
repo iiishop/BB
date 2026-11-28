@@ -14,6 +14,7 @@ import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
+import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
 import '../../services/group_mention_controller.dart';
@@ -27,6 +28,7 @@ import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
 import 'chat_header.dart';
+import 'chat_reply_helpers.dart';
 import 'chat_system_entry.dart';
 import 'clipboard_paste.dart';
 import 'media_actions.dart';
@@ -84,6 +86,8 @@ class ChatPage extends StatefulWidget {
   final ChatService chat;
   final SharedConversationService? shared;
   final GroupService? groups;
+
+  /// Shared account-level unread `@` / reply alert coordinator.
   final MentionRecipientController? alerts;
 
   /// Navigates to a 1:1 direct chat when tapping a member in group profile.
@@ -158,6 +162,7 @@ class ChatPage extends StatefulWidget {
   static const double headerAvatarSize = ChatHeader.headerAvatarSize;
   static const Key keyboardBodyKey = Key('chat-keyboard-body');
   static const Key mediaTransitionKey = Key('chat-media-transition');
+  static const Key alertJumpKey = FloatingAlertJumpButton.buttonKey;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -166,7 +171,8 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _listViewportKey = GlobalKey();
-  final Map<String, GlobalKey> _messageRowKeys = <String, GlobalKey>{};
+  final GlobalKey _timelineSliverKey = GlobalKey();
+  final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   final List<ChatMessage> _messages = <ChatMessage>[];
   final Set<String> _busyMedia = <String>{};
   final List<MediaStreamHandle> _streamHandles = <MediaStreamHandle>[];
@@ -176,6 +182,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final ChatComposerController _composerController = ChatComposerController();
   List<PendingSend> _pending = <PendingSend>[];
   final Map<String, String> _operationByMessage = <String, String>{};
+  String? _composingReplyTargetId;
+  String? _highlightedMessageId;
+  MessageHighlightKind? _highlightedKind;
+  Timer? _highlightTimer;
+  Timer? _viewportAlertTimer;
+  Timer? _quoteSuppressTimer;
+  bool _jumpingToMessage = false;
+  bool _suppressViewportAlerts = false;
 
   /// Immutable page-level keys for the media thumbnails, so the viewer route
   /// can capture the tapped tile and expand it from its real position.
@@ -250,13 +264,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   int _groupAvatarTicket = 0;
   Uint8List? _groupAvatarBytes;
   Timer? _pollTimer;
-  Timer? _highlightTimer;
   MentionRecipientController? _ownedAlerts;
-  bool _appInForeground = true;
-  bool _viewportAlertCheckScheduled = false;
-  bool _suppressViewportAlertCheck = false;
-  bool _jumpingToAlert = false;
-  String? _highlightedAlertMessageId;
   late final ChatAvatarController _avatars;
 
   /// Highest contiguous server position whose page has been fetched.
@@ -308,32 +316,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   ConversationRef? get _conversation => widget.group?.conversation;
 
-  ConversationRef? get _alertConversation {
-    if (widget.group != null) {
-      return widget.group!.conversation;
+  ConversationRef? get _alertConversation => _alertConversationFor(widget);
+
+  ConversationRef? _alertConversationFor(ChatPage page) {
+    if (page.group != null) {
+      return page.group!.conversation;
     }
-    final ChatUser? peer = widget._peer;
-    final String? self = _selfAccount;
-    if (peer == null ||
-        self == null ||
-        peer.account == self ||
+    final String self = page.chat.selfAccount;
+    final String peer = page._peer?.account ?? '';
+    if (peer.isEmpty ||
+        peer == self ||
         !isValidAccount(self) ||
-        !isValidAccount(peer.account)) {
+        !isValidAccount(peer)) {
       return null;
     }
-    return ConversationRef.direct(self, peer.account);
+    return ConversationRef.direct(self, peer);
   }
 
+  GlobalKey _rowKeyFor(String identity) =>
+      _rowKeys.putIfAbsent(identity, () => GlobalKey());
   MentionRecipientController? get _effectiveAlerts =>
       widget.alerts ?? _ownedAlerts;
-
-  bool get _isForegroundForAlerts =>
-      mounted &&
-      widget.active &&
-      _appInForeground &&
-      !_revoked &&
-      _modalCovers == 0 &&
-      (_modalRoute?.isCurrent ?? true);
 
   ConversationAccessController? get _access => widget.shared?.access;
 
@@ -346,9 +349,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final AppLifecycleState? lifecycle = WidgetsBinding.instance.lifecycleState;
-    _appInForeground =
-        lifecycle == null || lifecycle == AppLifecycleState.resumed;
     // Both sides are requested once when the conversation opens. The AppBar and
     // every bubble read this same controller, so scrolling cannot add requests.
     final Iterable<String> initialAccounts = _isGroup
@@ -391,6 +391,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {});
       _syncConversationAlerts(refreshSummaryIfNeeded: false);
+      _scheduleViewportAlertCheck();
     }
   }
 
@@ -428,19 +429,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     if (!alerts.hasConversationAlertSnapshot(conv.id)) {
       unawaited(alerts.refreshConversationAlerts(conv).catchError((_) => 0));
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    final bool nextForeground = state == AppLifecycleState.resumed;
-    if (nextForeground == _appInForeground) {
-      return;
-    }
-    _appInForeground = nextForeground;
-    if (nextForeground) {
-      _syncConversationAlerts();
-      _scheduleViewportAlertCheck();
     }
   }
 
@@ -599,6 +587,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (current) {
         _flushDisplayed();
         _scheduleViewportAlertCheck();
+      } else {
+        _clearAlertViewport();
       }
     }
   }
@@ -609,6 +599,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final String oldScope =
         oldWidget.group?.conversation.id ?? oldWidget._peer!.account;
     final String newScope = _scopeId;
+    if (oldScope != newScope ||
+        oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final ConversationRef? oldConversation = _alertConversationFor(oldWidget);
+      if (oldConversation != null) {
+        (oldWidget.alerts ?? _ownedAlerts)?.clearVisibleMessages(
+          oldConversation.id,
+        );
+      }
+    }
     if (oldWidget.shared?.access != widget.shared?.access) {
       _detachGroupAccess(oldWidget.shared?.access);
       if (_isGroup) {
@@ -652,10 +652,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _pageEpoch += 1;
       _revoked = false;
       _highlightTimer?.cancel();
-      _highlightedAlertMessageId = null;
-      _jumpingToAlert = false;
-      _suppressViewportAlertCheck = false;
-      _messageRowKeys.clear();
       _liveGroupProfile = null;
       _groupCounts = null;
       _groupCountsTicket += 1;
@@ -684,6 +680,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _historyTicket += 1;
       _error = null;
       _loading = true;
+      _rowKeys.clear();
+      _composingReplyTargetId = null;
+      _highlightedMessageId = null;
+      _highlightedKind = null;
+      _highlightTimer?.cancel();
+      _viewportAlertTimer?.cancel();
+      _quoteSuppressTimer?.cancel();
+      _jumpingToMessage = false;
+      _suppressViewportAlerts = false;
       if (_isGroup) {
         _attachGroupAccess();
         unawaited(_loadGroupAvatar());
@@ -718,6 +723,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _flushDisplayed();
         _syncConversationAlerts();
         _scheduleViewportAlertCheck();
+      } else if (oldWidget.active && !widget.active) {
+        _clearAlertViewport();
       }
       if (_isGroup &&
           (becameActive || membershipChanged || groupsServiceChanged)) {
@@ -729,6 +736,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _clearAlertViewport();
+    _viewportAlertTimer?.cancel();
+    _quoteSuppressTimer?.cancel();
     unawaited(_groupUpdatesSub?.cancel());
     _groupUpdatesSub = null;
     if (widget._peer != null) {
@@ -913,6 +923,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _avatars.ensureAccounts(
         page.items.map((ChatMessage m) => m.senderAccount),
       );
+      _suppressViewportAlerts = true;
       setState(() {
         _mergeMessages(page.items);
         _fetchedThrough = page.items.isEmpty ? 0 : page.items.last.position;
@@ -926,7 +937,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _forgetCommittedPending();
       widget.onMessagesChanged?.call(List<ChatMessage>.unmodifiable(_messages));
       _retryUnresolvedLookups();
-      _scrollToBottom(animate: false, force: true);
+      _scrollToBottom(
+        animate: false,
+        force: true,
+        onSettled: () {
+          if (mounted) {
+            _suppressViewportAlerts = false;
+            _scheduleViewportAlertCheck();
+          }
+        },
+      );
     } on AuthFailure catch (failure) {
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
@@ -1094,17 +1114,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               .then<void>((_) {}, onError: (Object _) {}),
         );
       }
+      if (arrived.isNotEmpty && wasNearBottom) {
+        _scrollToBottom(
+          force: true,
+          onSettled: () {
+            if (mounted && !_suppressViewportAlerts) {
+              _scheduleViewportAlertCheck();
+            }
+          },
+        );
+      } else if (arrived.isNotEmpty) {
+        _scheduleViewportAlertCheck();
+      }
       if (arrived.isNotEmpty) {
-        if (wasNearBottom) {
-          _scrollToBottom(force: true);
-        } else {
-          _scheduleViewportAlertCheck();
-        }
-        if (_effectiveAlerts != null) {
-          unawaited(
-            _effectiveAlerts!.refreshSummary().catchError((Object _) {}),
-          );
-        }
+        _syncConversationAlerts();
       }
     } catch (_) {
       // Polling is best effort; the explicit refresh keeps the error visible.
@@ -1289,14 +1312,39 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   bool get _canConfirmDisplayed {
+    final AppLifecycleState? lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!mounted || !widget.active || _revoked || _modalCovers > 0) {
+      return false;
+    }
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
       return false;
     }
     return _modalRoute?.isCurrent ?? true;
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncConversationAlerts();
+      _flushDisplayed();
+      _scheduleViewportAlertCheck();
+    } else {
+      _clearAlertViewport();
+    }
+  }
+
+  void _clearAlertViewport() {
+    _viewportAlertTimer?.cancel();
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts != null && conversation != null) {
+      alerts.clearVisibleMessages(conversation.id);
+    }
+  }
+
   Future<T> _runCoveringRoute<T>(Future<T> Function() action) async {
     _modalCovers += 1;
+    _clearAlertViewport();
     try {
       return await action();
     } finally {
@@ -1589,300 +1637,58 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _scheduleViewportAlertCheck();
   }
 
-  GlobalKey _rowKeyForMessage(String messageId) =>
-      _messageRowKeys.putIfAbsent(messageId, GlobalKey.new);
-
-  void _scheduleViewportAlertCheck() {
-    if (!mounted ||
-        _suppressViewportAlertCheck ||
-        _viewportAlertCheckScheduled ||
-        _effectiveAlerts == null ||
-        _alertConversation == null) {
-      return;
-    }
-    _viewportAlertCheckScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _viewportAlertCheckScheduled = false;
-      _reportViewportVisibleAlerts();
-    });
-  }
-
-  bool _messageIsInViewport(String messageId) {
-    if (!isValidMentionMessageId(messageId)) {
-      return false;
-    }
-    final RenderObject? viewport = _listViewportKey.currentContext
-        ?.findRenderObject();
-    final RenderObject? row = _messageRowKeys[messageId]?.currentContext
-        ?.findRenderObject();
-    if (viewport is! RenderBox ||
-        !viewport.attached ||
-        !viewport.hasSize ||
-        viewport.size.height <= 0 ||
-        row is! RenderBox ||
-        !row.attached ||
-        !row.hasSize ||
-        row.size.height <= 0) {
-      return false;
-    }
-    final double top = row.localToGlobal(Offset.zero, ancestor: viewport).dy;
-    final double bottom = top + row.size.height;
-    final double overlap =
-        math.min(bottom, viewport.size.height) - math.max(top, 0.0);
-    return overlap >= math.min(20.0, row.size.height * 0.5);
-  }
-
-  void _reportViewportVisibleAlerts() {
-    final MentionRecipientController? alerts = _effectiveAlerts;
-    final ConversationRef? conv = _alertConversation;
-    if (!mounted ||
-        _suppressViewportAlertCheck ||
-        alerts == null ||
-        conv == null ||
-        !_isForegroundForAlerts ||
-        _messages.isEmpty) {
-      return;
-    }
-    final List<ChatMessage> visible = <ChatMessage>[
-      for (final ChatMessage message in _messages)
-        if (!message.isSystem && _messageIsInViewport(message.id)) message,
-    ];
-    if (visible.isEmpty) {
-      return;
-    }
-    unawaited(
-      alerts
-          .reportVisibleMessages(
-            conversation: conv,
-            visibleMessages: visible,
-            isForegroundActive: _isForegroundForAlerts,
-          )
-          .then<void>((AlertCounts? counts) {
-            if (counts != null &&
-                counts.unreadMentionCount > 0 &&
-                counts.unreadReplyCount > 0 &&
-                mounted &&
-                !_revoked) {
-              unawaited(
-                alerts.refreshConversationAlerts(conv).catchError((_) => 0),
-              );
-            }
-          }, onError: (Object _) {}),
-    );
-  }
-
-  Future<void> _jumpToNextAlert() async {
-    final MentionRecipientController? alerts = _effectiveAlerts;
-    final ConversationRef? conv = _alertConversation;
-    if (_jumpingToAlert ||
-        _revoked ||
-        alerts == null ||
-        conv == null ||
-        !mounted) {
-      return;
-    }
-    final int epoch = _pageEpoch;
-    final String scope = _scopeId;
-    setState(() => _jumpingToAlert = true);
-    try {
-      final Set<String> loadedIds = <String>{
-        for (final ChatMessage message in _messages) message.id,
-      };
-      final AlertJumpResolution? resolution = await alerts
-          .resolveNextJumpTarget(
-            conversation: conv,
-            loadedMessageIds: loadedIds,
-          );
-      if (!mounted || epoch != _pageEpoch || _scopeId != scope || _revoked) {
-        return;
-      }
-      if (resolution == null) {
-        return;
-      }
-      if (resolution.context != null) {
-        _avatars.ensureAccounts(
-          resolution.context!.items.map((ChatMessage m) => m.senderAccount),
-        );
-        setState(() {
-          _mergeMessages(resolution.context!.items);
-          if (resolution.context!.beforeHasMore) {
-            _hasOlder = true;
-          }
-          _loading = false;
-        });
-        widget.onMessagesChanged?.call(
-          List<ChatMessage>.unmodifiable(_messages),
-        );
-      }
-      final String id = resolution.alert.messageId;
-      final bool landed = await _scrollToMessageId(id, epoch, scope);
-      if (!mounted || epoch != _pageEpoch || _scopeId != scope) {
-        return;
-      }
-      if (landed && _isForegroundForAlerts) {
-        _setHighlightedAlert(id);
-      } else {
-        alerts.clearConversationJumpCursor(conv.id);
-        _snack('定位未读提醒失败，请稍后重试');
-      }
-    } on AuthFailure catch (failure) {
-      if (mounted && epoch == _pageEpoch && _scopeId == scope) {
-        _snack(failure.message);
-      }
-    } catch (_) {
-      if (mounted && epoch == _pageEpoch && _scopeId == scope) {
-        _snack('定位未读提醒失败，请稍后重试');
-      }
-    } finally {
-      if (mounted && epoch == _pageEpoch && _scopeId == scope) {
-        setState(() => _jumpingToAlert = false);
-      }
-    }
-  }
-
-  void _setHighlightedAlert(String messageId) {
-    _highlightTimer?.cancel();
-    setState(() => _highlightedAlertMessageId = messageId);
-    _highlightTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (mounted && _highlightedAlertMessageId == messageId) {
-        setState(() => _highlightedAlertMessageId = null);
-      }
-    });
-  }
-
-  Future<bool> _scrollToMessageId(
-    String messageId,
-    int epoch,
-    String scope,
-  ) async {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final Duration duration = reducedMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 220);
-    if (!_scrollController.hasClients) {
-      return false;
-    }
-    final int? targetPosition = _messages
-        .where((message) => message.id == messageId)
-        .firstOrNull
-        ?.position;
-    if (targetPosition == null) {
-      return false;
-    }
-    final double startPixels = _scrollController.position.pixels;
-    _suppressViewportAlertCheck = true;
-    double? lower;
-    double? upper;
-    bool landed = false;
-    try {
-      for (int attempt = 0; attempt < 24; attempt += 1) {
-        if (!mounted || epoch != _pageEpoch || _scopeId != scope) {
-          return false;
-        }
-        await WidgetsBinding.instance.endOfFrame;
-        if (!mounted || epoch != _pageEpoch || _scopeId != scope) {
-          return false;
-        }
-        final BuildContext? targetContext =
-            _messageRowKeys[messageId]?.currentContext;
-        if (targetContext != null && targetContext.mounted) {
-          _scrollEpoch += 1;
-          _pinBottomOnKeyboard = false;
-          await Scrollable.ensureVisible(
-            targetContext,
-            alignment: 0.45,
-            duration: duration,
-            curve: Curves.easeOutCubic,
-          );
-          await WidgetsBinding.instance.endOfFrame;
-          landed =
-              mounted &&
-              epoch == _pageEpoch &&
-              _scopeId == scope &&
-              _isForegroundForAlerts &&
-              _messageIsInViewport(messageId);
-          return landed;
-        }
-        if (!_scrollController.hasClients) {
-          return false;
-        }
-        final int? visiblePosition = _messages
-            .where((message) => _messageIsInViewport(message.id))
-            .firstOrNull
-            ?.position;
-        if (visiblePosition == null) {
-          return false;
-        }
-        final ScrollPosition position = _scrollController.position;
-        // The rows have different heights and the lazy viewport estimates its
-        // extent. Use a measured visible row to eliminate half the remaining
-        // range instead of repeatedly guessing by the target's list index.
-        if (visiblePosition < targetPosition) {
-          lower = position.pixels;
-        } else {
-          upper = position.pixels;
-        }
-        final double minOffset = position.minScrollExtent;
-        final double maxOffset = position.maxScrollExtent;
-        final double low = (lower ?? minOffset).clamp(minOffset, maxOffset);
-        final double high = (upper ?? maxOffset).clamp(minOffset, maxOffset);
-        final double next = (low + high) / 2;
-        if (high - low <= 1 || (next - position.pixels).abs() <= 0.5) {
-          return false;
-        }
-        _scrollEpoch += 1;
-        _pinBottomOnKeyboard = false;
-        _scrollController.jumpTo(next);
-      }
-      return false;
-    } finally {
-      if (mounted && epoch == _pageEpoch && _scopeId == scope) {
-        if (!landed && _scrollController.hasClients) {
-          final ScrollPosition position = _scrollController.position;
-          _scrollController.jumpTo(
-            startPixels.clamp(
-              position.minScrollExtent,
-              position.maxScrollExtent,
-            ),
-          );
-        }
-        _suppressViewportAlertCheck = false;
-        _scheduleViewportAlertCheck();
-      }
-    }
-  }
-
-  void _scrollToBottom({bool animate = true, bool force = false}) {
+  void _scrollToBottom({
+    bool animate = true,
+    bool force = false,
+    VoidCallback? onSettled,
+  }) {
     if (!force && !_isNearBottom) {
+      onSettled?.call();
       return;
     }
-    _suppressViewportAlertCheck = true;
     final int epoch = _scrollEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _applyBottomScroll(animate: animate, attempt: 0, epoch: epoch);
+      _applyBottomScroll(
+        animate: animate,
+        attempt: 0,
+        epoch: epoch,
+        onSettled: onSettled,
+      );
     });
   }
 
   void _goToLatest() {
     setState(() => _unseenNew = 0);
-    _scrollToBottom(animate: true, force: true);
+    _scrollToBottom(
+      animate: true,
+      force: true,
+      onSettled: _scheduleViewportAlertCheck,
+    );
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _scrollEpoch += 1;
-      // The reader took over: stop following the keyboard.
+      // The reader took over: stop following the keyboard and allow normal
+      // viewport alert confirmation as the reader scrolls manually.
       _pinBottomOnKeyboard = false;
+      _quoteSuppressTimer?.cancel();
+      _suppressViewportAlerts = false;
     }
     // The list is chronological, so the top edge is where the past lives.
     // `_loadOlder` guards itself against repeat entry.
-    if (!_jumpingToAlert &&
-        notification is ScrollUpdateNotification &&
+    if (notification is ScrollUpdateNotification &&
+        !_jumpingToMessage &&
         notification.depth == 0 &&
         notification.metrics.pixels <= 240) {
       unawaited(_loadOlder());
+    }
+    if (notification.depth == 0 &&
+        !_suppressViewportAlerts &&
+        (notification is ScrollEndNotification ||
+            notification is ScrollUpdateNotification)) {
+      _scheduleViewportAlertCheck();
     }
     return false;
   }
@@ -1894,17 +1700,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     required bool animate,
     required int attempt,
     required int epoch,
+    VoidCallback? onSettled,
   }) {
     if (!mounted || !_scrollController.hasClients || epoch != _scrollEpoch) {
-      _suppressViewportAlertCheck = false;
+      onSettled?.call();
       return;
     }
     final ScrollPosition position = _scrollController.position;
     final double target = position.maxScrollExtent;
     final double remaining = target - position.pixels;
     if (remaining.abs() <= 1) {
-      _suppressViewportAlertCheck = false;
-      _scheduleViewportAlertCheck();
+      onSettled?.call();
       return;
     }
     if (animate && attempt == 0) {
@@ -1918,9 +1724,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             if (mounted &&
                 _scrollController.hasClients &&
                 epoch == _scrollEpoch) {
-              _applyBottomScroll(animate: false, attempt: 1, epoch: epoch);
+              _applyBottomScroll(
+                animate: false,
+                attempt: 1,
+                epoch: epoch,
+                onSettled: onSettled,
+              );
             } else {
-              _suppressViewportAlertCheck = false;
+              onSettled?.call();
             }
           });
       return;
@@ -1929,14 +1740,430 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // over ~160ms; a short attempt budget would stop short of the bottom and
     // leave the newest message a few pixels below the fold.
     if (attempt >= 12) {
-      _suppressViewportAlertCheck = false;
-      _scheduleViewportAlertCheck();
+      onSettled?.call();
       return;
     }
     _scrollController.jumpTo(target);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _applyBottomScroll(animate: false, attempt: attempt + 1, epoch: epoch);
+      _applyBottomScroll(
+        animate: false,
+        attempt: attempt + 1,
+        epoch: epoch,
+        onSettled: onSettled,
+      );
     });
+  }
+
+  void _enterReply(ChatMessage message) {
+    if (_revoked || message.id.isEmpty) {
+      return;
+    }
+    final String fallback = (message.senderUsername?.isNotEmpty ?? false)
+        ? message.senderUsername!
+        : _displayName;
+    final ReplyQuote quote = replyQuoteFromMessage(
+      message,
+      fallbackAuthor: fallback,
+    );
+    _composerController.setReplyTarget(quote);
+  }
+
+  void _setMessageHighlight(String messageId, MessageHighlightKind kind) {
+    _highlightTimer?.cancel();
+    setState(() {
+      _highlightedMessageId = messageId;
+      _highlightedKind = kind;
+    });
+    final bool reducedMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _highlightTimer = Timer(
+      Duration(milliseconds: reducedMotion ? 900 : 1400),
+      () {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          if (_highlightedMessageId == messageId) {
+            _highlightedMessageId = null;
+            _highlightedKind = null;
+          }
+        });
+      },
+    );
+  }
+
+  Future<void> _nextFrame() {
+    final Completer<void> completer = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return completer.future;
+  }
+
+  Future<bool> _scrollToMessage(
+    String messageId, {
+    required MessageHighlightKind highlightKind,
+  }) async {
+    final int epoch = _pageEpoch;
+    final int scrollEpoch = ++_scrollEpoch;
+    _pinBottomOnKeyboard = false;
+    final double? previousOffset = _scrollController.hasClients
+        ? _scrollController.offset
+        : null;
+    bool jumpIsCurrent() =>
+        mounted &&
+        _pageEpoch == epoch &&
+        _scrollEpoch == scrollEpoch &&
+        !_revoked;
+    bool restoreAfterFailure() {
+      if (jumpIsCurrent() &&
+          previousOffset != null &&
+          _scrollController.hasClients) {
+        final ScrollPosition position = _scrollController.position;
+        _scrollController.jumpTo(
+          previousOffset.clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          ),
+        );
+      }
+      return false;
+    }
+
+    final ChatMessage? target = _messages.cast<ChatMessage?>().firstWhere(
+      (ChatMessage? m) => m?.id == messageId,
+      orElse: () => null,
+    );
+    if (target == null) {
+      return false;
+    }
+    final GlobalKey key = _rowKeyFor(target.identity);
+    final Key columnKey = _messageColumnKey(
+      target.operationId ??
+          _operationByMessage[target.identity] ??
+          target.identity,
+    );
+    final bool reducedMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    await _nextFrame();
+    int? previousDistance;
+    while (jumpIsCurrent() && _scrollController.hasClients) {
+      final BuildContext? sliverContext = _timelineSliverKey.currentContext;
+      final RenderSliverList? sliver =
+          sliverContext?.findRenderObject() as RenderSliverList?;
+      final int? index = (sliverContext?.widget as SliverList?)?.delegate
+          .findIndexByKey(columnKey);
+      final RenderBox? first = sliver?.firstChild;
+      final RenderBox? last = sliver?.lastChild;
+      if (sliver == null || index == null || first == null || last == null) {
+        return restoreAfterFailure();
+      }
+      final int firstIndex = sliver.indexOf(first);
+      final int lastIndex = sliver.indexOf(last);
+      if (index >= firstIndex && index <= lastIndex) {
+        break;
+      }
+      final bool earlier = index < firstIndex;
+      final int distance = earlier ? firstIndex - index : index - lastIndex;
+      if (previousDistance != null && distance >= previousDistance) {
+        return restoreAfterFailure();
+      }
+      previousDistance = distance;
+
+      // Move past the measured edge of the lazy list so the next layout
+      // reaches new rows even when a single message spans multiple screens.
+      final RenderBox edge = earlier ? first : last;
+      final ScrollPosition position = _scrollController.position;
+      final double start = RenderAbstractViewport.of(edge)
+          .getOffsetToReveal(edge, 0)
+          .offset;
+      final double offset =
+          start + (earlier ? -position.viewportDimension : edge.size.height);
+      position.jumpTo(
+        offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+      await _nextFrame();
+    }
+    if (!jumpIsCurrent() || !_scrollController.hasClients) {
+      return false;
+    }
+    final BuildContext? rowContext = key.currentContext;
+    if (rowContext == null || !rowContext.mounted) {
+      return restoreAfterFailure();
+    }
+    await Scrollable.ensureVisible(
+      rowContext,
+      alignment: 0.35,
+      duration: reducedMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+    if (!jumpIsCurrent()) {
+      return false;
+    }
+    await _nextFrame();
+    if (!jumpIsCurrent()) {
+      return false;
+    }
+    if (!_isMessageInForegroundViewport(target)) {
+      return restoreAfterFailure();
+    }
+    _setMessageHighlight(target.id, highlightKind);
+    return true;
+  }
+
+  Key _messageColumnKey(String bubbleKey) =>
+      ValueKey<String>('chat-column-$bubbleKey');
+
+  bool _isMessageInForegroundViewport(ChatMessage message) {
+    final RenderBox? viewportBox =
+        _listViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? itemBox =
+        _rowKeys[message.identity]?.currentContext?.findRenderObject()
+            as RenderBox?;
+    if (viewportBox == null ||
+        itemBox == null ||
+        !viewportBox.hasSize ||
+        !itemBox.hasSize ||
+        !viewportBox.attached ||
+        !itemBox.attached) {
+      return false;
+    }
+    final Offset topLeft = itemBox.localToGlobal(
+      Offset.zero,
+      ancestor: viewportBox,
+    );
+    final double top = topLeft.dy;
+    final double bottom = top + itemBox.size.height;
+    final double height = viewportBox.size.height;
+    return bottom > 8 && top < height - 8;
+  }
+
+  void _scheduleViewportAlertCheck() {
+    if (!mounted ||
+        _suppressViewportAlerts ||
+        _effectiveAlerts == null ||
+        _alertConversation == null) {
+      return;
+    }
+    _viewportAlertTimer?.cancel();
+    _viewportAlertTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) {
+        unawaited(_reportViewportVisibleAlerts());
+      }
+    });
+  }
+
+  Future<void> _reportViewportVisibleAlerts() async {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts == null ||
+        conversation == null ||
+        !_canConfirmDisplayed ||
+        _suppressViewportAlerts ||
+        _loading) {
+      return;
+    }
+    if (alerts.summaryLoadedOnce && !alerts.hasUnreadAlerts(conversation.id)) {
+      return;
+    }
+    final List<ChatMessage> visible = <ChatMessage>[
+      for (final ChatMessage message in _messages)
+        if (_isMessageInForegroundViewport(message)) message,
+    ];
+    if (visible.isEmpty) {
+      alerts.clearVisibleMessages(conversation.id);
+      return;
+    }
+    try {
+      await alerts.reportVisibleMessages(
+        conversation: conversation,
+        visibleMessages: visible,
+        isForegroundActive: _canConfirmDisplayed,
+      );
+    } catch (_) {
+      // Unacknowledged alerts stay visible and retryable on subsequent view checks.
+    }
+  }
+
+  Future<List<ChatMessage>?> _fetchContextWindow(String messageId) async {
+    final ConversationRef? groupConv = _conversation;
+    if (groupConv != null && widget.shared != null) {
+      final MessageContextRecord? record = await widget.shared!
+          .loadMessageContext(conversation: groupConv, messageId: messageId);
+      return record?.items;
+    }
+    final ContextResult? result = await widget.chat.query.getContext(
+      messageId: messageId,
+      beforeLimit: 25,
+      afterLimit: 25,
+    );
+    if (result == null) {
+      return null;
+    }
+    if (_isGroup) {
+      if (result.conversation != groupConv) {
+        return null;
+      }
+    } else if (result.peerAccount.isNotEmpty &&
+        result.peerAccount != widget._peer?.account) {
+      return null;
+    }
+    return result.items;
+  }
+
+  Future<void> _jumpToQuotedOriginal(String originalId) async {
+    if (_jumpingToMessage || _revoked) {
+      return;
+    }
+    final int epoch = _pageEpoch;
+    final String scope = _scopeId;
+    _jumpingToMessage = true;
+    _suppressViewportAlerts = true;
+    _quoteSuppressTimer?.cancel();
+    try {
+      final bool loaded = _messages.any((ChatMessage m) => m.id == originalId);
+      if (!loaded) {
+        final List<ChatMessage>? contextItems = await _fetchContextWindow(
+          originalId,
+        );
+        if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+          return;
+        }
+        if (contextItems == null ||
+            !contextItems.any((ChatMessage m) => m.id == originalId)) {
+          _showJumpError('原消息定位失败，未标记已读');
+          return;
+        }
+        _avatars.ensureAccounts(
+          contextItems.map((ChatMessage m) => m.senderAccount),
+        );
+        // Contract: quote context jumps inspect history without updating
+        // unread or alert confirmation watermarks.
+        setState(() {
+          _mergeMessages(contextItems);
+        });
+        widget.onMessagesChanged?.call(
+          List<ChatMessage>.unmodifiable(_messages),
+        );
+      }
+      final bool landed = await _scrollToMessage(
+        originalId,
+        highlightKind: MessageHighlightKind.quote,
+      );
+      if (!mounted) {
+        return;
+      }
+      if (!landed) {
+        _showJumpError('原消息定位失败，未标记已读');
+        return;
+      }
+      _quoteSuppressTimer = Timer(const Duration(milliseconds: 600), () {
+        if (mounted) {
+          _suppressViewportAlerts = false;
+        }
+      });
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        _showJumpError(failure.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showJumpError('原消息定位失败，未标记已读');
+      }
+    } finally {
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        _jumpingToMessage = false;
+        if (!(_quoteSuppressTimer?.isActive ?? false)) {
+          _suppressViewportAlerts = false;
+        }
+      }
+    }
+  }
+
+  Future<void> _jumpToNextAlert() async {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts == null ||
+        conversation == null ||
+        _jumpingToMessage ||
+        _revoked) {
+      return;
+    }
+    final int epoch = _pageEpoch;
+    final String scope = _scopeId;
+    setState(() => _jumpingToMessage = true);
+    _suppressViewportAlerts = true;
+    _quoteSuppressTimer?.cancel();
+    try {
+      final Set<String> loadedIds = <String>{
+        for (final ChatMessage m in _messages)
+          if (m.id.isNotEmpty) m.id,
+      };
+      final AlertJumpResolution? resolution = await alerts
+          .resolveNextJumpTarget(
+            conversation: conversation,
+            loadedMessageIds: loadedIds,
+            resetCursor: true,
+          );
+      if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+        return;
+      }
+      if (resolution == null) {
+        _showJumpError('本会话没有未读提醒了');
+        return;
+      }
+      final MessageContextRecord? contextRecord = resolution.context;
+      if (contextRecord != null) {
+        _avatars.ensureAccounts(
+          contextRecord.items.map((ChatMessage m) => m.senderAccount),
+        );
+        setState(() {
+          _mergeMessages(contextRecord.items);
+        });
+        widget.onMessagesChanged?.call(
+          List<ChatMessage>.unmodifiable(_messages),
+        );
+      }
+      final bool landed = await _scrollToMessage(
+        resolution.alert.messageId,
+        highlightKind: MessageHighlightKind.alert,
+      );
+      if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+        return;
+      }
+      if (!landed) {
+        _showJumpError('定位失败 · 未标记已读');
+        return;
+      }
+      _suppressViewportAlerts = false;
+      await _reportViewportVisibleAlerts();
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        _showJumpError(failure.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showJumpError('定位失败 · 未标记已读');
+      }
+    } finally {
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        setState(() => _jumpingToMessage = false);
+        _suppressViewportAlerts = false;
+      }
+    }
+  }
+
+  void _showJumpError(String message) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _saveAs(Attachment attachment) async {
@@ -2445,7 +2672,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   );
                   return Stack(
                     children: <Widget>[
-                      Positioned.fill(child: _buildBody()),
+                      Positioned.fill(
+                        child: KeyedSubtree(
+                          key: _listViewportKey,
+                          child: _buildBody(),
+                        ),
+                      ),
                       if (latestAlert != null && alertJumpCount > 0)
                         Positioned(
                           right: compactJump ? 12 : 18,
@@ -2454,7 +2686,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             latestAlert: latestAlert,
                             unreadMessageCount: alertJumpCount,
                             compact: compactJump,
-                            loading: _jumpingToAlert,
+                            loading: _jumpingToMessage,
                             onTap: _jumpToNextAlert,
                           ),
                         ),
@@ -2491,6 +2723,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               onSent: _onSent,
               onSentOperations: _onSentOperations,
               onPendingChanged: _onPendingChanged,
+              onReplyTargetChanged: (ReplyQuote? target) {
+                if (mounted) {
+                  setState(() {
+                    _composingReplyTargetId = target?.messageId;
+                  });
+                }
+              },
             ),
           ],
         ),
@@ -2619,13 +2858,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
+          final String rowId = entry.operationId ?? message.identity;
+          final bool highlighted = _highlightedMessageId == message.id;
           if (message.isSystem) {
             timeline.add(
               _readingColumn(
-                key: ValueKey<String>('chat-system-column-${message.identity}'),
-                child: ChatSystemEntry(
-                  key: ValueKey<String>('chat-system-${message.identity}'),
-                  text: message.systemText ?? '',
+                key: _messageColumnKey(rowId),
+                child: KeyedSubtree(
+                  key: _rowKeyFor(message.identity),
+                  child: ChatSystemEntry(
+                    key: ValueKey<String>('chat-system-${message.identity}'),
+                    text: message.systemText ?? '',
+                    highlighted: highlighted,
+                  ),
                 ),
               ),
             );
@@ -2671,7 +2916,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             previous = message.createdAt;
           }
           final Attachment? attachment = message.attachment;
-          final String bubbleKey = entry.operationId ?? message.identity;
           final bool pendingFirstFrame =
               entry.pending != null &&
               !_pendingEntered.contains(entry.operationId);
@@ -2680,7 +2924,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               entry.pending?.state == SendFeedbackState.failed &&
               !_confirmedFailedOperations.contains(entry.operationId);
           final Widget bubble = MessageBubble(
-            key: ValueKey<String>('chat-bubble-$bubbleKey'),
+            key: ValueKey<String>('chat-bubble-$rowId'),
             message: message,
             selfAccount: widget.chat.selfAccount,
             peerUsername: (message.senderUsername?.isNotEmpty ?? false)
@@ -2698,6 +2942,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             onRetry: entry.pending?.state == SendFeedbackState.failed
                 ? () => _composerController.retryFailed(entry.operationId!)
                 : null,
+            onReply: committed && !_revoked ? () => _enterReply(message) : null,
+            onTapQuote: committed ? _jumpToQuotedOriginal : null,
+            highlightKind: committed && highlighted ? _highlightedKind : null,
+            composingReplyTarget:
+                committed && _composingReplyTargetId == message.id,
             showAvatar: runStart,
             isRunEnd: runEnd,
             originKeyFor: (ChatMessage message, int? partIndex) =>
@@ -2724,27 +2973,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             localMediaPreview: _previewFor,
             mediaMaxWidth: mediaMaxWidth,
             unreadAlert: committed ? alertsById[message.id] : null,
-            highlightJumpTarget:
-                committed && _highlightedAlertMessageId == message.id,
           );
-          final Widget rowChild = committed
-              ? KeyedSubtree(key: _rowKeyForMessage(message.id), child: bubble)
-              : bubble;
           timeline.add(
             _readingColumn(
               // The keyed wrapper (not the inner row) is the ListView child, so a
               // day separator inserted above must not recreate the message element
               // and reset its entrance/feedback state.
-              key: ValueKey<String>('chat-column-$bubbleKey'),
+              key: _messageColumnKey(rowId),
               child: Padding(
-                key: ValueKey<String>('chat-row-$bubbleKey'),
+                key: ValueKey<String>('chat-row-$rowId'),
                 padding: EdgeInsets.only(top: runStart ? 10 : 2),
                 child: MessageEntrance(
-                  key: ValueKey<String>('chat-entrance-$bubbleKey'),
+                  key: ValueKey<String>('chat-entrance-$rowId'),
                   animate: entry.pending != null
                       ? pendingFirstFrame
                       : _animateIdentities.contains(message.identity),
-                  child: rowChild,
+                  child: KeyedSubtree(
+                    key: committed ? _rowKeyFor(message.identity) : null,
+                    child: bubble,
+                  ),
                 ),
               ),
             ),
@@ -2776,21 +3023,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             }
             return false;
           },
-          child: KeyedSubtree(
-            key: _listViewportKey,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _onScrollNotification,
-              child: ListView(
-                key: ChatPage.listKey,
-                controller: _scrollController,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.md,
-                  AppSpacing.md,
-                  AppSpacing.lg,
-                ),
-                children: timeline,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onScrollNotification,
+            child: _ChatTimeline(
+              key: ChatPage.listKey,
+              sliverKey: _timelineSliverKey,
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.lg,
               ),
+              children: timeline,
             ),
           ),
         );
@@ -2857,6 +3102,22 @@ class _NewMessagesPill extends StatelessWidget {
 }
 
 /// One row in the visible timeline: a committed message or a local pending one.
+class _ChatTimeline extends ListView {
+  _ChatTimeline({
+    super.key,
+    super.controller,
+    super.padding,
+    required super.children,
+    required this.sliverKey,
+  });
+
+  final GlobalKey sliverKey;
+
+  @override
+  Widget buildChildLayout(BuildContext context) =>
+      SliverList(key: sliverKey, delegate: childrenDelegate);
+}
+
 class _TimelineEntry {
   const _TimelineEntry({required this.message, this.operationId, this.pending});
 

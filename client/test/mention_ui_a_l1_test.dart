@@ -278,11 +278,13 @@ class _FakeChatApiClient extends ChatApiClient {
     required String clientNonce,
     required List<MessagePart> content,
     List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
   }) async {
     state.sentMessages.add(<String, dynamic>{
       'conversation_id': conversation.id,
       'client_nonce': clientNonce,
       'mentioned_accounts': mentionedAccounts,
+      'reply_to_message_id': ?replyToMessageId,
       'content': content.map((MessagePart p) => p.toJson()).toList(),
     });
     final int pos = 40 + state.sentMessages.length;

@@ -514,6 +514,7 @@ class MentionRecipientController extends ChangeNotifier {
   bool _summaryLoadedOnce = false;
   bool _summaryInFlight = false;
   bool _summaryRetryQueued = false;
+  bool _disposed = false;
 
   final Map<String, ClientAlertSummary> _summaries =
       <String, ClientAlertSummary>{};
@@ -598,6 +599,7 @@ class MentionRecipientController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     shared.access.removeListener(_onAccessChanged);
     _clearState();
     super.dispose();
@@ -605,12 +607,18 @@ class MentionRecipientController extends ChangeNotifier {
 
   /// Drops all in-memory pending display state for the prior session/account.
   void reset() {
+    if (_disposed) return;
     _clearState();
     notifyListeners();
   }
 
   void clearConversationJumpCursor(String conversationId) {
     _jumpCursors.remove(conversationId);
+  }
+
+  /// Drops a viewport snapshot on unmount or loss of foreground ownership.
+  void clearVisibleMessages(String conversationId) {
+    _foregroundVisibleInbound.remove(conversationId);
   }
 
   void _onAccessChanged() {
@@ -658,6 +666,7 @@ class MentionRecipientController extends ChangeNotifier {
   }
 
   AuthIdentity? _syncIdentity() {
+    if (_disposed) return null;
     final AuthIdentity? current = shared.session.identity;
     if (current == null) {
       if (_boundIdentity != null ||
@@ -693,7 +702,9 @@ class MentionRecipientController extends ChangeNotifier {
   }
 
   bool _isEpochCurrent(int epoch, AuthIdentity identity) =>
-      _sessionEpoch == epoch && shared.session.isCurrent(identity);
+      !_disposed &&
+      _sessionEpoch == epoch &&
+      shared.session.isCurrent(identity);
 
   /// Refreshes per-conversation unread alert summaries from `/chat/alerts/summary`.
   Future<void> refreshSummary() async {
@@ -779,13 +790,16 @@ class MentionRecipientController extends ChangeNotifier {
     required bool isForegroundActive,
     bool forceCheckIfZero = false,
   }) async {
+    if (!isForegroundActive) {
+      clearVisibleMessages(conversation.id);
+      return null;
+    }
     final AuthIdentity? identity = _syncIdentity();
     if (identity == null) {
       return null;
     }
-    if (!isForegroundActive ||
-        (conversation.isGroup &&
-            shared.access.isRevoked(identity.account, conversation.id))) {
+    if (conversation.isGroup &&
+        shared.access.isRevoked(identity.account, conversation.id)) {
       _foregroundVisibleInbound.remove(conversation.id);
       return null;
     }
@@ -802,12 +816,12 @@ class MentionRecipientController extends ChangeNotifier {
       _foregroundVisibleInbound.remove(conversation.id);
       return null;
     }
-    _foregroundVisibleInbound[conversation.id] = List<ChatMessage>.unmodifiable(
-      inbound,
-    );
+    final snapshot = List<ChatMessage>.unmodifiable(inbound);
+    _foregroundVisibleInbound[conversation.id] = snapshot;
     if (!_summaryLoadedOnce) {
       await refreshSummary();
-      if (!_isEpochCurrent(epoch, identity)) {
+      if (!_isEpochCurrent(epoch, identity) ||
+          !identical(_foregroundVisibleInbound[conversation.id], snapshot)) {
         return null;
       }
     }
