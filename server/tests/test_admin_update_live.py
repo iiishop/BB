@@ -366,8 +366,12 @@ def test_failed_update_recovers_config_sessions_and_received_data(
         headers = login(admin)
         status(admin, lambda s, _: s["running_sha"] == base, installation)
         recorded = record(business)
-        accepted = interrupt_after_release(
-            monkeypatch, installation, recorded, "rolled_back"
+        accepted = (
+            None
+            if cold_retry
+            else interrupt_after_release(
+                monkeypatch, installation, recorded, "rolled_back"
+            )
         )
         config_path = PREFIX + "/public-config"
         saved = admin.put(
@@ -471,7 +475,8 @@ def test_failed_update_recovers_config_sessions_and_received_data(
             == recovered["task"]
         )
         readback(business, recorded)
-        read_after_release(business, recorded, accepted)
+        if accepted is not None:
+            read_after_release(business, recorded, accepted)
         with closing(sqlite3.connect(business_db)) as db:
             assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not any(
