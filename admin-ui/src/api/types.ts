@@ -1,4 +1,4 @@
-// Wire types mirrored from server/contract/admin-openapi.json (contract 1.0.0).
+// Wire types mirrored from server/contract/admin-openapi.json (contract 1.1.0).
 // tests/wire-contract.test.ts fails if these drift from the machine contract.
 // Do not add frontend-only semantics here; server DTOs are authoritative.
 
@@ -132,6 +132,50 @@ export interface ApiErrorBody {
 /** Request body for the stage B authorization-resume seam (B/C addendum). */
 export interface TaskAuthorizationRequest {
   management_token: string;
+}
+
+export interface InstanceIdentity {
+  instance_id: string;
+  public_key: string;
+}
+
+export interface InstanceBinding {
+  identity: InstanceIdentity;
+  domain: string;
+  revision: number;
+}
+
+export interface FederationStatus {
+  identity: InstanceIdentity;
+  binding: InstanceBinding | null;
+  peers: InstanceBinding[];
+}
+
+export interface BindDomain {
+  domain: string;
+  expected_revision: number;
+}
+
+export interface PeerEndpoint {
+  domain: string;
+  instance_id: string;
+}
+
+export interface Invitation {
+  invite_id: string;
+  issuer: InstanceBinding;
+  recipient_id: string;
+  expires_at: number;
+}
+
+export interface SignedInvitation {
+  payload: Invitation;
+  signature: string;
+}
+
+export interface ConfirmInvitation {
+  invitation: SignedInvitation;
+  issuer_domain?: string | null;
 }
 
 export function isTerminalTask(task: AdminTask): boolean {

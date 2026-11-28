@@ -3,9 +3,15 @@ import type {
   AdminSession,
   AdminTask,
   ApiErrorBody,
+  BindDomain,
+  ConfirmInvitation,
   CurrentTask,
   ErrorField,
+  FederationStatus,
+  InstanceBinding,
+  PeerEndpoint,
   PublicConfig,
+  SignedInvitation,
 } from './types';
 
 export class AdminApiError extends Error {
@@ -32,6 +38,10 @@ export class AdminApiError extends Error {
 
   get isStageBUnavailable(): boolean {
     return this.status === 501 && this.code === 'stage_b_not_implemented';
+  }
+
+  get isInstanceUnavailable(): boolean {
+    return this.status === 503 && this.code === 'instance_unavailable';
   }
 }
 
@@ -71,6 +81,31 @@ export function buildPlanExecutionBody(
   };
 }
 
+export function buildBindDomainBody(expectedRevision: number, domain: string): BindDomain {
+  return {
+    domain,
+    expected_revision: expectedRevision,
+  };
+}
+
+export function buildPeerEndpointBody(domain: string, instanceId: string): PeerEndpoint {
+  return {
+    domain,
+    instance_id: instanceId,
+  };
+}
+
+export function buildConfirmInvitationBody(
+  invitation: SignedInvitation,
+  issuerDomain?: string | null,
+): ConfirmInvitation {
+  const trimmed = issuerDomain?.trim();
+  return {
+    invitation,
+    ...(trimmed ? { issuer_domain: trimmed } : {}),
+  };
+}
+
 export type TaskStreamHandlers = {
   onTask: (task: AdminTask) => void;
   onStateChange?: (state: 'connecting' | 'open' | 'error') => void;
@@ -93,6 +128,14 @@ export interface AdminApi {
   currentTask(): Promise<CurrentTask>;
   authorizeTask(taskId: string, managementToken: string): Promise<AdminTask>;
   subscribeTask(taskId: string, afterSeq: number, handlers: TaskStreamHandlers): () => void;
+  getFederationStatus(): Promise<FederationStatus>;
+  bindFederationDomain(expectedRevision: number, domain: string): Promise<InstanceBinding>;
+  inviteFederationPeer(domain: string, instanceId: string): Promise<SignedInvitation>;
+  confirmFederationInvitation(
+    invitation: SignedInvitation,
+    issuerDomain?: string | null,
+  ): Promise<InstanceBinding>;
+  refreshFederationPeer(domain: string, instanceId: string): Promise<InstanceBinding>;
 }
 
 const BASE = '/admin/api';
@@ -118,7 +161,10 @@ async function parseError(response: Response): Promise<AdminApiError> {
  * Client for the local management origin. The bearer is an HttpOnly cookie and
  * the CSRF token stays in memory; nothing is written to web storage.
  */
-export function createAdminApi(getCsrf: () => string | null): AdminApi {
+export function createAdminApi(
+  getCsrf: () => string | null,
+  fetchImpl?: typeof fetch,
+): AdminApi {
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? 'GET';
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -127,7 +173,8 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
       headers['X-BB-Admin'] = '1';
       if (options.csrf) headers['X-CSRF-Token'] = options.csrf;
     }
-    const response = await fetch(BASE + path, {
+    const doFetch = fetchImpl ?? globalThis.fetch;
+    const response = await doFetch(BASE + path, {
       method,
       headers,
       credentials: 'same-origin',
@@ -216,5 +263,30 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
         source.close();
       };
     },
+    getFederationStatus: () => request<FederationStatus>('/federation'),
+    bindFederationDomain: (expectedRevision, domain) =>
+      request<InstanceBinding>('/federation/binding', {
+        method: 'PUT',
+        body: buildBindDomainBody(expectedRevision, domain),
+        csrf: getCsrf(),
+      }),
+    inviteFederationPeer: (domain, instanceId) =>
+      request<SignedInvitation>('/federation/invitations', {
+        method: 'POST',
+        body: buildPeerEndpointBody(domain, instanceId),
+        csrf: getCsrf(),
+      }),
+    confirmFederationInvitation: (invitation, issuerDomain) =>
+      request<InstanceBinding>('/federation/confirm', {
+        method: 'POST',
+        body: buildConfirmInvitationBody(invitation, issuerDomain),
+        csrf: getCsrf(),
+      }),
+    refreshFederationPeer: (domain, instanceId) =>
+      request<InstanceBinding>('/federation/peers/refresh', {
+        method: 'POST',
+        body: buildPeerEndpointBody(domain, instanceId),
+        csrf: getCsrf(),
+      }),
   };
 }
