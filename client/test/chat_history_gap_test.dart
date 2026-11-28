@@ -16,8 +16,8 @@ const ChatUser _bob = ChatUser(
   presence: Presence.online,
 );
 
-/// Positions 1..1000, alternating sender with pauses at 889 and 954.
-List<ChatMessage> thousandMessages() {
+/// Positions 1..1000, alternating sender with pauses in the recent history.
+List<ChatMessage> thousandMessages({bool pauseBeforeSeam = true}) {
   final DateTime base = DateTime.utc(2026, 1, 1, 12);
   return <ChatMessage>[
     for (int position = 1; position <= 1000; position++)
@@ -29,7 +29,10 @@ List<ChatMessage> thousandMessages() {
         createdAt: base.add(
           Duration(
             seconds: position,
-            minutes: (position >= 889 ? 12 : 0) + (position >= 954 ? 12 : 0),
+            minutes:
+                (position >= 790 ? 12 : 0) +
+                (pauseBeforeSeam && position >= 889 ? 12 : 0) +
+                (position >= 954 ? 12 : 0),
           ),
         ),
         kind: ChatMessageKind.body,
@@ -61,6 +64,89 @@ Future<void> pumpChat(
 }
 
 void main() {
+  testWidgets(
+    'time labels keep their message IDs across a shifted first page',
+    (WidgetTester tester) async {
+      final DateTime start = DateTime(2026, 1, 1, 12);
+      final FakeChatService chat = FakeChatService(
+        self: _self,
+        users: const <ChatUser>[_bob],
+        conversations: <String, List<ChatMessage>>{
+          _bob.account: <ChatMessage>[
+            for (int position = 1; position <= 64; position++)
+              ChatMessage(
+                id: 'm$position',
+                position: position,
+                senderAccount: _bob.account,
+                targetAccount: _self.account,
+                createdAt: start.add(Duration(seconds: position)),
+                kind: ChatMessageKind.body,
+                parts: <MessagePart>[TextPart('m$position')],
+              ),
+          ],
+        },
+        pageSize: 50,
+      );
+      List<ChatMessage> opened = const <ChatMessage>[];
+      await pumpChat(tester, chat, onMessages: (messages) => opened = messages);
+      expect(opened.map((message) => message.position), <int>[
+        for (int position = 15; position <= 64; position++) position,
+      ]);
+      expect(chat.viewedMessageIds, isNot(contains('m1')));
+
+      final Finder list = find.byKey(ChatPage.listKey);
+      List<Key?> rowKeys() =>
+          (tester.widget<ListView>(list).childrenDelegate
+                  as SliverChildListDelegate)
+              .children
+              .map((Widget row) => row.key)
+              .toList();
+      Key label(int position) =>
+          ValueKey<String>('chat-time-column-m$position@$position');
+      void expectSameLabels() {
+        final List<Key?> keys = rowKeys();
+        for (final int position in <int>[22, 43, 64]) {
+          final int index = keys.indexOf(label(position));
+          expect(
+            index,
+            isNonNegative,
+            reason: 'message m$position has a label',
+          );
+          expect(
+            keys[index + 1],
+            ValueKey<String>('chat-column-m$position@$position'),
+          );
+        }
+        for (final int position in <int>[15, 36, 57]) {
+          expect(
+            keys,
+            isNot(contains(label(position))),
+            reason: 'message m$position has no label',
+          );
+        }
+      }
+
+      expectSameLabels();
+      final Finder newestTime = find.byKey(label(64));
+      expect(newestTime, findsOneWidget);
+      final ScrollController controller = tester
+          .widget<ListView>(list)
+          .controller!;
+      controller.jumpTo(1);
+      await tester.pumpAndSettle();
+      expect(rowKeys(), contains(label(1)));
+      expectSameLabels();
+      expect(newestTime, findsNothing);
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(newestTime, findsOneWidget);
+      expectSameLabels();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a long conversation opens on the newest window only', (
     WidgetTester tester,
   ) async {
@@ -68,7 +154,7 @@ void main() {
       self: _self,
       users: const <ChatUser>[_bob],
       conversations: <String, List<ChatMessage>>{
-        _bob.account: thousandMessages(),
+        _bob.account: thousandMessages(pauseBeforeSeam: false),
       },
       pageSize: 100,
     );
@@ -80,14 +166,14 @@ void main() {
       onMessages: (List<ChatMessage> m) => captured = m,
     );
 
-    // One backward request, one page: 901..1000. Not ten serial round trips.
-    expect(chat.beforeCalls.length, 1);
-    expect(chat.beforeCalls.single, isNotNull);
-    expect(chat.conversationCalls, hasLength(1));
+    // The time anchor at 790 lies two pages back. Those pages are used only
+    // for counting, and the search stops before the rest of the history.
+    expect(chat.beforeCalls, <int>[9007199254740991, 901, 801]);
     expect(captured, hasLength(100));
     expect(captured.first.position, 901);
     expect(captured.last.position, 1000);
     expect(find.text('m1000'), findsOneWidget);
+    expect(chat.viewedMessageIds, isNot(contains('m790')));
     expect(tester.takeException(), isNull);
   });
 
@@ -104,7 +190,8 @@ void main() {
     );
 
     await pumpChat(tester, chat);
-    expect(chat.beforeCalls, hasLength(1));
+    final int initialReads = chat.beforeCalls.length;
+    expect(initialReads, 2);
     final Finder list = find.byKey(ChatPage.listKey);
     Key timeKey(int position) =>
         ValueKey<String>('chat-time-column-m$position@$position');
@@ -113,9 +200,10 @@ void main() {
                 as SliverChildListDelegate)
             .children
             .map((Widget row) => row.key);
-    // The initial day label exists even when the first row is off screen.
-    expect(timelineKeys(), contains(timeKey(901)));
-    expect(timelineKeys(), contains(timeKey(922)));
+    // The gap at 889 seeds the first displayed window before it is prepended.
+    expect(timelineKeys(), contains(timeKey(910)));
+    expect(timelineKeys(), isNot(contains(timeKey(901))));
+    expect(timelineKeys(), isNot(contains(timeKey(922))));
     final Finder stableTime = find.byKey(timeKey(996));
     final Finder stableMessage = find.text('m996');
     expect(stableTime, findsOneWidget);
@@ -128,18 +216,18 @@ void main() {
     for (int attempt = 0; attempt < 12; attempt++) {
       await tester.drag(list, const Offset(0, 700));
       await tester.pumpAndSettle();
-      if (chat.beforeCalls.length > 1) {
+      if (chat.beforeCalls.length > initialReads) {
         break;
       }
     }
 
     expect(
       chat.beforeCalls.length,
-      greaterThan(1),
+      greaterThan(initialReads),
       reason: 'reaching the top must ask for older messages',
     );
     // The second boundary is the oldest loaded position, so the pages abut.
-    expect(chat.beforeCalls[1], 901);
+    expect(chat.beforeCalls[initialReads], 901);
     // The earlier real gap at 889 extends across the seam to 910. The
     // existing gap at 954 still anchors the label on message 996.
     expect(timelineKeys(), containsAllInOrder([timeKey(889), timeKey(910)]));
