@@ -30,13 +30,13 @@ async function submit() {
 </script>
 
 <template>
-  <div class="auth-card">
+  <section class="auth-card" aria-labelledby="login-title">
     <header class="stack">
       <div class="auth-card__brand">
         <span class="brand__mark" aria-hidden="true">BB</span>
-        <span class="brand__meta">Local management</span>
+        <span class="eyebrow">本机管理 / Local management</span>
       </div>
-      <h1 class="auth-title">管理员登录</h1>
+      <h1 id="login-title" class="auth-title">管理员登录</h1>
       <p class="auth-lede">
         仅限本机管理入口 <code>127.0.0.1</code>。管理员身份独立于普通 BB 用户。
       </p>
@@ -91,5 +91,5 @@ async function submit() {
     <p class="auth-foot">
       新实例初始凭据为 <code>admin/admin</code>，首次登录必须修改密码。连续失败的登录尝试共用每分钟 5 次的持久化额度。
     </p>
-  </div>
+  </section>
 </template>
