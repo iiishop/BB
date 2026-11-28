@@ -74,6 +74,10 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
+class TargetMismatch(ValueError):
+    pass
+
+
 def fetch(connection, path):
     try:
         connection.request(
@@ -85,15 +89,20 @@ def fetch(connection, path):
             },
         )
         response = connection.getresponse()
-        if (
-            response.status != 200
-            or "no-store" not in response.getheader("Cache-Control", "").lower()
-        ):
-            raise ValueError()
+        if response.status in (408, 429) or response.status >= 500:
+            raise OSError()
+        cache_directives = response.getheader("Cache-Control", "").lower().split(",")
+        if response.status != 200 or "no-store" not in {
+            directive.strip() for directive in cache_directives
+        }:
+            raise TargetMismatch()
         body = response.read(1025)
         if len(body) > 1024:
             raise ValueError()
-        return json.loads(body)
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise TargetMismatch() from None
     finally:
         connection.close()
 
@@ -116,7 +125,7 @@ class InstanceVerifier:
             local_connection,
         )
 
-    def verify(self, domain):
+    def verify(self, domain, *, distinguish_failures=False):
         addresses = public_addresses(domain, self.resolver)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         challenge_id = str(uuid4())
@@ -130,12 +139,21 @@ class InstanceVerifier:
                 self.local_connection("127.0.0.1", self.port, timeout=5),
                 CHALLENGE_PATH + challenge_id,
             )
-            remote = fetch(
-                self.public_connection(domain, addresses[0]),
-                CHALLENGE_PATH + challenge_id,
-            )
-            if local != {"proof": proof} or remote != {"proof": proof}:
-                raise ValueError()
+            if local != {"proof": proof}:
+                raise OSError()
+            try:
+                remote = fetch(
+                    self.public_connection(domain, addresses[0]),
+                    CHALLENGE_PATH + challenge_id,
+                )
+                if remote != {"proof": proof}:
+                    raise TargetMismatch()
+            except TargetMismatch:
+                if distinguish_failures:
+                    raise PublicFailure(
+                        "public_target_mismatch", "公网响应未匹配当前业务实例"
+                    ) from None
+                raise
         except (OSError, ValueError, http.client.HTTPException):
             raise PublicFailure(
                 "instance_verification_failed",

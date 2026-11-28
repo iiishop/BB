@@ -189,7 +189,7 @@ def create_admin_app(
 
     app = FastAPI(
         title="BB Local Management",
-        version="1.1.0",
+        version="1.2.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -265,7 +265,7 @@ def create_admin_app(
         schema = original_openapi()
         if schema.get("x-bb-admin-contract"):
             return schema
-        schema["x-bb-admin-contract"] = "1.1.0"
+        schema["x-bb-admin-contract"] = "1.2.0"
         schema["components"]["securitySchemes"] = {
             "AdminCookie": {"type": "apiKey", "in": "cookie", "name": COOKIE}
         }
