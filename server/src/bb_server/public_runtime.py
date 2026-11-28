@@ -34,8 +34,12 @@ class PublicRuntime:
         self.target = f"http://127.0.0.1:{business_port}"
         self.adapter = adapter or PlatformAdapter(str(path) + ".private")
         self.verifier = verifier or InstanceVerifier(challenge_directory, business_port)
+        proof_directory = getattr(self.verifier, "directory", None)
         self.manual_target = fingerprint(
-            [str(Path(challenge_directory).resolve()), business_port]
+            [
+                str(Path(proof_directory).resolve()) if proof_directory else None,
+                business_port,
+            ]
         )
         self.manual_lock = threading.Lock()
         self.cloud_factory = cloud_factory
