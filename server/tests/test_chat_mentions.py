@@ -5,6 +5,9 @@ import pytest
 import test_chat
 from bb_auth_contract.chat_alerts import LIST_PATH, SEEN_PATH, SUMMARY_PATH
 from bb_auth_contract.mentions import DETAIL_PATH
+from fastapi.testclient import TestClient
+from PIL import Image
+
 from bb_server.app import create_app
 from bb_server.chat_alerts import record_reply
 from bb_server.chat_store import (
@@ -13,8 +16,6 @@ from bb_server.chat_store import (
     set_group_membership,
 )
 from bb_server.storage import connection
-from fastapi.testclient import TestClient
-from PIL import Image
 
 chat = test_chat.chat
 

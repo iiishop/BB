@@ -8,9 +8,10 @@ import httpx
 import pytest
 from bb_auth_contract import ContractError
 from bb_auth_contract import chat_v2 as v2
+from guarded_fixture import IDENTITY, OWNER, guarded_client
+
 from bb_dsh_plugin.guarded import INTERNAL, TOOL_MODELS, GuardedTransport
 from bb_dsh_plugin.guarded import invoke_guarded as invoke
-from guarded_fixture import IDENTITY, OWNER, guarded_client
 
 
 def test_all_inputs_share_machine_contract():
