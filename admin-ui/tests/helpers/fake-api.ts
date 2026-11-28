@@ -5,6 +5,7 @@ import type {
   AdminSession,
   AdminTask,
   CurrentTask,
+  HomeMetrics,
   ManualVerification,
   PublicConfig,
 } from '../../src/api/types';
@@ -20,6 +21,24 @@ export const CONFIG: PublicConfig = {
   version: 3,
   domain: 'bb.example.com',
   active: null,
+};
+
+export const HOME_METRICS: HomeMetrics = {
+  network: {
+    scope: 'host_network_interfaces',
+    status: 'available',
+    sampled_at: '2026-11-28T20:30:15Z',
+    window_seconds: 4.25,
+    receive_bytes_per_second: 0,
+    send_bytes_per_second: 1234.5,
+  },
+  storage: {
+    scope: 'business_data_volume',
+    status: 'available',
+    sampled_at: '2026-11-28T20:30:16Z',
+    used_bytes: 1_234_567_890,
+    available_bytes: 0,
+  },
 };
 
 export function makeTask(overrides: Partial<AdminTask> = {}): AdminTask {
@@ -60,6 +79,7 @@ export class FakeApi implements AdminApi {
   private configSnapshot = CONFIG;
   sessionResult: () => Promise<AdminSession> = async () => SESSION;
   loginResult: () => Promise<AdminSession> = async () => SESSION;
+  homeMetricsResult: () => Promise<HomeMetrics> = async () => HOME_METRICS;
   configResult: () => Promise<PublicConfig> = async () => CONFIG;
   saveResult: (version: number, domain: string) => Promise<PublicConfig> = async (version, domain) => ({
     version: version + 1,
@@ -108,6 +128,8 @@ export class FakeApi implements AdminApi {
   logout = vi.fn(async () => {
     this.calls.logout += 1;
   });
+
+  getHomeMetrics = vi.fn(async (_signal: AbortSignal) => this.homeMetricsResult());
 
   getPublicConfig = vi.fn(async () => {
     this.calls.getPublicConfig += 1;

@@ -43,7 +43,11 @@ def main():
     )
     uvicorn.run(
         create_admin_app(
-            database, port=port, public_runtime=runtime, ui_directory=ui_directory
+            database,
+            port=port,
+            public_runtime=runtime,
+            ui_directory=ui_directory,
+            business_database_path=business_database,
         ),
         host="127.0.0.1",
         port=port,

@@ -1,9 +1,16 @@
-"""DEA-469 management wire types. No database, network or shell operations."""
+"""Management wire types. No database, network or shell operations."""
 
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+)
 
 PREFIX = "/admin/api"
 COOKIE = "bb_admin_session"
@@ -29,6 +36,32 @@ class AdminSession(AdminModel):
     must_change_password: bool
     csrf_token: str = Field(repr=False)
     expires_at: float
+
+
+class NetworkSample(AdminModel):
+    scope: Literal["host_network_interfaces"]
+    status: Literal["warming_up", "available", "unavailable"]
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    window_seconds: float | None = Field(gt=0, allow_inf_nan=False)
+    receive_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
+    send_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
+
+
+class StorageSample(AdminModel):
+    scope: Literal["business_data_volume"]
+    status: Literal["available", "unavailable"]
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    used_bytes: int | None = Field(ge=0)
+    available_bytes: int | None = Field(ge=0)
+
+
+class HomeMetrics(AdminModel):
+    network: NetworkSample
+    storage: StorageSample
 
 
 class DraftSave(AdminModel):

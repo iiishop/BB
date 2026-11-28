@@ -31,12 +31,15 @@ sealed class OutgoingPart {
 }
 
 class OutgoingText extends OutgoingPart {
-  const OutgoingText(this.text);
+  const OutgoingText(this.text, {this.mentions = const <MessageMention>[]});
 
   final String text;
+  final List<MessageMention> mentions;
 
   @override
-  MessagePart toWirePart(String? mediaId) => TextPart(text);
+  BodySendPart toWirePart(String? mediaId) => mentions.isEmpty
+      ? TextPart(text)
+      : MentionedTextSendPart(text, mentions);
 }
 
 class OutgoingMention extends OutgoingPart {
@@ -1594,11 +1597,17 @@ class ChatService {
   }) async {
     final bool isGroup = isGroupId(targetAccount);
     validateMentionAccounts(mentionedAccounts, isGroup: isGroup);
-    final mentions = content.whereType<OutgoingMention>();
+    final mentions = <String>[
+      for (final part in content)
+        if (part is OutgoingMention)
+          part.account
+        else if (part is OutgoingText)
+          for (final mention in part.mentions) mention.account,
+    ];
     if (mentions.isNotEmpty &&
         (!isGroup ||
             mentionedAccounts.isNotEmpty ||
-            mentions.any((part) => !isValidAccount(part.account)))) {
+            mentions.any((account) => !isValidAccount(account)))) {
       throw _validation('行内提及需要群聊和有效账号，不能同时传入提及账号列表');
     }
     final List<String> frozenMentions = List<String>.unmodifiable(

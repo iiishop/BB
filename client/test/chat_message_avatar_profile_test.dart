@@ -22,7 +22,10 @@ import 'package:bb_client/ui/profile/profile_artwork.dart';
 import 'package:bb_client/ui/profile/profile_details.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:bb_client/ui/widgets/profile_avatar.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/avatar_fixtures.dart';
@@ -47,21 +50,27 @@ const ChatUser _carol = ChatUser(
 
 final String _groupId = 'group:${'a1b2c3d4' * 4}';
 
-GroupConversationItem _group() => GroupConversationItem(
+GroupConversationItem _group({int latestPosition = 3}) => GroupConversationItem(
   conversation: ConversationRef.group(_groupId),
   groupNumber: '20000001',
   displayName: '测试群聊',
   lastMessage: null,
   lastActivityAt: DateTime.utc(2026, 11, 28, 12),
-  latestPosition: 3,
-  historyThrough: 3,
+  latestPosition: latestPosition,
+  historyThrough: latestPosition,
   membershipRevision: 1,
   avatarUrl: '',
   avatarVersion: 'gv0',
 );
 
 class _FakeGroupApiClient extends GroupApiClient {
-  _FakeGroupApiClient() : super(baseUri: Uri.parse('http://127.0.0.1:1'));
+  _FakeGroupApiClient({
+    this.members = const <GroupMember>[],
+    this.failSecondPage = false,
+  }) : super(baseUri: Uri.parse('http://127.0.0.1:1'));
+
+  final List<GroupMember> members;
+  final bool failSecondPage;
 
   @override
   Future<GroupProfile> findGroup({
@@ -90,6 +99,18 @@ class _FakeGroupApiClient extends GroupApiClient {
     int limit = 50,
     bool includeCounts = false,
   }) async {
+    if (members.isNotEmpty && limit != 1) {
+      if (afterAccount.isEmpty) {
+        return GroupMemberPage(
+          items: members.take(2).toList(),
+          nextCursor: members[1].account,
+        );
+      }
+      if (failSecondPage) {
+        throw StateError('Roster page unavailable');
+      }
+      return GroupMemberPage(items: members.skip(2).toList());
+    }
     return GroupMemberPage(
       items: const <GroupMember>[],
       counts: includeCounts
@@ -243,7 +264,7 @@ void main() {
 
   for (final Size viewport in const <Size>[Size(390, 844), Size(1280, 900)]) {
     testWidgets(
-      'group chat duplicate-name senders open their own profiles and covers while header keeps group profile ($viewport)',
+      'group chat duplicate-name senders open their own profiles and return to history ($viewport)',
       (WidgetTester tester) async {
         tester.view.physicalSize = viewport;
         tester.view.devicePixelRatio = 1;
@@ -253,7 +274,7 @@ void main() {
         final DateTime base = DateTime.utc(2026, 11, 28, 10);
         final ChatMessage m1 = ChatMessage(
           id: 'gm-1',
-          position: 1,
+          position: 11,
           senderAccount: _bob.account,
           senderUsername: '重名成员',
           conversation: ConversationRef.group(_groupId),
@@ -263,7 +284,7 @@ void main() {
         );
         final ChatMessage m2 = ChatMessage(
           id: 'gm-2',
-          position: 2,
+          position: 12,
           senderAccount: _carol.account,
           senderUsername: '重名成员',
           conversation: ConversationRef.group(_groupId),
@@ -273,7 +294,7 @@ void main() {
         );
         final ChatMessage mSelf = ChatMessage(
           id: 'gm-3',
-          position: 3,
+          position: 13,
           senderAccount: _self.account,
           senderUsername: _self.username,
           conversation: ConversationRef.group(_groupId),
@@ -281,6 +302,22 @@ void main() {
           kind: ChatMessageKind.body,
           parts: const <MessagePart>[TextPart('我自己的消息')],
         );
+        ChatMessage historyMessage(int position) => ChatMessage(
+          id: 'gm-history-$position',
+          position: position,
+          senderAccount: _self.account,
+          conversation: ConversationRef.group(_groupId),
+          createdAt: base.add(Duration(minutes: position - 11)),
+          kind: ChatMessageKind.body,
+          parts: <MessagePart>[TextPart('群聊历史消息 $position')],
+        );
+        final List<ChatMessage> history = <ChatMessage>[
+          for (int i = 1; i < m1.position; i++) historyMessage(i),
+          m1,
+          m2,
+          mSelf,
+          for (int i = mSelf.position + 1; i <= 40; i++) historyMessage(i),
+        ];
 
         final FakeChatService chat = FakeChatService(
           self: _self,
@@ -298,7 +335,7 @@ void main() {
         );
         final _FakeSharedConversationService shared =
             _FakeSharedConversationService(
-              messages: <ChatMessage>[m1, m2, mSelf],
+              messages: history,
               session: session,
               access: access,
             );
@@ -307,7 +344,7 @@ void main() {
           MaterialApp(
             theme: buildAppTheme(),
             home: ChatPage(
-              group: _group(),
+              group: _group(latestPosition: history.last.position),
               chat: chat,
               profile: profiles,
               groups: groups,
@@ -318,6 +355,31 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final Finder list = find.byKey(ChatPage.listKey);
+        final ScrollController scroll = tester
+            .widget<ListView>(list)
+            .controller!;
+        final Finder firstAvatar = find.byKey(
+          MessageBubble.avatarKeyFor(m1.identity),
+        );
+        final Finder secondAvatar = find.byKey(
+          MessageBubble.avatarKeyFor(m2.identity),
+        );
+        await tester.scrollUntilVisible(
+          firstAvatar,
+          -180,
+          scrollable: find.byWidgetPredicate(
+            (Widget widget) =>
+                widget is Scrollable && widget.controller == scroll,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final double historyOffset = scroll.offset;
+        expect(historyOffset, greaterThan(scroll.position.minScrollExtent));
+        expect(historyOffset, lessThan(scroll.position.maxScrollExtent - 100));
+        expect(firstAvatar.hitTestable(), findsOneWidget);
+        expect(secondAvatar.hitTestable(), findsOneWidget);
+
         // Own message carries no left-side avatar.
         expect(
           find.byKey(MessageBubble.avatarKeyFor(mSelf.identity)),
@@ -325,7 +387,7 @@ void main() {
         );
 
         // Tap first duplicate-name sender -> account 10000002 with custom cover.
-        await tester.tap(find.byKey(MessageBubble.avatarKeyFor(m1.identity)));
+        await tester.tap(firstAvatar);
         await tester.pumpAndSettle();
         expect(find.byType(PersonProfilePanel), findsOneWidget);
         expect(find.byType(GroupProfilePanel), findsNothing);
@@ -335,9 +397,10 @@ void main() {
 
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
 
         // Tap second duplicate-name sender -> account 10000003 with default cover (no cross-user leak).
-        await tester.tap(find.byKey(MessageBubble.avatarKeyFor(m2.identity)));
+        await tester.tap(secondAvatar);
         await tester.pumpAndSettle();
         expect(find.byType(PersonProfilePanel), findsOneWidget);
         expect(find.byType(GroupProfilePanel), findsNothing);
@@ -347,6 +410,7 @@ void main() {
 
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
 
         // Tap group header avatar -> still opens GroupProfilePanel, not PersonProfilePanel.
         await tester.tap(find.byKey(ChatHeader.headerProfileKey));
@@ -360,6 +424,260 @@ void main() {
           ),
           findsOneWidget,
         );
+      },
+    );
+  }
+
+  for (final (Size viewport, bool completeRoster) in <(Size, bool)>[
+    (const Size(390, 844), true),
+    (const Size(1280, 900), true),
+    (const Size(390, 844), false),
+  ]) {
+    testWidgets(
+      'group mentions route by account and preserve bubble gestures ($viewport, complete roster: $completeRoster)',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const String visible = '请 @重名成员 看图，@重名成员 回复，@alice 转发。手打 @重名成员';
+        final int firstStart = visible.indexOf('@重名成员');
+        final int secondStart = visible.indexOf('@重名成员', firstStart + 1);
+        final int uniqueStart = visible.indexOf('@alice');
+        final ChatMessage message = ChatMessage(
+          id: 'mention-history',
+          position: 7,
+          senderAccount: _bob.account,
+          senderUsername: _bob.username,
+          conversation: ConversationRef.group(_groupId),
+          createdAt: DateTime.utc(2026, 11, 28, 10),
+          kind: ChatMessageKind.body,
+          parts: <MessagePart>[
+            TextPart(
+              visible,
+              mentions: <MessageMention>[
+                MessageMention(
+                  account: _bob.account,
+                  start: firstStart,
+                  end: firstStart + '@重名成员'.length,
+                ),
+                MessageMention(
+                  account: _carol.account,
+                  start: secondStart,
+                  end: secondStart + '@重名成员'.length,
+                ),
+                MessageMention(
+                  account: _self.account,
+                  start: uniqueStart,
+                  end: uniqueStart + '@alice'.length,
+                ),
+              ],
+            ),
+            const ImagePart('mention-picture'),
+          ],
+        );
+        final List<ChatMessage> history = <ChatMessage>[
+          for (int i = 1; i <= 25; i++)
+            if (i == message.position)
+              message
+            else
+              ChatMessage(
+                id: 'mention-surrounding-history-$i',
+                position: i,
+                senderAccount: _self.account,
+                conversation: ConversationRef.group(_groupId),
+                createdAt: message.createdAt.add(
+                  Duration(minutes: i - message.position),
+                ),
+                kind: ChatMessageKind.body,
+                parts: const <MessagePart>[TextPart('历史消息')],
+              ),
+        ];
+        final FakeProfileGateway profile = buildProfiles();
+        profile.avatars[_carol.account] = profile.avatars[_bob.account]!;
+        final FakeChatService chat = FakeChatService(
+          self: _self,
+          users: const <ChatUser>[_bob, _carol],
+        );
+        final AuthSession session = AuthSession()
+          ..establish(token: 'tok-alice', user: _self);
+        final ConversationAccessController access =
+            ConversationAccessController();
+        final GroupService groups = GroupService(
+          api: _FakeGroupApiClient(
+            members: <GroupMember>[
+              GroupMember(
+                account: _self.account,
+                username: _self.username,
+                avatarUrl: '',
+                avatarVersion: 'v-self',
+                presence: Presence.online,
+                role: GroupRole.owner,
+              ),
+              for (final ChatUser member in <ChatUser>[_bob, _carol])
+                GroupMember(
+                  account: member.account,
+                  username: member.username,
+                  avatarUrl: member.avatarUrl,
+                  avatarVersion: member.avatarVersion,
+                  presence: member.presence,
+                  role: GroupRole.member,
+                ),
+            ],
+            failSecondPage: !completeRoster,
+          ),
+          session: session,
+          avatarCache: AvatarCache(),
+          access: access,
+        );
+        final _FakeSharedConversationService shared =
+            _FakeSharedConversationService(
+              messages: history,
+              session: session,
+              access: access,
+            );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: ChatPage(
+              group: _group(latestPosition: history.last.position),
+              chat: chat,
+              profile: profile,
+              groups: groups,
+              shared: shared,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Finder pill(int start) =>
+            find.byKey(MessageBubble.mentionKeyFor(message.identity, 0, start));
+        Finder marker(int start) => find.descendant(
+          of: pill(start),
+          matching: find.byType(ProfileAvatar),
+        );
+        final Finder first = pill(firstStart);
+        final Finder second = pill(secondStart);
+        final ScrollController scroll = tester
+            .widget<ListView>(find.byKey(ChatPage.listKey))
+            .controller!;
+        await tester.scrollUntilVisible(
+          first,
+          -180,
+          scrollable: find.byWidgetPredicate(
+            (Widget widget) =>
+                widget is Scrollable && widget.controller == scroll,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final double historyOffset = scroll.offset;
+        expect(historyOffset, greaterThan(scroll.position.minScrollExtent));
+        expect(historyOffset, lessThan(scroll.position.maxScrollExtent - 100));
+        expect(first.hitTestable(), findsOneWidget);
+        expect(second.hitTestable(), findsOneWidget);
+        for (final int start in <int>[firstStart, secondStart]) {
+          expect(marker(start), completeRoster ? findsOneWidget : findsNothing);
+          if (completeRoster) {
+            expect(tester.getSize(marker(start)), const Size(16, 16));
+            expect(
+              tester.widget<ProfileAvatar>(marker(start)).bytes,
+              profile.avatars[_bob.account],
+            );
+          }
+        }
+        expect(pill(uniqueStart), findsOneWidget);
+        expect(marker(uniqueStart), findsNothing);
+        expect(pill(visible.lastIndexOf('@重名成员')), findsNothing);
+        expect(
+          find.bySemanticsLabel(RegExp('提及 @重名成员，BB号 10000002')),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('提及 @重名成员，BB号 10000003')),
+          findsOneWidget,
+        );
+
+        for (final (Finder target, String account) in <(Finder, String)>[
+          (first, _bob.account),
+          (second, _carol.account),
+          (pill(uniqueStart), _self.account),
+        ]) {
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+          expect(find.byType(PersonProfilePanel), findsOneWidget);
+          expect(find.text('BB号 $account'), findsOneWidget);
+          await tester.tap(find.byType(CloseButton));
+          await tester.pumpAndSettle();
+          expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
+        }
+
+        final Finder richBody = find.byWidgetPredicate(
+          (Widget child) =>
+              child is RichText &&
+              child.text.toPlainText().contains('手打 @重名成员'),
+        );
+        final RenderParagraph paragraph = tester.renderObject<RenderParagraph>(
+          richBody,
+        );
+        final int plainStart = paragraph.text.toPlainText().lastIndexOf('@');
+        final TextBox plainBox = paragraph
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: plainStart,
+                extentOffset: plainStart + 1,
+              ),
+            )
+            .single;
+        await tester.tapAt(paragraph.localToGlobal(plainBox.toRect().center));
+        await tester.pumpAndSettle();
+        expect(find.byType(PersonProfilePanel), findsNothing);
+
+        if (viewport.width < 600) {
+          await tester.longPress(first);
+          await tester.pumpAndSettle();
+          expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
+          expect(find.byType(PersonProfilePanel), findsNothing);
+          await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
+          await tester.pumpAndSettle();
+          await tester.drag(first, const Offset(-88, 0));
+          await tester.pumpAndSettle();
+          expect(find.byKey(ChatComposer.replyBarKey), findsOneWidget);
+        } else {
+          FocusNode pillFocus(Finder target) => Focus.of(
+            tester.element(
+              find.descendant(of: target, matching: find.text('@重名成员')),
+            ),
+          );
+          pillFocus(first).requestFocus();
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          expect(pillFocus(second).hasPrimaryFocus, isTrue);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(find.text('BB号 ${_carol.account}'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.byType(PersonProfilePanel), findsNothing);
+          expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
+
+          await tester.tapAt(
+            tester.getCenter(first),
+            buttons: kSecondaryMouseButton,
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+        }
+        expect(find.byType(PersonProfilePanel), findsNothing);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('chat-media-mention-picture')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(MediaViewer), findsOneWidget);
+        expect(find.byType(PersonProfilePanel), findsNothing);
       },
     );
   }
