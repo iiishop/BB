@@ -184,7 +184,13 @@ def create_admin_app(
         if public_runtime:
             await run_in_threadpool(public_runtime.start)
         try:
-            yield
+            if update_runtime:
+                await run_in_threadpool(update_runtime.start)
+            try:
+                yield
+            finally:
+                if update_runtime:
+                    await run_in_threadpool(update_runtime.close)
         finally:
             if public_runtime:
                 await run_in_threadpool(public_runtime.close)
@@ -253,6 +259,7 @@ def create_admin_app(
         store.logout(request.state.admin_token, request.headers.get("x-csrf-token", ""))
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
+    register_update_routes(app, store, update_runtime)
     register_public_routes(
         app,
         store,
@@ -260,7 +267,6 @@ def create_admin_app(
         public_runtime,
         ui_directory or Path(__file__).resolve().parents[3] / "admin-ui/dist",
     )
-    register_update_routes(app, store, update_runtime)
 
     original_openapi = app.openapi
 

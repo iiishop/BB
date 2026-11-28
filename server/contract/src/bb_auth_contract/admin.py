@@ -187,8 +187,14 @@ class UpdatePlan(AdminModel):
 
 class UpdateCheck(AdminModel):
     state: Literal[
-        "available", "up_to_date", "remote_unreachable", "version_unknown",
-        "local_diverged", "local_modified", "unavailable", "update_in_progress",
+        "available",
+        "up_to_date",
+        "remote_unreachable",
+        "version_unknown",
+        "local_diverged",
+        "local_modified",
+        "unavailable",
+        "update_in_progress",
     ]
     running_sha: CommitSha | None
     main_sha: CommitSha | None
@@ -213,12 +219,25 @@ class UpdateTask(AdminModel):
     from_sha: CommitSha
     target_sha: CommitSha
     state: Literal[
-        "queued", "deploying", "succeeded", "failed", "rolled_back", "recovery_required",
+        "queued",
+        "deploying",
+        "succeeded",
+        "failed",
+        "rolled_back",
+        "recovery_required",
     ]
-    issue_code: Literal[
-        "interrupted", "target_changed", "source_unavailable", "preparation_failed",
-        "backup_failed", "startup_failed", "recovery_failed",
-    ] | None
+    issue_code: (
+        Literal[
+            "interrupted",
+            "target_changed",
+            "source_unavailable",
+            "preparation_failed",
+            "backup_failed",
+            "startup_failed",
+            "recovery_failed",
+        ]
+        | None
+    )
 
 
 class CurrentUpdate(AdminModel):

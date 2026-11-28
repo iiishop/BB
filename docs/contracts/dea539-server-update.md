@@ -11,3 +11,5 @@
 检查结果包括 `up_to_date`、`remote_unreachable`、`version_unknown`、`local_diverged`、`local_modified`、`unavailable`（普通独立进程启动模式）和 `update_in_progress`。这些状态均无计划。计划过期、失效、目标不匹配、存在其他执行或待恢复任务返回 409。更新能力未配置时执行返回 503。计划只保留到重启或下一次检查，已确认任务和幂等记录跨重启保留。
 
 任务由 `queued` 进入 `deploying`。终态为 `succeeded`（目标进程已运行）、`failed`（切换前失败）、`rolled_back`（失败后旧版已运行）或 `recovery_required`（服务尚待恢复）。终态可带 `issue_code`。请求超时后从 `current` 读取，无需新建任务。只有收到 `succeeded` 且当前运行 SHA 等于该任务目标时才显示目标版本正在运行。
+
+服务端先准备并重新校验目标仍在可信 main 历史上，然后关闭旧监听并等待退出，保存 SQLite 和附件目录的停写快照。目标进程完成真实启动与迁移后，通过私有进程管道报告 SHA。部署版本持久化之前，业务 HTTP 请求收到 503，WebSocket 关闭。目标放行后，恢复使用其当前数据重启相同 SHA。目标放行前发生迁移或启动失败时，管理进程从快照恢复并验证旧进程。旧进程也须在恢复阶段落盘后才重新接收业务请求。

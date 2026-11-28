@@ -23,14 +23,16 @@ def register_update_routes(app, identity, runtime):
         return runtime.current()
 
     @app.post(prefix + "/check", response_model=UpdateCheck, openapi_extra=metadata)
-    def update_check(body: UpdateCheckRequest, request: Request):
+    def update_check(body: UpdateCheckRequest):
         if runtime is None:
             return UpdateCheck(
                 state="unavailable", running_sha=None, main_sha=None, plan=None
             )
         return runtime.check()
 
-    @app.post(prefix, response_model=UpdateTask, status_code=202, openapi_extra=metadata)
+    @app.post(
+        prefix, response_model=UpdateTask, status_code=202, openapi_extra=metadata
+    )
     def update_execute(body: UpdateExecute, request: Request):
         if runtime is None:
             raise ContractError(503, "update_unavailable", "未启用本机业务服务更新器")

@@ -8,6 +8,7 @@ import uvicorn
 from bb_server.admin import create_admin_app
 from bb_server.public_challenge import directory_for
 from bb_server.public_runtime import PublicRuntime
+from bb_server.update_runtime import UpdateRuntime
 
 
 def is_elevated():
@@ -43,7 +44,11 @@ def main():
     )
     uvicorn.run(
         create_admin_app(
-            database, port=port, public_runtime=runtime, ui_directory=ui_directory
+            database,
+            port=port,
+            public_runtime=runtime,
+            ui_directory=ui_directory,
+            update_runtime=UpdateRuntime.configured(database),
         ),
         host="127.0.0.1",
         port=port,
