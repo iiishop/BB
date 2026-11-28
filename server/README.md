@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=8` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=14` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -27,6 +27,10 @@ uv run --project server --locked pytest server/tests -q
 ```
 
 群资料的成功响应附带 `X-BB-Group-Profile-Revision`。在同一群与登录身份内，按数值依次比较本人会员代次、公开资料版本和当前可见的邀请设置版本。资料和版本取自同一事务快照。非成员的邀请设置版本为 `0`，其他人的入群或离群也不会改变其响应头。旧服务端可能省略此头，客户端以有界重查处理冲突。JSON 正文与本地 MCP 结果沿用原结构。
+
+`POST /chat/notices/list` 的 `pending_count` 和 `unread_count` 是登录账号的总数，适用于任意过滤条件、游标和页长。角标可用 `{"filter":"pending","limit":1}` 获取总数。查看和标记已读保持 `pending_count`，完成操作、交叉请求解决或解散群后的待处理记录退出计数。
+
+通知角标使用 `include_groups=true&include_notice_changes=true` 订阅 `/events` 的 HTTP 回放及 WebSocket 提示。`notification.available` 表示新通知，`notification.changed` 携带原通知 ID 及新的事件游标，表示该账号的一条记录退出待处理。两个事件都触发读取 `pending_count`。状态和事件在同一事务提交。使用同一组查询参数读取 `/events/head` 可取得该订阅范围的快照游标。
 
 备份使用 SQLite backup API，拒绝覆盖已有目标文件并检查完整性：
 

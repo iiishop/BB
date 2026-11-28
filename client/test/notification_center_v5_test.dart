@@ -580,7 +580,7 @@ void main() {
     await tester.pump();
     expect(retries, 1);
 
-    // 3. History-only entries: left cleared box in All, pending-empty switch back.
+    // 3. History stays visible beside the cleared pending section.
     final List<NotificationEntry> historyOnly = _buildSampleEntries()
         .where((NotificationEntry e) => !e.pending)
         .toList();
@@ -593,11 +593,9 @@ void main() {
     expect(find.text('已处理'), findsOneWidget);
     expect(find.text('仅告知'), findsAtLeastNWidgets(1));
 
-    await tester.tap(find.byKey(NotificationCenter.pendingKey));
-    await tester.pumpAndSettle();
-    expect(find.text('没有待处理的通知'), findsOneWidget);
-    await tester.tap(find.text('查看全部通知'));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('notifications-all')), findsNothing);
+    expect(find.byKey(const Key('notifications-pending')), findsNothing);
+    expect(find.text('通知记录'), findsOneWidget);
     expect(find.text('需要你处理'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -746,7 +744,6 @@ void main() {
         NotificationCenter(
           entries: history,
           hasMore: true,
-          pendingOnly: false,
           pendingCount: 1,
           unreadCount: 1,
           onLoadMore: () {},
@@ -764,7 +761,6 @@ void main() {
         NotificationCenter(
           entries: history,
           hasMore: true,
-          pendingOnly: false,
           pendingCount: 1,
           unreadCount: 1,
           onLoadMore: () {},
@@ -778,7 +774,7 @@ void main() {
   );
 
   testWidgets(
-    'HomeView paginated 101st pending notice avoids false cleared and opens via 查看待处理',
+    'HomeView shows inline 加载更多 after processing the last pending item on page one',
     (WidgetTester tester) async {
       final HttpOverrides? previousOverrides = HttpOverrides.current;
       HttpOverrides.global = _AllowLoopbackHttpOverrides();
@@ -786,10 +782,25 @@ void main() {
         HttpOverrides.global = previousOverrides;
       });
       final _FakeNoticeLoopbackServer server = _FakeNoticeLoopbackServer();
+      Map<String, dynamic> invitation(String id, String date) => {
+        'id': id,
+        'type': 'group_invitation',
+        'title': '入群邀请',
+        'text': '林小满 邀请你加入「周末跑团」',
+        'created_at': date,
+        'read': false,
+        'state': 'pending',
+        'actions': <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'accept', 'label': '接受', 'available': true},
+          <String, dynamic>{'id': 'reject', 'label': '拒绝', 'available': true},
+        ],
+        'link': null,
+      };
       server.notices
         ..clear()
         ..addAll(<Map<String, dynamic>>[
-          for (int i = 0; i < 100; i += 1)
+          invitation('invite-first', '2026-11-28T10:00:00Z'),
+          for (int i = 0; i < 99; i += 1)
             <String, dynamic>{
               'id': 'hist-$i',
               'type': 'group_join_result',
@@ -801,28 +812,7 @@ void main() {
               'actions': const <Map<String, dynamic>>[],
               'link': null,
             },
-          <String, dynamic>{
-            'id': 'invite-101',
-            'type': 'group_invitation',
-            'title': '入群邀请',
-            'text': '林小满 邀请你加入「周末跑团」',
-            'created_at': '2026-11-27T09:00:00Z',
-            'read': false,
-            'state': 'pending',
-            'actions': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'id': 'accept',
-                'label': '接受',
-                'available': true,
-              },
-              <String, dynamic>{
-                'id': 'reject',
-                'label': '拒绝',
-                'available': true,
-              },
-            ],
-            'link': null,
-          },
+          invitation('invite-101', '2026-11-27T09:00:00Z'),
         ]);
       await tester.runAsync(server.start);
       addTearDown(() async {
@@ -883,18 +873,31 @@ void main() {
           onSignedOut: (_) {},
           onSessionExpired: () {},
         ),
-        size: const Size(1440, 900),
+        size: const Size(390, 844),
       );
       await settleHttp();
 
       await tester.tap(find.byKey(HomeView.navNotificationsKey));
       await settleHttp();
 
+      expect(find.textContaining('2 条需要你处理'), findsOneWidget);
+      expect(
+        find.byKey(NotificationCenter.entryKey('invite-101')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(NotificationCenter.actionKey('invite-first', 'accept')),
+      );
+      await settleHttp();
+      expect(server.executed, ['invite-first:accept']);
       expect(find.textContaining('1 条需要你处理'), findsOneWidget);
       expect(find.text('待处理已清空'), findsNothing);
       expect(find.text('还有 1 条待处理'), findsOneWidget);
+      expect(find.text('查看待处理'), findsNothing);
 
-      await tester.tap(find.text('查看待处理'));
+      final Finder loadMore = find.byKey(NotificationCenter.loadMoreKey);
+      expect(loadMore, findsOneWidget);
+      await tester.tap(loadMore);
       await settleHttp();
 
       expect(
@@ -905,11 +908,7 @@ void main() {
         find.byKey(NotificationCenter.actionKey('invite-101', 'accept')),
       );
       await settleHttp();
-      expect(server.executed, contains('invite-101:accept'));
-      expect(find.text('没有待处理的通知'), findsOneWidget);
-
-      await tester.tap(find.byKey(NotificationCenter.allKey));
-      await settleHttp();
+      expect(server.executed, ['invite-first:accept', 'invite-101:accept']);
       expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
       expect(tester.takeException(), isNull);
 

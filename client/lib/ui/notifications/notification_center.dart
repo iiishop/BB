@@ -61,13 +61,10 @@ class NotificationCenter extends StatefulWidget {
     this.loading = false,
     this.error,
     this.onRetry,
-    this.pendingOnly,
-    this.onFilterChanged,
     this.hasMore = false,
     this.loadingMore = false,
     this.loadMoreError,
     this.onLoadMore,
-    this.allCount,
     this.pendingCount,
     this.unreadCount,
   });
@@ -77,18 +74,13 @@ class NotificationCenter extends StatefulWidget {
   final bool loading;
   final String? error;
   final VoidCallback? onRetry;
-  final bool? pendingOnly;
-  final ValueChanged<bool>? onFilterChanged;
   final bool hasMore;
   final bool loadingMore;
   final String? loadMoreError;
   final VoidCallback? onLoadMore;
-  final int? allCount;
   final int? pendingCount;
   final int? unreadCount;
 
-  static const Key allKey = Key('notifications-all');
-  static const Key pendingKey = Key('notifications-pending');
   static const Key loadMoreKey = Key('notifications-load-more');
   static Key entryKey(String id) => ValueKey('notification-$id');
   static Key actionKey(String id, String action) =>
@@ -128,7 +120,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
   static const Color _hairColor = Color(0xFFF1EDE6);
   static const Color _neutralSoft = Color(0xFFF3F0EA);
   static const Color _accentLine = Color(0xFFBFD9D5);
-  static const Color _countActiveBg = Color(0xFFD5E8E3);
   static const Color _unreadSurface = Color(0xFFFFFDF9);
   static const Color _unreadBorder = Color(0xFFD8D2C8);
   static const Color _infoBorder = Color(0xFFE7E2DA);
@@ -143,20 +134,12 @@ class _NotificationCenterState extends State<NotificationCenter> {
   final GlobalKey _leftColumnKey = GlobalKey();
   final GlobalKey _rightColumnKey = GlobalKey();
 
-  bool _pendingOnly = false;
   BuildContext? _openSheetContext;
 
   @override
   void dispose() {
     _scrollController.dispose();
     super.dispose();
-  }
-
-  void _selectFilter(bool pendingOnly) {
-    if (widget.pendingOnly == null) {
-      setState(() => _pendingOnly = pendingOnly);
-    }
-    widget.onFilterChanged?.call(pendingOnly);
   }
 
   _TypeVisual _typeVisual(NotificationEntry entry) {
@@ -378,10 +361,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
 
   @override
   Widget build(BuildContext context) {
-    final bool pendingOnly = widget.pendingOnly ?? _pendingOnly;
-    final List<NotificationEntry> entries = widget.entries
-        .where((e) => !pendingOnly || e.pending)
-        .toList(growable: false);
+    final List<NotificationEntry> entries = widget.entries;
     final List<NotificationEntry> pendingEntries = entries
         .where((e) => e.pending)
         .toList(growable: false);
@@ -389,16 +369,10 @@ class _NotificationCenterState extends State<NotificationCenter> {
         .where((e) => !e.pending)
         .toList(growable: false);
 
-    final int pendingCount =
-        widget.pendingCount ??
-        widget.entries.where((NotificationEntry e) => e.pending).length;
+    final int pendingCount = widget.pendingCount ?? pendingEntries.length;
     final int unreadCount =
         widget.unreadCount ??
         widget.entries.where((NotificationEntry e) => !e.read).length;
-    final int? allCount =
-        widget.allCount ??
-        (widget.pendingOnly == null ? widget.entries.length : null);
-
     final MediaQueryData media = MediaQuery.of(context);
     double? foldedWidth;
     for (final DisplayFeature feature in media.displayFeatures) {
@@ -457,13 +431,12 @@ class _NotificationCenterState extends State<NotificationCenter> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       _buildPageHead(
-                        context,
                         isNarrow: isNarrow,
-                        isStacked: isStacked,
-                        pendingOnly: pendingOnly,
                         showSummary: showSummary,
-                        allEmpty: allCount == 0 && entries.isEmpty,
-                        allCount: allCount,
+                        allEmpty:
+                            entries.isEmpty &&
+                            pendingCount == 0 &&
+                            !widget.hasMore,
                         pendingCount: pendingCount,
                         unreadCount: unreadCount,
                       ),
@@ -475,11 +448,9 @@ class _NotificationCenterState extends State<NotificationCenter> {
                         isMobile: isMobile,
                         isStacked: isStacked,
                         textScale: textScale,
-                        pendingOnly: pendingOnly,
                         entries: entries,
                         pendingEntries: pendingEntries,
                         historyEntries: historyEntries,
-                        allCount: allCount,
                         totalPendingCount: pendingCount,
                       ),
                     ],
@@ -493,18 +464,14 @@ class _NotificationCenterState extends State<NotificationCenter> {
     );
   }
 
-  Widget _buildPageHead(
-    BuildContext context, {
+  Widget _buildPageHead({
     required bool isNarrow,
-    required bool isStacked,
-    required bool pendingOnly,
     required bool showSummary,
     required bool allEmpty,
-    required int? allCount,
     required int pendingCount,
     required int unreadCount,
   }) {
-    final Widget copy = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
@@ -525,29 +492,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
             unreadCount: unreadCount,
           ),
         ],
-      ],
-    );
-
-    final Widget filters = _buildFilters(
-      isNarrow: isNarrow,
-      pendingOnly: pendingOnly,
-      allCount: allCount,
-      pendingCount: pendingCount,
-    );
-
-    if (isStacked) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[copy, const SizedBox(height: 16), filters],
-      );
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: <Widget>[
-        Expanded(child: copy),
-        const SizedBox(width: 24),
-        filters,
       ],
     );
   }
@@ -601,123 +545,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
     );
   }
 
-  Widget _buildFilters({
-    required bool isNarrow,
-    required bool pendingOnly,
-    required int? allCount,
-    required int pendingCount,
-  }) {
-    final Widget allBtn = _buildFilterButton(
-      buttonKey: NotificationCenter.allKey,
-      label: '全部',
-      count: allCount,
-      selected: !pendingOnly,
-      expand: isNarrow,
-      onTap: () => _selectFilter(false),
-    );
-    final Widget pendingBtn = _buildFilterButton(
-      buttonKey: NotificationCenter.pendingKey,
-      label: '待处理',
-      count: pendingCount,
-      selected: pendingOnly,
-      expand: isNarrow,
-      onTap: () => _selectFilter(true),
-    );
-
-    return Container(
-      width: isNarrow ? double.infinity : null,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(color: Color(0x05161D1E), offset: Offset(0, 1)),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: isNarrow ? MainAxisSize.max : MainAxisSize.min,
-        children: <Widget>[
-          if (isNarrow) Expanded(child: allBtn) else allBtn,
-          const SizedBox(width: 2),
-          if (isNarrow) Expanded(child: pendingBtn) else pendingBtn,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterButton({
-    required Key buttonKey,
-    required String label,
-    required int? count,
-    required bool selected,
-    required bool expand,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: buttonKey,
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 15),
-          decoration: BoxDecoration(
-            color: selected ? AppColors.accentSoft : Colors.transparent,
-            border: Border.all(
-              color: selected ? _accentLine : Colors.transparent,
-            ),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          alignment: expand ? Alignment.center : null,
-          child: Row(
-            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Text(
-                label,
-                style: TextStyle(
-                  color: selected ? AppColors.accentDeep : AppColors.inkMuted,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (count != null) ...<Widget>[
-                const SizedBox(width: 7),
-                Container(
-                  constraints: const BoxConstraints(minWidth: 20),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected ? _countActiveBg : _neutralSoft,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '$count',
-                    style: TextStyle(
-                      color: selected
-                          ? AppColors.accentDeep
-                          : AppColors.inkMuted,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildBody(
     BuildContext context, {
     required double viewportHeight,
@@ -725,11 +552,9 @@ class _NotificationCenterState extends State<NotificationCenter> {
     required bool isMobile,
     required bool isStacked,
     required double textScale,
-    required bool pendingOnly,
     required List<NotificationEntry> entries,
     required List<NotificationEntry> pendingEntries,
     required List<NotificationEntry> historyEntries,
-    required int? allCount,
     required int totalPendingCount,
   }) {
     if (widget.loading) {
@@ -754,78 +579,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
 
     final bool showFooter =
         widget.hasMore || widget.loadingMore || widget.loadMoreError != null;
-
-    if (pendingOnly) {
-      if (pendingEntries.isEmpty) {
-        if (totalPendingCount > 0) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _buildEmptyCard(
-                context,
-                isNarrow: isNarrow,
-                icon: Icons.outlined_flag_rounded,
-                positive: false,
-                title: '还有 $totalPendingCount 条待处理',
-                actionLabel: widget.hasMore && widget.onLoadMore != null
-                    ? '加载更多'
-                    : null,
-                onAction: widget.hasMore ? widget.onLoadMore : null,
-              ),
-              if (showFooter) ...<Widget>[
-                const SizedBox(height: 16),
-                _buildLoadMoreFooter(context),
-              ],
-            ],
-          );
-        }
-        final bool canShowAll = (allCount ?? 1) > 0;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildEmptyCard(
-              context,
-              isNarrow: isNarrow,
-              icon: Icons.check_circle_outline_rounded,
-              positive: true,
-              title: '没有待处理的通知',
-              actionLabel: canShowAll ? '查看全部通知' : null,
-              onAction: canShowAll ? () => _selectFilter(false) : null,
-            ),
-            if (showFooter) ...<Widget>[
-              const SizedBox(height: 16),
-              _buildLoadMoreFooter(context),
-            ],
-          ],
-        );
-      }
-      final int sectionCount = math.max(
-        pendingEntries.length,
-        totalPendingCount,
-      );
-      return Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _buildSectionHead('需要你处理', sectionCount, hot: true),
-              _buildPendingStack(
-                context,
-                pendingEntries,
-                isMobile: isMobile,
-                textScale: textScale,
-              ),
-              if (showFooter) ...<Widget>[
-                const SizedBox(height: 16),
-                _buildLoadMoreFooter(context),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
 
     if (entries.isEmpty && totalPendingCount == 0) {
       return Column(
@@ -854,6 +607,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         pendingEntries.isEmpty &&
         totalPendingCount == 0 &&
         (widget.pendingCount != null || !widget.hasMore);
+    final bool deferredPending = pendingEntries.isEmpty && !confirmedCleared;
     final Widget pendingSection = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -869,6 +623,9 @@ class _NotificationCenterState extends State<NotificationCenter> {
           _buildClearedBox()
         else
           _buildDeferredPendingBox(context, totalPendingCount),
+        if (deferredPending &&
+            (widget.loadingMore || widget.loadMoreError != null))
+          _buildLoadMoreFooter(context),
       ],
     );
 
@@ -892,7 +649,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
           pendingSection,
           const SizedBox(height: 30),
           historySection,
-          if (showFooter) ...<Widget>[
+          if (showFooter && !deferredPending) ...<Widget>[
             const SizedBox(height: 16),
             _buildLoadMoreFooter(context),
           ],
@@ -929,7 +686,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
             ),
           ],
         ),
-        if (showFooter) ...<Widget>[
+        if (showFooter && !deferredPending) ...<Widget>[
           const SizedBox(height: 16),
           _buildLoadMoreFooter(context),
         ],
@@ -1099,17 +856,14 @@ class _NotificationCenterState extends State<NotificationCenter> {
   }
 
   Widget _buildDeferredPendingBox(BuildContext context, int totalPendingCount) {
-    final bool canSwitchToPending =
-        widget.onFilterChanged != null || widget.pendingOnly == null;
     final String title = totalPendingCount > 0
         ? '还有 $totalPendingCount 条待处理'
         : '可能有更多待处理';
-    final String? actionLabel = canSwitchToPending
-        ? '查看待处理'
-        : (widget.hasMore && widget.onLoadMore != null ? '加载更多' : null);
-    final VoidCallback? onAction = canSwitchToPending
-        ? () => _selectFilter(true)
-        : (widget.hasMore ? widget.onLoadMore : null);
+    final bool canLoadMore =
+        widget.hasMore &&
+        widget.onLoadMore != null &&
+        !widget.loadingMore &&
+        widget.loadMoreError == null;
     final TextStyle buttonStyle =
         (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
           fontSize: 13.5,
@@ -1155,8 +909,9 @@ class _NotificationCenterState extends State<NotificationCenter> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (actionLabel != null && onAction != null)
+                if (canLoadMore)
                   FilledButton(
+                    key: NotificationCenter.loadMoreKey,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.accentDeep,
                       foregroundColor: AppColors.surface,
@@ -1169,8 +924,8 @@ class _NotificationCenterState extends State<NotificationCenter> {
                       ),
                       textStyle: buttonStyle,
                     ),
-                    onPressed: onAction,
-                    child: Text(actionLabel),
+                    onPressed: widget.onLoadMore,
+                    child: const Text('加载更多'),
                   ),
               ],
             ),

@@ -530,11 +530,18 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
             }
 
     @app.get("/events/head", responses=errors)
-    def event_head(include_groups: bool = False, identity=identity_dep):
+    def event_head(
+        include_groups: bool = False,
+        include_notice_changes: bool = False,
+        identity=identity_dep,
+    ):
         with connection(path) as db:
             return {
                 "event_id": chat_queries.event_head(
-                    db, identity["account"], include_groups=include_groups
+                    db,
+                    identity["account"],
+                    include_groups=include_groups,
+                    include_notice_changes=include_notice_changes,
                 )
             }
 
@@ -543,17 +550,27 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
         after_event_id: int = Query(0, ge=0),
         limit: int = Query(100, ge=1, le=500),
         include_groups: bool = False,
+        include_notice_changes: bool = False,
         identity=identity_dep,
     ):
         return chat_queries.event_page(
-            path, identity["account"], after_event_id, limit, include_groups
+            path,
+            identity["account"],
+            after_event_id,
+            limit,
+            include_groups=include_groups,
+            include_notice_changes=include_notice_changes,
         )
 
     @app.websocket("/events")
     async def events(socket: WebSocket):
         auth = socket.headers.get("authorization", "")
-        group_opt_in = socket.query_params.multi_items() == [("include_groups", "true")]
-        if (socket.query_params and not group_opt_in) or not auth.startswith("Bearer "):
+        params = sorted(socket.query_params.multi_items())
+        groups = [("include_groups", "true")]
+        groups_and_changes = [*groups, ("include_notice_changes", "true")]
+        if params not in ([], groups, groups_and_changes) or not auth.startswith(
+            "Bearer "
+        ):
             await socket.close(code=4401)
             return
         digest = hashlib.sha256(auth[7:].encode()).hexdigest()
@@ -575,7 +592,8 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
                     session["account"],
                     after,
                     500,
-                    group_opt_in,
+                    include_groups=bool(params),
+                    include_notice_changes=params == groups_and_changes,
                 )
                 for item in page["items"]:
                     await socket.send_json(item)

@@ -167,23 +167,30 @@ void main() {
         // 2. Bob verifies HTTP & WebSocket /events?include_groups=true share
         // the same event_id cursor for notification.available.
         final Completer<ServerEvent> bobWsEvent = Completer<ServerEvent>();
+        final Completer<ServerEvent> bobChangedEvent = Completer<ServerEvent>();
         final WebSocket bobWs = await bob.chatApi.connectAllEvents(
           bob.token,
           includeGroups: true,
+          includeNoticeChanges: true,
         );
+        addTearDown(bobWs.close);
         final StreamSubscription<dynamic> wsSub = bobWs.listen((dynamic raw) {
-          if (raw is String && !bobWsEvent.isCompleted) {
+          if (raw is String) {
             final ServerEvent parsed = ServerEvent.fromJson(jsonDecode(raw));
-            if (parsed.isNotificationAvailable) {
+            if (parsed.isNotificationAvailable && !bobWsEvent.isCompleted) {
               bobWsEvent.complete(parsed);
+            }
+            if (parsed.isNoticeEvent &&
+                !parsed.isNotificationAvailable &&
+                !bobChangedEvent.isCompleted) {
+              bobChangedEvent.complete(parsed);
             }
           }
         });
+        addTearDown(wsSub.cancel);
         final ServerEvent wsInviteNotice = await bobWsEvent.future.timeout(
           const Duration(seconds: 5),
         );
-        await wsSub.cancel();
-        await bobWs.close();
 
         final ServerEventPage httpInvitePage = await bob.chatApi.events(
           token: bob.token,
@@ -226,11 +233,48 @@ void main() {
         );
         final Notice readNotice = await bob.groups.markNoticeRead(bobNotice.id);
         expect(readNotice.read, isTrue);
+        expect(
+          (await bob.groups.listNotices(
+            filter: NoticeFilter.pending,
+            limit: 1,
+          )).pendingCount,
+          1,
+        );
+        expect(bobChangedEvent.isCompleted, isFalse);
         final Notice acceptedNotice = await bob.groups.executeNoticeAction(
           notificationId: bobNotice.id,
           actionId: 'accept',
         );
         expect(acceptedNotice.state, NoticeState.processed);
+        final ServerEvent wsChange = await bobChangedEvent.future.timeout(
+          const Duration(seconds: 5),
+        );
+        final ServerEventPage changes = await bob.chatApi.events(
+          token: bob.token,
+          afterEventId: httpInviteNotice.eventId,
+          includeGroups: true,
+          includeNoticeChanges: true,
+        );
+        final ServerEvent httpChange = changes.items.singleWhere(
+          (ServerEvent event) => event.type == 'notification.changed',
+        );
+        expect(httpChange.eventId, greaterThan(httpInviteNotice.eventId));
+        expect(httpChange.eventId, wsChange.eventId);
+        expect(httpChange.notificationId, bobNotice.id);
+        expect(wsChange.notificationId, bobNotice.id);
+        expect(
+          await bob.shared.applyServerEvent(bob.user.account, httpChange),
+          ServerEventDisposition.notificationChanged,
+        );
+        expect(
+          (await bob.groups.listNotices(
+            filter: NoticeFilter.pending,
+            limit: 1,
+          )).pendingCount,
+          0,
+        );
+        await wsSub.cancel();
+        await bobWs.close();
 
         // Bob sees the group via /chat/conversations with its group_number.
         final SharedConversationPage bobChats = await bob.shared

@@ -2581,6 +2581,16 @@
               "default": false,
               "title": "Include Groups"
             }
+          },
+          {
+            "name": "include_notice_changes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Notice Changes"
+            }
           }
         ],
         "responses": {
@@ -2706,6 +2716,16 @@
               "type": "boolean",
               "default": false,
               "title": "Include Groups"
+            }
+          },
+          {
+            "name": "include_notice_changes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Notice Changes"
             }
           }
         ],
@@ -12065,6 +12085,43 @@
         ],
         "title": "Notification"
       },
+      "NotificationChangedEvent": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "notification.changed",
+            "title": "Type",
+            "default": "notification.changed"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "notification_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Notification Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "notification_id"
+        ],
+        "title": "NotificationChangedEvent"
+      },
       "NotificationEvent": {
         "properties": {
           "version": {
@@ -13992,6 +14049,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/NotificationEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationChangedEvent"
                 }
               ]
             },

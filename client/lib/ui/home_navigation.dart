@@ -21,6 +21,7 @@ class HomeNavItem {
     required this.icon,
     required this.selectedIcon,
     this.iconBuilder,
+    this.badgeCount = 0,
   });
 
   final Key itemKey;
@@ -28,6 +29,7 @@ class HomeNavItem {
   final IconData icon;
   final IconData selectedIcon;
   final HomeNavIconBuilder? iconBuilder;
+  final int badgeCount;
 
   Widget buildIcon(
     BuildContext context, {
@@ -156,6 +158,7 @@ class HomeBottomNavBar extends StatefulWidget {
 
   static const Key thumbKey = Key('home-bottom-nav-thumb');
   static const Key thumbMarkKey = Key('home-bottom-nav-thumb-mark');
+  static const Key pendingBadgeKey = Key('home-nav-pending-badge');
   static const Duration slideDuration = Duration(milliseconds: 200);
   static const Curve slideCurve = Cubic(0.2, 0.8, 0.2, 1.0);
 
@@ -325,18 +328,11 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                                               Flexible(
                                                 child: FittedBox(
                                                   fit: BoxFit.scaleDown,
-                                                  child: Text(
-                                                    item.label,
-                                                    maxLines: 1,
-                                                    softWrap: false,
-                                                    style: TextStyle(
-                                                      color: inkColor,
-                                                      fontSize: 12.5,
-                                                      letterSpacing: 0.125,
-                                                      fontWeight: selected
-                                                          ? FontWeight.w700
-                                                          : FontWeight.w500,
-                                                    ),
+                                                  child: _BottomNavLabel(
+                                                    label: item.label,
+                                                    count: item.badgeCount,
+                                                    color: inkColor,
+                                                    selected: selected,
                                                   ),
                                                 ),
                                               ),
@@ -358,6 +354,65 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _BottomNavLabel extends StatelessWidget {
+  const _BottomNavLabel({
+    required this.label,
+    required this.count,
+    required this.color,
+    required this.selected,
+  });
+
+  final String label;
+  final int count;
+  final Color color;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          semanticsLabel: count > 0 ? '$label，待处理 $count 条' : null,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            color: color,
+            fontSize: 12.5,
+            letterSpacing: 0.125,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+        if (count > 0) ...[
+          const SizedBox(width: 7),
+          ExcludeSemantics(
+            child: Container(
+              key: HomeBottomNavBar.pendingBadgeKey,
+              constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              decoration: BoxDecoration(
+                color: AppColors.accentDeep,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                count > 99 ? '99+' : '$count',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  height: 1,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

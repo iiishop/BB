@@ -117,6 +117,41 @@ def mark_read(db, recipient, notice_id):
     return view(get(db, recipient, notice_id))
 
 
+def publish_changes(db, rows, now):
+    db.executemany(
+        """INSERT INTO events(account,occurred_at,notification_id,notification_changed)
+        VALUES (?,?,?,1)""",
+        ((row["recipient"], now, row["id"]) for row in rows),
+    )
+
+
+def process(db, row, action_id, now):
+    db.execute(
+        "UPDATE bb_notices SET state='processed',chosen_action=? WHERE id=?",
+        (action_id, row["id"]),
+    )
+    publish_changes(db, (row,), now)
+
+
+def invalidate_for_request(db, request_id, now):
+    rows = db.execute(
+        """UPDATE bb_notices SET state='invalidated'
+        WHERE request_id=? AND state='pending' RETURNING recipient,id""",
+        (request_id,),
+    ).fetchall()
+    publish_changes(db, rows, now)
+
+
+def invalidate_for_group(db, conversation_id, now):
+    rows = db.execute(
+        """UPDATE bb_notices SET state='invalidated' WHERE state='pending'
+        AND request_id IN (SELECT id FROM chat_group_join_requests
+            WHERE conversation_id=? AND state='pending') RETURNING recipient,id""",
+        (conversation_id,),
+    ).fetchall()
+    publish_changes(db, rows, now)
+
+
 def check_action(row, action_id):
     if row["state"] == "processed" and row["chosen_action"] == action_id:
         return False
