@@ -91,12 +91,12 @@ class Live:
     def stop(self, p):
         if p.poll() is not None:
             return
-        daemon = json.loads(
-            subprocess.check_output(
-                [os.environ["MULTICA_CLI_PATH"], "daemon", "status", "--output", "json"]
+        multica = os.environ.get("MULTICA_CLI_PATH")
+        if multica:
+            daemon = json.loads(
+                subprocess.check_output([multica, "daemon", "status", "--output", "json"])
             )
-        )
-        assert p.pid != daemon["pid"]
+            assert p.pid != daemon["pid"]
         p.terminate()
         try:
             p.wait(timeout=10)

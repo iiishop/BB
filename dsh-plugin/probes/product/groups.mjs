@@ -227,13 +227,15 @@ export async function probeGroups({client, ctx, tool, executeTool, settings, unt
   assert.deepEqual(await mentionGroups(), {items: [], next_cursor: null});
 
   await denied("send_group_mention", {
-    conversation, mentioned_accounts: [client.outsider],
-    content: [{type: "text", text: "Account outside group"}],
+    conversation,
+    content: [{type: "mention", account: client.outsider}],
   }, ["validation_error"]);
   const sent = await invoke("send_group_mention", {
-    conversation, mentioned_accounts: [client.peer],
+    conversation,
     content: [
-      {type: "text", text: "@ selected account"},
+      {type: "text", text: "Please "},
+      {type: "mention", account: client.peer},
+      {type: "text", text: " see the image"},
       {type: "image", source: {
         base64: client.images[0], mime_type: "image/png", filename: "mention.png",
       }},
@@ -245,6 +247,10 @@ export async function probeGroups({client, ctx, tool, executeTool, settings, unt
   assert.equal(receivedMention.message_id, sent.id);
   assert.deepEqual(receivedMention.content, sent.content);
   assert.deepEqual(receivedMention.content.map(({type}) => type), ["text", "image", "text"]);
+  const peer = (await invoke("list_group_members", {conversation})).items.find(
+    ({account}) => account === client.peer,
+  );
+  assert.equal(receivedMention.content[0].text, `Please @${peer.username} see the image`);
   assert.equal((await invoke("get_operation", {operation_id: sent.operation_id})).message.id,
     sent.id);
   assert.deepEqual(await mentionPage({}), {items: [], next_cursor: null});

@@ -27,7 +27,7 @@ import 'media_stream_proxy.dart';
 sealed class OutgoingPart {
   const OutgoingPart();
 
-  MessagePart toWirePart(String? mediaId);
+  BodySendPart toWirePart(String? mediaId);
 }
 
 class OutgoingText extends OutgoingPart {
@@ -37,6 +37,15 @@ class OutgoingText extends OutgoingPart {
 
   @override
   MessagePart toWirePart(String? mediaId) => TextPart(text);
+}
+
+class OutgoingMention extends OutgoingPart {
+  const OutgoingMention(this.account);
+
+  final String account;
+
+  @override
+  MentionSendPart toWirePart(String? mediaId) => MentionSendPart(account);
 }
 
 class OutgoingImage extends OutgoingPart {
@@ -1583,10 +1592,15 @@ class ChatService {
     String? operationId,
     ExpectedIdentity? expectedIdentity,
   }) async {
-    validateMentionAccounts(
-      mentionedAccounts,
-      isGroup: isGroupId(targetAccount),
-    );
+    final bool isGroup = isGroupId(targetAccount);
+    validateMentionAccounts(mentionedAccounts, isGroup: isGroup);
+    final mentions = content.whereType<OutgoingMention>();
+    if (mentions.isNotEmpty &&
+        (!isGroup ||
+            mentionedAccounts.isNotEmpty ||
+            mentions.any((part) => !isValidAccount(part.account)))) {
+      throw _validation('行内提及需要群聊和有效账号，不能同时传入提及账号列表');
+    }
     final List<String> frozenMentions = List<String>.unmodifiable(
       mentionedAccounts.toList()..sort(),
     );
@@ -1792,7 +1806,7 @@ class ChatService {
     required AuthIdentity captured,
     required String targetAccount,
     required String clientNonce,
-    required List<MessagePart> content,
+    required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
   }) async {
@@ -1811,7 +1825,7 @@ class ChatService {
                 token: captured.token,
                 targetAccount: targetAccount,
                 clientNonce: clientNonce,
-                content: content,
+                content: content.cast<MessagePart>(),
                 replyToMessageId: replyToMessageId,
               );
         return _associatedMessage(
@@ -1921,7 +1935,7 @@ class ChatService {
     List<OutgoingPart> content,
     List<String> mediaIds,
   ) async {
-    final List<MessagePart> parts = <MessagePart>[
+    final List<BodySendPart> parts = <BodySendPart>[
       for (int i = 0; i < content.length; i++)
         content[i] is OutgoingImage
             ? ImagePart(mediaIds[_imagePos(content, i)])
@@ -3212,9 +3226,7 @@ class ChatService {
     int imageIndex = 0;
     final List<Map<String, dynamic>> parts = <Map<String, dynamic>>[];
     for (final OutgoingPart part in content) {
-      if (part is OutgoingText) {
-        parts.add(<String, dynamic>{'type': 'text', 'text': part.text});
-      } else if (part is OutgoingImage) {
+      if (part is OutgoingImage) {
         parts.add(<String, dynamic>{
           'type': 'image',
           'source': part.source.toJson(),
@@ -3222,6 +3234,8 @@ class ChatService {
             'media_id': mediaIds[imageIndex],
         });
         imageIndex += 1;
+      } else {
+        parts.add(part.toWirePart(null).toJson());
       }
     }
     return parts;
@@ -3246,11 +3260,7 @@ class ChatService {
     }
     for (int i = 0; i < content.length; i++) {
       final OutgoingPart part = content[i];
-      if (part is OutgoingText) {
-        if (stored[i]['type'] != 'text' || stored[i]['text'] != part.text) {
-          throw _conflict('operation_id 的内容与首次提交不同');
-        }
-      } else if (part is OutgoingImage) {
+      if (part is OutgoingImage) {
         if (stored[i]['type'] != 'image') {
           throw _conflict('operation_id 的内容与首次提交不同');
         }
@@ -3259,6 +3269,9 @@ class ChatService {
             _canonical(source) != _canonical(part.source.toJson())) {
           throw _conflict('operation_id 的内容与首次提交不同');
         }
+      } else if (_canonical(stored[i]) !=
+          _canonical(part.toWirePart(null).toJson())) {
+        throw _conflict('operation_id 的内容与首次提交不同');
       }
     }
   }
@@ -3296,13 +3309,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
   }) {
-    final List<Map<String, dynamic>> canonical = <Map<String, dynamic>>[
-      for (final OutgoingPart part in content)
-        if (part is OutgoingText)
-          <String, dynamic>{'type': 'text', 'text': part.text}
-        else if (part is OutgoingImage)
-          <String, dynamic>{'type': 'image', 'source': part.source.toJson()},
-    ];
+    final canonical = _storedParts(content, const <String>[]);
     return sha256Hex(
       utf8.encode(
         _canonical(<String, dynamic>{

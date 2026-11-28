@@ -166,11 +166,27 @@ enum Presence {
   String get wire => name;
 }
 
-/// One ordered body segment. STEP-3 keeps text and image positions intact.
-sealed class MessagePart {
-  const MessagePart();
-
+sealed class BodySendPart {
+  const BodySendPart();
   Map<String, dynamic> toJson();
+}
+
+/// An account selection in a send request. History contains its rendered text.
+class MentionSendPart extends BodySendPart {
+  const MentionSendPart(this.account);
+
+  final String account;
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'type': 'mention',
+    'account': account,
+  };
+}
+
+/// One ordered body segment. STEP-3 keeps text and image positions intact.
+sealed class MessagePart extends BodySendPart {
+  const MessagePart();
 
   /// Deterministic identity used by presentation receipts.
   String get digestKey;

@@ -276,7 +276,7 @@ class _FakeChatApiClient extends ChatApiClient {
     required String token,
     required ConversationRef conversation,
     required String clientNonce,
-    required List<MessagePart> content,
+    required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
   }) async {
@@ -285,7 +285,7 @@ class _FakeChatApiClient extends ChatApiClient {
       'client_nonce': clientNonce,
       'mentioned_accounts': mentionedAccounts,
       'reply_to_message_id': ?replyToMessageId,
-      'content': content.map((MessagePart p) => p.toJson()).toList(),
+      'content': content.map((part) => part.toJson()).toList(),
     });
     final int pos = 40 + state.sentMessages.length;
     return ChatMessage(
@@ -296,7 +296,7 @@ class _FakeChatApiClient extends ChatApiClient {
       conversation: conversation,
       createdAt: DateTime.utc(2026, 11, 28, 16, 10),
       kind: ChatMessageKind.body,
-      parts: content,
+      parts: content.cast<MessagePart>(),
       operationId: clientNonce,
     );
   }
