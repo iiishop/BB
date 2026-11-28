@@ -13,10 +13,23 @@ interface Schema {
   properties?: Record<string, { enum?: string[]; format?: string; items?: { enum?: string[] } }>;
 }
 
+interface OperationParameter {
+  name: string;
+  in: string;
+  required?: boolean;
+  schema?: { const?: string };
+}
+
+interface Operation {
+  'x-implementation-stage'?: string;
+  parameters?: OperationParameter[];
+}
+
 const contract = JSON.parse(
   readFileSync(resolve(process.cwd(), '../server/contract/admin-openapi.json'), 'utf8'),
 ) as {
-  paths: Record<string, Record<string, { 'x-implementation-stage'?: string }>>;
+  'x-bb-admin-contract'?: string;
+  paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, Schema> };
 };
 
@@ -52,6 +65,29 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(stages.get('GET /admin/api/tasks/current')).toBe('B');
     expect(stages.get('GET /admin/api/tasks/{task_id}')).toBe('B');
     expect(stages.get('GET /admin/api/tasks/{task_id}/events')).toBe('B');
+    expect(stages.get('GET /admin/api/federation')).toBe('A');
+    expect(stages.get('PUT /admin/api/federation/binding')).toBe('A');
+    expect(stages.get('POST /admin/api/federation/invitations')).toBe('A');
+    expect(stages.get('POST /admin/api/federation/confirm')).toBe('A');
+    expect(stages.get('POST /admin/api/federation/peers/refresh')).toBe('A');
+    expect(contract['x-bb-admin-contract']).toBe('1.1.0');
+  });
+
+  it('enforces Origin, X-BB-Admin and X-CSRF-Token headers on federation mutations', () => {
+    const mutations = [
+      ['put', '/admin/api/federation/binding'],
+      ['post', '/admin/api/federation/invitations'],
+      ['post', '/admin/api/federation/confirm'],
+      ['post', '/admin/api/federation/peers/refresh'],
+    ] as const;
+    for (const [method, path] of mutations) {
+      const params = contract.paths[path]?.[method]?.parameters ?? [];
+      const byName = new Map(params.map((item) => [item.name, item]));
+      expect(byName.get('Origin')?.required, `${method} ${path} Origin`).toBe(true);
+      expect(byName.get('X-BB-Admin')?.required, `${method} ${path} X-BB-Admin`).toBe(true);
+      expect(byName.get('X-BB-Admin')?.schema?.const, `${method} ${path} X-BB-Admin`).toBe('1');
+      expect(byName.get('X-CSRF-Token')?.required, `${method} ${path} X-CSRF-Token`).toBe(true);
+    }
   });
 
   it('matches the UI snapshot types field-for-field', () => {
@@ -98,6 +134,55 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
       ]),
     );
     expect(sorted(Object.keys(schema('CurrentTask').properties ?? {}))).toEqual(['task']);
+    expect(sorted(Object.keys(schema('InstanceIdentity').properties ?? {}))).toEqual(
+      sorted(['instance_id', 'public_key']),
+    );
+    expect(sorted(Object.keys(schema('InstanceBinding').properties ?? {}))).toEqual(
+      sorted(['identity', 'domain', 'revision']),
+    );
+    expect(sorted(Object.keys(schema('FederationStatus').properties ?? {}))).toEqual(
+      sorted(['identity', 'binding', 'peers']),
+    );
+    expect(sorted(Object.keys(schema('BindDomain').properties ?? {}))).toEqual(
+      sorted(['domain', 'expected_revision']),
+    );
+    expect(sorted(Object.keys(schema('PeerEndpoint').properties ?? {}))).toEqual(
+      sorted(['domain', 'instance_id']),
+    );
+    expect(sorted(Object.keys(schema('Invitation').properties ?? {}))).toEqual(
+      sorted(['invite_id', 'issuer', 'recipient_id', 'expires_at']),
+    );
+    expect(sorted(Object.keys(schema('Signed_Invitation_').properties ?? {}))).toEqual(
+      sorted(['payload', 'signature']),
+    );
+    expect(sorted(Object.keys(schema('ConfirmInvitation').properties ?? {}))).toEqual(
+      sorted(['invitation', 'issuer_domain']),
+    );
+  });
+
+  it('keeps federation required fields identical to the OpenAPI contract', () => {
+    expect(sorted(schema('InstanceIdentity').required ?? [])).toEqual(
+      sorted(['instance_id', 'public_key']),
+    );
+    expect(sorted(schema('InstanceBinding').required ?? [])).toEqual(
+      sorted(['identity', 'domain', 'revision']),
+    );
+    expect(sorted(schema('FederationStatus').required ?? [])).toEqual(
+      sorted(['identity', 'binding', 'peers']),
+    );
+    expect(sorted(schema('BindDomain').required ?? [])).toEqual(
+      sorted(['domain', 'expected_revision']),
+    );
+    expect(sorted(schema('PeerEndpoint').required ?? [])).toEqual(
+      sorted(['domain', 'instance_id']),
+    );
+    expect(sorted(schema('Invitation').required ?? [])).toEqual(
+      sorted(['invite_id', 'issuer', 'recipient_id', 'expires_at']),
+    );
+    expect(sorted(schema('Signed_Invitation_').required ?? [])).toEqual(
+      sorted(['payload', 'signature']),
+    );
+    expect(sorted(schema('ConfirmInvitation').required ?? [])).toEqual(['invitation']);
   });
 
   it('keeps classification, stage, action and check vocabularies identical', () => {
