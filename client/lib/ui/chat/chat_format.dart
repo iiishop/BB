@@ -70,11 +70,18 @@ bool shouldShowDaySeparator(DateTime? previous, DateTime current) {
 /// presentation rule only, never a message fact.
 const Duration chatMessageRunWindow = Duration(minutes: 5);
 
-bool shouldShowGapLabel(DateTime? previous, DateTime current) {
+bool shouldShowGapLabel(
+  DateTime? previous,
+  DateTime current, {
+  required bool sameSender,
+}) {
   if (previous == null) {
     return false;
   }
-  return current.difference(previous).abs() >= chatMessageRunWindow;
+  final Duration threshold = sameSender
+      ? const Duration(minutes: 30)
+      : const Duration(minutes: 10);
+  return current.difference(previous).abs() > threshold;
 }
 
 /// Whether [current] continues the run opened by [previous].
