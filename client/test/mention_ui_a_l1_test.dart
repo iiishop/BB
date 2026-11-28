@@ -296,7 +296,13 @@ class _FakeChatApiClient extends ChatApiClient {
       conversation: conversation,
       createdAt: DateTime.utc(2026, 11, 28, 16, 10),
       kind: ChatMessageKind.body,
-      parts: content.cast<MessagePart>(),
+      parts: <MessagePart>[
+        for (final part in content)
+          if (part is MentionedTextSendPart)
+            TextPart(part.text, mentions: part.mentions)
+          else
+            part as MessagePart,
+      ],
       operationId: clientNonce,
     );
   }
@@ -666,9 +672,17 @@ void main() {
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
         expect(svc.backend.sentMessages, hasLength(1));
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          '10000002',
-          '10000004',
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '明今晚@星与星依  一起看@张三 @星依',
+            'mentions': [
+              {'start': 3, 'end': 8, 'account': '10000002'},
+              {'start': 13, 'end': 16, 'account': '10000004'},
+            ],
+          },
+          {'type': 'image', 'media_id': 'img-1'},
         ]);
         expect(tester.takeException(), isNull);
       },
@@ -758,8 +772,16 @@ void main() {
         final String? remaining = scenario.deleteFirst
             ? scenario.second
             : scenario.first;
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          ?remaining,
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '@张三',
+            if (remaining != null)
+              'mentions': [
+                {'start': 0, 'end': 3, 'account': remaining},
+              ],
+          },
         ]);
       });
     }
@@ -859,8 +881,15 @@ void main() {
 
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          '10000004',
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '请 @张三 再 @',
+            'mentions': [
+              {'start': 2, 'end': 5, 'account': '10000004'},
+            ],
+          },
         ]);
         expect(tester.takeException(), isNull);
       },

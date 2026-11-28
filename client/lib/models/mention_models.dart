@@ -377,21 +377,14 @@ class MentionMessage {
     if (timestamp == null) {
       throw const FormatException('mention message created_at is invalid');
     }
-    final List<MessagePart> parts = <MessagePart>[];
-    for (final Object? raw in rawContent) {
-      final MessagePart? part = MessagePart.fromJson(raw);
-      if (part == null || (part is TextPart && part.text.isEmpty)) {
-        throw const FormatException('mention message has invalid content part');
-      }
-      parts.add(part);
-    }
+    final body = parseMessageContentAndAttachment(json, ChatMessageKind.body);
     return MentionMessage(
       messageId: messageId,
       position: position,
       senderAccount: senderAccount,
       senderUsername: senderUsername,
       createdAt: timestamp.toUtc(),
-      content: List<MessagePart>.unmodifiable(parts),
+      content: body.parts,
     );
   }
 
@@ -402,6 +395,7 @@ class MentionMessage {
     'sender_username': senderUsername,
     'created_at': createdAt.toIso8601String(),
     'content': content.map((MessagePart part) => part.toJson()).toList(),
+    ...messageMentionFields(content),
   };
 }
 

@@ -75,6 +75,10 @@ def mention(account):
     return {"type": "mention", "account": account}
 
 
+def span(part_index, start, end, account):
+    return {"part_index": part_index, "start": start, "end": end, "account": account}
+
+
 async def send_from_mcp(live, group, accounts, auth):
     owner, lin, chen, bystander = accounts
     live.login(owner)
@@ -152,6 +156,7 @@ async def send_from_mcp(live, group, accounts, auth):
         assert no_inline.isError and no_inline.structuredContent["status"] == 422
         first = await call("send_group_mention", first_args)
         assert first["content"] == [text(EXACT_TEXT)]
+        assert first["mention_spans"] == [span(0, 2, 5, lin), span(0, 9, 12, chen)]
         assert alerts(lin) == alerts(chen) == [first["id"]]
         assert alerts(bystander) == []
         assert await call("send_group_mention", first_args) == first
@@ -159,6 +164,7 @@ async def send_from_mcp(live, group, accounts, auth):
             "get_operation", {"operation_id": first_args["operation_id"]}
         )
         assert operation["message"]["id"] == first["id"]
+        assert operation["message"]["mention_spans"] == first["mention_spans"]
         reordered = await mcp.call_tool(
             "send_group_mention",
             {**first_args, "content": list(reversed(first_args["content"]))},
@@ -190,10 +196,14 @@ async def send_from_mcp(live, group, accounts, auth):
         assert [part["type"] for part in mixed["content"]] == ["text", "image", "text"]
         assert mixed["content"][0] == text("@小陈@小林 纯文本@小林")
         assert mixed["content"][2] == text("末尾 @小林")
+        assert mixed["mention_spans"] == [
+            span(0, 0, 3, chen), span(0, 3, 6, bystander), span(2, 3, 6, bystander)
+        ]
         viewed = (await call("get_message", {"message_id": mixed["id"]}))["item"]
         assert viewed["message"]["content"] == mixed["content"]
+        assert viewed["message"]["mention_spans"] == mixed["mention_spans"]
         assert [part["type"] for part in viewed["blocks"]] == ["text", "image", "text"]
-        await call(
+        plain = await call(
             "send_message",
             {
                 "conversation": group,
@@ -201,9 +211,24 @@ async def send_from_mcp(live, group, accounts, auth):
                 "content": [text("纯文本 @小林 @小陈")],
             },
         )
+        assert "mention_spans" not in plain
         assert alerts(lin) == [first["id"]]
         assert alerts(chen) == [mixed["id"], first["id"]]
         assert alerts(bystander) == [mixed["id"]]
+        for index, (left, right) in enumerate(((lin, bystander), (bystander, lin))):
+            request = {
+                "conversation": group,
+                "operation_id": f"same-name-{index}",
+                "content": [
+                    text("🙂 "), mention(left), text(" / "), mention(right), text(" / @小林")
+                ],
+            }
+            receipt = await call("send_group_mention", request)
+            assert receipt["content"] == [text("🙂 @小林 / @小林 / @小林")]
+            assert receipt["mention_spans"] == [span(0, 3, 6, left), span(0, 9, 12, right)]
+            assert await call("send_group_mention", request) == receipt
+            viewed = (await call("get_message", {"message_id": receipt["id"]}))["item"]
+            assert viewed["message"]["mention_spans"] == receipt["mention_spans"]
         return first, mixed
 
 
@@ -223,6 +248,9 @@ def main():
                 "origin": live.api,
                 "group": group["id"],
                 "viewer": viewer,
+                "sender": accounts[0],
+                "sender_token": auth[accounts[0]]["Authorization"].removeprefix("Bearer "),
+                "same_accounts": [accounts[1], accounts[3]],
                 "token": auth[viewer]["Authorization"].removeprefix("Bearer "),
                 "first": first["id"],
                 "mixed": mixed["id"],
@@ -237,8 +265,8 @@ def main():
                 "integration_test/auth_flow_test.dart",
                 "-d",
                 "linux",
-                "--plain-name",
-                "DEA-527 real MCP group bubble",
+                "--name",
+                "DEA-527 real MCP group bubble|DEA-528 real manual group mention",
                 "--dart-define",
                 "BB_GROUP_MENTION_PROBE=" + str(fixture),
                 "--reporter",

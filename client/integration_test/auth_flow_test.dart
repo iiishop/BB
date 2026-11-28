@@ -24,6 +24,7 @@ import 'package:bb_client/ui/chat/clipboard_paste.dart';
 import 'package:bb_client/ui/chat/media_actions.dart';
 import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
+import 'package:bb_client/ui/chat/mention_widgets.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/chat_system_entry.dart';
 import 'package:bb_client/ui/chat/chat_workspace.dart';
@@ -956,28 +957,32 @@ void main() {
         );
         await tester.pumpAndSettle();
         final first = bubble('first');
-        final exact = find.descendant(
-          of: first,
-          matching: find.byType(SelectableText),
-        );
         expect(first, findsOneWidget);
-        expect(exact, findsOneWidget);
+        final firstMessage = tester.widget<MessageBubble>(first).message;
         expect(
-          tester.widget<SelectableText>(exact).data,
+          (firstMessage.parts.single as TextPart).text,
           '请 @小林 看图，@小陈 回一下',
+        );
+        expect(
+          find.byKey(MessageBubble.mentionKeyFor(firstMessage.identity, 0, 2)),
+          findsOneWidget,
         );
 
         final mixed = bubble('mixed');
-        final before = find.descendant(
-          of: mixed,
-          matching: find.text('@小陈@小林 纯文本@小林'),
+        expect(mixed, findsOneWidget);
+        final mixedMessage = tester.widget<MessageBubble>(mixed).message;
+        expect((mixedMessage.parts.first as TextPart).text, '@小陈@小林 纯文本@小林');
+        expect((mixedMessage.parts.last as TextPart).text, '末尾 @小林');
+        final before = find.byKey(
+          MessageBubble.mentionKeyFor(mixedMessage.identity, 0, 0),
         );
         final image = find.descendant(
           of: mixed,
           matching: find.byKey(ValueKey<String>('chat-media-${fixture['image']}')),
         );
-        final after = find.descendant(of: mixed, matching: find.text('末尾 @小林'));
-        expect(mixed, findsOneWidget);
+        final after = find.byKey(
+          MessageBubble.mentionKeyFor(mixedMessage.identity, 2, 3),
+        );
         expect(before.hitTestable(), findsOneWidget);
         expect(image.hitTestable(), findsOneWidget);
         expect(after.hitTestable(), findsOneWidget);
@@ -997,6 +1002,115 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
       }
+    });
+
+    testWidgets('DEA-528 real manual group mention', (tester) async {
+      final fixture =
+          jsonDecode(File(mentionProbe).readAsStringSync())
+              as Map<String, dynamic>;
+      final token = fixture['sender_token'] as String;
+      final origin = Uri.parse(fixture['origin'] as String);
+      final conversation = ConversationRef.group(fixture['group'] as String);
+      final sameAccounts = (fixture['same_accounts'] as List).cast<String>();
+      final auth = AuthSession()
+        ..establish(
+          token: token,
+          user: AuthUser(account: fixture['sender'] as String, username: 'Sender'),
+        );
+      final chat = ChatService(
+        api: ChatApiClient(baseUri: origin),
+        session: auth,
+        ledger: ChatLedger.inMemory(),
+        cacheRoot: directory,
+        webSocketHints: false,
+      );
+      addTearDown(chat.dispose);
+      tester.view.physicalSize = const Size(1080, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final sent = <ChatMessage>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                const Spacer(),
+                ChatComposer(
+                  chat: chat,
+                  peerAccount: '',
+                  conversation: conversation,
+                  shared: chat.sharedConversations,
+                  groups: chat.groups,
+                  profile: FakeProfileGateway(),
+                  onSent: (messages, _) => sent.addAll(messages),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final input = find.byKey(ChatComposer.inputKey);
+      final editable = tester.state<EditableTextState>(
+        find.descendant(of: input, matching: find.byType(EditableText)),
+      );
+
+      Future<void> append(String suffix) async {
+        final text = editable.textEditingValue.text + suffix;
+        editable.userUpdateTextEditingValue(
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          ),
+          SelectionChangedCause.keyboard,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      void verify(ChatMessage message, List<String> accounts) {
+        final part = message.parts.single as TextPart;
+        expect(part.text, '🙂 @小林 / @小林 / @小林');
+        expect(
+          part.mentions.map((span) => (span.start, span.end, span.account)),
+          [(3, 6, accounts.first), (9, 12, accounts.last)],
+        );
+      }
+
+      final orders = [sameAccounts, sameAccounts.reversed.toList()];
+      for (final (index, order) in orders.indexed) {
+        await tester.tap(input);
+        await append('  🙂 @小林');
+        await tester.tap(
+          find.byKey(MentionMemberPickerOverlay.rowKey(order.first)),
+        );
+        await tester.pumpAndSettle();
+        await append('/ @小林');
+        await tester.tap(
+          find.byKey(MentionMemberPickerOverlay.rowKey(order.last)),
+        );
+        await tester.pumpAndSettle();
+        await append('/ @小林');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.tap(find.byKey(ChatComposer.sendKey));
+        await tester.pumpAndSettle();
+        expect(sent, hasLength(index + 1));
+        verify(sent.last, order);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      final history = await ChatApiClient(baseUri: origin).conversationHistory(
+        token: token,
+        conversation: conversation,
+      );
+      for (final (index, message) in sent.indexed) {
+        verify(
+          history.items.singleWhere((item) => item.id == message.id),
+          orders[index],
+        );
+      }
+      expect(tester.takeException(), isNull);
     });
   }
 

@@ -1416,7 +1416,11 @@ class SharedConversationService {
       if (sender != null &&
           (frozenMentions.isNotEmpty ||
               replyToMessageId != null ||
-              content.any((part) => part is OutgoingMention))) {
+              content.any(
+                (part) =>
+                    part is OutgoingMention ||
+                    (part is OutgoingText && part.mentions.isNotEmpty),
+              ))) {
         final SendOutcome outcome = await sender.sendBody(
           targetAccount: conversation.id,
           content: content,
@@ -1431,7 +1435,7 @@ class SharedConversationService {
       for (final OutgoingPart part in content) {
         if (part is OutgoingText) {
           if (part.text.isNotEmpty) {
-            wireParts.add(TextPart(part.text));
+            wireParts.add(part.toWirePart(null));
           }
         } else if (part is OutgoingImage) {
           final Attachment uploaded = await uploadConversationMedia(

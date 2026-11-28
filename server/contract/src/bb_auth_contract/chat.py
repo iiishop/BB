@@ -42,19 +42,73 @@ class InlineMention(Wire):
     account: Account = Field(description="Eight-digit account of a current group member.")
 
 
+class MentionRange(Wire):
+    start: int = Field(ge=0, description="Inclusive UTF-16 offset within the text part.")
+    end: int = Field(gt=0, description="Exclusive UTF-16 offset within the text part.")
+    account: Account
+
+
+class ComposerText(Text):
+    mentions: list[MentionRange] | None = Field(
+        default=None,
+        min_length=1,
+        description="Ordered selections in the source text. The server resolves their display names.",
+    )
+
+    @model_validator(mode="after")
+    def valid_mention_ranges(self):
+        if self.mentions is None:
+            return self
+        text = self.text.encode("utf-16-le")
+        previous_end = 0
+        for mention in self.mentions:
+            start, end = mention.start * 2, mention.end * 2
+            if (
+                start < previous_end
+                or end <= start + 2
+                or end > len(text)
+                or text[start : start + 2] != b"@\x00"
+                or (end < len(text) and (text[end + 1] & 0xFC) == 0xDC)
+            ):
+                raise ValueError("invalid mention range")
+            previous_end = end
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unused_mentions(self, handler):
+        value = handler(self)
+        if self.mentions is None:
+            value.pop("mentions", None)
+        return value
+
+
+class MessageMentionSpan(MentionRange):
+    part_index: int = Field(ge=0, description="Zero-based index of the rendered text part.")
+
+
+MessageMentionSpans = Annotated[
+    list[MessageMentionSpan],
+    Field(min_length=1, description="Ordered, non-overlapping bindings in rendered body text."),
+]
+
+
 class SendMessage(SendTarget):
     client_nonce: OperationId
     reply_to_message_id: OpaqueId | None = None
-    content: list[Annotated[Text | Image | InlineMention, Field(discriminator="type")]] = Field(
-        min_length=1, max_length=100
-    )
+    content: list[
+        Annotated[ComposerText | Image | InlineMention, Field(discriminator="type")]
+    ] = Field(min_length=1, max_length=100)
     mentioned_accounts: list[Account] = Field(
         default_factory=list, max_length=100, json_schema_extra={"uniqueItems": True}
     )
 
     @model_validator(mode="after")
     def group_mentions(self):
-        inline = any(isinstance(part, InlineMention) for part in self.content)
+        inline = any(
+            isinstance(part, InlineMention)
+            or (isinstance(part, ComposerText) and part.mentions)
+            for part in self.content
+        )
         if inline and self.mentioned_accounts:
             raise ValueError("use either inline mentions or mentioned_accounts")
         if (inline or self.mentioned_accounts) and (
@@ -106,6 +160,8 @@ class UserMessage(MessageEntry):
         value = handler(self)
         if self.reply_to is None:
             value.pop("reply_to", None)
+        if value.get("mention_spans") is None:
+            value.pop("mention_spans", None)
         return value
 
 
@@ -116,6 +172,7 @@ class Message(UserMessage):
 class GroupMessage(UserMessage):
     conversation: GroupConversationRef
     sender_username: str
+    mention_spans: MessageMentionSpans | None = None
 
 
 class MemberJoined(Wire):

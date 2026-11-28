@@ -2,13 +2,14 @@
 
 from typing import Annotated
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, Field, model_serializer
 
 from .chat import (
     Account,
     Image,
     InlineMention,
     LocalImage,
+    MessageMentionSpans,
     OperationId,
     RenderedText,
     Text,
@@ -34,6 +35,14 @@ class MentionMessage(Wire):
     sender_username: str
     created_at: str
     content: list[Annotated[RenderedText | Image, Field(discriminator="type")]]
+    mention_spans: MessageMentionSpans | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_mentions(self, handler):
+        value = handler(self)
+        if self.mention_spans is None:
+            value.pop("mention_spans", None)
+        return value
 
 
 class MentionPage(Wire):

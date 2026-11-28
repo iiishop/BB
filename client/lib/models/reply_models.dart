@@ -110,6 +110,7 @@ class ReplyMessage {
         ? parts.map((MessagePart part) => part.toJson()).toList()
         : null,
     'attachment': attachment?.toJson(),
+    ...messageMentionFields(parts),
     if (replyTo != null) 'reply_to': replyTo!.toJson(),
   };
 }
