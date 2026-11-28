@@ -8945,6 +8945,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -9758,6 +9774,44 @@
           "post_id"
         ],
         "title": "Comments"
+      },
+      "ComposerText": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MentionRange"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions",
+            "description": "Ordered selections in the source text. The server resolves their display names."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "ComposerText"
       },
       "Context": {
         "properties": {
@@ -10871,6 +10925,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -11430,6 +11500,22 @@
             },
             "type": "array",
             "title": "Content"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -11509,6 +11595,35 @@
           "conversation_id"
         ],
         "title": "MentionQuery"
+      },
+      "MentionRange": {
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start",
+            "description": "Inclusive UTF-16 offset within the text part."
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "End",
+            "description": "Exclusive UTF-16 offset within the text part."
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "account"
+        ],
+        "title": "MentionRange"
       },
       "Message": {
         "properties": {
@@ -11700,6 +11815,42 @@
           "items"
         ],
         "title": "MessageContext"
+      },
+      "MessageMentionSpan": {
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start",
+            "description": "Inclusive UTF-16 offset within the text part."
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "End",
+            "description": "Exclusive UTF-16 offset within the text part."
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          },
+          "part_index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Part Index",
+            "description": "Zero-based index of the rendered text part."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "account",
+          "part_index"
+        ],
+        "title": "MessageMentionSpan"
       },
       "MessagePage": {
         "properties": {
@@ -13292,6 +13443,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -13450,7 +13617,7 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/ComposerText"
                 },
                 {
                   "$ref": "#/components/schemas/Image-Input"
@@ -13464,7 +13631,7 @@
                 "mapping": {
                   "image": "#/components/schemas/Image-Input",
                   "mention": "#/components/schemas/InlineMention",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/ComposerText"
                 }
               }
             },
@@ -13636,28 +13803,6 @@
           "text"
         ],
         "title": "SystemMessage"
-      },
-      "Text": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "text",
-            "title": "Type"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Text"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "type",
-          "text"
-        ],
-        "title": "Text"
       },
       "UnreadAlert": {
         "properties": {

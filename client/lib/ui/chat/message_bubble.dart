@@ -109,6 +109,8 @@ class MessageBubble extends StatelessWidget {
     this.onPlay,
     this.onOpenMedia,
     this.onAvatarTap,
+    this.onMentionTap,
+    this.duplicateMentionNames = const <String, String>{},
     this.onReply,
     this.onTapQuote,
     this.highlightKind,
@@ -156,6 +158,10 @@ class MessageBubble extends StatelessWidget {
 
   /// Opens the sender's profile when tapping a left-side message avatar.
   final VoidCallback? onAvatarTap;
+  final Future<void> Function(String account)? onMentionTap;
+
+  /// Current duplicate display names, keyed by each member's account.
+  final Map<String, String> duplicateMentionNames;
 
   /// Already-held bytes for a just-sent or still-pending image of the current
   /// account.
@@ -206,6 +212,10 @@ class MessageBubble extends StatelessWidget {
 
   static Key avatarKeyFor(String messageIdentity) =>
       ValueKey<String>('chat-message-avatar-$messageIdentity');
+  static Key mentionKeyFor(String messageIdentity, int partIndex, int start) =>
+      ValueKey<String>(
+        'chat-message-mention-$messageIdentity-$partIndex-$start',
+      );
   static Key quoteKeyFor(String messageIdentity) =>
       ValueKey<String>('chat-bubble-quote-$messageIdentity');
   static Key highlightKeyFor(String messageIdentity) =>
@@ -639,6 +649,12 @@ class MessageBubble extends StatelessWidget {
     bool interactive,
   ) {
     final bool allowTextSelection = interactive && !_useMobileSheet(context);
+    final TextStyle textStyle = TextStyle(
+      fontSize: 15.5,
+      height: 1.45,
+      fontWeight: FontWeight.w400,
+      color: textColor,
+    );
     final List<Widget> children = <Widget>[];
     for (int index = 0; index < message.parts.length; index += 1) {
       final MessagePart part = message.parts[index];
@@ -646,23 +662,21 @@ class MessageBubble extends StatelessWidget {
         children.add(
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
-            child: IgnorePointer(
-              ignoring: !allowTextSelection,
-              child: SelectableText(
-                part.text,
-                enableInteractiveSelection: allowTextSelection,
-                contextMenuBuilder: (BuildContext _, EditableTextState _) =>
-                    const SizedBox.shrink(),
-                // Both sides use dark ink at regular weight; the bubble fill, not
-                // the type, tells the sender apart.
-                style: TextStyle(
-                  fontSize: 15.5,
-                  height: 1.45,
-                  fontWeight: FontWeight.w400,
-                  color: textColor,
-                ),
-              ),
-            ),
+            child:
+                part.mentions.isNotEmpty && interactive && onMentionTap != null
+                ? _mentionedText(part, index, textStyle, allowTextSelection)
+                : IgnorePointer(
+                    ignoring: !allowTextSelection,
+                    child: SelectableText(
+                      part.text,
+                      enableInteractiveSelection: allowTextSelection,
+                      contextMenuBuilder: (
+                        BuildContext _,
+                        EditableTextState _,
+                      ) => const SizedBox.shrink(),
+                      style: textStyle,
+                    ),
+                  ),
           ),
         );
       } else if (part is ImagePart) {
@@ -692,6 +706,159 @@ class MessageBubble extends StatelessWidget {
       }
     }
     return children;
+  }
+
+  Widget _mentionedText(
+    TextPart part,
+    int partIndex,
+    TextStyle style,
+    bool allowTextSelection,
+  ) {
+    final List<InlineSpan> spans = <InlineSpan>[];
+    int cursor = 0;
+    for (final MessageMention mention in part.mentions) {
+      if (mention.start < cursor ||
+          mention.end <= mention.start ||
+          mention.end > part.text.length) {
+        continue;
+      }
+      if (mention.start > cursor) {
+        spans.add(TextSpan(text: part.text.substring(cursor, mention.start)));
+      }
+      final String text = part.text.substring(mention.start, mention.end);
+      final String? duplicateName = duplicateMentionNames[mention.account];
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: SelectionContainer.disabled(
+            child: _MentionPill(
+              key: mentionKeyFor(message.identity, partIndex, mention.start),
+              text: text,
+              account: mention.account,
+              style: style,
+              onTap: onMentionTap!,
+              avatar: duplicateName != null && text == '@$duplicateName'
+                  ? ProfileAvatar(
+                      bytes: avatars.bytesFor(mention.account),
+                      size: 16,
+                      showBorder: false,
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      );
+      cursor = mention.end;
+    }
+    spans.add(TextSpan(text: part.text.substring(cursor)));
+    final Widget paragraph = Text.rich(TextSpan(style: style, children: spans));
+    return allowTextSelection
+        ? SelectionArea(
+            contextMenuBuilder: (BuildContext _, SelectableRegionState _) =>
+                const SizedBox.shrink(),
+            child: paragraph,
+          )
+        : paragraph;
+  }
+}
+
+class _MentionPill extends StatefulWidget {
+  const _MentionPill({
+    super.key,
+    required this.text,
+    required this.account,
+    required this.style,
+    required this.onTap,
+    this.avatar,
+  });
+
+  final String text;
+  final String account;
+  final TextStyle style;
+  final Future<void> Function(String account) onTap;
+  final ProfileAvatar? avatar;
+
+  @override
+  State<_MentionPill> createState() => _MentionPillState();
+}
+
+class _MentionPillState extends State<_MentionPill> {
+  Timer? _returnHighlight;
+
+  Future<void> _open() async {
+    await widget.onTap(widget.account);
+    if (!mounted) {
+      return;
+    }
+    _returnHighlight?.cancel();
+    setState(() {
+      _returnHighlight = Timer(const Duration(milliseconds: 1300), () {
+        setState(() => _returnHighlight = null);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _returnHighlight?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool returned = _returnHighlight != null;
+    final ProfileAvatar? avatar = widget.avatar;
+    final StadiumBorder border = StadiumBorder(
+      side: BorderSide(
+        color: AppColors.accent.withValues(alpha: returned ? 1 : 0.34),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1),
+      child: Semantics(
+        link: true,
+        label: '提及 ${widget.text}，BB号 ${widget.account}，打开个人资料',
+        onTap: _open,
+        child: Material(
+          color: returned ? const Color(0xFFDCEDEA) : AppColors.accentSoft,
+          shape: border,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            customBorder: border,
+            onTap: _open,
+            excludeFromSemantics: true,
+            child: ExcludeSemantics(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: avatar == null ? 6 : 3,
+                  right: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (avatar != null) ...<Widget>[
+                      avatar,
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(
+                      child: Text(
+                        widget.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.style.copyWith(
+                          color: AppColors.accentDeep,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

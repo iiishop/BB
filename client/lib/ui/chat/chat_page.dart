@@ -262,6 +262,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   int _groupCountsChangeTick = 0;
   bool _groupCountsLoading = false;
   bool _groupCountsInFlight = false;
+  int _mentionRosterTicket = 0;
+  final Set<String> _mentionedAccounts = <String>{};
+  Map<String, String> _duplicateMentionNames = const <String, String>{};
+  static final RegExp _displayNameLineBreak = RegExp(
+    r'\r\n|[\r\n\u000B\u000C\u001C-\u001E\u0085\u2028\u2029]',
+  );
   StreamSubscription<GroupProfile>? _groupUpdatesSub;
   int _groupAvatarTicket = 0;
   Uint8List? _groupAvatarBytes;
@@ -484,6 +490,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _groupCountsTicket += 1;
     _groupCountsLoading = false;
     _groupCountsInFlight = false;
+    _mentionRosterTicket += 1;
+    _mentionedAccounts.clear();
+    _duplicateMentionNames = const <String, String>{};
     _pollTimer?.cancel();
     for (final MediaStreamHandle handle in List<MediaStreamHandle>.of(
       _streamHandles,
@@ -540,6 +549,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       unawaited(_loadGroupAvatar());
     }
     unawaited(_refreshGroupCounts(showLoading: false));
+    unawaited(_refreshMentionRoster());
   }
 
   Future<void> _loadGroupAvatar() async {
@@ -658,6 +668,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _groupCountsChangeTick = 0;
       _groupCountsLoading = false;
       _groupCountsInFlight = false;
+      _mentionRosterTicket += 1;
+      _mentionedAccounts.clear();
+      _duplicateMentionNames = const <String, String>{};
       _groupAvatarTicket += 1;
       _groupAvatarBytes = null;
       _lookupGeneration.clear();
@@ -730,6 +743,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (_isGroup &&
           (becameActive || membershipChanged || groupsServiceChanged)) {
         unawaited(_refreshGroupCounts(showLoading: false));
+        if (membershipChanged || groupsServiceChanged) {
+          _duplicateMentionNames = const <String, String>{};
+        }
+        unawaited(_refreshMentionRoster());
       }
     }
   }
@@ -977,8 +994,72 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     if (_isGroup) {
       unawaited(_refreshGroupCounts(showLoading: true));
+      unawaited(_refreshMentionRoster());
     }
     unawaited(_loadInitial(refreshGroupCounts: false));
+  }
+
+  Future<void> _refreshMentionRoster() async {
+    final GroupService? groups = widget.groups;
+    final ConversationRef? conversation = widget.group?.conversation;
+    if (groups == null ||
+        conversation == null ||
+        _revoked ||
+        _mentionedAccounts.isEmpty) {
+      return;
+    }
+    final int ticket = ++_mentionRosterTicket;
+
+    final Map<String, String> namesByAccount = <String, String>{};
+    String after = '';
+    try {
+      while (true) {
+        final GroupMemberPage page = await groups.listGroupMembers(
+          conversation: conversation,
+          afterAccount: after,
+          limit: 100,
+        );
+        if (!mounted ||
+            _mentionRosterTicket != ticket ||
+            widget.groups != groups) {
+          return;
+        }
+        for (final GroupMember member in page.items) {
+          // Match the send-time display snapshot's line-break handling.
+          namesByAccount[member.account] = member.username.replaceAll(
+            _displayNameLineBreak,
+            ' ',
+          );
+        }
+        final String? next = page.nextCursor;
+        if (next == null) {
+          break;
+        }
+        if (next.compareTo(after) <= 0) {
+          namesByAccount.clear();
+          break;
+        }
+        after = next;
+      }
+    } catch (_) {
+      namesByAccount.clear();
+    }
+    if (!mounted || _mentionRosterTicket != ticket || widget.groups != groups) {
+      return;
+    }
+    final Map<String, int> countsByName = <String, int>{};
+    for (final String name in namesByAccount.values) {
+      countsByName.update(name, (int count) => count + 1, ifAbsent: () => 1);
+    }
+    setState(() {
+      _duplicateMentionNames = <String, String>{
+        for (final MapEntry<String, String> entry in namesByAccount.entries)
+          if (countsByName[entry.value]! > 1) entry.key: entry.value,
+      };
+    });
+    _avatars.ensureAccounts(
+      _mentionedAccounts.where(_duplicateMentionNames.containsKey),
+    );
   }
 
   Future<void> _loadInitial({bool refreshGroupCounts = true}) async {
@@ -1525,8 +1606,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final Map<String, ChatMessage> byIdentity = <String, ChatMessage>{
       for (final ChatMessage message in _messages) message.identity: message,
     };
+    final bool hadMentions = _mentionedAccounts.isNotEmpty;
+    final Set<String> newMentionAccounts = <String>{};
     for (final ChatMessage message in incoming) {
       byIdentity.putIfAbsent(message.identity, () => message);
+      if (_isGroup) {
+        for (final MessagePart part in message.parts) {
+          if (part is TextPart) {
+            newMentionAccounts.addAll(
+              part.mentions.map((MessageMention mention) => mention.account),
+            );
+          }
+        }
+      }
+    }
+    _mentionedAccounts.addAll(newMentionAccounts);
+    if (!hadMentions && newMentionAccounts.isNotEmpty) {
+      unawaited(_refreshMentionRoster());
+    } else if (newMentionAccounts.isNotEmpty) {
+      _avatars.ensureAccounts(
+        newMentionAccounts.where(_duplicateMentionNames.containsKey),
+      );
     }
     _messages
       ..clear()
@@ -2677,18 +2777,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openSenderProfile(String senderAccount) async {
-    if (_modalCovers > 0 ||
-        senderAccount.isEmpty ||
-        senderAccount == _selfAccount) {
+  Future<void> _openChatPersonProfile(String account) async {
+    if (_modalCovers > 0 || _revoked || account.isEmpty) {
       return;
     }
     await _runCoveringRoute(
-      () => openPersonProfile(
-        context,
-        account: senderAccount,
-        gateway: widget.profile,
-      ),
+      () =>
+          openPersonProfile(context, account: account, gateway: widget.profile),
     );
   }
 
@@ -3074,8 +3169,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 !message.isSystem &&
                     message.senderAccount.isNotEmpty &&
                     message.senderAccount != _selfAccount
-                ? () => _openSenderProfile(message.senderAccount)
+                ? () => _openChatPersonProfile(message.senderAccount)
                 : null,
+            onMentionTap: committed && _isGroup && !_revoked
+                ? _openChatPersonProfile
+                : null,
+            duplicateMentionNames: _duplicateMentionNames,
             localMediaPreview: _previewFor,
             mediaMaxWidth: mediaMaxWidth,
             unreadAlert: committed ? alertsById[message.id] : null,
