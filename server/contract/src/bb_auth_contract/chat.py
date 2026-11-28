@@ -44,7 +44,7 @@ class Image(Wire):
 
 class InlineMention(Wire):
     type: Literal["mention"]
-    account: Account
+    account: Account = Field(description="Eight-digit account of a current group member.")
 
 
 class RenderedMention(InlineMention):
@@ -284,10 +284,11 @@ class LocalImage(Wire):
         return self
 
 
+LocalPart = Annotated[Text | LocalImage | InlineMention, Field(discriminator="type")]
+
+
 class LocalBody(FormattedBody):
-    content: list[Annotated[Text | LocalImage | InlineMention, Field(discriminator="type")]] = Field(
-        min_length=1, max_length=100
-    )
+    content: list[LocalPart] = Field(min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def part_formats(self):

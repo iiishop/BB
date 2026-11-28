@@ -9282,6 +9282,7 @@
             "type": "string"
           },
           "account": {
+            "description": "Eight-digit account of a current group member.",
             "pattern": "^[1-9][0-9]{7}$",
             "title": "Account",
             "type": "string"
@@ -10273,6 +10274,7 @@
             "type": "string"
           },
           "account": {
+            "description": "Eight-digit account of a current group member.",
             "pattern": "^[1-9][0-9]{7}$",
             "title": "Account",
             "type": "string"
@@ -12263,6 +12265,14 @@
             "title": "Body Format"
           },
           "content": {
+            "contains": {
+              "properties": {
+                "type": {
+                  "const": "mention"
+                }
+              }
+            },
+            "description": "Ordered parts of one message, with at least one mention at its display position.",
             "items": {
               "discriminator": {
                 "mapping": {
@@ -12296,16 +12306,6 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$",
             "title": "Operation Id",
             "type": "string"
-          },
-          "mentioned_accounts": {
-            "items": {
-              "pattern": "^[1-9][0-9]{7}$",
-              "type": "string"
-            },
-            "maxItems": 100,
-            "title": "Mentioned Accounts",
-            "type": "array",
-            "uniqueItems": true
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"

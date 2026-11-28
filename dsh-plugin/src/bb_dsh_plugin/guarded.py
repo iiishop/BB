@@ -177,7 +177,7 @@ async def invoke_guarded(client, name, arguments):
                 payload = TOOL_MODELS[name].model_validate(arguments).model_dump(
                     exclude_none=True
                 )
-                if name in BODY_SENDS and not payload.get("mentioned_accounts"):
+                if name in BODY_SENDS and "body_format" not in arguments:
                     payload.setdefault("body_format", "markdown")
         except ValidationError as error:
             raise structural_error(error.errors(include_input=False)) from None

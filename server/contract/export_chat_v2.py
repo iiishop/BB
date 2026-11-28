@@ -142,8 +142,13 @@ def fixtures():
                     "send_group_mention": {
                         "conversation": {"type": "group", "id": conversation_id},
                         "operation_id": "example-group-mention",
-                        "mentioned_accounts": ["10000002"],
-                        "content": [{"type": "text", "text": "@ Example"}],
+                        "content": [
+                            {"type": "text", "text": "请 "},
+                            {"type": "mention", "account": "10000002"},
+                            {"type": "text", "text": " 看图，"},
+                            {"type": "mention", "account": "10000003"},
+                            {"type": "text", "text": " 回一下"},
+                        ],
                     },
                     "get_message": {"message_id": "m1"},
                     "get_context": {
@@ -472,7 +477,7 @@ def fixtures():
         "sender_account": "10000001",
         "sender_username": "Example sender",
         "kind": "body",
-        "content": inputs["send_group_mention"]["content"],
+        "content": [{"type": "text", "text": "请 @小林 看图，@小陈 回一下"}],
         "attachment": None,
     }
     outputs = {
@@ -532,8 +537,12 @@ def fixtures():
             "input": {**inputs["send_group_mention"], **changes},
         }
         for case, changes in [
-            ("mention-needs-account", {"mentioned_accounts": []}),
-            ("mention-duplicate-account", {"mentioned_accounts": ["10000002", "10000002"]}),
+            ("mention-needs-account", {"content": [{"type": "text", "text": "@example"}]}),
+            ("mention-invalid-account", {"content": [{"type": "mention", "account": "example"}]}),
+            ("mention-legacy-form", {
+                "mentioned_accounts": ["10000002"],
+                "content": [{"type": "text", "text": "@example"}],
+            }),
             ("mention-group-only", {"conversation": {"type": "direct", "id": "dm:10000001:10000002"}}),
         ]
     )

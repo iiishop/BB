@@ -909,6 +909,97 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  const mentionProbe = String.fromEnvironment('BB_GROUP_MENTION_PROBE');
+  if (mentionProbe.isNotEmpty) {
+    testWidgets('DEA-527 real MCP group bubble', (tester) async {
+      final fixture =
+          jsonDecode(File(mentionProbe).readAsStringSync())
+              as Map<String, dynamic>;
+      final auth = AuthSession()
+        ..establish(
+          token: fixture['token'] as String,
+          user: AuthUser(account: fixture['viewer'] as String, username: '小林'),
+        );
+      final chat = ChatService(
+        api: ChatApiClient(baseUri: Uri.parse(fixture['origin'] as String)),
+        session: auth,
+        ledger: ChatLedger.inMemory(),
+        cacheRoot: directory,
+        webSocketHints: false,
+      );
+      addTearDown(chat.dispose);
+      final shared = chat.sharedConversations;
+      final group = (await shared.listSharedConversations()).items
+          .whereType<GroupConversationItem>()
+          .singleWhere((item) => item.conversation.id == fixture['group']);
+
+      tester.view.physicalSize = const Size(1080, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Finder bubble(String field) => find.byWidgetPredicate(
+        (widget) => widget is MessageBubble && widget.message.id == fixture[field],
+      );
+      for (int opening = 0; opening < 2; opening++) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: ChatPage(
+              group: group,
+              chat: chat,
+              shared: shared,
+              groups: chat.groups,
+              profile: FakeProfileGateway(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final first = bubble('first');
+        final exact = find.descendant(
+          of: first,
+          matching: find.byType(SelectableText),
+        );
+        expect(first, findsOneWidget);
+        expect(exact, findsOneWidget);
+        expect(
+          tester.widget<SelectableText>(exact).data,
+          '请 @小林 看图，@小陈 回一下',
+        );
+
+        final mixed = bubble('mixed');
+        final before = find.descendant(
+          of: mixed,
+          matching: find.text('@小陈@小林 纯文本@小林'),
+        );
+        final image = find.descendant(
+          of: mixed,
+          matching: find.byKey(ValueKey<String>('chat-media-${fixture['image']}')),
+        );
+        final after = find.descendant(of: mixed, matching: find.text('末尾 @小林'));
+        expect(mixed, findsOneWidget);
+        expect(before.hitTestable(), findsOneWidget);
+        expect(image.hitTestable(), findsOneWidget);
+        expect(after.hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: image,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is RawImage && widget.image != null,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(mixed).dy));
+        expect(tester.getTopLeft(before).dy, lessThan(tester.getTopLeft(image).dy));
+        expect(tester.getTopLeft(image).dy, lessThan(tester.getTopLeft(after).dy));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+    });
+  }
+
   // The opt-in server must use a fresh database. This case seeds synthetic accounts.
   const replyTestApi = String.fromEnvironment('BB_REPLY_TEST_API');
   testWidgets('DEA-519 real FastAPI: mixed alert, quotes and reply', (

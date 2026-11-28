@@ -545,7 +545,23 @@
       "content": [
         {
           "type": "text",
-          "text": "@ Example"
+          "text": "请 "
+        },
+        {
+          "type": "mention",
+          "account": "10000002"
+        },
+        {
+          "type": "text",
+          "text": " 看图，"
+        },
+        {
+          "type": "mention",
+          "account": "10000003"
+        },
+        {
+          "type": "text",
+          "text": " 回一下"
         }
       ],
       "conversation": {
@@ -553,9 +569,6 @@
         "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "operation_id": "example-group-mention",
-      "mentioned_accounts": [
-        "10000002"
-      ],
       "expected_identity": {
         "account": "10000001",
         "auth_generation": "generation-A-1",
@@ -1838,7 +1851,7 @@
         "content": [
           {
             "type": "text",
-            "text": "@ Example"
+            "text": "请 @小林 看图，@小陈 回一下"
           }
         ],
         "attachment": null,
@@ -2180,13 +2193,26 @@
           "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         "operation_id": "example-group-mention",
-        "mentioned_accounts": [
-          "10000002"
-        ],
         "content": [
           {
             "type": "text",
-            "text": "@ Example"
+            "text": "请 "
+          },
+          {
+            "type": "mention",
+            "account": "10000002"
+          },
+          {
+            "type": "text",
+            "text": " 看图，"
+          },
+          {
+            "type": "mention",
+            "account": "10000003"
+          },
+          {
+            "type": "text",
+            "text": " 回一下"
           }
         ]
       }
@@ -2506,11 +2532,10 @@
           "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         "operation_id": "example-group-mention",
-        "mentioned_accounts": [],
         "content": [
           {
             "type": "text",
-            "text": "@ Example"
+            "text": "@example"
           }
         ],
         "expected_identity": {
@@ -2522,7 +2547,7 @@
       }
     },
     {
-      "id": "mention-duplicate-account",
+      "id": "mention-invalid-account",
       "operation": "send_group_mention",
       "input": {
         "conversation": {
@@ -2530,14 +2555,10 @@
           "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         "operation_id": "example-group-mention",
-        "mentioned_accounts": [
-          "10000002",
-          "10000002"
-        ],
         "content": [
           {
-            "type": "text",
-            "text": "@ Example"
+            "type": "mention",
+            "account": "example"
           }
         ],
         "expected_identity": {
@@ -2546,6 +2567,32 @@
           "consumer_id": "consumer-A",
           "binding_revision": 1
         }
+      }
+    },
+    {
+      "id": "mention-legacy-form",
+      "operation": "send_group_mention",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "operation_id": "example-group-mention",
+        "content": [
+          {
+            "type": "text",
+            "text": "@example"
+          }
+        ],
+        "expected_identity": {
+          "account": "10000001",
+          "auth_generation": "generation-A-1",
+          "consumer_id": "consumer-A",
+          "binding_revision": 1
+        },
+        "mentioned_accounts": [
+          "10000002"
+        ]
       }
     },
     {
@@ -2557,13 +2604,26 @@
           "id": "dm:10000001:10000002"
         },
         "operation_id": "example-group-mention",
-        "mentioned_accounts": [
-          "10000002"
-        ],
         "content": [
           {
             "type": "text",
-            "text": "@ Example"
+            "text": "请 "
+          },
+          {
+            "type": "mention",
+            "account": "10000002"
+          },
+          {
+            "type": "text",
+            "text": " 看图，"
+          },
+          {
+            "type": "mention",
+            "account": "10000003"
+          },
+          {
+            "type": "text",
+            "text": " 回一下"
           }
         ],
         "expected_identity": {

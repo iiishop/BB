@@ -1,12 +1,15 @@
 """Authorized group mentions, by recipient account."""
 
-from pydantic import Field, model_validator
+from typing import Annotated
+
+from pydantic import AfterValidator, Field
 
 from .chat import (
     Account,
     FormattedBody,
     InlineMention,
     LocalBody,
+    LocalPart,
     MessagePart,
     OperationId,
 )
@@ -38,21 +41,20 @@ class MentionPage(Wire):
     next_cursor: PositivePosition | None
 
 
+def require_inline_mention(parts):
+    if not any(isinstance(part, InlineMention) for part in parts):
+        raise ValueError("content must contain an inline mention")
+    return parts
+
+
 class GroupMentionSend(LocalBody):
     conversation: GroupConversationRef
     operation_id: OperationId
-    mentioned_accounts: list[Account] = Field(
-        default_factory=list, max_length=100, json_schema_extra={"uniqueItems": True},
-        exclude_if=lambda accounts: not accounts,
+    content: Annotated[
+        list[LocalPart],
+        Field(min_length=1, max_length=100),
+        AfterValidator(require_inline_mention),
+    ] = Field(
+        description="Ordered parts of one message, with at least one mention at its display position.",
+        json_schema_extra={"contains": {"properties": {"type": {"const": "mention"}}}},
     )
-
-    @model_validator(mode="after")
-    def explicit_recipients(self):
-        inline = any(isinstance(part, InlineMention) for part in self.content)
-        if not inline and not self.mentioned_accounts:
-            raise ValueError("include at least one mention")
-        if self.mentioned_accounts and (inline or self.body_format):
-            raise ValueError("use inline mentions for ordered or Markdown bodies")
-        if len(set(self.mentioned_accounts)) != len(self.mentioned_accounts):
-            raise ValueError("mention accounts must be unique")
-        return self
