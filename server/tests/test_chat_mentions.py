@@ -1,5 +1,6 @@
 import sqlite3
 
+import pytest
 import test_chat
 from bb_auth_contract.chat_alerts import LIST_PATH, SEEN_PATH, SUMMARY_PATH
 from bb_auth_contract.mentions import DETAIL_PATH
@@ -146,7 +147,8 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
     assert len(post(DETAIL_PATH, other, conversation_id=group)["items"]) == 1
 
 
-def test_mention_send_and_unread_state_commit_together(chat):
+@pytest.mark.parametrize("inline", [False, True])
+def test_mention_send_and_unread_state_commit_together(chat, inline):
     api, path, (owner, recipient, outsider) = chat
     group = make_group(path, owner, "10000001", "Atomic", recipient)
     body = {
@@ -156,10 +158,19 @@ def test_mention_send_and_unread_state_commit_together(chat):
     }
 
     def send(*accounts):
+        request = {**body, "mentioned_accounts": list(accounts)}
+        if inline:
+            request = {
+                **body,
+                "content": [
+                    *body["content"],
+                    *({"type": "mention", "account": account} for account in accounts),
+                ],
+            }
         return api.post(
             "/messages",
             headers=owner[1],
-            json={**body, "mentioned_accounts": list(accounts)},
+            json=request,
         )
 
     assert send(outsider[0]).status_code == 422
@@ -194,6 +205,56 @@ def test_mention_send_and_unread_state_commit_together(chat):
         ).status_code
         == 422
     )
+
+
+def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
+    api, path, (owner, recipient, bystander) = chat
+    group = make_group(path, owner, "10000001", "Inline", recipient, bystander)
+    for account in (recipient, bystander):
+        assert api.patch(
+            "/me/profile", headers=account[1], json={"username": "Same"}
+        ).status_code == 200
+
+    text = "a" * 20000
+    mention = {"type": "mention", "account": recipient[0]}
+    body = {
+        "conversation": group_ref(group),
+        "client_nonce": "inline",
+        "content": [mention, {"type": "text", "text": text}, mention],
+    }
+
+    def submit(request):
+        return api.post("/messages", headers=owner[1], json=request)
+
+    assert submit({**body, "mentioned_accounts": [bystander[0]]}).status_code == 422
+    assert submit({
+        "target_account": recipient[0],
+        "client_nonce": "direct",
+        "content": body["content"],
+    }).status_code == 422
+    sent = submit(body)
+    assert sent.status_code == 200
+    message = sent.json()
+    assert message["content"] == [{"type": "text", "text": f"@Same{text}@Same"}]
+
+    assert api.patch(
+        "/me/profile", headers=recipient[1], json={"username": "Renamed"}
+    ).status_code == 200
+    with TestClient(create_app(path)) as reopened:
+        replay = reopened.post("/messages", headers=owner[1], json=body)
+        assert replay.status_code == 200 and replay.json() == message
+        detail = reopened.post(
+            DETAIL_PATH, headers=recipient[1], json={"conversation_id": group}
+        ).json()["items"]
+        assert [(row["message_id"], row["content"]) for row in detail] == [
+            (message["id"], message["content"])
+        ]
+        assert reopened.post(
+            DETAIL_PATH, headers=bystander[1], json={"conversation_id": group}
+        ).json()["items"] == []
+    assert submit({
+        **body, "content": [*body["content"][:2], {**mention, "account": bystander[0]}]
+    }).status_code == 409
 
 
 def test_shared_alerts_deduplicate_mixed_message_and_include_reply_only_direct(chat):

@@ -114,7 +114,6 @@ class ChatV2Router {
       'expected_identity',
       'conversation',
       'operation_id',
-      'mentioned_accounts',
       'content',
     },
     '/v2/chat/send_reply': <String>{
@@ -672,9 +671,6 @@ class ChatV2Router {
         final SendOutcome outcome = await service.sendBody(
           targetAccount: args.values['target_account'] as String,
           content: args.content!,
-          mentionedAccounts:
-              args.values['mentioned_accounts'] as List<String>? ??
-              const <String>[],
           replyToMessageId: args.values['reply_to_message_id'] as String?,
           operationId: args.values['operation_id'] as String,
           expectedIdentity: expected,
@@ -1039,15 +1035,11 @@ class ChatV2Router {
         args.values['target_account'] =
             ConversationRef.fromJson(group, requireGroup: true).id;
         args.values['operation_id'] = request.operationId('operation_id');
-        final recipients = request.list('mentioned_accounts', 1, 100);
-        if (recipients.any(
-              (value) => value is! String || !isValidAccount(value),
-            ) ||
-            recipients.toSet().length != recipients.length) {
-          throw _validation('mentioned_accounts');
+        final content = _content(request, allowMentions: true);
+        if (!content.any((part) => part is OutgoingMention)) {
+          throw _validation('content');
         }
-        args.values['mentioned_accounts'] = recipients.cast<String>();
-        args.content = _content(request);
+        args.content = content;
       case '/v2/chat/send_reply':
         args.values['target_account'] = _conversationTarget(
           request,
@@ -1510,7 +1502,7 @@ class ChatV2Router {
     };
   }
 
-  List<OutgoingPart> _content(_Request request) {
+  List<OutgoingPart> _content(_Request request, {bool allowMentions = false}) {
     final List<dynamic> raw = request.list('content', 1, 100);
     final List<OutgoingPart> parts = <OutgoingPart>[];
     for (final Object? entry in raw) {
@@ -1522,6 +1514,11 @@ class ChatV2Router {
         _expectKeys(entry, const <String>{'type', 'text'}, 'content');
         final String text = _textValue(entry['text']);
         parts.add(OutgoingText(text));
+        continue;
+      }
+      if (type == 'mention' && allowMentions) {
+        _expectKeys(entry, const <String>{'type', 'account'}, 'content');
+        parts.add(OutgoingMention(_accountValue(entry['account'], 'content')));
         continue;
       }
       if (type == 'image') {
@@ -1582,7 +1579,7 @@ class ChatV2Router {
   }
 
   String _textValue(Object? value) {
-    if (value is! String || value.isEmpty || value.length > 20000) {
+    if (value is! String || value.isEmpty || value.runes.length > 20000) {
       throw _validation('content');
     }
     return value;

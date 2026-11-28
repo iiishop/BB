@@ -85,7 +85,7 @@ class ChatApiClient {
     required String token,
     required ConversationRef conversation,
     required String clientNonce,
-    required List<MessagePart> content,
+    required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
   }) => _sendMessageRequest(
@@ -102,7 +102,7 @@ class ChatApiClient {
     String? targetAccount,
     ConversationRef? conversation,
     required String clientNonce,
-    required List<MessagePart> content,
+    required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
   }) async {
@@ -117,6 +117,14 @@ class ChatApiClient {
       mentionedAccounts,
       isGroup: conversation?.isGroup ?? false,
     );
+    if (content.any((part) => part is MentionSendPart) &&
+        (conversation?.isGroup != true || mentionedAccounts.isNotEmpty)) {
+      throw const AuthFailure(
+        status: 422,
+        code: 'validation_error',
+        message: '行内提及仅用于群聊，不能同时传入提及账号列表',
+      );
+    }
     final _RawResponse response = await _send(
       'POST',
       _query('/messages'),
@@ -126,7 +134,7 @@ class ChatApiClient {
         if (conversation != null) 'conversation': conversation.toJson(),
         'client_nonce': clientNonce,
         'reply_to_message_id': ?replyToMessageId,
-        'content': content.map((MessagePart p) => p.toJson()).toList(),
+        'content': content.map((part) => part.toJson()).toList(),
         if (mentionedAccounts.isNotEmpty)
           'mentioned_accounts': mentionedAccounts,
       },
