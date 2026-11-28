@@ -24,6 +24,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
 from bb_server.admin_storage import AdminStore, unauthenticated
+from bb_server.federation import Federation, register_federation_admin
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
@@ -163,6 +164,9 @@ def create_admin_app(
     clock=time.time,
     public_runtime=None,
     ui_directory=None,
+    business_database=None,
+    business_port=None,
+    federation_https=None,
 ):
     if not 1 <= port <= 65535:
         raise ValueError("BB_ADMIN_PORT must be between 1 and 65535")
@@ -251,6 +255,13 @@ def create_admin_app(
         store.logout(request.state.admin_token, request.headers.get("x-csrf-token", ""))
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
+    register_federation_admin(
+        app,
+        Federation(business_database, clock, federation_https)
+        if business_database is not None
+        else None,
+        business_port,
+    )
     register_public_routes(
         app,
         store,

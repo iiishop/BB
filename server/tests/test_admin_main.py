@@ -34,7 +34,7 @@ def test_listener_options_are_fixed_and_proxy_environment_is_ignored(startup):
 
 
 @pytest.mark.parametrize(
-    "conflict", ["port", "database", "hardlink", "elevated", "bad_port"]
+    "conflict", ["port", "database", "hardlink", "federation", "elevated", "bad_port"]
 )
 def test_unsafe_startup_never_runs_listener(startup, tmp_path, monkeypatch, conflict):
     environment, calls = startup
@@ -46,6 +46,10 @@ def test_unsafe_startup_never_runs_listener(startup, tmp_path, monkeypatch, conf
         business = tmp_path / "business.db"
         business.touch()
         (tmp_path / "admin.db").hardlink_to(business)
+    elif conflict == "federation":
+        monkeypatch.setenv(
+            "BB_ADMIN_DATABASE_PATH", environment["BB_DATABASE_PATH"] + ".federation.db"
+        )
     elif conflict == "elevated":
         monkeypatch.setattr(admin_main, "is_elevated", lambda: True)
     else:

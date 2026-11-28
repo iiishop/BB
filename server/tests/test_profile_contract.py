@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from bb_auth_contract.federation import PUBLIC_PREFIX
 from fastapi.testclient import TestClient
 from test_profile import login
 
@@ -66,8 +67,15 @@ def test_openapi_snapshot_and_security_do_not_drift():
     assert canonical_status_descriptions(schema) == canonical_status_descriptions(
         expected
     )
+    peer_routes = {
+        PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind")
+    }
+    assert peer_routes <= schema["paths"].keys()
     for path, operations in schema["paths"].items():
-        if path not in ("/auth/register", "/auth/login"):
+        if path in peer_routes:
+            assert list(operations) == ["post"]
+            assert operations["post"]["security"] == []
+        elif path not in ("/auth/register", "/auth/login"):
             assert all(
                 operation["security"] == [{"HTTPBearer": []}]
                 for operation in operations.values()

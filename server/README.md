@@ -83,3 +83,9 @@ BB_ADMIN_DATABASE_PATH=./local-admin/admin.db BB_ADMIN_PORT=9001 \
 uv run --project server --locked pytest server/tests/test_admin.py server/tests/test_admin_http.py -q
 uv run --project server --locked python -m bb_server.export_admin_openapi server/contract/admin-openapi.json
 ```
+
+## 实例互联（DEA-541 第一阶段）
+
+`bb-server` 首次启动时生成持久 Ed25519 身份。与业务库同目录的 `<数据库文件名>.federation.db` 保存身份、域名绑定和直接伙伴。未绑定域名时可照常使用单服功能。Linux 上该文件以 0600 创建，Windows 部署应使用仅服务运行用户可读取的目录。备份和恢复时停止业务与管理进程，将该文件和对应业务库一起备份或还原。新实例须使用独立文件；把同一份备份用于两台运行中的服务器会复制身份。丢失此文件后生成的新密钥代表一个新实例。
+
+先按上节设置并启动 `bb-server` 和 `bb-admin`。对于 Tunnel 或 VPS 反向代理，将对外 HTTPS 443 转发至业务端口和原始路径，管理端口留在本机。部署者设置 DNS、证书及代理；互联绑定不需要 Cloudflare Token。操作、请求体和故障恢复约定见 [实例互联合约](contract/federation-v1.md)。

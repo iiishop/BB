@@ -51,7 +51,8 @@ def public_addresses(domain, resolver=socket.getaddrinfo):
     except OSError:
         raise PublicFailure("public_dns_unavailable", "公网域名暂不能解析") from None
     addresses = list(dict.fromkeys(item[4][0] for item in values))
-    if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+    parsed = [ipaddress.ip_address(ip) for ip in addresses]
+    if not parsed or any(not ip.is_global or ip.is_multicast for ip in parsed):
         raise PublicFailure("public_address_rejected", "域名包含非公网目标，拒绝连接")
     return addresses
 

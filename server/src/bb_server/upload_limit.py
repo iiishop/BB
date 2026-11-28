@@ -1,5 +1,6 @@
 from bb_auth_contract import ContractError
 from bb_auth_contract.cover import MAX_COVER_BYTES, UPLOAD_PATH
+from bb_auth_contract.federation import BODY_LIMIT, PUBLIC_PREFIX
 from bb_auth_contract.group import REMOTE
 from bb_auth_contract.profile import MAX_AVATAR_BYTES
 from starlette.responses import JSONResponse
@@ -22,6 +23,7 @@ class UploadLimit:
                 scope["path"] not in ("/me/avatar", "/media", UPLOAD_PATH)
                 and scope["path"] not in _GROUP_AVATAR_ROUTES
                 and not scope["path"].startswith("/space/")
+                and not scope["path"].startswith(PUBLIC_PREFIX + "/")
             )
             or scope["method"] != "POST"
         ):
@@ -37,6 +39,8 @@ class UploadLimit:
             limit = (
                 48 * 1024 * 1024 if scope["path"] == "/space/add_image" else 1024 * 1024
             )
+        elif scope["path"].startswith(PUBLIC_PREFIX + "/"):
+            limit = BODY_LIMIT
         length = dict(scope.get("headers", [])).get(b"content-length")
         if length and length.isdigit() and int(length) > limit:
             error = ContractError(413, "payload_too_large", "上传请求体过大")

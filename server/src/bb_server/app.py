@@ -62,6 +62,7 @@ from bb_server.avatars import (
     replace_avatar,
 )
 from bb_server.covers import read_cover, replace_cover
+from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
 from bb_server.storage import (
     cleanup_sessions,
@@ -86,8 +87,10 @@ def create_app(
     media_directory: str | Path | None = None,
     clock=time.time,
     maintenance_interval: float = 5.0,
+    federation_https=None,
 ) -> FastAPI:
     path = Path(database_path)
+    federation = Federation(path, clock, federation_https)
     avatars = (
         Path(avatar_directory)
         if avatar_directory is not None
@@ -107,6 +110,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app):
         migrate(path)
+        await run_in_threadpool(federation.store.initialize)
         # Retry physical cleanup without undoing committed logical deletion.
         try:
             chat_media_gc.collect(path, media_root)
@@ -136,15 +140,29 @@ def create_app(
                     except (sqlite3.Error, OSError) as error:
                         storage_failure(error, route="chat_media_gc")
 
-        worker = asyncio.create_task(maintain())
+        async def announce_bindings():
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
+                except TimeoutError:
+                    try:
+                        await run_in_threadpool(federation.send_pending_notice)
+                    except (sqlite3.Error, OSError) as error:
+                        storage_failure(error, route="federation_rebind")
+
+        workers = [
+            asyncio.create_task(maintain()),
+            asyncio.create_task(announce_bindings()),
+        ]
         try:
             yield
         finally:
             stop.set()
-            await worker
+            await asyncio.gather(*workers)
 
     app = FastAPI(title="BB Auth, Profile & Chat", version="3.0.0", lifespan=lifespan)
     install_challenge_route(app, directory_for(path), clock)
+    register_federation_public(app, federation)
     app.add_middleware(UploadLimit)
 
     @app.exception_handler(ContractError)

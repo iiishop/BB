@@ -40,6 +40,8 @@ def answer(ip):
         "fe80::1",
         "::ffff:127.0.0.1",
         "203.0.113.1",
+        "224.0.0.1",
+        "ff02::1",
     ],
 )
 def test_non_public_resolved_addresses_rejected(ip):

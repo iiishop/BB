@@ -1,0 +1,110 @@
+"""DEA-541 instance identity, pairing and address binding wire types."""
+
+import hashlib
+import json
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+PUBLIC_PREFIX = "/federation/v1"
+ADMIN_PREFIX = "/admin/api/federation"
+BODY_LIMIT = 8192
+
+# ASCII DNS names, optionally with IDNA A-labels, with HTTPS on port 443.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+Domain = Annotated[
+    str,
+    Field(
+        max_length=253, pattern=rf"^(?:{_LABEL}\.)+[a-z](?:[a-z0-9-]{{0,61}}[a-z0-9])?$"
+    ),
+]
+Hex32 = Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
+Signature = Annotated[
+    str, Field(min_length=128, max_length=128, pattern=r"^[0-9a-f]{128}$")
+]
+Revision = Annotated[int, Field(ge=1, le=9007199254740991)]
+
+
+class FederationModel(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+class InstanceIdentity(FederationModel):
+    instance_id: Hex32
+    public_key: Hex32
+
+
+class InstanceBinding(FederationModel):
+    identity: InstanceIdentity
+    domain: Domain
+    revision: Revision
+
+
+class FederationStatus(FederationModel):
+    identity: InstanceIdentity
+    binding: InstanceBinding | None
+    peers: list[InstanceBinding]
+
+
+class BindDomain(FederationModel):
+    domain: Domain
+    expected_revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class PeerEndpoint(FederationModel):
+    domain: Domain
+    instance_id: Hex32
+
+
+class BindingChallenge(FederationModel):
+    domain: Domain
+    nonce: Hex32
+
+
+class BindingProof(FederationModel):
+    binding: InstanceBinding
+    nonce: Hex32
+    signature: Signature
+
+
+class Invitation(FederationModel):
+    invite_id: Hex32 = Field(repr=False)
+    issuer: InstanceBinding
+    recipient_id: Hex32
+    expires_at: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class Acceptance(FederationModel):
+    invite_id: Hex32 = Field(repr=False)
+    recipient: InstanceBinding
+    issuer_id: Hex32
+
+
+class BindingNotice(FederationModel):
+    binding: InstanceBinding
+    recipient_id: Hex32
+
+
+class Signed[Payload: FederationModel](FederationModel):
+    payload: Payload
+    signature: Signature
+
+
+class Receipt(FederationModel):
+    request_digest: Hex32
+    signature: Signature
+
+
+def instance_id(public_key: bytes) -> str:
+    return hashlib.sha256(public_key).hexdigest()
+
+
+def signing_bytes(purpose: str, data: dict) -> bytes:
+    """Canonical ASCII JSON. Each signature purpose has its own domain separator."""
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return (f"BB federation v1/{purpose}\n" + encoded).encode("ascii")
+
+
+class ConfirmInvitation(FederationModel):
+    invitation: Signed[Invitation]
+    issuer_domain: Domain | None = None

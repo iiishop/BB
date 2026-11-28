@@ -1,0 +1,367 @@
+"""Exchange endpoint proofs and apply administrator-approved federation changes."""
+
+import hashlib
+import http.client
+import secrets
+import socket
+from secrets import token_hex
+
+from bb_auth_contract import ContractError, ErrorResponse
+from bb_auth_contract.federation import (
+    ADMIN_PREFIX,
+    BODY_LIMIT,
+    PUBLIC_PREFIX,
+    Acceptance,
+    BindDomain,
+    BindingChallenge,
+    BindingNotice,
+    BindingProof,
+    ConfirmInvitation,
+    FederationStatus,
+    InstanceBinding,
+    Invitation,
+    PeerEndpoint,
+    Receipt,
+    Signed,
+    instance_id,
+    signing_bytes,
+)
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from fastapi import Response
+from pydantic import ValidationError
+
+from bb_server.federation_store import (
+    FederationStore,
+    binding_conflict,
+    conflict,
+    wrong_identity,
+)
+from bb_server.public_challenge import (
+    InstanceVerifier,
+    PinnedHTTPS,
+    directory_for,
+    public_addresses,
+)
+from bb_server.public_cloud import PublicFailure
+
+_PROOF = PUBLIC_PREFIX + "/proof"
+_ACCEPT = PUBLIC_PREFIX + "/accept"
+_REBIND = PUBLIC_PREFIX + "/rebind"
+_NO_STORE = {"Cache-Control": "no-store"}
+_PUBLIC_AUTH = {"security": []}
+_ERRORS = {
+    code: {"model": ErrorResponse} for code in (403, 404, 409, 413, 422, 502, 503)
+}
+_INVITE_LIFETIME = 3600
+
+
+def _sign(key, purpose, data):
+    return key.sign(signing_bytes(purpose, data)).hex()
+
+
+def _verify(identity, purpose, data, signature):
+    key = bytes.fromhex(identity.public_key)
+    if identity.instance_id != instance_id(key):
+        raise wrong_identity()
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(
+            bytes.fromhex(signature), signing_bytes(purpose, data)
+        )
+    except InvalidSignature:
+        raise wrong_identity() from None
+
+
+def _signed(key, purpose, payload):
+    return Signed[type(payload)](
+        payload=payload, signature=_sign(key, purpose, payload.model_dump())
+    )
+
+
+def _digest(purpose, payload):
+    return hashlib.sha256(signing_bytes(purpose, payload.model_dump())).hexdigest()
+
+
+def _receipt(key, purpose, payload):
+    data = {"request_digest": _digest(purpose, payload)}
+    return Receipt(**data, signature=_sign(key, purpose + "-receipt", data))
+
+
+def _verify_receipt(identity, purpose, payload, receipt):
+    data = {"request_digest": _digest(purpose, payload)}
+    if not secrets.compare_digest(receipt.request_digest, data["request_digest"]):
+        raise wrong_identity()
+    _verify(identity, purpose + "-receipt", data, receipt.signature)
+
+
+def _unreachable():
+    return ContractError(
+        502, "federation_https_unverified", "无法通过 HTTPS 验证实例入口"
+    )
+
+
+class FederationHTTPS:
+    """Verify HTTPS directly with DNS pinning. Requests and callbacks use fixed paths."""
+
+    def __init__(self, *, resolver=socket.getaddrinfo, connect=PinnedHTTPS):
+        self.resolver = resolver
+        self.connect = connect
+
+    def verifier(self, database, port):
+        return InstanceVerifier(
+            directory_for(database),
+            port,
+            resolver=self.resolver,
+            public_connection=self.connect,
+        )
+
+    def post(self, domain, path, payload, response_type):
+        refused = False
+        try:
+            addresses = public_addresses(domain, self.resolver)
+        except PublicFailure:
+            raise _unreachable() from None
+        for address in addresses:
+            connection = self.connect(domain, address)
+            try:
+                connection.request(
+                    "POST",
+                    path,
+                    body=payload.model_dump_json().encode("ascii"),
+                    headers={"Content-Type": "application/json", **_NO_STORE},
+                )
+                response = connection.getresponse()
+                if response.status != 200:
+                    if response.status in (403, 409):
+                        refused = True
+                    continue
+                body = response.read(BODY_LIMIT + 1)
+                if len(body) <= BODY_LIMIT:
+                    return response_type.model_validate_json(body)
+            except (OSError, http.client.HTTPException, ValidationError):
+                continue
+            finally:
+                connection.close()
+        if refused:
+            raise conflict("peer_rejected", "对方实例拒绝确认请求")
+        raise _unreachable()
+
+    def prove(self, domain, expected_id):
+        challenge = BindingChallenge(domain=domain, nonce=token_hex(32))
+        proof = self.post(domain, _PROOF, challenge, BindingProof)
+        if (
+            proof.nonce != challenge.nonce
+            or proof.binding.domain != domain
+            or proof.binding.identity.instance_id != expected_id
+        ):
+            raise wrong_identity()
+        _verify(
+            proof.binding.identity,
+            "proof",
+            proof.model_dump(exclude={"signature"}),
+            proof.signature,
+        )
+        return proof.binding
+
+
+class Federation:
+    def __init__(self, database, clock, https=None):
+        self.database = database
+        self.clock = clock
+        self.store = FederationStore(database)
+        self.https = https or FederationHTTPS()
+
+    def _bound(self):
+        key, _, binding = self.store.local()
+        if binding is None:
+            raise conflict("instance_unbound", "请先绑定本实例的 HTTPS 域名")
+        return key, binding
+
+    def binding_proof(self, challenge):
+        key, _, binding = self.store.local()
+        if binding is None or challenge.domain != binding.domain:
+            raise ContractError(404, "binding_not_found", "该域名未绑定本实例")
+        data = {"binding": binding.model_dump(), "nonce": challenge.nonce}
+        return BindingProof(**data, signature=_sign(key, "proof", data))
+
+    def bind(self, draft, port):
+        _, _, current = self.store.local()
+        if (current.revision if current else 0) != draft.expected_revision:
+            raise binding_conflict()
+        try:
+            self.https.verifier(self.database, port).verify(draft.domain)
+        except PublicFailure:
+            raise _unreachable() from None
+        return self.store.bind(draft)
+
+    def invite(self, target):
+        _, own = self._bound()
+        if (
+            target.instance_id == own.identity.instance_id
+            or target.domain == own.domain
+        ):
+            raise conflict("self_pairing", "不能与本实例配对")
+        recipient = self.https.prove(target.domain, target.instance_id)
+        now = self.clock()
+        key, invite = self.store.create_invitation(
+            own, recipient, now, int(now) + _INVITE_LIFETIME
+        )
+        return _signed(key, "invite", invite)
+
+    def confirm(self, confirmation):
+        key, own = self._bound()
+        signed = confirmation.invitation
+        invite = signed.payload
+        if (
+            invite.recipient_id != own.identity.instance_id
+            or invite.issuer.identity.instance_id == own.identity.instance_id
+        ):
+            raise ContractError(403, "invitation_rejected", "实例邀请与接受方不匹配")
+        _verify(invite.issuer.identity, "invite", invite.model_dump(), signed.signature)
+        issuer = self.https.prove(
+            confirmation.issuer_domain or invite.issuer.domain,
+            invite.issuer.identity.instance_id,
+        )
+        if issuer.revision < invite.issuer.revision:
+            raise binding_conflict()
+        self.store.check_peer_slot(own, issuer)
+        acceptance = Acceptance(
+            invite_id=invite.invite_id,
+            recipient=own,
+            issuer_id=issuer.identity.instance_id,
+        )
+        receipt = self.https.post(
+            issuer.domain, _ACCEPT, _signed(key, "accept", acceptance), Receipt
+        )
+        _verify_receipt(issuer.identity, "accept", acceptance, receipt)
+        return self.store.save_peer(
+            own, issuer, allow_new=True, acknowledged_revision=own.revision
+        )
+
+    def receive_acceptance(self, signed):
+        acceptance = signed.payload
+        _, own = self._bound()
+        recipient = acceptance.recipient
+        if recipient.identity == own.identity:
+            raise conflict("self_pairing", "不能与本实例配对")
+        _verify(recipient.identity, "accept", acceptance.model_dump(), signed.signature)
+        self.store.check_invitation(acceptance, self.clock())
+        if (
+            self.https.prove(recipient.domain, recipient.identity.instance_id)
+            != recipient
+        ):
+            raise binding_conflict()
+        key = self.store.accept_invitation(acceptance, own, self.clock())
+        return _receipt(key, "accept", acceptance)
+
+    def refresh_peer(self, target):
+        _, own = self._bound()
+        self.store.peer(target.instance_id)
+        binding = self.https.prove(target.domain, target.instance_id)
+        return self.store.save_peer(own, binding)
+
+    def receive_notice(self, signed):
+        key, own = self._bound()
+        notice = signed.payload
+        binding = notice.binding
+        if notice.recipient_id != own.identity.instance_id:
+            raise wrong_identity()
+        current = self.store.peer(binding.identity.instance_id)
+        _verify(current.identity, "rebind", notice.model_dump(), signed.signature)
+        if current.identity != binding.identity:
+            raise wrong_identity()
+        if binding.revision > current.revision:
+            if (
+                self.https.prove(binding.domain, binding.identity.instance_id)
+                != binding
+            ):
+                raise binding_conflict()
+            self.store.save_peer(own, binding)
+        elif binding.revision == current.revision and binding != current:
+            raise binding_conflict()
+        return _receipt(key, "rebind", notice)
+
+    def send_pending_notice(self):
+        claimed = self.store.claim_notice(self.clock())
+        if claimed is None:
+            return
+        key, own, peer = claimed
+        try:
+            peer = self.https.prove(peer.domain, peer.identity.instance_id)
+            notice = BindingNotice(binding=own, recipient_id=peer.identity.instance_id)
+            receipt = self.https.post(
+                peer.domain, _REBIND, _signed(key, "rebind", notice), Receipt
+            )
+            _verify_receipt(peer.identity, "rebind", notice, receipt)
+        except ContractError:
+            # The claim leaves a durable retry time. A previous success with a
+            # lost response is safe to replay and signs the same acknowledgement.
+            return
+        self.store.acknowledge_notice(peer.identity.instance_id, own.revision)
+
+
+def register_federation_public(app, federation):
+    @app.post(
+        _PROOF,
+        response_model=BindingProof,
+        responses=_ERRORS,
+        openapi_extra=_PUBLIC_AUTH,
+    )
+    def prove_federation_binding(body: BindingChallenge, response: Response):
+        response.headers.update(_NO_STORE)
+        return federation.binding_proof(body)
+
+    @app.post(
+        _ACCEPT, response_model=Receipt, responses=_ERRORS, openapi_extra=_PUBLIC_AUTH
+    )
+    def accept_federation_pairing(body: Signed[Acceptance], response: Response):
+        response.headers.update(_NO_STORE)
+        return federation.receive_acceptance(body)
+
+    @app.post(
+        _REBIND, response_model=Receipt, responses=_ERRORS, openapi_extra=_PUBLIC_AUTH
+    )
+    def receive_federation_binding_notice(
+        body: Signed[BindingNotice], response: Response
+    ):
+        response.headers.update(_NO_STORE)
+        return federation.receive_notice(body)
+
+
+def register_federation_admin(app, federation, business_port):
+    def service():
+        if federation is None:
+            raise ContractError(503, "instance_unavailable", "请先启动业务服务")
+        return federation
+
+    @app.get(ADMIN_PREFIX, response_model=FederationStatus)
+    def federation_status():
+        return service().store.status()
+
+    @app.put(
+        ADMIN_PREFIX + "/binding", response_model=InstanceBinding, responses=_ERRORS
+    )
+    def bind_federation_domain(body: BindDomain):
+        return service().bind(body, business_port)
+
+    @app.post(
+        ADMIN_PREFIX + "/invitations",
+        response_model=Signed[Invitation],
+        responses=_ERRORS,
+    )
+    def invite_federation_peer(body: PeerEndpoint):
+        return service().invite(body)
+
+    @app.post(
+        ADMIN_PREFIX + "/confirm", response_model=InstanceBinding, responses=_ERRORS
+    )
+    def confirm_federation_invitation(body: ConfirmInvitation):
+        return service().confirm(body)
+
+    @app.post(
+        ADMIN_PREFIX + "/peers/refresh",
+        response_model=InstanceBinding,
+        responses=_ERRORS,
+    )
+    def refresh_federation_peer(body: PeerEndpoint):
+        return service().refresh_peer(body)

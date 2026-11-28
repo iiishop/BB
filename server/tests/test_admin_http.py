@@ -20,12 +20,14 @@ def free_port():
 
 
 @contextmanager
-def running(entrypoint, env, url, log_path):
+def running(entrypoint, env, url, log_path, *, argv=None):
     executable = Path(sys.executable).with_name(
         entrypoint + (".exe" if os.name == "nt" else "")
     )
     with log_path.open("wb") as log:
-        process = subprocess.Popen([str(executable)], env=env, stdout=log, stderr=log)
+        process = subprocess.Popen(
+            argv or [str(executable)], env=env, stdout=log, stderr=log
+        )
         try:
             with httpx.Client(base_url=url, trust_env=False, timeout=2) as api:
                 deadline = time.monotonic() + 20
