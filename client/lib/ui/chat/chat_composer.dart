@@ -1496,17 +1496,19 @@ class _ChatComposerState extends State<ChatComposer> {
                                 minLines: 1,
                                 maxLines: 5,
                                 textInputAction: TextInputAction.newline,
-                                // The pill is the field's own outline; the
-                                // theme's focus border must not draw a second
-                                // one inside it.
+                                // The outer pill paints the fill and outline.
                                 decoration: InputDecoration(
                                   hintText: hint,
                                   isDense: true,
+                                  filled: false,
                                   border: InputBorder.none,
                                   enabledBorder: InputBorder.none,
                                   focusedBorder: InputBorder.none,
                                   disabledBorder: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
+                                  // Preserve the inset Material 3 adds to filled fields.
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.xs,
+                                  ),
                                 ),
                               ),
                             ),
