@@ -5,6 +5,7 @@ import type {
   ApiErrorBody,
   CurrentTask,
   ErrorField,
+  ManualVerification,
   PublicConfig,
 } from './types';
 
@@ -83,6 +84,8 @@ export interface AdminApi {
   logout(): Promise<void>;
   getPublicConfig(): Promise<PublicConfig>;
   savePublicConfig(expectedVersion: number, domain: string): Promise<PublicConfig>;
+  getManualVerification(): Promise<ManualVerification>;
+  runManualVerification(expectedVersion: number): Promise<ManualVerification>;
   startProbe(
     expectedVersion: number,
     idempotencyKey: string,
@@ -159,6 +162,13 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
       request<PublicConfig>('/public-config', {
         method: 'PUT',
         body: { expected_version: expectedVersion, domain },
+        csrf: getCsrf(),
+      }),
+    getManualVerification: () => request<ManualVerification>('/public-config/verification'),
+    runManualVerification: (expectedVersion) =>
+      request<ManualVerification>('/public-config/verification', {
+        method: 'POST',
+        body: { expected_version: expectedVersion },
         csrf: getCsrf(),
       }),
     startProbe: (expectedVersion, idempotencyKey, managementToken) =>

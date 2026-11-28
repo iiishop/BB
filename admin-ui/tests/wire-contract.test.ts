@@ -5,6 +5,7 @@ import {
   ACTION_LABELS,
   CHECK_LABELS,
   CLASSIFICATION_LABELS,
+  MANUAL_VERIFICATION_STATUS,
   STAGE_LABELS,
 } from '../src/lib/labels';
 
@@ -46,6 +47,8 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(stages.get('POST /admin/api/logout')).toBe('A');
     expect(stages.get('GET /admin/api/public-config')).toBe('B');
     expect(stages.get('PUT /admin/api/public-config')).toBe('B');
+    expect(stages.get('GET /admin/api/public-config/verification')).toBe('B');
+    expect(stages.get('POST /admin/api/public-config/verification')).toBe('B');
     expect(stages.get('POST /admin/api/probes')).toBe('B');
     expect(stages.get('POST /admin/api/plans')).toBe('B');
     expect(stages.get('POST /admin/api/executions')).toBe('B');
@@ -64,6 +67,10 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(sorted(Object.keys(schema('ActiveConfig').properties ?? {}))).toEqual(
       sorted(['domain', 'verified_at', 'instance_id', 'tunnel_id']),
     );
+    expect(sorted(schema('ManualVerification').required ?? [])).toEqual(
+      sorted(['config_version', 'domain', 'status', 'checked_at']),
+    );
+    expect(schema('ManualVerificationStart').required).toEqual(['expected_version']);
     expect(sorted(Object.keys(schema('AdminTask').properties ?? {}))).toEqual(
       sorted([
         'task_id',
@@ -107,6 +114,9 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(sorted(task.allowed_actions?.items?.enum ?? [])).toEqual(sorted(Object.keys(ACTION_LABELS)));
     const check = schema('CheckResult').properties ?? {};
     expect(sorted(check.check?.enum ?? [])).toEqual(sorted(Object.keys(CHECK_LABELS)));
+    expect(sorted(schema('ManualVerification').properties?.status?.enum ?? [])).toEqual(
+      sorted(Object.keys(MANUAL_VERIFICATION_STATUS)),
+    );
   });
 
   it('requires the canonical UUID idempotency key on plan execution', () => {
