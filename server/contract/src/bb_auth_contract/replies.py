@@ -2,7 +2,13 @@
 
 from pydantic import Field
 
-from .chat import ChatMessage, LocalBody, OperationId, UserMessage
+from .chat import (
+    ChatMessage,
+    LocalBody,
+    MessageMentionSpans,
+    OperationId,
+    UserMessage,
+)
 from .chat_alerts import PositivePosition
 from .chat_query import MessageId
 from .conversation import ConversationId, ConversationRef
@@ -27,6 +33,7 @@ class DirectRepliesQuery(ReplyPageQuery):
 
 class ReplyMessage(UserMessage):
     sender_username: str
+    mention_spans: MessageMentionSpans | None = None
 
 
 class UnreadReply(Wire):

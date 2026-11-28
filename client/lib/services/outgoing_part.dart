@@ -9,12 +9,15 @@ sealed class OutgoingPart {
 }
 
 class OutgoingText extends OutgoingPart {
-  const OutgoingText(this.text);
+  const OutgoingText(this.text, {this.mentions = const <MessageMention>[]});
 
   final String text;
+  final List<MessageMention> mentions;
 
   @override
-  MessagePart toWirePart(String? mediaId) => TextPart(text);
+  BodySendPart toWirePart(String? mediaId) => mentions.isEmpty
+      ? TextPart(text)
+      : MentionedTextSendPart(text, mentions);
 }
 
 class OutgoingMention extends OutgoingPart {

@@ -57,7 +57,7 @@ GroupConversationItem _group({int latestPosition = 3}) => GroupConversationItem(
   lastMessage: null,
   lastActivityAt: DateTime.utc(2026, 11, 28, 12),
   latestPosition: latestPosition,
-  historyThrough: 3,
+  historyThrough: latestPosition,
   membershipRevision: 1,
   avatarUrl: '',
   avatarVersion: 'gv0',
@@ -264,7 +264,7 @@ void main() {
 
   for (final Size viewport in const <Size>[Size(390, 844), Size(1280, 900)]) {
     testWidgets(
-      'group chat duplicate-name senders open their own profiles and covers while header keeps group profile ($viewport)',
+      'group chat duplicate-name senders open their own profiles and return to history ($viewport)',
       (WidgetTester tester) async {
         tester.view.physicalSize = viewport;
         tester.view.devicePixelRatio = 1;
@@ -274,7 +274,7 @@ void main() {
         final DateTime base = DateTime.utc(2026, 11, 28, 10);
         final ChatMessage m1 = ChatMessage(
           id: 'gm-1',
-          position: 1,
+          position: 11,
           senderAccount: _bob.account,
           senderUsername: '重名成员',
           conversation: ConversationRef.group(_groupId),
@@ -284,7 +284,7 @@ void main() {
         );
         final ChatMessage m2 = ChatMessage(
           id: 'gm-2',
-          position: 2,
+          position: 12,
           senderAccount: _carol.account,
           senderUsername: '重名成员',
           conversation: ConversationRef.group(_groupId),
@@ -294,7 +294,7 @@ void main() {
         );
         final ChatMessage mSelf = ChatMessage(
           id: 'gm-3',
-          position: 3,
+          position: 13,
           senderAccount: _self.account,
           senderUsername: _self.username,
           conversation: ConversationRef.group(_groupId),
@@ -302,6 +302,22 @@ void main() {
           kind: ChatMessageKind.body,
           parts: const <MessagePart>[TextPart('我自己的消息')],
         );
+        ChatMessage historyMessage(int position) => ChatMessage(
+          id: 'gm-history-$position',
+          position: position,
+          senderAccount: _self.account,
+          conversation: ConversationRef.group(_groupId),
+          createdAt: base.add(Duration(minutes: position - 11)),
+          kind: ChatMessageKind.body,
+          parts: <MessagePart>[TextPart('群聊历史消息 $position')],
+        );
+        final List<ChatMessage> history = <ChatMessage>[
+          for (int i = 1; i < m1.position; i++) historyMessage(i),
+          m1,
+          m2,
+          mSelf,
+          for (int i = mSelf.position + 1; i <= 40; i++) historyMessage(i),
+        ];
 
         final FakeChatService chat = FakeChatService(
           self: _self,
@@ -319,7 +335,7 @@ void main() {
         );
         final _FakeSharedConversationService shared =
             _FakeSharedConversationService(
-              messages: <ChatMessage>[m1, m2, mSelf],
+              messages: history,
               session: session,
               access: access,
             );
@@ -328,7 +344,7 @@ void main() {
           MaterialApp(
             theme: buildAppTheme(),
             home: ChatPage(
-              group: _group(),
+              group: _group(latestPosition: history.last.position),
               chat: chat,
               profile: profiles,
               groups: groups,
@@ -339,6 +355,31 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final Finder list = find.byKey(ChatPage.listKey);
+        final ScrollController scroll = tester
+            .widget<ListView>(list)
+            .controller!;
+        final Finder firstAvatar = find.byKey(
+          MessageBubble.avatarKeyFor(m1.identity),
+        );
+        final Finder secondAvatar = find.byKey(
+          MessageBubble.avatarKeyFor(m2.identity),
+        );
+        await tester.scrollUntilVisible(
+          firstAvatar,
+          -180,
+          scrollable: find.byWidgetPredicate(
+            (Widget widget) =>
+                widget is Scrollable && widget.controller == scroll,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final double historyOffset = scroll.offset;
+        expect(historyOffset, greaterThan(scroll.position.minScrollExtent));
+        expect(historyOffset, lessThan(scroll.position.maxScrollExtent - 100));
+        expect(firstAvatar.hitTestable(), findsOneWidget);
+        expect(secondAvatar.hitTestable(), findsOneWidget);
+
         // Own message carries no left-side avatar.
         expect(
           find.byKey(MessageBubble.avatarKeyFor(mSelf.identity)),
@@ -346,7 +387,7 @@ void main() {
         );
 
         // Tap first duplicate-name sender -> account 10000002 with custom cover.
-        await tester.tap(find.byKey(MessageBubble.avatarKeyFor(m1.identity)));
+        await tester.tap(firstAvatar);
         await tester.pumpAndSettle();
         expect(find.byType(PersonProfilePanel), findsOneWidget);
         expect(find.byType(GroupProfilePanel), findsNothing);
@@ -356,9 +397,10 @@ void main() {
 
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
 
         // Tap second duplicate-name sender -> account 10000003 with default cover (no cross-user leak).
-        await tester.tap(find.byKey(MessageBubble.avatarKeyFor(m2.identity)));
+        await tester.tap(secondAvatar);
         await tester.pumpAndSettle();
         expect(find.byType(PersonProfilePanel), findsOneWidget);
         expect(find.byType(GroupProfilePanel), findsNothing);
@@ -368,6 +410,7 @@ void main() {
 
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
+        expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
 
         // Tap group header avatar -> still opens GroupProfilePanel, not PersonProfilePanel.
         await tester.tap(find.byKey(ChatHeader.headerProfileKey));

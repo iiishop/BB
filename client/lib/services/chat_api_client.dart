@@ -140,7 +140,9 @@ class ChatApiClient {
       mentionedAccounts,
       isGroup: conversation?.isGroup ?? false,
     );
-    if (content.any((part) => part is MentionSendPart) &&
+    if (content.any(
+          (part) => part is MentionSendPart || part is MentionedTextSendPart,
+        ) &&
         (conversation?.isGroup != true || mentionedAccounts.isNotEmpty)) {
       throw const AuthFailure(
         status: 422,

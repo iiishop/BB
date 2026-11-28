@@ -9008,6 +9008,23 @@
           "sender_username": {
             "title": "Sender Username",
             "type": "string"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "description": "Ordered, non-overlapping bindings in rendered body text.",
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mention Spans"
           }
         },
         "required": [
@@ -9271,6 +9288,42 @@
           "target_account"
         ],
         "title": "Message",
+        "type": "object"
+      },
+      "MessageMentionSpan": {
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "description": "Inclusive UTF-16 offset within the text part.",
+            "minimum": 0,
+            "title": "Start",
+            "type": "integer"
+          },
+          "end": {
+            "description": "Exclusive UTF-16 offset within the text part.",
+            "exclusiveMinimum": 0,
+            "title": "End",
+            "type": "integer"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "part_index": {
+            "description": "Zero-based index of the rendered text part.",
+            "minimum": 0,
+            "title": "Part Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "account",
+          "part_index"
+        ],
+        "title": "MessageMentionSpan",
         "type": "object"
       },
       "RenderedMention": {
@@ -10086,6 +10139,23 @@
           "sender_username": {
             "title": "Sender Username",
             "type": "string"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "description": "Ordered, non-overlapping bindings in rendered body text.",
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mention Spans"
           }
         },
         "required": [
@@ -12187,6 +12257,23 @@
             },
             "title": "Content",
             "type": "array"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "description": "Ordered, non-overlapping bindings in rendered body text.",
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mention Spans"
           }
         },
         "required": [

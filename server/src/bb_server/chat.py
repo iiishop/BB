@@ -189,9 +189,10 @@ def submit(path, account, body, clock, association=False):
             return chat_queries.find_message(
                 db, account, prior["message_id"], association
             )[0]
-        inline_accounts = {
-            part["account"] for part in request.get("content", []) if part["type"] == "mention"
-        }
+        ordered = list(chat_mentions.expand_selections(request.get("content", [])))
+        inline_accounts = {part["account"] for part in ordered if part["type"] == "mention"}
+        if len(inline_accounts) > 100:
+            fail(422, "validation_error")
         member_names = chat_mentions.member_names(
             db, conversation_id, sorted(inline_accounts) or request.get("mentioned_accounts", [])
         )
@@ -225,9 +226,12 @@ def submit(path, account, body, clock, association=False):
             if body.body_format is not None:
                 fields["body_format"] = body.body_format
             if inline_accounts:
-                content = chat_mentions.render_inline(
-                    content, member_names, markdown=body.body_format == "markdown"
-                )
+                if body.body_format == "markdown":
+                    content = chat_mentions.render_markdown(ordered, member_names)
+                else:
+                    content, fields["mention_spans"] = chat_mentions.render_inline(
+                        ordered, member_names
+                    )
             fields.update(kind="body", content=content)
             for part in content:
                 if part["type"] == "image":

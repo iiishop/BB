@@ -184,6 +184,21 @@ class MentionSendPart extends BodySendPart {
   };
 }
 
+/// Editor selections indexed within one original text part.
+class MentionedTextSendPart extends BodySendPart {
+  const MentionedTextSendPart(this.text, this.mentions);
+
+  final String text;
+  final List<MessageMention> mentions;
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'type': 'text',
+    'text': text,
+    'mentions': mentions.map((mention) => mention.toJson()).toList(),
+  };
+}
+
 /// One ordered body segment. STEP-3 keeps text and image positions intact.
 sealed class MessagePart extends BodySendPart {
   const MessagePart();
@@ -653,6 +668,9 @@ class ChatMessage {
     final String? bodyFormat = parseBodyFormat(json, kind);
 
     if (kind == ChatMessageKind.system) {
+      if (json['mention_spans'] != null) {
+        throw const FormatException('system message cannot carry mentions');
+      }
       if (operationId != null) {
         throw const FormatException('system message cannot carry operation_id');
       }
@@ -696,6 +714,8 @@ class ChatMessage {
       }
     } else if (target is! String) {
       throw const FormatException('message missing target_account');
+    } else if (json['mention_spans'] != null) {
+      throw const FormatException('direct message cannot carry mentions');
     }
 
     final ({List<MessagePart> parts, Attachment? attachment}) body =

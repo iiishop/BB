@@ -1583,14 +1583,24 @@ class ChatService {
   }) async {
     final bool isGroup = isGroupId(targetAccount);
     validateMentionAccounts(mentionedAccounts, isGroup: isGroup);
-    if (markdown && mentionedAccounts.isNotEmpty) {
+    if (markdown &&
+        (mentionedAccounts.isNotEmpty ||
+            content
+                .whereType<OutgoingText>()
+                .any((part) => part.mentions.isNotEmpty))) {
       throw _validation('Markdown 正文必须使用行内提及');
     }
-    final mentions = content.whereType<OutgoingMention>();
+    final mentions = <String>[
+      for (final part in content)
+        if (part is OutgoingMention)
+          part.account
+        else if (part is OutgoingText)
+          for (final mention in part.mentions) mention.account,
+    ];
     if (mentions.isNotEmpty &&
         (!isGroup ||
             mentionedAccounts.isNotEmpty ||
-            mentions.any((part) => !isValidAccount(part.account)))) {
+            mentions.any((account) => !isValidAccount(account)))) {
       throw _validation('行内提及需要群聊和有效账号，不能同时传入提及账号列表');
     }
     final List<String> frozenMentions = List<String>.unmodifiable(

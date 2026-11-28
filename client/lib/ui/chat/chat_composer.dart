@@ -488,8 +488,9 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   void _persistDraft() {
-    final bool hasText = _controller.text.trim().isNotEmpty;
-    final preview = _showsCompactPreview(_controller.text);
+    final TextEditingValue editor = _controller.value;
+    final bool hasText = editor.text.trim().isNotEmpty;
+    final preview = _showsCompactPreview(editor.text);
     if (mounted && (hasText != _hadText || preview != _compactPreview)) {
       _hadText = hasText;
       if (preview != _compactPreview && _focus.hasFocus && !_expanded) {
@@ -509,15 +510,15 @@ class _ChatComposerState extends State<ChatComposer> {
       _draftSession,
       _draftAccount,
       ChatDraft(
-        text: stored?.text ?? _controller.text,
-        selection: stored?.selection ?? _controller.selection,
+        text: stored?.text ?? editor.text,
+        selection: stored?.selection ?? editor.selection,
         parts: stored?.parts ?? List<ChatDraftPart>.of(_parts),
         attachments:
             stored?.attachments ?? List<ChatDraftAttachment>.of(_attachments),
         replyTarget: mounted ? _replyTarget : stored?.replyTarget,
         mentionSpans:
             stored?.mentionSpans ??
-            List<MentionSpan>.of(_mentionController.spans),
+            List<MentionSpan>.of(_mentionSpansFor(editor)),
         pending: [
           if (stored != null)
             ...stored.pending.where(
@@ -969,9 +970,12 @@ class _ChatComposerState extends State<ChatComposer> {
       var start = 0;
       for (final span in draft.mentionSpans) {
         if (span.start < start || span.end > part.text.length) continue;
+        // The picker inserts a trailing space as ordinary source text.
+        final end = span.label.endsWith(' ') ? span.end - 1 : span.end;
+        if (end <= span.start) continue;
         if (literal.any(
           (node) =>
-              node.start.offset < span.end && span.start < node.end.offset,
+              node.start.offset < end && span.start < node.end.offset,
         )) {
           continue;
         }
@@ -981,10 +985,10 @@ class _ChatComposerState extends State<ChatComposer> {
         body.add(
           OutgoingMention(
             span.account,
-            displayText: part.text.substring(span.start, span.end),
+            displayText: part.text.substring(span.start, end),
           ),
         );
-        start = span.end;
+        start = end;
       }
       if (start < part.text.length) {
         body.add(OutgoingText(part.text.substring(start)));
@@ -993,13 +997,21 @@ class _ChatComposerState extends State<ChatComposer> {
     return body;
   }
 
+  List<MentionSpan> _mentionSpansFor(TextEditingValue editor) =>
+      GroupMentionComposerController.reconcileSpans(
+        oldValue: _lastControllerValue,
+        newValue: editor,
+        spans: _mentionController.spans,
+      );
+
   void _commitCurrentText() {
-    final text = _controller.text;
+    final editor = _controller.value;
+    final text = editor.text;
     if (text.trim().isNotEmpty) {
       _parts.add(
         ChatDraftPart(
           OutgoingText(text),
-          mentionSpans: _isGroup ? List.of(_mentionController.spans) : const [],
+          mentionSpans: _isGroup ? List.of(_mentionSpansFor(editor)) : const [],
         ),
       );
     }
