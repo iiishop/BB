@@ -18,6 +18,7 @@ from test_chat import send
 
 from bb_server.admin import create_admin_app
 from bb_server.storage import SCHEMA_VERSION
+from bb_server.update_process import BusinessProcess
 from bb_server.update_runtime import UpdateRuntime
 from bb_server.update_source import MainSource
 from bb_server.update_store import UpdateStore
@@ -230,7 +231,9 @@ def terminal(admin, installation):
     )
 
 
-def interrupt_after_release(monkeypatch, installation, recorded, ending):
+def interrupt_after_release(
+    monkeypatch, installation, recorded, ending, *, committed=False
+):
     """Lose the final status write after a client received a real committed result."""
     accepted = []
     advance = UpdateStore.advance
@@ -242,6 +245,8 @@ def interrupt_after_release(monkeypatch, installation, recorded, ending):
                 accepted.append(
                     send(api, alice, bob, "after-release").raise_for_status().json()
                 )
+            if committed:
+                advance(store, row, state, phase, issue, active=active)
             raise OSError("Synthetic lost terminal update")
         return advance(store, row, state, phase, issue, active=active)
 
@@ -255,7 +260,10 @@ def read_after_release(api, recorded, accepted):
     assert response.status_code == 200 and response.json()["message"] == accepted[0]
 
 
-def test_main_comparison_and_pinned_deployment(installation, monkeypatch):
+@pytest.mark.parametrize(
+    "committed", [False, True], ids=["write_failed", "receipt_lost"]
+)
+def test_main_comparison_and_pinned_deployment(installation, monkeypatch, committed):
     remote, root, _, _, base = installation
     with open_admin(installation) as admin, business_client(installation) as business:
         assert admin.get(UPDATES + "/current").status_code == 401
@@ -271,7 +279,7 @@ def test_main_comparison_and_pinned_deployment(installation, monkeypatch):
         assert business.get("/_isolated_version").status_code == 404
         recorded = record(business)
         accepted = interrupt_after_release(
-            monkeypatch, installation, recorded, "succeeded"
+            monkeypatch, installation, recorded, "succeeded", committed=committed
         )
         # No stale result may mask an unreachable remote or an untrusted local source.
         unavailable = remote.with_name("remote-offline")
@@ -323,7 +331,13 @@ def test_main_comparison_and_pinned_deployment(installation, monkeypatch):
         confirm(admin, headers, checked["plan"])
         duplicate = admin.post(UPDATES, headers=headers, json=payload)
         assert duplicate.status_code == 202 and duplicate.json()["plan_id"] == plan_id
-        result = terminal(admin, installation)
+        result = status(
+            admin,
+            lambda s, pending: (
+                s["task"]["state"] not in pending and not any(root.glob("rollback-*"))
+            ),
+            installation,
+        )
         assert (
             result["task"]["state"] == "succeeded" and result["running_sha"] == target
         )
@@ -451,6 +465,18 @@ def test_failed_update_recovers_config_sessions_and_received_data(
             assert result["running_sha"] == base
             assert result["task"]["issue_code"] == "startup_failed"
             readback(business, recorded)
+    released = []
+    if cold_retry:
+        accepted = interrupt_after_release(
+            monkeypatch, installation, recorded, "rolled_back"
+        )
+        release = BusinessProcess.release
+
+        def observe_release(process):
+            release(process)
+            released.append(process)
+
+        monkeypatch.setattr(BusinessProcess, "release", observe_release)
     with (
         open_admin(installation) as restarted,
         business_client(installation) as business,
@@ -470,13 +496,15 @@ def test_failed_update_recovers_config_sessions_and_received_data(
         )
         if not cold_retry:
             assert recovered == result
+        else:
+            assert len(released) == 1 and released[0].running
+            assert check(restarted, headers)["plan"]["target_sha"] == target
         assert (
             restarted.post(UPDATES, headers=headers, json=payload).json()
             == recovered["task"]
         )
         readback(business, recorded)
-        if accepted is not None:
-            read_after_release(business, recorded, accepted)
+        read_after_release(business, recorded, accepted)
         with closing(sqlite3.connect(business_db)) as db:
             assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not any(

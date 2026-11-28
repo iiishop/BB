@@ -333,12 +333,9 @@ class UpdateRuntime:
                 self.child.release()
         except FAILURES:
             self._stop_child()
-            self.store.advance(task, "recovery_required", phase, "recovery_failed")
-            return
-        self.store.advance(
-            task, "rolled_back" if old else "succeeded", "finished", issue
+        self._publish_outcome(
+            task, sha, phase, "rolled_back" if old else "succeeded", issue
         )
-        self._discard_backup(task)
 
     def _restart_old(self, task, issue):
         try:
@@ -346,11 +343,36 @@ class UpdateRuntime:
                 self._stop_child()
                 self._start_serving(task["from_sha"])
         except FAILURES:
-            self.store.advance(
-                task, "recovery_required", "preparing", "recovery_failed"
-            )
+            self._stop_child()
+        self._publish_outcome(task, task["from_sha"], "preparing", "failed", issue)
+
+    def _publish_outcome(self, task, sha, recovery_phase, outcome, issue):
+        # Once traffic is released, retry only the management write while the
+        # same process serves its live data. A failed COMMIT may already be durable.
+        retrying = False
+        while not self.stop.is_set():
+            try:
+                if retrying:
+                    with connection(self.store.path) as db:
+                        persisted = self.store.task(db, task["plan_id"])
+                    if persisted["phase"] == "finished":
+                        break
+                if self.running_sha() != sha:
+                    self.store.advance(
+                        task, "recovery_required", recovery_phase, "recovery_failed"
+                    )
+                    return
+                self.store.advance(task, outcome, "finished", issue)
+                break
+            except (OSError, sqlite3.Error):
+                if not retrying:
+                    logger.warning(
+                        "Managed BB outcome write interrupted; retrying status"
+                    )
+                retrying = True
+                self.stop.wait(1)
+        else:
             return
-        self.store.advance(task, "failed", "finished", issue)
         self._discard_backup(task)
 
     def _rollback(self, task, issue):
