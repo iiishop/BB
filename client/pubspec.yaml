@@ -13,6 +13,9 @@ dependencies:
     sdk: flutter
   path_provider: ^2.1.6
   video_player: ^2.14.1
+  dart_markdown: ^3.1.7
+  mermaid_core: ^0.3.0
+  pure_svg: ^0.2.0
 dev_dependencies:
   characters: ^1.4.1
   flutter_test:

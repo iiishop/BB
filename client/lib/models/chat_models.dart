@@ -199,9 +199,20 @@ sealed class MessagePart extends BodySendPart {
       'text' =>
         json['text'] is String ? TextPart(json['text'] as String) : null,
       'image' =>
-        json['media_id'] is String
-            ? ImagePart(json['media_id'] as String)
+        json['media_id'] is String &&
+                (json['markdown_source'] == null ||
+                    json['markdown_source'] is String)
+            ? ImagePart(
+                json['media_id'] as String,
+                markdownSource: json['markdown_source'] as String?,
+              )
             : null,
+      'mention' => switch ((json['account'], json['text'])) {
+        (final String account, final String text)
+            when isValidAccount(account) && text.startsWith('@') =>
+          MentionPart(account, text),
+        _ => null,
+      },
       _ => null,
     };
   }
@@ -225,19 +236,39 @@ class TextPart extends MessagePart {
   String get digestKey => 'text:$text';
 }
 
+class MentionPart extends TextPart {
+  const MentionPart(this.account, super.text);
+
+  final String account;
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'type': 'mention',
+    'account': account,
+    'text': text,
+  };
+
+  @override
+  String get digestKey => 'mention:$account:$text';
+}
+
 class ImagePart extends MessagePart {
-  const ImagePart(this.mediaId);
+  const ImagePart(this.mediaId, {this.markdownSource});
 
   final String mediaId;
+  final String? markdownSource;
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
     'type': 'image',
     'media_id': mediaId,
+    'markdown_source': ?markdownSource,
   };
 
   @override
-  String get digestKey => 'image:$mediaId';
+  String get digestKey => markdownSource == null
+      ? 'image:$mediaId'
+      : 'image:$mediaId:$markdownSource';
 }
 
 /// Metadata for an independent attachment message.
@@ -380,6 +411,14 @@ parseMessageContentAndAttachment(
   );
 }
 
+String? parseBodyFormat(Map<String, dynamic> json, ChatMessageKind kind) {
+  final Object? value = json['body_format'];
+  if (value != null && (value != 'markdown' || kind != ChatMessageKind.body)) {
+    throw const FormatException('invalid body format');
+  }
+  return value as String?;
+}
+
 /// A committed server message (direct, group, or system entry).
 class ChatMessage {
   const ChatMessage({
@@ -390,6 +429,7 @@ class ChatMessage {
     required this.createdAt,
     required this.kind,
     this.parts = const <MessagePart>[],
+    this.bodyFormat,
     this.attachment,
     this.replyTo,
     this.operationId,
@@ -406,6 +446,7 @@ class ChatMessage {
   final DateTime createdAt;
   final ChatMessageKind kind;
   final List<MessagePart> parts;
+  final String? bodyFormat;
   final Attachment? attachment;
   final ReplyQuote? replyTo;
 
@@ -479,6 +520,7 @@ class ChatMessage {
       createdAt: createdAt,
       kind: kind,
       parts: parts,
+      bodyFormat: bodyFormat,
       attachment: attachment,
       replyTo: replyTo,
       operationId: value,
@@ -519,6 +561,8 @@ class ChatMessage {
       throw const FormatException('invalid created_at');
     }
     final DateTime timestamp = parsedTime.toUtc();
+
+    final String? bodyFormat = parseBodyFormat(json, kind);
 
     if (kind == ChatMessageKind.system) {
       if (operationId != null) {
@@ -579,6 +623,7 @@ class ChatMessage {
       createdAt: timestamp,
       kind: kind,
       parts: body.parts,
+      bodyFormat: bodyFormat,
       attachment: body.attachment,
       replyTo: replyTo,
       operationId: operationId as String?,
@@ -1542,6 +1587,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
       'sender_username': message.senderUsername ?? '',
       'conversation': message.conversation!.toJson(),
       'kind': message.kind.wire,
+      'body_format': ?message.bodyFormat,
       if (message.kind == ChatMessageKind.body)
         'content': message.parts
             .map((MessagePart part) => part.toJson())
@@ -1557,6 +1603,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
     'target_account': message.targetAccount,
     'created_at': message.createdAt.toIso8601String(),
     'kind': message.kind.wire,
+    'body_format': ?message.bodyFormat,
     if (message.kind == ChatMessageKind.body)
       'content': message.parts
           .map((MessagePart part) => part.toJson())

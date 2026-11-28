@@ -343,6 +343,7 @@ class MentionMessage {
     required this.senderUsername,
     required this.createdAt,
     required this.content,
+    this.bodyFormat,
   });
 
   final String messageId;
@@ -351,6 +352,7 @@ class MentionMessage {
   final String senderUsername;
   final DateTime createdAt;
   final List<MessagePart> content;
+  final String? bodyFormat;
 
   factory MentionMessage.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -392,6 +394,7 @@ class MentionMessage {
       senderUsername: senderUsername,
       createdAt: timestamp.toUtc(),
       content: List<MessagePart>.unmodifiable(parts),
+      bodyFormat: parseBodyFormat(json, ChatMessageKind.body),
     );
   }
 
@@ -401,6 +404,7 @@ class MentionMessage {
     'sender_account': senderAccount,
     'sender_username': senderUsername,
     'created_at': createdAt.toIso8601String(),
+    'body_format': ?bodyFormat,
     'content': content.map((MessagePart part) => part.toJson()).toList(),
   };
 }

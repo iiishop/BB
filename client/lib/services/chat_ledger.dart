@@ -21,6 +21,7 @@ class ChatOperationRecord {
     required this.sourceDigest,
     required this.parts,
     this.mentionedAccounts = const <String>[],
+    this.preparedBody,
     this.replyToMessageId,
     this.attachmentSource,
     this.resolvedMediaIds = const <String>[],
@@ -57,6 +58,9 @@ class ChatOperationRecord {
   final List<String> mentionedAccounts;
   final String? replyToMessageId;
 
+  /// The final Markdown wire parts, frozen before the first message POST.
+  final List<BodySendPart>? preparedBody;
+
   /// Persisted original source for attachment operations.
   final Map<String, dynamic>? attachmentSource;
 
@@ -74,6 +78,7 @@ class ChatOperationRecord {
 
   ChatOperationRecord copyWith({
     String? state,
+    List<BodySendPart>? preparedBody,
     List<String>? resolvedMediaIds,
     String? resolvedMediaId,
     String? resolvedCoverMediaId,
@@ -93,6 +98,7 @@ class ChatOperationRecord {
       state: state ?? this.state,
       sourceDigest: sourceDigest,
       parts: parts,
+      preparedBody: preparedBody ?? this.preparedBody,
       mentionedAccounts: mentionedAccounts,
       replyToMessageId: replyToMessageId,
       attachmentSource: attachmentSource,
@@ -118,6 +124,8 @@ class ChatOperationRecord {
     'state': state,
     'source_digest': sourceDigest,
     'parts': parts,
+    if (preparedBody != null)
+      'prepared_body': preparedBody!.map((part) => part.toJson()).toList(),
     if (mentionedAccounts.isNotEmpty) 'mentioned_accounts': mentionedAccounts,
     if (replyToMessageId != null) 'reply_to_message_id': replyToMessageId,
     'attachment_source': attachmentSource,
@@ -161,6 +169,20 @@ class ChatOperationRecord {
         for (final Object? id in json['resolved_media_ids'] as List)
           if (id is String) id,
     ];
+    final Object? rawBody = json['prepared_body'];
+    final List<BodySendPart>? preparedBody = rawBody == null
+        ? null
+        : List<BodySendPart>.unmodifiable(
+            (rawBody as List).map((part) {
+              if (part is Map<String, dynamic> &&
+                  part['type'] == 'mention' &&
+                  part['account'] is String) {
+                return MentionSendPart(part['account'] as String);
+              }
+              return MessagePart.fromJson(part) ??
+                  (throw const FormatException('invalid prepared body part'));
+            }),
+          );
     return ChatOperationRecord(
       operationId: json['operation_id'] as String,
       kind: json['kind'] as String,
@@ -168,6 +190,7 @@ class ChatOperationRecord {
       state: json['state'] as String,
       sourceDigest: json['source_digest'] as String,
       parts: parts,
+      preparedBody: preparedBody,
       mentionedAccounts: List<String>.unmodifiable(
         json['mentioned_accounts'] as List<dynamic>? ?? const <String>[],
       ),
@@ -771,7 +794,22 @@ class ChatLedger {
     });
   }
 
-  Future<void> saveOperation(String account, ChatOperationRecord record) {
+  Future<void> saveOperation(String account, ChatOperationRecord record) async {
+    await _saveOperation(account, record);
+  }
+
+  /// Atomically claims the Markdown intent and then fixes its final wire body.
+  /// Concurrent attempts must all submit the first durable payload.
+  Future<ChatOperationRecord> prepareMarkdownOperation(
+    String account,
+    ChatOperationRecord record,
+  ) => _saveOperation(account, record, prepareMarkdown: true);
+
+  Future<ChatOperationRecord> _saveOperation(
+    String account,
+    ChatOperationRecord record, {
+    bool prepareMarkdown = false,
+  }) {
     return _mutate(() async {
       final operations =
           _account(account)['operations'] as Map<String, dynamic>;
@@ -790,6 +828,13 @@ class ChatLedger {
               previous.replyToMessageId != record.replyToMessageId ||
               previous.expectedIdentity?.consumerId !=
                   record.expectedIdentity?.consumerId)) {
+        if (prepareMarkdown) {
+          throw const AuthFailure(
+            status: 409,
+            code: 'conflict',
+            message: 'operation_id 已用于另一份发送内容',
+          );
+        }
         throw const FormatException('operation intent mismatch');
       }
       final message = record.message;
@@ -810,17 +855,23 @@ class ChatLedger {
             previous!.message!.identity != message!.identity) {
           throw const FormatException('conflicting committed operation');
         }
-        return; // All writers, including preparation and late failure, share this fence.
+        return previous!;
       }
-      operations[record.operationId] =
-          (record.state == 'succeeded'
-                  ? record.copyWith(
-                      message: message!.withOperationId(record.operationId),
-                    )
-                  : record)
-              .copyWith(revision: (previous?.revision ?? 0) + 1)
-              .toJson();
+      if (prepareMarkdown &&
+          previous != null &&
+          (previous.preparedBody != null || record.preparedBody == null)) {
+        return previous;
+      }
+      final saved = record.copyWith(
+        message: record.state == 'succeeded'
+            ? message!.withOperationId(record.operationId)
+            : null,
+        preparedBody: previous?.preparedBody,
+        revision: (previous?.revision ?? 0) + 1,
+      );
+      operations[record.operationId] = saved.toJson();
       await _flush();
+      return saved;
     });
   }
 

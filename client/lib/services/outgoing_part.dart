@@ -1,0 +1,43 @@
+import '../models/chat_models.dart';
+import 'media_source.dart';
+
+/// One ordered body draft segment supplied by the UI or the local API.
+sealed class OutgoingPart {
+  const OutgoingPart();
+
+  BodySendPart toWirePart(String? mediaId);
+}
+
+class OutgoingText extends OutgoingPart {
+  const OutgoingText(this.text);
+
+  final String text;
+
+  @override
+  MessagePart toWirePart(String? mediaId) => TextPart(text);
+}
+
+class OutgoingMention extends OutgoingPart {
+  const OutgoingMention(this.account);
+
+  final String account;
+
+  @override
+  MentionSendPart toWirePart(String? mediaId) => MentionSendPart(account);
+}
+
+class OutgoingImage extends OutgoingPart {
+  const OutgoingImage(this.source, {this.markdownSource, this.timeoutFallback});
+
+  final MediaSource source;
+  final String? markdownSource;
+  final String? timeoutFallback;
+
+  @override
+  MessagePart toWirePart(String? mediaId) {
+    if (mediaId == null || mediaId.isEmpty) {
+      throw StateError('image part has no resolved media id');
+    }
+    return ImagePart(mediaId, markdownSource: markdownSource);
+  }
+}
