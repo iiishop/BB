@@ -28,6 +28,18 @@ HEADERS = {"origin": ORIGIN, "x-bb-admin": "1"}
 NEW_PASSWORD = "Synthetic-Update-Pass-123!"
 
 
+def test_update_runtime_reserves_business_sqlite_sidecars(tmp_path):
+    settings = {
+        "BB_DATABASE_PATH": str(tmp_path / "business.db"),
+        "BB_AVATAR_DIRECTORY": str(tmp_path / "avatars"),
+        "BB_MEDIA_DIRECTORY": str(tmp_path / "media"),
+        "BB_HOST": "127.0.0.1",
+        "BB_PORT": "8000",
+    }
+    with pytest.raises(ValueError, match="locations must be distinct"):
+        UpdateRuntime(tmp_path / "business.db-wal", tmp_path / "update", settings, None)
+
+
 def git(directory, *args):
     return subprocess.check_output(
         [
@@ -324,11 +336,32 @@ def test_main_comparison_and_pinned_deployment(installation, monkeypatch):
         )
 
 
-@pytest.mark.parametrize("failure", ["migration", "startup"])
+@pytest.mark.parametrize(
+    "failure", ["migration", "startup", "unreadable", "unreadable_cold_retry"]
+)
 def test_failed_update_recovers_config_sessions_and_received_data(
     installation, failure, monkeypatch
 ):
-    remote, _, _, settings, base = installation
+    remote, root, _, settings, base = installation
+    business_db = Path(settings["BB_DATABASE_PATH"])
+    cold_retry = failure == "unreadable_cold_retry"
+    interrupted = False
+    replace = Path.replace
+
+    def interrupt_restore(staged, destination):
+        nonlocal interrupted
+        if destination == business_db and not interrupted:
+            with closing(sqlite3.connect(staged)) as db:
+                assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            interrupted = True
+            raise OSError(
+                "Synthetic interruption before replacing the business database"
+            )
+        return replace(staged, destination)
+
+    if cold_retry:
+        monkeypatch.setattr(Path, "replace", interrupt_restore)
+
     with open_admin(installation) as admin, business_client(installation) as business:
         headers = login(admin)
         status(admin, lambda s, _: s["running_sha"] == base, installation)
@@ -363,7 +396,7 @@ def test_failed_update_recovers_config_sessions_and_received_data(
             (source.parent / "migrations/isolated_failure.sql").write_text(
                 "DELETE FROM sessions; INVALID MIGRATION;"
             )
-        else:
+        elif failure == "startup":
             source = remote / "server/src/bb_server/app.py"
             source.write_text(
                 source.read_text().replace(
@@ -379,18 +412,41 @@ def test_failed_update_recovers_config_sessions_and_received_data(
                     1,
                 )
             )
+        else:
+            source = remote / "server/src/bb_server/app.py"
+            code = source.read_text()
+            startup = "        cleanup_sessions(path, clock())"
+            assert startup in code
+            source.write_text(
+                code.replace(
+                    startup,
+                    "        path.write_bytes(b'Incomplete database conversion' * 200)\n"
+                    "        for suffix in ('-journal', '-wal', '-shm'):\n"
+                    "            path.with_name(path.name + suffix).write_bytes(b'stale')\n"
+                    "        raise RuntimeError('Interrupted database conversion')",
+                    1,
+                )
+            )
         target = commit(remote, "Synthetic " + failure + " fault")
         checked = check(admin, headers)
         assert checked["plan"]["target_sha"] == target
         payload = confirm(admin, headers, checked["plan"])
         result = terminal(admin, installation)
-        assert (
-            result["task"]["state"] == "rolled_back" and result["running_sha"] == base
-        )
-        assert result["task"]["issue_code"] == "startup_failed"
-        readback(business, recorded)
-        with closing(sqlite3.connect(settings["BB_DATABASE_PATH"])) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        if cold_retry:
+            assert result["task"]["state"] == "recovery_required"
+            assert result["running_sha"] is None
+            assert interrupted
+            snapshot = next(root.glob("rollback-*/business.db"))
+            with closing(
+                sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)
+            ) as db:
+                assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                assert db.execute("SELECT count(*) FROM messages").fetchone()[0] > 0
+        else:
+            assert result["task"]["state"] == "rolled_back", result
+            assert result["running_sha"] == base
+            assert result["task"]["issue_code"] == "startup_failed"
+            readback(business, recorded)
     with (
         open_admin(installation) as restarted,
         business_client(installation) as business,
@@ -401,13 +457,24 @@ def test_failed_update_recovers_config_sessions_and_received_data(
             == headers["x-csrf-token"]
         )
         assert restarted.get(config_path).json() == saved.json()
-        assert (
-            status(restarted, lambda s, _: s["running_sha"] == base, installation)
-            == result
+        recovered = status(
+            restarted,
+            lambda s, _: (
+                s["running_sha"] == base and s["task"]["state"] == "rolled_back"
+            ),
+            installation,
         )
+        if not cold_retry:
+            assert recovered == result
         assert (
             restarted.post(UPDATES, headers=headers, json=payload).json()
-            == result["task"]
+            == recovered["task"]
         )
         readback(business, recorded)
         read_after_release(business, recorded, accepted)
+        with closing(sqlite3.connect(business_db)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert not any(
+            business_db.with_name(business_db.name + suffix).exists()
+            for suffix in ("-journal", "-wal", "-shm")
+        )

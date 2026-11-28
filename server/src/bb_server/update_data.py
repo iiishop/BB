@@ -1,8 +1,8 @@
 """Offline business snapshots. Management data and Tunnel files are outside this set."""
 
 import shutil
-import sqlite3
-from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from bb_server.backup import backup
 
@@ -10,6 +10,10 @@ from bb_server.backup import backup
 class BusinessData:
     def __init__(self, database, avatars, media):
         self.database = database
+        self.sidecars = tuple(
+            database.with_name(database.name + suffix)
+            for suffix in ("-journal", "-wal", "-shm")
+        )
         self.files = {"avatars": avatars, "media": media}
 
     def snapshot(self, directory):
@@ -22,12 +26,15 @@ class BusinessData:
     def restore(self, directory):
         # This runs with both versions stopped. Repeat from the immutable snapshot
         # after an interruption, before either version can write again.
-        snapshot = directory / "business.db"
-        with (
-            closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as old,
-            closing(sqlite3.connect(self.database)) as current,
-        ):
-            old.backup(current)
+        with TemporaryDirectory(
+            dir=self.database.parent, prefix=".bb-db-restore-"
+        ) as staging:
+            restored = Path(staging) / "business.db"
+            backup(directory / "business.db", restored)
+            # Sidecars belong to the failed database and must not reach the replacement.
+            for sidecar in self.sidecars:
+                sidecar.unlink(missing_ok=True)
+            restored.replace(self.database)
         for name, path in self.files.items():
             if path.is_symlink() or path.is_file():
                 path.unlink()

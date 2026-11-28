@@ -47,7 +47,15 @@ class UpdateRuntime:
         self.root = root.resolve()
         self.settings = dict(settings)
         database, avatars, media = (Path(settings[name]).resolve() for name in PATHS)
-        locations = (admin_db.resolve(), self.root, database, avatars, media)
+        self.data = BusinessData(database, avatars, media)
+        locations = (
+            admin_db.resolve(),
+            self.root,
+            database,
+            avatars,
+            media,
+            *self.data.sidecars,
+        )
         if any(
             a.is_relative_to(b) or b.is_relative_to(a)
             for a, b in combinations(locations, 2)
@@ -73,7 +81,6 @@ class UpdateRuntime:
             raise ValueError("Invalid managed business port")
         self.source = source or MainSource(self.root)
         self.store = UpdateStore(admin_db)
-        self.data = BusinessData(database, avatars, media)
         self.child_lock = database.with_name(database.name + ".bb-business-lock")
         self.service_lock = database.with_name(database.name + ".bb-updater-lock")
         self.initial_sha = initial_sha
