@@ -1395,6 +1395,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   Widget build(BuildContext context) {
+    const double inputMinHeight = 44;
     // The send key is emphasised for any sendable content, including plain
     // text that still lives in the input. The staged strip, however, only
     // belongs to text/image parts and attachments; showing a duplicate text
@@ -1476,11 +1477,17 @@ class _ChatComposerState extends State<ChatComposer> {
                               // Same height as the round + and send buttons on
                               // one line; it still grows with a multi-line
                               // draft.
-                              constraints: const BoxConstraints(minHeight: 44),
+                              constraints: const BoxConstraints(
+                                minHeight: inputMinHeight,
+                              ),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: AppColors.surface,
-                                borderRadius: BorderRadius.circular(999),
+                                // The corners stay clear of text and the
+                                // scrollbar as the field grows.
+                                borderRadius: BorderRadius.circular(
+                                  inputMinHeight / 2,
+                                ),
                                 border: Border.all(color: AppColors.border),
                               ),
                               padding: const EdgeInsets.symmetric(
