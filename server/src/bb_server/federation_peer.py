@@ -16,19 +16,24 @@ class PeerExchange:
     def __init__(self, federation):
         self.federation = federation
 
-    def call(self, peer, purpose, body, output_type, response_limit, *, generation=None):
+    def call(
+        self, peer, purpose, body, output_type, response_limit, *, generation=None
+    ):
         key, local, _ = self.federation.store.local()
         identity = peer.identity
         actual = self.federation.store.generation(identity.instance_id)
         if generation is not None and actual != generation:
             raise ContractError(409, "pairing_changed", "互联已变更")
         self.federation.prove_peer(peer)
+        if self.federation.store.generation(identity.instance_id) != actual:
+            raise ContractError(409, "pairing_changed", "互联已变更")
         call = PeerCall[type(body)](
             sender=local.instance_id,
             recipient=identity.instance_id,
             nonce=token_hex(32),
             expires_at=int(self.federation.clock()) + _TTL,
             body=body,
+            generation=actual,
         )
         signed = self.federation.https.post(
             peer.domain,
@@ -60,6 +65,8 @@ class PeerExchange:
             )
         peer = self.federation.store.peer(call.sender)
         verify_signature(peer.identity, purpose, call.model_dump(), signed.signature)
+        if self.federation.store.generation(call.sender) != call.generation:
+            raise ContractError(403, "pairing_changed", "互联已变更")
         return key, local.instance_id
 
     @staticmethod

@@ -71,7 +71,7 @@ def test_openapi_snapshot_and_security_do_not_drift():
         expected
     )
     peer_routes = {
-        PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind")
+        PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind", "/unpair")
     }
     peer_routes.update(PEER_PREFIX + "/" + operation for operation in PEER)
     peer_routes.update(CHAT_PEER_PREFIX + "/" + operation for operation in CHAT_PEER)

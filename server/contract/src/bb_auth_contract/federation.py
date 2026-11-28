@@ -4,7 +4,7 @@ import hashlib
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 PUBLIC_PREFIX = "/federation/v1"
 ADMIN_PREFIX = "/admin/api/federation"
@@ -24,6 +24,7 @@ Signature = Annotated[
 ]
 Revision = Annotated[int, Field(ge=1, le=9007199254740991)]
 EventSequence = Annotated[int, Field(ge=0, le=9007199254740991)]
+PairGeneration = Literal["legacy"] | Hex32
 
 
 class FederationModel(BaseModel):
@@ -71,6 +72,24 @@ class PeerEndpoint(FederationModel):
     instance_id: Hex32
 
 
+class PeerSelector(FederationModel):
+    instance_id: Hex32
+
+
+class PairRevocation(FederationModel):
+    sender: Hex32
+    recipient: Hex32
+    generation: PairGeneration
+
+
+class PeerQueueCount(PeerSelector):
+    queued_count: EventSequence
+
+
+class PeerQueueCounts(FederationModel):
+    peers: list[PeerQueueCount]
+
+
 class BindingChallenge(FederationModel):
     domain: Domain
     nonce: Hex32
@@ -108,6 +127,17 @@ class Signed[Payload: FederationModel](FederationModel):
 class Receipt(FederationModel):
     request_digest: Hex32
     signature: Signature
+
+
+class PairReceipt(Receipt):
+    generation: PairGeneration = "legacy"
+
+    @model_serializer(mode="wrap")
+    def omit_legacy(self, handler):
+        result = handler(self)
+        if self.generation == "legacy":
+            result.pop("generation", None)
+        return result
 
 
 def instance_id(public_key: bytes) -> str:

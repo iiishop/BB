@@ -149,6 +149,7 @@ def create_app(
                     await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
                 except TimeoutError:
                     try:
+                        await run_in_threadpool(federation.send_pending_revocation)
                         await run_in_threadpool(federation.send_pending_notice)
                     except (sqlite3.Error, OSError) as error:
                         storage_failure(error, route="federation_rebind")

@@ -2,11 +2,11 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_serializer
 
 from .chat import Account
 from .conversation import GroupConversationId, GroupNumber
-from .federation import PUBLIC_PREFIX, Domain, FederationModel, Hex32
+from .federation import PUBLIC_PREFIX, Domain, FederationModel, Hex32, PairGeneration
 from .group import Description, Name
 from .media import THUMB_MAX_BYTES
 
@@ -155,6 +155,14 @@ class PeerCall[Body](FederationModel):
     nonce: Hex32
     expires_at: Annotated[int, Field(ge=0, le=9007199254740991)]
     body: Body
+    generation: PairGeneration = "legacy"
+
+    @model_serializer(mode="wrap")
+    def omit_legacy(self, handler):
+        result = handler(self)
+        if self.generation == "legacy":
+            result.pop("generation", None)
+        return result
 
 
 class PeerResult[Body](FederationModel):

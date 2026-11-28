@@ -21,7 +21,12 @@ from bb_auth_contract.federation import (
     FederationStatus,
     InstanceBinding,
     Invitation,
+    PairReceipt,
+    PairRevocation,
     PeerEndpoint,
+    PeerQueueCount,
+    PeerQueueCounts,
+    PeerSelector,
     Receipt,
     Signed,
     instance_id,
@@ -45,10 +50,12 @@ from bb_server.public_challenge import (
     public_addresses,
 )
 from bb_server.public_cloud import PublicFailure
+from bb_server.storage import connection
 
 _PROOF = PUBLIC_PREFIX + "/proof"
 _ACCEPT = PUBLIC_PREFIX + "/accept"
 _REBIND = PUBLIC_PREFIX + "/rebind"
+_UNPAIR = PUBLIC_PREFIX + "/unpair"
 _NO_STORE = {"Cache-Control": "no-store"}
 _PUBLIC_AUTH = {"security": []}
 _ERRORS = {
@@ -83,13 +90,18 @@ def payload_digest(purpose, payload):
     return hashlib.sha256(signing_bytes(purpose, payload.model_dump())).hexdigest()
 
 
-def _receipt(key, purpose, payload):
+def _receipt(key, purpose, payload, *, generation=None):
     data = {"request_digest": payload_digest(purpose, payload)}
-    return Receipt(**data, signature=_sign(key, purpose + "-receipt", data))
+    if generation not in (None, "legacy"):
+        data["generation"] = generation
+    response_type = Receipt if generation is None else PairReceipt
+    return response_type(**data, signature=_sign(key, purpose + "-receipt", data))
 
 
 def _verify_receipt(identity, purpose, payload, receipt):
     data = {"request_digest": payload_digest(purpose, payload)}
+    if isinstance(receipt, PairReceipt) and receipt.generation != "legacy":
+        data["generation"] = receipt.generation
     if not secrets.compare_digest(receipt.request_digest, data["request_digest"]):
         raise wrong_identity()
     verify_signature(identity, purpose + "-receipt", data, receipt.signature)
@@ -238,7 +250,7 @@ class Federation:
             issuer_id=issuer.identity.instance_id,
         )
         receipt = self.https.post(
-            issuer.domain, _ACCEPT, sign_payload(key, "accept", acceptance), Receipt
+            issuer.domain, _ACCEPT, sign_payload(key, "accept", acceptance), PairReceipt
         )
         _verify_receipt(issuer.identity, "accept", acceptance, receipt)
         return self.store.save_peer(
@@ -247,6 +259,7 @@ class Federation:
             self.clock(),
             allow_new=True,
             acknowledged_revision=own.revision,
+            generation=receipt.generation,
         )
 
     def receive_acceptance(self, signed):
@@ -264,8 +277,87 @@ class Federation:
             != recipient
         ):
             raise binding_conflict()
-        key = self.store.accept_invitation(acceptance, own, self.clock())
-        return _receipt(key, "accept", acceptance)
+        key, generation = self.store.accept_invitation(acceptance, own, self.clock())
+        return _receipt(key, "accept", acceptance, generation=generation)
+
+    def _deactivate(self, instance_id, *, generation=None, notify=False):
+        revoked, current = self.store.deactivate(
+            instance_id, generation=generation, notify=notify
+        )
+        with connection(self.database, write=True) as db:
+            db.execute(
+                """UPDATE federation_outbox SET state='cancelled',draft=NULL,error_code='pairing_ended'
+                   WHERE target_instance=? AND generation=? AND state IN ('pending','sending','uncertain')""",
+                (instance_id, revoked),
+            )
+            if current:
+                db.execute(
+                    """DELETE FROM federation_direct_messages WHERE confirmed=0 AND generation=? AND session_id IN (
+                       SELECT id FROM federation_direct_sessions WHERE peer_instance=?)""",
+                    (revoked, instance_id),
+                )
+
+    def unpair(self, target):
+        self._deactivate(target.instance_id, notify=True)
+        return target
+
+    def receive_revocation(self, signed):
+        notice = signed.payload
+        key, own = self._bound()
+        if notice.recipient != own.identity.instance_id:
+            raise wrong_identity()
+        peer = self.store.peer(notice.sender, include_inactive=True)
+        verify_signature(peer.identity, "unpair", notice.model_dump(), signed.signature)
+        self._deactivate(notice.sender, generation=notice.generation)
+        return _receipt(key, "unpair", notice)
+
+    def send_pending_revocation(self):
+        claimed = self.store.next_revocation(self.clock())
+        if claimed is None:
+            return
+        key, local, peer, generation = claimed
+        try:
+            self.prove_peer(peer)
+            notice = PairRevocation(
+                sender=local.instance_id,
+                recipient=peer.identity.instance_id,
+                generation=generation,
+            )
+            receipt = self.https.post(
+                peer.domain, _UNPAIR, sign_payload(key, "unpair", notice), Receipt
+            )
+            _verify_receipt(peer.identity, "unpair", notice, receipt)
+        except ContractError:
+            return
+        self.store.acknowledge_revocation(peer.identity.instance_id, generation)
+
+    def queue_counts(self):
+        peers = self.store.status().peers
+        with connection(self.database) as db:
+            counts = {
+                (row["target_instance"], row["generation"]): row["queued_count"]
+                for row in db.execute(
+                    """SELECT target_instance,generation,count(*) AS queued_count FROM federation_outbox
+                       WHERE state IN ('pending','sending','uncertain')
+                       GROUP BY target_instance,generation"""
+                )
+            }
+        items = []
+        for peer in peers:
+            instance_id = peer.identity.instance_id
+            try:
+                generation = self.store.generation(instance_id)
+            except ContractError as error:
+                if error.status != 403:
+                    raise
+                continue
+            items.append(
+                PeerQueueCount(
+                    instance_id=instance_id,
+                    queued_count=counts.get((instance_id, generation), 0),
+                )
+            )
+        return PeerQueueCounts(peers=items)
 
     def refresh_peer(self, target):
         _, own = self._bound()
@@ -331,7 +423,10 @@ def register_federation_public(app, federation):
         return federation.binding_proof(body)
 
     @app.post(
-        _ACCEPT, response_model=Receipt, responses=_ERRORS, openapi_extra=_PUBLIC_AUTH
+        _ACCEPT,
+        response_model=PairReceipt,
+        responses=_ERRORS,
+        openapi_extra=_PUBLIC_AUTH,
     )
     def accept_federation_pairing(body: Signed[Acceptance], response: Response):
         response.headers.update(_NO_STORE)
@@ -345,6 +440,13 @@ def register_federation_public(app, federation):
     ):
         response.headers.update(_NO_STORE)
         return federation.receive_notice(body)
+
+    @app.post(
+        _UNPAIR, response_model=Receipt, responses=_ERRORS, openapi_extra=_PUBLIC_AUTH
+    )
+    def receive_federation_revocation(body: Signed[PairRevocation], response: Response):
+        response.headers.update(_NO_STORE)
+        return federation.receive_revocation(body)
 
 
 def register_federation_admin(app, federation, business_port):
@@ -395,3 +497,17 @@ def register_federation_admin(app, federation, business_port):
     )
     def refresh_federation_peer(body: PeerEndpoint):
         return service().refresh_peer(body)
+
+    @app.post(
+        ADMIN_PREFIX + "/peers/unpair", response_model=PeerSelector, responses=_ERRORS
+    )
+    def unpair_federation_peer(body: PeerSelector):
+        return service().unpair(body)
+
+    @app.get(
+        ADMIN_PREFIX + "/queue-counts",
+        response_model=PeerQueueCounts,
+        responses=_ERRORS,
+    )
+    def federation_queue_counts():
+        return service().queue_counts()

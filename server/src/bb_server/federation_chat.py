@@ -208,7 +208,7 @@ class FederationChat:
         )
         if local < remote:
             self.directory.lookup_user(peer, body.peer)
-            message, confirmed = self.direct.order(local, draft)
+            message, confirmed = self.direct.order(local, draft, generation)
             if not confirmed:
                 result = self._call(
                     remote, "direct-replica", message, generation=generation
@@ -233,12 +233,12 @@ class FederationChat:
     def direct_sessions(self, account, body):
         return self.direct.sessions(self._viewer(self._local(), account).user, body)
 
-    def _perform(self, operation, local, sender, body):
+    def _perform(self, operation, local, sender, body, generation):
         if operation in ("direct-send", "direct-replica"):
             if body.sender.instance_id != sender or body.recipient.instance_id != local:
                 raise wrong_identity()
             if operation == "direct-send" and local < sender:
-                message, _ = self.direct.order(local, body)
+                message, _ = self.direct.order(local, body, generation)
                 return DirectResult(message=message)
             if operation == "direct-replica" and sender < local:
                 self.direct.copy(local, body)
@@ -277,7 +277,9 @@ class FederationChat:
         answer_type = ChatPeerAnswer[PEER[operation][1]]
         try:
             answer = answer_type(
-                body=self._perform(operation, local, call.sender, call.body)
+                body=self._perform(
+                    operation, local, call.sender, call.body, call.generation
+                )
             )
         except ContractError as error:
             if error.status not in _AUTHORIZED_ERRORS:

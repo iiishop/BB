@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 
 from argon2 import PasswordHasher
 from bb_auth_contract.federation_chat import PEER_PREFIX
-from test_federation import DOMAINS, Node, ingress
+from test_federation import DOMAINS, Node, _endpoint, ingress
 from test_federation_chat import _decide, _history, _send
 from test_federation_directory import (
     ACCOUNT,
@@ -54,9 +54,10 @@ def recovery_nodes(tmp_path):
                 )
             bindings.append(node.bind(admin, domain, 0))
         a, b, c = nodes
-        _pair(a, admins[0], b, admins[1], bindings[1])
+        ticket = a.write(admins[0], "/invitations", _endpoint(bindings[1]))
+        b.write(admins[1], "/confirm", {"invitation": ticket})
         _pair(b, admins[1], c, admins[2], bindings[2])
-        yield nodes, business, apis, admins, bindings, routes, drops
+        yield nodes, business, apis, admins, bindings, routes, drops, ticket
 
 
 def _queue(api, auth, group, nonce):
@@ -81,7 +82,7 @@ def _state(api, auth, job):
 
 
 def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
-    with recovery_nodes(tmp_path) as (nodes, life, apis, _, bindings, routes, drops):
+    with recovery_nodes(tmp_path) as (nodes, life, apis, _, bindings, routes, drops, _):
         a, b, _ = nodes
         ap, bp, _ = apis
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
@@ -146,6 +147,128 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
             assert (
                 db.execute("SELECT count(*) FROM events").fetchone()[0] == events_before
             )
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM federation_outbox WHERE draft IS NOT NULL"
+                ).fetchone()[0]
+                == 0
+            )
+
+
+def test_unpair_retires_queues_and_repair_rechecks_each_membership(tmp_path):
+    with recovery_nodes(tmp_path) as (
+        nodes,
+        _,
+        apis,
+        admins,
+        bindings,
+        routes,
+        _,
+        old_ticket,
+    ):
+        a, b, c = nodes
+        ap, bp, cp = apis
+        aa, ba, ca = admins
+        aid, bid, cid = [binding["identity"]["instance_id"] for binding in bindings]
+        ah, a2, bh, ch = (
+            _login(ap, ACCOUNT),
+            _login(ap, SECOND),
+            _login(bp, ACCOUNT),
+            _login(cp, ACCOUNT),
+        )
+        group = {
+            "instance_id": bid,
+            "group_id": _group(b, bp, bh, "30000010", "重配群"),
+        }
+        enrolled = []
+        for auth in (ah, a2):
+            request = _call(ap, "/groups/apply", {"group": group}, auth)
+            enrolled.append(request["user"])
+            _decide(bp, bh, request)
+        before = _send(bp, bh, group, "before-cut")
+        for auth in (ah, a2):
+            assert _history(ap, auth, group)["items"] == [before]
+        b_ref = _call(ap, "/users/search", {"query": ACCOUNT, "instance_id": bid}, ah)[
+            "pages"
+        ][0]["items"][0]["user"]
+        confirmed = _call(
+            ap,
+            "/direct/send",
+            {"peer": b_ref, "client_nonce": "first", "text": "已有私聊"},
+            ah,
+        )
+        beta = DOMAINS[1]
+        routes.pop(beta)
+        pending = _queue(ap, ah, group, "retire-this-draft")
+        counts = aa.get("/admin/api/federation/queue-counts")
+        assert counts.status_code == 200
+        assert counts.json()["peers"] == [{"instance_id": bid, "queued_count": 1}]
+        a.write(aa, "/peers/unpair", {"instance_id": bid})
+        assert not _call(ap, "/peers/access", {"instance_id": bid}, ah)["paired"]
+        assert _state(ap, ah, pending)["state"] == "cancelled"
+        assert (
+            _call(ap, "/groups/sessions", {}, ah)["items"][0]["send_access"]
+            == "unpaired"
+        )
+        assert _call(ap, "/groups/cached-history", {"group": group}, ah)["items"] == [
+            before
+        ]
+        assert _call(ap, "/direct/history", {"peer": b_ref}, ah)["items"] == [
+            confirmed["message"]
+        ]
+        _call(
+            ap,
+            "/outbox/enqueue",
+            {
+                "kind": "group",
+                "message": {
+                    "group": group,
+                    "client_nonce": "no-new-draft",
+                    "text": "deny",
+                },
+            },
+            ah,
+            403,
+        )
+
+        routes[beta] = b.port
+        _until(
+            lambda: _call(bp, "/peers/access", {"instance_id": aid}, bh),
+            lambda result: not result["paired"],
+        )
+        _call(bp, "/groups/remove", {"group": group, "user": enrolled[1]}, bh)
+        during = _send(bp, bh, group, "during-cut")
+        b.write(ba, "/confirm", {"invitation": old_ticket}, expected=409)
+
+        alpha = DOMAINS[0]
+        routes[alpha] = c.port
+        replacement = c.bind(ca, alpha, 1)
+        assert replacement["identity"]["instance_id"] == cid
+        b.write(ba, "/invitations", {"domain": alpha, "instance_id": aid}, expected=409)
+        _history(cp, ch, group, status=404)
+        _call(cp, "/outbox/list", {}, ch)
+        routes[alpha] = a.port
+
+        fresh = a.write(aa, "/invitations", _endpoint(bindings[1]))
+        b.write(ba, "/confirm", {"invitation": fresh})
+        _until(
+            lambda: _call(ap, "/groups/sessions", {}, a2)["items"][0],
+            lambda item: item["send_access"] == "not_member",
+        )
+        _call(ap, "/groups/cached-history", {"group": group}, a2, 404)
+        _send(ap, a2, group, "old-member-cannot-send", status=404)
+        _until(
+            lambda: _call(ap, "/groups/sessions", {}, ah)["items"][0],
+            lambda item: item["send_access"] == "available",
+        )
+        assert _call(ap, "/groups/cached-history", {"group": group}, ah)["items"] == [
+            before,
+            during,
+        ]
+        assert _state(ap, ah, pending)["state"] == "cancelled"
+        assert _history(bp, bh, group)["items"] == [before, during]
+        assert _send(ap, ah, group, "new-generation")["position"] > during["position"]
+        with connection(a.database) as db:
             assert (
                 db.execute(
                     "SELECT count(*) FROM federation_outbox WHERE draft IS NOT NULL"

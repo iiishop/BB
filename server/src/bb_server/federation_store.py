@@ -1,5 +1,6 @@
 """Private instance state shared by the business and local management processes."""
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -25,6 +26,21 @@ _BINDING_EVENTS = """CREATE TABLE binding_event (
     observed TEXT NOT NULL,
     UNIQUE(kind,previous,observed)
 )"""
+_PAIR_REVOCATION = """CREATE TABLE revoked_pair (
+    peer_id TEXT NOT NULL REFERENCES peer(instance_id),
+    generation TEXT NOT NULL,
+    pending INTEGER NOT NULL CHECK(pending IN (0,1)),
+    retry_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(peer_id,generation)
+)"""
+
+
+def ticket_generation(invite_id):
+    return hashlib.sha256(
+        ("BB pairing generation v1/" + invite_id).encode("ascii")
+    ).hexdigest()
+
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from bb_server.storage import connection
@@ -108,8 +124,19 @@ class FederationStore:
                 )
             if version in (0, 1):
                 db.execute(_BINDING_EVENTS)
-                db.execute("PRAGMA user_version=2")
-            elif version != 2:
+            if version in (0, 1, 2):
+                db.execute(
+                    "ALTER TABLE peer ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))"
+                )
+                db.execute(
+                    "ALTER TABLE peer ADD COLUMN generation TEXT NOT NULL DEFAULT 'legacy'"
+                )
+                db.execute(
+                    "ALTER TABLE invitation ADD COLUMN retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1))"
+                )
+                db.execute(_PAIR_REVOCATION)
+                db.execute("PRAGMA user_version=3")
+            elif version != 3:
                 raise RuntimeError("Unsupported federation database version")
 
     def _connection(self, *, write=False):
@@ -143,7 +170,7 @@ class FederationStore:
     def status(self):
         with self._connection() as db:
             _, identity, binding = self._local(db)
-            rows = db.execute("SELECT * FROM peer ORDER BY instance_id")
+            rows = db.execute("SELECT * FROM peer WHERE active=1 ORDER BY instance_id")
             return FederationStatus(
                 identity=identity,
                 binding=binding,
@@ -181,7 +208,7 @@ class FederationStore:
             )
             recipient_id = recipient.identity.instance_id
             if db.execute(
-                "SELECT 1 FROM peer WHERE instance_id=?", (recipient_id,)
+                "SELECT 1 FROM peer WHERE instance_id=? AND active=1", (recipient_id,)
             ).fetchone():
                 raise conflict("already_paired", "该实例已配对")
             self._check_peer_slot(db, current, recipient, allow_new=True)
@@ -210,10 +237,13 @@ class FederationStore:
             or current.identity.instance_id != acceptance.issuer_id
         ):
             raise ContractError(403, "invitation_rejected", "实例邀请与接受方不匹配")
+        if row["retired"]:
+            raise conflict("invitation_expired", "实例邀请已失效，请重新发起")
         if not row["accepted"] and (
             row["expires_at"] <= now or row["issuer_revision"] != current.revision
         ):
             raise conflict("invitation_expired", "实例邀请已失效，请重新发起")
+        return row
 
     def check_invitation(self, acceptance, now):
         with self._connection() as db:
@@ -225,13 +255,32 @@ class FederationStore:
             key, _, current = self._local(db)
             if current != expected:
                 raise binding_conflict()
-            self._check_invitation(db, acceptance, current, now)
-            self._save_peer(db, current, acceptance.recipient, now, allow_new=True)
+            invitation = self._check_invitation(db, acceptance, current, now)
+            generation = ticket_generation(acceptance.invite_id)
+            existing = self._peer_row(db, acceptance.recipient.identity.instance_id)
+            if invitation["accepted"]:
+                if (
+                    not existing
+                    or not existing["active"]
+                    or existing["generation"] not in ("legacy", generation)
+                ):
+                    raise conflict("invitation_expired", "实例邀请已失效，请重新发起")
+                generation = existing["generation"]
+            elif existing and existing["active"]:
+                raise conflict("already_paired", "该实例已配对")
+            self._save_peer(
+                db,
+                current,
+                acceptance.recipient,
+                now,
+                allow_new=True,
+                generation=generation,
+            )
             db.execute(
                 "UPDATE invitation SET accepted=1 WHERE invite_id=?",
                 (acceptance.invite_id,),
             )
-            return key
+            return key, generation
 
     @staticmethod
     def _check_peer_slot(db, local, peer, *, allow_new):
@@ -265,32 +314,67 @@ class FederationStore:
             self._check_peer_slot(db, current, peer, allow_new=True)
 
     @classmethod
-    def _save_peer(cls, db, local, peer, now, *, allow_new, acknowledged_revision=0):
+    def _save_peer(
+        cls,
+        db,
+        local,
+        peer,
+        now,
+        *,
+        allow_new,
+        acknowledged_revision=0,
+        generation=None,
+    ):
         latest = cls._check_peer_slot(db, local, peer, allow_new=allow_new)
-        if latest != peer:
-            return latest
+        peer = latest
         identity = peer.identity
         row = db.execute(
             "SELECT * FROM peer WHERE instance_id=?", (identity.instance_id,)
         ).fetchone()
+        if generation is not None:
+            if db.execute(
+                "SELECT 1 FROM revoked_pair WHERE peer_id=? AND generation=?",
+                (identity.instance_id, generation),
+            ).fetchone():
+                raise conflict("invitation_expired", "实例邀请已失效，请重新发起")
+            if row and row["generation"] != generation:
+                db.execute(
+                    "INSERT INTO revoked_pair(peer_id,generation,pending) VALUES (?,?,0) ON CONFLICT DO NOTHING",
+                    (identity.instance_id, row["generation"]),
+                )
+        elif row and not row["active"]:
+            raise ContractError(403, "peer_required", "该实例尚未配对")
         db.execute(
-            """INSERT INTO peer(instance_id, public_key, domain, revision, announced_revision)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO peer(instance_id, public_key, domain, revision, announced_revision,generation)
+               VALUES (?, ?, ?, ?, ?,?)
                ON CONFLICT(instance_id) DO UPDATE SET
-                 domain=excluded.domain, revision=excluded.revision""",
+                 domain=excluded.domain, revision=excluded.revision, active=1,
+                 generation=excluded.generation""",
             (
                 identity.instance_id,
                 identity.public_key,
                 peer.domain,
                 peer.revision,
                 acknowledged_revision,
+                generation
+                if generation is not None
+                else (row["generation"] if row else "legacy"),
             ),
         )
         if row and row["domain"] != peer.domain:
             _write_event(db, "peer_rebound", _binding(row), peer, now)
         return peer
 
-    def save_peer(self, local, peer, now, *, allow_new=False, acknowledged_revision=0):
+    def save_peer(
+        self,
+        local,
+        peer,
+        now,
+        *,
+        allow_new=False,
+        acknowledged_revision=0,
+        generation=None,
+    ):
         with self._connection(write=True) as db:
             _, _, current = self._local(db)
             if local != current:
@@ -302,6 +386,7 @@ class FederationStore:
                 now,
                 allow_new=allow_new,
                 acknowledged_revision=acknowledged_revision,
+                generation=generation,
             )
 
     def record_conflict(self, previous, observed, now):
@@ -335,23 +420,75 @@ class FederationStore:
             has_more=len(rows) > limit,
         )
 
-    def peer(self, instance_id):
+    @staticmethod
+    def _peer_row(db, instance_id):
+        return db.execute(
+            "SELECT * FROM peer WHERE instance_id=?", (instance_id,)
+        ).fetchone()
+
+    def peer(self, instance_id, *, include_inactive=False):
         with self._connection() as db:
-            row = db.execute(
-                "SELECT * FROM peer WHERE instance_id=?", (instance_id,)
-            ).fetchone()
-            if row is None:
+            row = self._peer_row(db, instance_id)
+            if row is None or (not include_inactive and not row["active"]):
                 raise ContractError(403, "peer_required", "该实例尚未配对")
             return _binding(row)
 
     def generation(self, instance_id):
-        self.peer(instance_id)
-        return "legacy"
+        with self._connection() as db:
+            row = self._peer_row(db, instance_id)
+            if row is None or not row["active"]:
+                raise ContractError(403, "peer_required", "该实例尚未配对")
+            return row["generation"]
+
+    def deactivate(self, instance_id, *, generation=None, notify=False):
+        with self._connection(write=True) as db:
+            peer = self._peer_row(db, instance_id)
+            if peer is None:
+                raise ContractError(403, "peer_required", "该实例尚未配对")
+            revoked = generation if generation is not None else peer["generation"]
+            db.execute(
+                """INSERT INTO revoked_pair(peer_id,generation,pending) VALUES (?,?,?)
+                   ON CONFLICT DO NOTHING""",
+                (instance_id, revoked, int(notify)),
+            )
+            if peer["active"] and peer["generation"] == revoked:
+                db.execute(
+                    "UPDATE peer SET active=0 WHERE instance_id=?", (instance_id,)
+                )
+                db.execute(
+                    "UPDATE invitation SET retired=1 WHERE recipient_id=?",
+                    (instance_id,),
+                )
+            return revoked, peer["generation"] == revoked
+
+    def next_revocation(self, now):
+        with self._connection(write=True) as db:
+            row = db.execute(
+                """SELECT peer.*,r.generation AS revoked FROM revoked_pair r
+                   JOIN peer ON peer.instance_id=r.peer_id WHERE r.pending=1 AND r.retry_at<=?
+                   ORDER BY r.retry_at,r.peer_id LIMIT 1""",
+                (now,),
+            ).fetchone()
+            if not row:
+                return None
+            db.execute(
+                "UPDATE revoked_pair SET retry_at=? WHERE peer_id=? AND generation=?",
+                (now + 2, row["instance_id"], row["revoked"]),
+            )
+            key, identity, _ = self._local(db)
+            return key, identity, _binding(row), row["revoked"]
+
+    def acknowledge_revocation(self, instance_id, generation):
+        with self._connection(write=True) as db:
+            db.execute(
+                "UPDATE revoked_pair SET pending=0 WHERE peer_id=? AND generation=?",
+                (instance_id, generation),
+            )
 
     def claim_notice(self, now):
         with self._connection() as db:
             candidates = db.execute(
-                """SELECT instance_id FROM peer, instance WHERE announced_revision < instance.revision
+                """SELECT instance_id FROM peer, instance WHERE active=1 AND announced_revision < instance.revision
                    AND retry_at <= ? ORDER BY retry_at, instance_id LIMIT 1""",
                 (now,),
             ).fetchone()
@@ -360,7 +497,7 @@ class FederationStore:
         with self._connection(write=True) as db:
             key, _, local = self._local(db)
             row = db.execute(
-                """UPDATE peer SET retry_at=? WHERE instance_id=? AND retry_at<=?
+                """UPDATE peer SET retry_at=? WHERE instance_id=? AND active=1 AND retry_at<=?
                    AND announced_revision<? RETURNING *""",
                 (now + 30, candidates["instance_id"], now, local.revision),
             ).fetchone()

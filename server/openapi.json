@@ -124,7 +124,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/PairReceipt"
                 }
               }
             }
@@ -212,6 +212,105 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Signed_BindingNotice_"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/unpair": {
+      "post": {
+        "summary": "Receive Federation Revocation",
+        "operationId": "receive_federation_revocation_federation_v1_unpair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PairRevocation_"
               }
             }
           },
@@ -18575,6 +18674,88 @@
         ],
         "title": "Page[Visitor]"
       },
+      "PairReceipt": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "signature"
+        ],
+        "title": "PairReceipt"
+      },
+      "PairRevocation": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "generation"
+        ],
+        "title": "PairRevocation"
+      },
       "PeerAccess": {
         "properties": {
           "instance_id": {
@@ -18645,6 +18826,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/DirectMessage"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18689,6 +18886,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/FederatedGroupInvite"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18733,6 +18946,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/FederatedGroupTarget"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18777,6 +19006,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/GroupLookup"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18821,6 +19066,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/GroupViewer"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18865,6 +19126,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/InvitationQuery"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18909,6 +19186,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/PeerDirectSend"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18953,6 +19246,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/PeerEnrollmentDecision"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -18997,6 +19306,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/PeerGroupHistory"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -19041,6 +19366,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/PeerGroupMembers"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -19085,6 +19426,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/PeerGroupSend"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -19129,6 +19486,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/QueuedGroupSend"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -19173,6 +19546,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/UserPageQuery"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -19217,6 +19606,22 @@
           },
           "body": {
             "$ref": "#/components/schemas/UserRef"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
           }
         },
         "additionalProperties": false,
@@ -21258,6 +21663,27 @@
           "signature"
         ],
         "title": "Signed[BindingNotice]"
+      },
+      "Signed_PairRevocation_": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PairRevocation"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PairRevocation]"
       },
       "Signed_PeerCall_DirectMessage__": {
         "properties": {

@@ -41,7 +41,7 @@ class DirectChat:
         self.path = path
         self.clock = clock
 
-    def order(self, local, body):
+    def order(self, local, body, generation):
         sender, recipient = body.sender, body.recipient
         sid = conversation_id(sender, recipient)
         outgoing = sender.instance_id == local
@@ -50,13 +50,15 @@ class DirectChat:
         with connection(self.path, write=True) as db:
             _session(db, home, remote, sid)
             prior = db.execute(
-                """SELECT digest,payload,confirmed FROM federation_direct_messages
+                """SELECT digest,payload,confirmed,generation FROM federation_direct_messages
                    WHERE session_id=? AND author_instance=? AND client_nonce=?""",
                 (sid, sender.instance_id, body.client_nonce),
             ).fetchone()
             if prior:
                 if prior["digest"] != digest:
                     fail(409, "conflict")
+                if not prior["confirmed"] and prior["generation"] != generation:
+                    fail(409, "pairing_changed")
                 return DirectMessage.model_validate_json(prior["payload"]), bool(
                     prior["confirmed"]
                 )
@@ -76,8 +78,8 @@ class DirectChat:
             )
             db.execute(
                 """INSERT INTO federation_direct_messages
-                   (session_id,position,id,author_instance,client_nonce,digest,confirmed,payload)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                   (session_id,position,id,author_instance,client_nonce,digest,confirmed,payload,generation)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (
                     sid,
                     position,
@@ -87,6 +89,7 @@ class DirectChat:
                     digest,
                     int(not outgoing),
                     message.model_dump_json(),
+                    generation,
                 ),
             )
             return message, not outgoing
@@ -128,10 +131,12 @@ class DirectChat:
 
     def confirm(self, message):
         with connection(self.path, write=True) as db:
-            db.execute(
+            updated = db.execute(
                 "UPDATE federation_direct_messages SET confirmed=1 WHERE session_id=? AND id=?",
                 (message.conversation_id, message.id),
             )
+            if updated.rowcount != 1:
+                fail(409, "pairing_changed")
 
     def history(self, viewer, body):
         sid = conversation_id(viewer, body.peer)

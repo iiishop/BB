@@ -22,7 +22,7 @@ def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeyp
             "read_text",
             lambda p, **kwargs: (
                 ""
-                if p.name in {"016_federation_chat.sql", "017_federation_recovery.sql"}
+                if p.name.startswith(("016_", "017_", "018_"))
                 else read_text(p, **kwargs)
             ),
         )
@@ -104,6 +104,7 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
                     "015_federation_directory.sql",
                     "016_federation_chat.sql",
                     "017_federation_recovery.sql",
+                    "018_federation_pair_generation.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -158,6 +159,7 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
                     "015_federation_directory.sql",
                     "016_federation_chat.sql",
                     "017_federation_recovery.sql",
+                    "018_federation_pair_generation.sql",
                 }
                 else read_text(p, **kwargs)
             ),

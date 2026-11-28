@@ -74,12 +74,16 @@ def test_version_one_binding_state_keeps_key_when_upgraded(tmp_path):
     original = store.status()
     with connection(store.path, write=True) as db:
         db.execute("DROP TABLE binding_event")
+        db.execute("DROP TABLE revoked_pair")
+        db.execute("ALTER TABLE peer DROP COLUMN active")
+        db.execute("ALTER TABLE peer DROP COLUMN generation")
+        db.execute("ALTER TABLE invitation DROP COLUMN retired")
         db.execute("PRAGMA user_version=1")
     store.initialize()
     assert store.status() == original
     assert store.binding_events(0, 50).items == []
     with connection(store.path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def _events(api, **query):
