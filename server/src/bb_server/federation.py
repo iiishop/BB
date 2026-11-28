@@ -17,6 +17,7 @@ from bb_auth_contract.federation import (
     BindingNotice,
     BindingProof,
     ConfirmInvitation,
+    FederationBindingEvents,
     FederationStatus,
     InstanceBinding,
     Invitation,
@@ -28,7 +29,7 @@ from bb_auth_contract.federation import (
 )
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import Response
+from fastapi import Query, Response
 from pydantic import ValidationError
 
 from bb_server.federation_store import (
@@ -100,6 +101,12 @@ def _unreachable():
     )
 
 
+class VerifiedPeerConflict(ContractError):
+    def __init__(self, observed):
+        super().__init__(409, "instance_identity_mismatch", "实例身份或签名与预期不符")
+        self.observed = observed
+
+
 class FederationHTTPS:
     """Verify HTTPS directly with DNS pinning. Requests and callbacks use fixed paths."""
 
@@ -149,11 +156,7 @@ class FederationHTTPS:
     def prove(self, domain, expected_id):
         challenge = BindingChallenge(domain=domain, nonce=token_hex(32))
         proof = self.post(domain, _PROOF, challenge, BindingProof)
-        if (
-            proof.nonce != challenge.nonce
-            or proof.binding.domain != domain
-            or proof.binding.identity.instance_id != expected_id
-        ):
+        if proof.nonce != challenge.nonce or proof.binding.domain != domain:
             raise wrong_identity()
         verify_signature(
             proof.binding.identity,
@@ -161,6 +164,8 @@ class FederationHTTPS:
             proof.model_dump(exclude={"signature"}),
             proof.signature,
         )
+        if proof.binding.identity.instance_id != expected_id:
+            raise VerifiedPeerConflict(proof.binding)
         return proof.binding
 
 
@@ -237,7 +242,11 @@ class Federation:
         )
         _verify_receipt(issuer.identity, "accept", acceptance, receipt)
         return self.store.save_peer(
-            own, issuer, allow_new=True, acknowledged_revision=own.revision
+            own,
+            issuer,
+            self.clock(),
+            allow_new=True,
+            acknowledged_revision=own.revision,
         )
 
     def receive_acceptance(self, signed):
@@ -260,9 +269,16 @@ class Federation:
 
     def refresh_peer(self, target):
         _, own = self._bound()
-        self.store.peer(target.instance_id)
-        binding = self.https.prove(target.domain, target.instance_id)
-        return self.store.save_peer(own, binding)
+        peer = self.store.peer(target.instance_id)
+        binding = self.prove_peer(peer, target.domain)
+        return self.store.save_peer(own, binding, self.clock())
+
+    def prove_peer(self, peer, domain=None):
+        try:
+            return self.https.prove(domain or peer.domain, peer.identity.instance_id)
+        except VerifiedPeerConflict as error:
+            self.store.record_conflict(peer, error.observed, self.clock())
+            raise
 
     def receive_notice(self, signed):
         key, own = self._bound()
@@ -277,12 +293,9 @@ class Federation:
         if current.identity != binding.identity:
             raise wrong_identity()
         if binding.revision > current.revision:
-            if (
-                self.https.prove(binding.domain, binding.identity.instance_id)
-                != binding
-            ):
+            if self.prove_peer(current, binding.domain) != binding:
                 raise binding_conflict()
-            self.store.save_peer(own, binding)
+            self.store.save_peer(own, binding, self.clock())
         elif binding.revision == current.revision and binding != current:
             raise binding_conflict()
         return _receipt(key, "rebind", notice)
@@ -293,7 +306,7 @@ class Federation:
             return
         key, own, peer = claimed
         try:
-            peer = self.https.prove(peer.domain, peer.identity.instance_id)
+            peer = self.prove_peer(peer)
             notice = BindingNotice(binding=own, recipient_id=peer.identity.instance_id)
             receipt = self.https.post(
                 peer.domain, _REBIND, sign_payload(key, "rebind", notice), Receipt
@@ -343,6 +356,17 @@ def register_federation_admin(app, federation, business_port):
     @app.get(ADMIN_PREFIX, response_model=FederationStatus)
     def federation_status():
         return service().store.status()
+
+    @app.get(
+        ADMIN_PREFIX + "/events",
+        response_model=FederationBindingEvents,
+        responses=_ERRORS,
+    )
+    def federation_binding_events(
+        after_sequence: int = Query(0, ge=0, le=9007199254740991),
+        limit: int = Query(50, ge=1, le=100),
+    ):
+        return service().store.binding_events(after_sequence, limit)
 
     @app.put(
         ADMIN_PREFIX + "/binding", response_model=InstanceBinding, responses=_ERRORS

@@ -8,12 +8,23 @@ from secrets import token_hex
 from bb_auth_contract import ContractError
 from bb_auth_contract.federation import (
     BindDomain,
+    FederationBindingEvent,
+    FederationBindingEvents,
     FederationStatus,
     InstanceBinding,
     InstanceIdentity,
     Invitation,
     instance_id,
 )
+
+_BINDING_EVENTS = """CREATE TABLE binding_event (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('peer_rebound','peer_identity_conflict')),
+    recorded_at REAL NOT NULL,
+    previous TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    UNIQUE(kind,previous,observed)
+)"""
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from bb_server.storage import connection
@@ -65,6 +76,14 @@ def _binding(row):
     )
 
 
+def _write_event(db, kind, previous, observed, now):
+    db.execute(
+        """INSERT INTO binding_event(kind,recorded_at,previous,observed) VALUES (?,?,?,?)
+           ON CONFLICT(kind,previous,observed) DO NOTHING""",
+        (kind, now, previous.model_dump_json(), observed.model_dump_json()),
+    )
+
+
 class FederationStore:
     def __init__(self, database):
         database = Path(database).resolve()
@@ -87,8 +106,10 @@ class FederationStore:
                     "INSERT INTO instance(singleton, private_key) VALUES (1, ?)",
                     (Ed25519PrivateKey.generate().private_bytes_raw(),),
                 )
-                db.execute("PRAGMA user_version=1")
-            elif version != 1:
+            if version in (0, 1):
+                db.execute(_BINDING_EVENTS)
+                db.execute("PRAGMA user_version=2")
+            elif version != 2:
                 raise RuntimeError("Unsupported federation database version")
 
     def _connection(self, *, write=False):
@@ -205,7 +226,7 @@ class FederationStore:
             if current != expected:
                 raise binding_conflict()
             self._check_invitation(db, acceptance, current, now)
-            self._save_peer(db, current, acceptance.recipient, allow_new=True)
+            self._save_peer(db, current, acceptance.recipient, now, allow_new=True)
             db.execute(
                 "UPDATE invitation SET accepted=1 WHERE invite_id=?",
                 (acceptance.invite_id,),
@@ -244,11 +265,14 @@ class FederationStore:
             self._check_peer_slot(db, current, peer, allow_new=True)
 
     @classmethod
-    def _save_peer(cls, db, local, peer, *, allow_new, acknowledged_revision=0):
+    def _save_peer(cls, db, local, peer, now, *, allow_new, acknowledged_revision=0):
         latest = cls._check_peer_slot(db, local, peer, allow_new=allow_new)
         if latest != peer:
             return latest
         identity = peer.identity
+        row = db.execute(
+            "SELECT * FROM peer WHERE instance_id=?", (identity.instance_id,)
+        ).fetchone()
         db.execute(
             """INSERT INTO peer(instance_id, public_key, domain, revision, announced_revision)
                VALUES (?, ?, ?, ?, ?)
@@ -262,9 +286,11 @@ class FederationStore:
                 acknowledged_revision,
             ),
         )
+        if row and row["domain"] != peer.domain:
+            _write_event(db, "peer_rebound", _binding(row), peer, now)
         return peer
 
-    def save_peer(self, local, peer, *, allow_new=False, acknowledged_revision=0):
+    def save_peer(self, local, peer, now, *, allow_new=False, acknowledged_revision=0):
         with self._connection(write=True) as db:
             _, _, current = self._local(db)
             if local != current:
@@ -273,9 +299,41 @@ class FederationStore:
                 db,
                 current,
                 peer,
+                now,
                 allow_new=allow_new,
                 acknowledged_revision=acknowledged_revision,
             )
+
+    def record_conflict(self, previous, observed, now):
+        with self._connection(write=True) as db:
+            row = db.execute(
+                "SELECT * FROM peer WHERE instance_id=?",
+                (previous.identity.instance_id,),
+            ).fetchone()
+            if row and _binding(row) == previous:
+                _write_event(db, "peer_identity_conflict", previous, observed, now)
+
+    def binding_events(self, after_sequence, limit):
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT * FROM binding_event WHERE sequence>? ORDER BY sequence LIMIT ?",
+                (after_sequence, limit + 1),
+            ).fetchall()
+        items = [
+            FederationBindingEvent(
+                sequence=row["sequence"],
+                kind=row["kind"],
+                recorded_at=row["recorded_at"],
+                previous=InstanceBinding.model_validate_json(row["previous"]),
+                observed=InstanceBinding.model_validate_json(row["observed"]),
+            )
+            for row in rows[:limit]
+        ]
+        return FederationBindingEvents(
+            items=items,
+            next_after_sequence=items[-1].sequence if items else after_sequence,
+            has_more=len(rows) > limit,
+        )
 
     def peer(self, instance_id):
         with self._connection() as db:

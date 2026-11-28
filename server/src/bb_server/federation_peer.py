@@ -19,7 +19,7 @@ class PeerExchange:
     def call(self, peer, purpose, body, output_type, response_limit):
         key, local, _ = self.federation.store.local()
         identity = peer.identity
-        self.federation.https.prove(peer.domain, identity.instance_id)
+        self.federation.prove_peer(peer)
         call = PeerCall[type(body)](
             sender=local.instance_id,
             recipient=identity.instance_id,

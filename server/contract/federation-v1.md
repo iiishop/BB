@@ -29,3 +29,5 @@ A、B 都完成绑定后，两位管理员通过可信渠道交换完整 `instan
 `instance_id` 是原始 32 字节 Ed25519 公钥的 SHA-256 小写十六进制值。签名和公钥使用小写十六进制。签名原文由前缀 `BB federation v1/<purpose>\n` 和按键排序、无附加空白的 ASCII JSON 组成。用途分别为 `proof`、`invite`、`accept`、`rebind` 以及 `accept-receipt`、`rebind-receipt`。证明覆盖 `binding` 和 `nonce`，其他出站消息覆盖 `payload`。回执覆盖 `request_digest`，其值为相应请求签名原文的 SHA-256。身份、关系和未来业务数据应以 `instance_id` 为归属键。邀请码、域名、业务账号和群号均不可作为实例关系的主键。
 
 错误沿用 BB JSON 信封。常见状态为 403（配对授权不足或邀请目标错误）、409（已知密钥不符、绑定版本冲突或信任地址被占用）、422（无效输入）、502（HTTPS 验证或传输失败）和 503（该实例或其存储暂不可用）。业务认证、聊天、历史和队列继续使用原有单服入口。跨服业务操作和解除配对由后续阶段接入。
+
+四词核对输入、词表与需要跨管理进程重启保留的事件见 [实例核对词与本机绑定事件](federation-pairing-events-v1.md)。

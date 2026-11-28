@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,6 +23,7 @@ Signature = Annotated[
     str, Field(min_length=128, max_length=128, pattern=r"^[0-9a-f]{128}$")
 ]
 Revision = Annotated[int, Field(ge=1, le=9007199254740991)]
+EventSequence = Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class FederationModel(BaseModel):
@@ -44,6 +45,20 @@ class FederationStatus(FederationModel):
     identity: InstanceIdentity
     binding: InstanceBinding | None
     peers: list[InstanceBinding]
+
+
+class FederationBindingEvent(FederationModel):
+    sequence: Revision
+    kind: Literal["peer_rebound", "peer_identity_conflict"]
+    recorded_at: float
+    previous: InstanceBinding
+    observed: InstanceBinding
+
+
+class FederationBindingEvents(FederationModel):
+    items: list[FederationBindingEvent]
+    next_after_sequence: EventSequence
+    has_more: bool
 
 
 class BindDomain(FederationModel):
