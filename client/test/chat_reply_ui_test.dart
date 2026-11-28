@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -545,9 +547,37 @@ void main() {
       expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
       expect(find.byKey(MessageBubble.sheetCancelKey), findsOneWidget);
 
+      final Finder backdrop = find.byType(BackdropFilter);
+      expect(backdrop, findsOneWidget);
+      final BackdropFilter filter = tester.widget<BackdropFilter>(backdrop);
+      expect(filter.enabled, isTrue);
+      expect(filter.filter, ImageFilter.blur(sigmaX: 7, sigmaY: 7));
+      final AnimatedModalBarrier barrier = tester.widget<AnimatedModalBarrier>(
+        find.descendant(
+          of: backdrop,
+          matching: find.byType(AnimatedModalBarrier),
+        ),
+      );
+      expect(barrier.color.value, AppColors.ink.withValues(alpha: 0.26));
+      expect(
+        find.descendant(
+          of: backdrop,
+          matching: find.byKey(MessageBubble.replyActionKey),
+        ),
+        findsNothing,
+      );
+
       await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
       await tester.pumpAndSettle();
+      expect(backdrop, findsNothing);
       expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
+
+      await tester.longPress(peerBubble);
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(100, 100));
+      await tester.pumpAndSettle();
+      expect(backdrop, findsNothing);
+      expect(find.byKey(MessageBubble.sheetCancelKey), findsNothing);
 
       // Left-swipe -30px on own message -> springs back without entering reply.
       await tester.timedDrag(

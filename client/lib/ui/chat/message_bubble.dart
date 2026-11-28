@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -1007,11 +1008,18 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     }
     final String? copyText = _copyText;
     final String preview = messageQuotePreview(widget.message);
-    final String? action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    final NavigatorState navigator = Navigator.of(context);
+    final MaterialLocalizations localizations = MaterialLocalizations.of(
+      context,
+    );
+    final _MessageActionSheetRoute route = _MessageActionSheetRoute(
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: localizations.scrimLabel,
+      barrierOnTapHint: localizations.scrimOnTapHint(
+        localizations.bottomSheetLabel,
       ),
       builder: (BuildContext sheetContext) => SafeArea(
         child: Padding(
@@ -1177,6 +1185,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         ),
       ),
     );
+    final String? action = await navigator.push(route);
     _handleAction(action, returnFocusOnDismiss: false);
   }
 
@@ -1304,6 +1313,27 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       ),
     );
   }
+}
+
+class _MessageActionSheetRoute extends ModalBottomSheetRoute<String> {
+  _MessageActionSheetRoute({
+    required super.builder,
+    required super.capturedThemes,
+    required super.barrierLabel,
+    required super.barrierOnTapHint,
+  }) : super(
+         isScrollControlled: false,
+         backgroundColor: AppColors.surface,
+         shape: const RoundedRectangleBorder(
+           borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+         ),
+         modalBarrierColor: AppColors.ink.withValues(alpha: 0.26),
+       );
+
+  static final ImageFilter _blur = ImageFilter.blur(sigmaX: 7, sigmaY: 7);
+
+  @override
+  ImageFilter get filter => _blur;
 }
 
 /// Time or local send feedback in one fixed-height slot.
