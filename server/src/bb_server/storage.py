@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 logger = logging.getLogger(__name__)
 
 
@@ -90,6 +90,7 @@ def migrate(path: Path):
             (12, "012_chat_alerts.sql"),
             (13, "013_chat_replies.sql"),
             (14, "014_notice_changes.sql"),
+            (15, "015_federation_directory.sql"),
         ]:
             if version >= number:
                 continue
@@ -105,10 +106,17 @@ def migrate(path: Path):
             sql = (Path(__file__).parent / "migrations" / filename).read_text(
                 encoding="utf-8"
             )
-            # execute each statement in the current transaction; executescript commits first.
-            for statement in sql.split(";"):
-                if statement.strip():
-                    db.execute(statement)
+            # executescript commits first. SQLite's parser keeps trigger bodies
+            # together while each complete statement stays in this transaction.
+            fragments = sql.split(";")
+            pending = ""
+            for fragment in fragments[:-1]:
+                pending += fragment + ";"
+                if sqlite3.complete_statement(pending):
+                    db.execute(pending)
+                    pending = ""
+            if (pending + fragments[-1]).strip():
+                db.execute(pending + fragments[-1])
             db.execute(f"PRAGMA user_version={number}")
 
 

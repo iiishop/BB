@@ -43,6 +43,13 @@ def require_owner(group, account):
         fail(403, "forbidden")
 
 
+def require_inviter(db, group, account):
+    active(group)
+    chat_store.active_membership(db, account, group["conversation_id"])
+    if account != group["owner"] and not group["allow_member_invites"]:
+        fail(403, "forbidden")
+
+
 def profile(db, group, account):
     membership = db.execute(
         """SELECT active,membership_revision FROM chat_group_members
@@ -399,10 +406,7 @@ class Groups:
         conversation_id = body.conversation.id
         with connection(self.path, write=True) as db:
             group = by_id(db, conversation_id)
-            active(group)
-            chat_store.active_membership(db, account, conversation_id)
-            if account != group["owner"] and not group["allow_member_invites"]:
-                fail(403, "forbidden")
+            require_inviter(db, group, account)
             return invite(
                 db, group, account, body.accounts, chat_store.timestamp(self.clock)
             )

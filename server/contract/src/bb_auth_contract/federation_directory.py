@@ -1,0 +1,173 @@
+"""Client and direct-peer contracts for the federated directory and group requests."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints
+
+from .chat import Account
+from .conversation import GroupConversationId, GroupNumber
+from .federation import PUBLIC_PREFIX, Domain, FederationModel, Hex32
+from .group import Description, Name
+from .media import THUMB_MAX_BYTES
+
+CLIENT_PREFIX = "/chat/federation"
+PEER_PREFIX = PUBLIC_PREFIX + "/directory"
+LocalUserId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+RequestId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+Nickname = Annotated[str, Field(min_length=3, max_length=24)]
+AvatarVersion = Annotated[str, Field(pattern=r"^(identicon-v1|sha256)-[0-9a-f]{64}$")]
+Limit = Annotated[int, Field(ge=1, le=15)]
+AVATAR_BASE64_LIMIT = ((THUMB_MAX_BYTES + 2) // 3) * 4
+AVATAR_REPLY_LIMIT = AVATAR_BASE64_LIMIT + 2048
+
+
+class UserRef(FederationModel):
+    instance_id: Hex32
+    user_id: LocalUserId
+
+
+class GroupRef(FederationModel):
+    instance_id: Hex32
+    group_id: GroupConversationId
+
+
+class Origin(FederationModel):
+    instance_id: Hex32
+    domain: Domain | None
+
+
+class UserCard(FederationModel):
+    user: UserRef
+    account: Account
+    username: Nickname
+
+
+class UserPageQuery(FederationModel):
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)
+    ]
+    after_account: Account | None = None
+    limit: Limit = 15
+
+
+class UserSearch(UserPageQuery):
+    instance_id: Hex32 | None = None
+
+
+class FederatedUserPage(FederationModel):
+    items: list[UserCard] = Field(max_length=15)
+    next_after_account: Account | None
+
+
+class OriginUsers(FederatedUserPage):
+    origin: Origin
+
+
+class UserSearchResult(FederationModel):
+    local_instance_id: Hex32
+    pages: list[OriginUsers]
+    unavailable: list[Origin]
+
+
+class GroupLookup(FederationModel):
+    group_number: GroupNumber
+
+
+class FederatedGroupTarget(FederationModel):
+    group: GroupRef
+
+
+class GroupSummary(FederatedGroupTarget):
+    group_number: GroupNumber
+    name: Name
+    avatar_version: AvatarVersion
+
+
+class FederatedGroupProfile(GroupSummary):
+    description: Description
+
+
+class GroupHit(GroupSummary):
+    origin: Origin
+
+
+class LocatedGroup(FederatedGroupProfile):
+    origin: Origin
+
+
+class GroupSearchResult(FederationModel):
+    local_instance_id: Hex32
+    match: Literal["none", "unique", "multiple", "incomplete"]
+    profile: LocatedGroup | None
+    matches: list[GroupHit]
+    unavailable: list[Origin]
+
+
+class GroupAvatar(FederationModel):
+    mime_type: Literal["image/png", "image/jpeg"]
+    base64: str = Field(min_length=1, max_length=AVATAR_BASE64_LIMIT)
+    avatar_version: AvatarVersion
+
+
+class FederatedGroupInvite(FederatedGroupTarget):
+    user: UserRef
+
+
+class GroupRequest(FederatedGroupInvite):
+    request_id: RequestId
+    kind: Literal["invitation", "application"]
+    actor: UserRef
+    group_name: Name
+    created_at: str
+
+
+class InboxQuery(FederationModel):
+    before_request_id: RequestId | None = None
+    limit: Limit = 15
+
+
+class Inbox(InboxQuery):
+    instance_id: Hex32 | None = None
+
+
+class InvitationQuery(InboxQuery):
+    user: UserRef
+
+
+class RequestPage(FederationModel):
+    items: list[GroupRequest] = Field(max_length=15)
+    next_before_request_id: RequestId | None
+
+
+class OriginRequests(RequestPage):
+    origin: Origin
+
+
+class InboxResult(FederationModel):
+    local_instance_id: Hex32
+    pages: list[OriginRequests]
+    unavailable: list[Origin]
+
+
+class PeerCall[Body](FederationModel):
+    sender: Hex32
+    recipient: Hex32
+    nonce: Hex32
+    expires_at: Annotated[int, Field(ge=0, le=9007199254740991)]
+    body: Body
+
+
+class PeerResult[Body](FederationModel):
+    request_digest: Hex32
+    body: Body
+
+
+PEER = {
+    "users": (UserPageQuery, FederatedUserPage),
+    "user": (UserRef, UserCard | None),
+    "group-number": (GroupLookup, FederatedGroupProfile | None),
+    "group-profile": (FederatedGroupTarget, FederatedGroupProfile | None),
+    "group-avatar": (FederatedGroupTarget, GroupAvatar | None),
+    "apply": (FederatedGroupInvite, GroupRequest | None),
+    "invitations": (InvitationQuery, RequestPage),
+}

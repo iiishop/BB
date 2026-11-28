@@ -60,7 +60,7 @@ def _sign(key, purpose, data):
     return key.sign(signing_bytes(purpose, data)).hex()
 
 
-def _verify(identity, purpose, data, signature):
+def verify_signature(identity, purpose, data, signature):
     key = bytes.fromhex(identity.public_key)
     if identity.instance_id != instance_id(key):
         raise wrong_identity()
@@ -72,26 +72,26 @@ def _verify(identity, purpose, data, signature):
         raise wrong_identity() from None
 
 
-def _signed(key, purpose, payload):
+def sign_payload(key, purpose, payload):
     return Signed[type(payload)](
         payload=payload, signature=_sign(key, purpose, payload.model_dump())
     )
 
 
-def _digest(purpose, payload):
+def payload_digest(purpose, payload):
     return hashlib.sha256(signing_bytes(purpose, payload.model_dump())).hexdigest()
 
 
 def _receipt(key, purpose, payload):
-    data = {"request_digest": _digest(purpose, payload)}
+    data = {"request_digest": payload_digest(purpose, payload)}
     return Receipt(**data, signature=_sign(key, purpose + "-receipt", data))
 
 
 def _verify_receipt(identity, purpose, payload, receipt):
-    data = {"request_digest": _digest(purpose, payload)}
+    data = {"request_digest": payload_digest(purpose, payload)}
     if not secrets.compare_digest(receipt.request_digest, data["request_digest"]):
         raise wrong_identity()
-    _verify(identity, purpose + "-receipt", data, receipt.signature)
+    verify_signature(identity, purpose + "-receipt", data, receipt.signature)
 
 
 def _unreachable():
@@ -115,7 +115,7 @@ class FederationHTTPS:
             public_connection=self.connect,
         )
 
-    def post(self, domain, path, payload, response_type):
+    def post(self, domain, path, payload, response_type, *, response_limit=BODY_LIMIT):
         refused = False
         try:
             addresses = public_addresses(domain, self.resolver)
@@ -127,7 +127,7 @@ class FederationHTTPS:
                 connection.request(
                     "POST",
                     path,
-                    body=payload.model_dump_json().encode("ascii"),
+                    body=payload.model_dump_json().encode("utf-8"),
                     headers={"Content-Type": "application/json", **_NO_STORE},
                 )
                 response = connection.getresponse()
@@ -135,8 +135,8 @@ class FederationHTTPS:
                     if response.status in (403, 409):
                         refused = True
                     continue
-                body = response.read(BODY_LIMIT + 1)
-                if len(body) <= BODY_LIMIT:
+                body = response.read(response_limit + 1)
+                if len(body) <= response_limit:
                     return response_type.model_validate_json(body)
             except (OSError, http.client.HTTPException, ValidationError):
                 continue
@@ -155,7 +155,7 @@ class FederationHTTPS:
             or proof.binding.identity.instance_id != expected_id
         ):
             raise wrong_identity()
-        _verify(
+        verify_signature(
             proof.binding.identity,
             "proof",
             proof.model_dump(exclude={"signature"}),
@@ -206,7 +206,7 @@ class Federation:
         key, invite = self.store.create_invitation(
             own, recipient, now, int(now) + _INVITE_LIFETIME
         )
-        return _signed(key, "invite", invite)
+        return sign_payload(key, "invite", invite)
 
     def confirm(self, confirmation):
         key, own = self._bound()
@@ -217,7 +217,9 @@ class Federation:
             or invite.issuer.identity.instance_id == own.identity.instance_id
         ):
             raise ContractError(403, "invitation_rejected", "实例邀请与接受方不匹配")
-        _verify(invite.issuer.identity, "invite", invite.model_dump(), signed.signature)
+        verify_signature(
+            invite.issuer.identity, "invite", invite.model_dump(), signed.signature
+        )
         issuer = self.https.prove(
             confirmation.issuer_domain or invite.issuer.domain,
             invite.issuer.identity.instance_id,
@@ -231,7 +233,7 @@ class Federation:
             issuer_id=issuer.identity.instance_id,
         )
         receipt = self.https.post(
-            issuer.domain, _ACCEPT, _signed(key, "accept", acceptance), Receipt
+            issuer.domain, _ACCEPT, sign_payload(key, "accept", acceptance), Receipt
         )
         _verify_receipt(issuer.identity, "accept", acceptance, receipt)
         return self.store.save_peer(
@@ -244,7 +246,9 @@ class Federation:
         recipient = acceptance.recipient
         if recipient.identity == own.identity:
             raise conflict("self_pairing", "不能与本实例配对")
-        _verify(recipient.identity, "accept", acceptance.model_dump(), signed.signature)
+        verify_signature(
+            recipient.identity, "accept", acceptance.model_dump(), signed.signature
+        )
         self.store.check_invitation(acceptance, self.clock())
         if (
             self.https.prove(recipient.domain, recipient.identity.instance_id)
@@ -267,7 +271,9 @@ class Federation:
         if notice.recipient_id != own.identity.instance_id:
             raise wrong_identity()
         current = self.store.peer(binding.identity.instance_id)
-        _verify(current.identity, "rebind", notice.model_dump(), signed.signature)
+        verify_signature(
+            current.identity, "rebind", notice.model_dump(), signed.signature
+        )
         if current.identity != binding.identity:
             raise wrong_identity()
         if binding.revision > current.revision:
@@ -290,7 +296,7 @@ class Federation:
             peer = self.https.prove(peer.domain, peer.identity.instance_id)
             notice = BindingNotice(binding=own, recipient_id=peer.identity.instance_id)
             receipt = self.https.post(
-                peer.domain, _REBIND, _signed(key, "rebind", notice), Receipt
+                peer.domain, _REBIND, sign_payload(key, "rebind", notice), Receipt
             )
             _verify_receipt(peer.identity, "rebind", notice, receipt)
         except ContractError:

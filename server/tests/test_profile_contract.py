@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from bb_auth_contract.federation import PUBLIC_PREFIX
+from bb_auth_contract.federation_directory import PEER, PEER_PREFIX
 from fastapi.testclient import TestClient
 from test_profile import login
 
@@ -70,6 +71,7 @@ def test_openapi_snapshot_and_security_do_not_drift():
     peer_routes = {
         PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind")
     }
+    peer_routes.update(PEER_PREFIX + "/" + operation for operation in PEER)
     assert peer_routes <= schema["paths"].keys()
     for path, operations in schema["paths"].items():
         if path in peer_routes:

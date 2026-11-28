@@ -54,6 +54,8 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
                     "011_group_profile_revision.sql",
                     "012_chat_alerts.sql",
                     "013_chat_replies.sql",
+                        "014_notice_changes.sql",
+                        "015_federation_directory.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -101,7 +103,9 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
             Path,
             "read_text",
             lambda p, **kwargs: (
-                "" if p.name == "014_notice_changes.sql" else read_text(p, **kwargs)
+                ""
+                if p.name in {"014_notice_changes.sql", "015_federation_directory.sql"}
+                else read_text(p, **kwargs)
             ),
         )
         migrate(path)

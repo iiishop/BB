@@ -59,6 +59,11 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
     with sqlite3.connect(path) as db:
         db.execute("DROP TABLE chat_replies")
         db.execute("DROP TABLE chat_unread_alerts")
+        db.execute("DROP TABLE federation_group_requests")
+        db.execute("DROP TRIGGER users_create_federation_id")
+        db.execute("DROP TRIGGER users_keep_federation_id")
+        db.execute("DROP INDEX users_federation_id")
+        db.execute("ALTER TABLE users DROP COLUMN federation_id")
         db.execute("PRAGMA user_version=11")
     with TestClient(create_app(path)) as reopened:
         assert reopened.post(SUMMARY_PATH, headers=recipient[1], json={}).json() == {
