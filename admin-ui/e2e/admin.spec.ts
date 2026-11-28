@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Page, type Request, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import type { ActionPlan, AdminTask } from '../src/api/types';
 
 const INITIAL_PASSWORD = 'admin';
@@ -290,12 +290,12 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.getByLabel('密码', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByText('管理概览 / Overview')).toBeVisible();
   await expect(page.locator('nav .nav__link')).toHaveCount(2);
   await expect(page.locator('nav .nav__link').nth(0)).toHaveText('Home');
   await expect(page.locator('nav .nav__link').nth(1)).toHaveText('配置');
   await shot('04-home');
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('管理概览 / Overview')).toBeVisible();
 
   // Real stage B config/probe routes are available on the current baseline.
   const liveConfig = page.waitForResponse(
@@ -322,7 +322,7 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
 
   const workspaceReadsAfterLogout: string[] = [];
   const logoutResponse = page.waitForResponse((response) => response.url().endsWith('/admin/api/logout'));
-  const countWorkspaceReads = (request: Request) => {
+  const countWorkspaceReads = (request: { url(): string }) => {
     const pathname = new URL(request.url()).pathname;
     if (pathname.endsWith('/admin/api/logout')) workspaceReadsAfterLogout.length = 0;
     if (pathname.endsWith('/admin/api/public-config') || pathname.endsWith('/admin/api/tasks/current')) {
