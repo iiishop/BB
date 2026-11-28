@@ -13,6 +13,7 @@ def run(
     origin,
     account,
     peer,
+    switched,
     api,
     runtime,
     root,
@@ -133,8 +134,19 @@ def run(
                 "api": api,
                 "account": account,
                 "peer": peer,
+                "outsider": switched,
                 "images": [png((255, 0, 0)), png((0, 0, 255))],
                 "coverAsset": os.environ.get("BB_PROFILE_COVER_CLIENT_ASSET"),
+                **(
+                    {
+                        "replyFixture": {
+                            "python": str(Path(__file__).resolve().parents[3] / "server/.venv/bin/python"),
+                            "database": str(private / "server.db"),
+                        },
+                    }
+                    if os.environ.get("BB_PRODUCT_CASES") == "groups"
+                    else {}
+                ),
             }
         )
     )
@@ -153,7 +165,7 @@ def run(
         "operation-result",
         "download-result",
     ]
-    if os.environ.get("BB_PRODUCT_CASES") in {"installed", "profile-cover", "groups"}:
+    if os.environ.get("BB_PRODUCT_CASES") in {"installed", "profile-cover", "groups", "replies"}:
         cuts = []
     if os.environ.get("BB_PRODUCT_CASES") == "cover":
         import secrets
@@ -258,6 +270,7 @@ def run(
     name = {
         "profile-cover": "installed-profile-cover",
         "groups": "installed-groups",
+        "replies": "installed-replies",
     }.get(os.environ.get("BB_PRODUCT_CASES"), "installed-product")
     if child.returncode:
         record(name, status="FAIL", detail=stderr[-3000:])

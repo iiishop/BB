@@ -8,8 +8,8 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import ConfigDict, Field, model_validator
 
 from . import chat as v1
+from . import chat_alerts, cover, group, mentions, profile, replies
 from . import chat_query as query
-from . import cover, group, profile
 from .conversation import GroupConversationRef
 
 VERSION = "dea467-local-v2"
@@ -135,6 +135,18 @@ class Attachment(Protected, v1.LocalAttachment):
     pass
 
 
+class ListUnreadReplies(Protected, replies.UnreadRepliesQuery):
+    pass
+
+
+class ListDirectReplies(Protected, replies.DirectRepliesQuery):
+    pass
+
+
+class SendReply(Protected, replies.SendReply):
+    pass
+
+
 class Peer(Protected):
     account: v1.Account | None = None  # Legacy peer selector.
     conversation: query.ConversationRef | None = None
@@ -151,6 +163,18 @@ class Read(Peer, query.HistoryQuery):
 
 
 class Conversations(Protected, query.ConsumerConversationQuery):
+    pass
+
+
+class ListMentionGroups(Protected, chat_alerts.AlertSummaryQuery):
+    pass
+
+
+class ListMentions(Protected, mentions.MentionQuery):
+    pass
+
+
+class SendGroupMention(Protected, mentions.GroupMentionSend):
     pass
 
 
@@ -562,6 +586,21 @@ BUSINESS = {
         True,
     ),
     "list_users": ("/v2/chat/list_users", Users, Reply[v1.UserPage], 200, True),
+    "list_unread_replies": (
+        "/v2/chat/list_unread_replies",
+        ListUnreadReplies,
+        Reply[replies.UnreadReplyPage],
+        200,
+        True,
+    ),
+    "list_direct_replies": (
+        "/v2/chat/list_direct_replies",
+        ListDirectReplies,
+        Reply[replies.DirectReplyPage],
+        200,
+        True,
+    ),
+    "send_reply": ("/v2/chat/send_reply", SendReply, Reply[v1.ChatMessage], 200, True),
     "send_message": ("/v2/chat/send_message", Send, Reply[v1.ChatMessage], 200, True),
     "send_attachment": (
         "/v2/chat/send_attachment",
@@ -599,6 +638,27 @@ BUSINESS = {
     ),
     "events_read": ("/v2/events/read", EventsRead, Reply[EventPage], 200, True),
     "events_wait": ("/v2/events/wait", EventsWait, Reply[EventWait], 200, True),
+    "list_unread_mention_groups": (
+        "/v2/chat/list_unread_mention_groups",
+        ListMentionGroups,
+        Reply[chat_alerts.AlertSummaryPage],
+        200,
+        True,
+    ),
+    "list_unread_mentions": (
+        "/v2/chat/list_unread_mentions",
+        ListMentions,
+        Reply[mentions.MentionPage],
+        200,
+        True,
+    ),
+    "send_group_mention": (
+        "/v2/chat/send_group_mention",
+        SendGroupMention,
+        Reply[v1.GroupMessage],
+        200,
+        True,
+    ),
 }
 
 

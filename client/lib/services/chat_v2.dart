@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import '../models/group_models.dart';
+import '../models/mention_models.dart';
 import '../models/profile_models.dart';
+import '../models/reply_models.dart';
 import 'auth_session.dart';
 import 'chat_query.dart';
 import 'chat_delivery_remote.dart';
@@ -66,6 +68,29 @@ class ChatV2Router {
       'cursor',
       'limit',
     },
+    '/v2/chat/list_unread_mention_groups': <String>{
+      'expected_identity',
+      'after_conversation_id',
+      'limit',
+    },
+    '/v2/chat/list_unread_mentions': <String>{
+      'expected_identity',
+      'conversation_id',
+      'before_position',
+      'limit',
+    },
+    '/v2/chat/list_unread_replies': <String>{
+      'expected_identity',
+      'conversation_id',
+      'before_position',
+      'limit',
+    },
+    '/v2/chat/list_direct_replies': <String>{
+      'expected_identity',
+      'original_message_id',
+      'before_position',
+      'limit',
+    },
     '/v2/chat/get_message': <String>{'expected_identity', 'message_id'},
     '/v2/chat/get_context': <String>{
       'expected_identity',
@@ -82,6 +107,20 @@ class ChatV2Router {
       'expected_identity',
       'target_account',
       'conversation',
+      'operation_id',
+      'content',
+    },
+    '/v2/chat/send_group_mention': <String>{
+      'expected_identity',
+      'conversation',
+      'operation_id',
+      'mentioned_accounts',
+      'content',
+    },
+    '/v2/chat/send_reply': <String>{
+      'expected_identity',
+      'conversation',
+      'reply_to_message_id',
       'operation_id',
       'content',
     },
@@ -470,6 +509,80 @@ class ChatV2Router {
             unreadOnly: args.values['unread_only'] as bool,
             cursor: args.values['cursor'] as String?,
           ));
+      case '/v2/chat/list_unread_mention_groups':
+        return _queryReply(
+          expected,
+          service,
+          context.identity,
+          context.binding,
+          (_) async {
+            final page = await service.sharedConversations.listAlertSummary(
+              afterConversationId:
+                  args.values['after_conversation_id'] as String?,
+              limit: args.values['limit'] as int,
+              captured: context.identity,
+            );
+            return <String, dynamic>{
+              'items': [
+                for (final item in page.items)
+                  <String, dynamic>{
+                    'conversation_id': item.conversationId,
+                    'display_name': item.displayName,
+                    ...item.counts.toJson(),
+                  },
+              ],
+              'next_cursor': page.nextCursor,
+            };
+          },
+        );
+      case '/v2/chat/list_unread_mentions':
+        return _queryReply(
+          expected,
+          service,
+          context.identity,
+          context.binding,
+          (_) async {
+            final page = await service.sharedConversations.listGroupMentions(
+              conversation: ConversationRef.group(args.values['conversation_id'] as String),
+              beforePosition: args.values['before_position'] as int?,
+              limit: args.values['limit'] as int,
+              captured: context.identity,
+            );
+            return page.toJson();
+          },
+        );
+      case '/v2/chat/list_unread_replies':
+        return _queryReply(
+          expected,
+          service,
+          context.identity,
+          context.binding,
+          (_) async {
+            final page = await service.sharedConversations.listUnreadReplies(
+              conversationId: args.values['conversation_id'] as String,
+              beforePosition: args.values['before_position'] as int?,
+              limit: args.values['limit'] as int,
+              captured: context.identity,
+            );
+            return page.toJson((UnreadReply item) => item.toJson());
+          },
+        );
+      case '/v2/chat/list_direct_replies':
+        return _queryReply(
+          expected,
+          service,
+          context.identity,
+          context.binding,
+          (_) async {
+            final page = await service.sharedConversations.listDirectReplies(
+              originalMessageId: args.values['original_message_id'] as String,
+              beforePosition: args.values['before_position'] as int?,
+              limit: args.values['limit'] as int,
+              captured: context.identity,
+            );
+            return page.toJson((ReplyMessage item) => item.toJson());
+          },
+        );
       case '/v2/chat/get_message':
         return _queryReply(expected, service, context.identity, context.binding, (
           Set<String> created,
@@ -554,9 +667,15 @@ class ChatV2Router {
         );
         return _reply(expected, page.toJson());
       case '/v2/chat/send_message':
+      case '/v2/chat/send_group_mention':
+      case '/v2/chat/send_reply':
         final SendOutcome outcome = await service.sendBody(
           targetAccount: args.values['target_account'] as String,
           content: args.content!,
+          mentionedAccounts:
+              args.values['mentioned_accounts'] as List<String>? ??
+              const <String>[],
+          replyToMessageId: args.values['reply_to_message_id'] as String?,
           operationId: args.values['operation_id'] as String,
           expectedIdentity: expected,
         );
@@ -841,6 +960,50 @@ class ChatV2Router {
         args.values['unread_only'] = request.boolean('unread_only', false);
         args.values['cursor'] = request.raw['cursor'] == null ? null : request.opaque('cursor');
         if (args.values['after_account'] != '' && (order != 'account' || args.values['unread_only'] == true || args.values['cursor'] != null)) throw _validation('cursor');
+      case '/v2/chat/list_unread_mention_groups':
+        args.values['after_conversation_id'] = request.optionalString(
+          'after_conversation_id',
+          nullable: true,
+        );
+        final cursor = args.values['after_conversation_id'] as String?;
+        if (cursor != null && !isValidConversationId(cursor)) {
+          throw _validation('after_conversation_id');
+        }
+        args.values['limit'] = request.optionalInteger('limit', 1, 100) ?? 50;
+      case '/v2/chat/list_unread_mentions':
+        args.values['conversation_id'] = request.pattern(
+          'conversation_id',
+          groupConversationIdPattern,
+        );
+        args.values['before_position'] = request.nullableInteger(
+          'before_position',
+          1,
+          maxBindingRevision,
+        );
+        args.values['limit'] = request.optionalInteger('limit', 1, 100) ?? 50;
+      case '/v2/chat/list_unread_replies':
+        final String conversationId = request.string('conversation_id')!;
+        if (!isValidConversationId(conversationId)) {
+          throw _validation('conversation_id');
+        }
+        args.values['conversation_id'] = conversationId;
+        args.values['before_position'] = request.nullableInteger(
+          'before_position',
+          1,
+          maxBindingRevision,
+        );
+        args.values['limit'] = request.optionalInteger('limit', 1, 100) ?? 50;
+      case '/v2/chat/list_direct_replies':
+        args.values['original_message_id'] = request.pattern(
+          'original_message_id',
+          messageIdPattern,
+        );
+        args.values['before_position'] = request.nullableInteger(
+          'before_position',
+          1,
+          maxBindingRevision,
+        );
+        args.values['limit'] = request.optionalInteger('limit', 1, 100) ?? 50;
       case '/v2/chat/get_message':
         args.values['message_id'] = request.pattern(
           'message_id',
@@ -869,6 +1032,31 @@ class ChatV2Router {
         args.values['limit'] = request.optionalInteger('limit', 1, 100);
       case '/v2/chat/send_message':
         args.values['target_account'] = _chatTarget(request, args.expectedIdentity!.account, 'target_account');
+        args.values['operation_id'] = request.operationId('operation_id');
+        args.content = _content(request);
+      case '/v2/chat/send_group_mention':
+        final group = request.object('conversation', {'type', 'id'});
+        args.values['target_account'] =
+            ConversationRef.fromJson(group, requireGroup: true).id;
+        args.values['operation_id'] = request.operationId('operation_id');
+        final recipients = request.list('mentioned_accounts', 1, 100);
+        if (recipients.any(
+              (value) => value is! String || !isValidAccount(value),
+            ) ||
+            recipients.toSet().length != recipients.length) {
+          throw _validation('mentioned_accounts');
+        }
+        args.values['mentioned_accounts'] = recipients.cast<String>();
+        args.content = _content(request);
+      case '/v2/chat/send_reply':
+        args.values['target_account'] = _conversationTarget(
+          request,
+          args.expectedIdentity!.account,
+        );
+        args.values['reply_to_message_id'] = request.pattern(
+          'reply_to_message_id',
+          messageIdPattern,
+        );
         args.values['operation_id'] = request.operationId('operation_id');
         args.content = _content(request);
       case '/v2/chat/send_attachment':
@@ -1135,6 +1323,10 @@ class ChatV2Router {
     final conversation = request.raw['conversation'];
     if ((account == null) == (conversation == null)) throw _validation('conversation');
     if (account != null) return request.account(legacy);
+    return _conversationTarget(request, self);
+  }
+
+  String _conversationTarget(_Request request, String self) {
     final ref = request.object('conversation', {'type', 'id'});
     final id = ref['id'];
     if (id is! String) throw _validation('conversation');

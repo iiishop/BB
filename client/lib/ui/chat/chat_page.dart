@@ -13,8 +13,11 @@ import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
+import '../../models/mention_models.dart';
+import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
+import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/media_stream_proxy.dart';
 import '../../services/presence_directory.dart';
@@ -25,11 +28,13 @@ import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
 import 'chat_header.dart';
+import 'chat_reply_helpers.dart';
 import 'chat_system_entry.dart';
 import 'clipboard_paste.dart';
 import 'media_actions.dart';
 import 'media_save.dart';
 import 'media_viewer.dart';
+import 'mention_widgets.dart';
 import 'message_bubble.dart';
 import 'pending_send.dart';
 
@@ -44,6 +49,7 @@ class ChatPage extends StatefulWidget {
     required this.profile,
     this.shared,
     this.groups,
+    this.alerts,
     this.presence,
     this.openExternalStream,
     this.onMessagesChanged,
@@ -80,6 +86,9 @@ class ChatPage extends StatefulWidget {
   final ChatService chat;
   final SharedConversationService? shared;
   final GroupService? groups;
+
+  /// Shared account-level unread `@` / reply alert coordinator.
+  final MentionRecipientController? alerts;
 
   /// Navigates to a 1:1 direct chat when tapping a member in group profile.
   final Future<void> Function(ChatUser user)? onOpenDirectChat;
@@ -153,13 +162,17 @@ class ChatPage extends StatefulWidget {
   static const double headerAvatarSize = ChatHeader.headerAvatarSize;
   static const Key keyboardBodyKey = Key('chat-keyboard-body');
   static const Key mediaTransitionKey = Key('chat-media-transition');
+  static const Key alertJumpKey = FloatingAlertJumpButton.buttonKey;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _listViewportKey = GlobalKey();
+  final GlobalKey _timelineSliverKey = GlobalKey();
+  final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   final List<ChatMessage> _messages = <ChatMessage>[];
   final Set<String> _busyMedia = <String>{};
   final List<MediaStreamHandle> _streamHandles = <MediaStreamHandle>[];
@@ -169,6 +182,14 @@ class _ChatPageState extends State<ChatPage> {
   final ChatComposerController _composerController = ChatComposerController();
   List<PendingSend> _pending = <PendingSend>[];
   final Map<String, String> _operationByMessage = <String, String>{};
+  String? _composingReplyTargetId;
+  String? _highlightedMessageId;
+  MessageHighlightKind? _highlightedKind;
+  Timer? _highlightTimer;
+  Timer? _viewportAlertTimer;
+  Timer? _quoteSuppressTimer;
+  bool _jumpingToMessage = false;
+  bool _suppressViewportAlerts = false;
 
   /// Immutable page-level keys for the media thumbnails, so the viewer route
   /// can capture the tapped tile and expand it from its real position.
@@ -243,6 +264,7 @@ class _ChatPageState extends State<ChatPage> {
   int _groupAvatarTicket = 0;
   Uint8List? _groupAvatarBytes;
   Timer? _pollTimer;
+  MentionRecipientController? _ownedAlerts;
   late final ChatAvatarController _avatars;
 
   /// Highest contiguous server position whose page has been fetched.
@@ -294,6 +316,28 @@ class _ChatPageState extends State<ChatPage> {
 
   ConversationRef? get _conversation => widget.group?.conversation;
 
+  ConversationRef? get _alertConversation => _alertConversationFor(widget);
+
+  ConversationRef? _alertConversationFor(ChatPage page) {
+    if (page.group != null) {
+      return page.group!.conversation;
+    }
+    final String self = page.chat.selfAccount;
+    final String peer = page._peer?.account ?? '';
+    if (peer.isEmpty ||
+        peer == self ||
+        !isValidAccount(self) ||
+        !isValidAccount(peer)) {
+      return null;
+    }
+    return ConversationRef.direct(self, peer);
+  }
+
+  GlobalKey _rowKeyFor(String identity) =>
+      _rowKeys.putIfAbsent(identity, () => GlobalKey());
+  MentionRecipientController? get _effectiveAlerts =>
+      widget.alerts ?? _ownedAlerts;
+
   ConversationAccessController? get _access => widget.shared?.access;
 
   String get _consumerSession => 'ui:${widget.chat.selfAccount}:$_scopeId';
@@ -304,6 +348,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Both sides are requested once when the conversation opens. The AppBar and
     // every bubble read this same controller, so scrolling cannot add requests.
     final Iterable<String> initialAccounts = _isGroup
@@ -322,12 +367,69 @@ class _ChatPageState extends State<ChatPage> {
       _subscribeGroupUpdates();
       unawaited(_loadGroupAvatar());
     }
+    _attachAlerts();
     unawaited(_loadInitial());
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted && !_fetching && !_revoked) {
         unawaited(_pollNew());
       }
     });
+  }
+
+  void _attachAlerts() {
+    if (widget.alerts == null && widget.shared != null) {
+      _ownedAlerts ??= MentionRecipientController(shared: widget.shared!);
+    } else if (widget.alerts != null || widget.shared == null) {
+      _ownedAlerts?.dispose();
+      _ownedAlerts = null;
+    }
+    _effectiveAlerts?.addListener(_onAlertsChanged);
+    _syncConversationAlerts();
+  }
+
+  void _onAlertsChanged() {
+    if (mounted) {
+      setState(() {});
+      _syncConversationAlerts(refreshSummaryIfNeeded: false);
+      _scheduleViewportAlertCheck();
+    }
+  }
+
+  void _syncConversationAlerts({bool refreshSummaryIfNeeded = true}) {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conv = _alertConversation;
+    if (alerts == null || conv == null || _revoked) {
+      return;
+    }
+    if (refreshSummaryIfNeeded && widget.active) {
+      unawaited(
+        alerts.refreshSummary().then<void>(
+          (_) => _maybeRefreshDistinctCounts(),
+          onError: (_) {},
+        ),
+      );
+    } else {
+      _maybeRefreshDistinctCounts();
+    }
+  }
+
+  void _maybeRefreshDistinctCounts() {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conv = _alertConversation;
+    if (!mounted ||
+        alerts == null ||
+        conv == null ||
+        !widget.active ||
+        _revoked) {
+      return;
+    }
+    final AlertCounts counts = alerts.countsFor(conv.id);
+    if (!counts.hasAny) {
+      return;
+    }
+    if (!alerts.hasConversationAlertSnapshot(conv.id)) {
+      unawaited(alerts.refreshConversationAlerts(conv).catchError((_) => 0));
+    }
   }
 
   void _attachGroupAccess() {
@@ -484,6 +586,9 @@ class _ChatPageState extends State<ChatPage> {
       _routeCurrent = current;
       if (current) {
         _flushDisplayed();
+        _scheduleViewportAlertCheck();
+      } else {
+        _clearAlertViewport();
       }
     }
   }
@@ -494,6 +599,16 @@ class _ChatPageState extends State<ChatPage> {
     final String oldScope =
         oldWidget.group?.conversation.id ?? oldWidget._peer!.account;
     final String newScope = _scopeId;
+    if (oldScope != newScope ||
+        oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final ConversationRef? oldConversation = _alertConversationFor(oldWidget);
+      if (oldConversation != null) {
+        (oldWidget.alerts ?? _ownedAlerts)?.clearVisibleMessages(
+          oldConversation.id,
+        );
+      }
+    }
     if (oldWidget.shared?.access != widget.shared?.access) {
       _detachGroupAccess(oldWidget.shared?.access);
       if (_isGroup) {
@@ -519,12 +634,24 @@ class _ChatPageState extends State<ChatPage> {
         (oldWidget.group != null) != _isGroup) {
       _subscribeGroupUpdates();
     }
+    if (oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final MentionRecipientController? oldEffective =
+          oldWidget.alerts ?? _ownedAlerts;
+      oldEffective?.removeListener(_onAlertsChanged);
+      if (oldWidget.shared != widget.shared) {
+        _ownedAlerts?.dispose();
+        _ownedAlerts = null;
+      }
+      _attachAlerts();
+    }
     if (oldScope != newScope) {
       // Requests captured for the previous conversation must never write into
       // this page. A real navigation creates a new state; this guard also
       // covers a parent that reuses the widget with another target.
       _pageEpoch += 1;
       _revoked = false;
+      _highlightTimer?.cancel();
       _liveGroupProfile = null;
       _groupCounts = null;
       _groupCountsTicket += 1;
@@ -553,10 +680,20 @@ class _ChatPageState extends State<ChatPage> {
       _historyTicket += 1;
       _error = null;
       _loading = true;
+      _rowKeys.clear();
+      _composingReplyTargetId = null;
+      _highlightedMessageId = null;
+      _highlightedKind = null;
+      _highlightTimer?.cancel();
+      _viewportAlertTimer?.cancel();
+      _quoteSuppressTimer?.cancel();
+      _jumpingToMessage = false;
+      _suppressViewportAlerts = false;
       if (_isGroup) {
         _attachGroupAccess();
         unawaited(_loadGroupAvatar());
       }
+      _syncConversationAlerts();
       unawaited(_loadInitial());
     } else {
       final GroupConversationItem? oldGroup = oldWidget.group;
@@ -584,6 +721,10 @@ class _ChatPageState extends State<ChatPage> {
         // The pane just became visible again: only now do the arrivals that
         // were staged while it was hidden become display facts.
         _flushDisplayed();
+        _syncConversationAlerts();
+        _scheduleViewportAlertCheck();
+      } else if (oldWidget.active && !widget.active) {
+        _clearAlertViewport();
       }
       if (_isGroup &&
           (becameActive || membershipChanged || groupsServiceChanged)) {
@@ -594,6 +735,10 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clearAlertViewport();
+    _viewportAlertTimer?.cancel();
+    _quoteSuppressTimer?.cancel();
     unawaited(_groupUpdatesSub?.cancel());
     _groupUpdatesSub = null;
     if (widget._peer != null) {
@@ -602,6 +747,10 @@ class _ChatPageState extends State<ChatPage> {
         ..unwatch(widget._peer!.account);
     }
     _detachGroupAccess();
+    _effectiveAlerts?.removeListener(_onAlertsChanged);
+    _ownedAlerts?.dispose();
+    _ownedAlerts = null;
+    _highlightTimer?.cancel();
     _pollTimer?.cancel();
     _avatars
       ..removeListener(_onAvatarsChanged)
@@ -774,6 +923,7 @@ class _ChatPageState extends State<ChatPage> {
       _avatars.ensureAccounts(
         page.items.map((ChatMessage m) => m.senderAccount),
       );
+      _suppressViewportAlerts = true;
       setState(() {
         _mergeMessages(page.items);
         _fetchedThrough = page.items.isEmpty ? 0 : page.items.last.position;
@@ -787,7 +937,16 @@ class _ChatPageState extends State<ChatPage> {
       _forgetCommittedPending();
       widget.onMessagesChanged?.call(List<ChatMessage>.unmodifiable(_messages));
       _retryUnresolvedLookups();
-      _scrollToBottom(animate: false, force: true);
+      _scrollToBottom(
+        animate: false,
+        force: true,
+        onSettled: () {
+          if (mounted) {
+            _suppressViewportAlerts = false;
+            _scheduleViewportAlertCheck();
+          }
+        },
+      );
     } on AuthFailure catch (failure) {
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
@@ -860,7 +1019,10 @@ class _ChatPageState extends State<ChatPage> {
           if (added > 0) {
             _scrollController.jumpTo(beforePixels + added);
           }
+          _scheduleViewportAlertCheck();
         });
+      } else {
+        _scheduleViewportAlertCheck();
       }
     } catch (_) {
       if (mounted) {
@@ -953,7 +1115,19 @@ class _ChatPageState extends State<ChatPage> {
         );
       }
       if (arrived.isNotEmpty && wasNearBottom) {
-        _scrollToBottom(force: true);
+        _scrollToBottom(
+          force: true,
+          onSettled: () {
+            if (mounted && !_suppressViewportAlerts) {
+              _scheduleViewportAlertCheck();
+            }
+          },
+        );
+      } else if (arrived.isNotEmpty) {
+        _scheduleViewportAlertCheck();
+      }
+      if (arrived.isNotEmpty) {
+        _syncConversationAlerts();
       }
     } catch (_) {
       // Polling is best effort; the explicit refresh keeps the error visible.
@@ -1138,20 +1312,46 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   bool get _canConfirmDisplayed {
+    final AppLifecycleState? lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!mounted || !widget.active || _revoked || _modalCovers > 0) {
+      return false;
+    }
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
       return false;
     }
     return _modalRoute?.isCurrent ?? true;
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncConversationAlerts();
+      _flushDisplayed();
+      _scheduleViewportAlertCheck();
+    } else {
+      _clearAlertViewport();
+    }
+  }
+
+  void _clearAlertViewport() {
+    _viewportAlertTimer?.cancel();
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts != null && conversation != null) {
+      alerts.clearVisibleMessages(conversation.id);
+    }
+  }
+
   Future<T> _runCoveringRoute<T>(Future<T> Function() action) async {
     _modalCovers += 1;
+    _clearAlertViewport();
     try {
       return await action();
     } finally {
       if (mounted) {
         _modalCovers = math.max(0, _modalCovers - 1);
         _flushDisplayed();
+        _scheduleViewportAlertCheck();
       }
     }
   }
@@ -1434,36 +1634,61 @@ class _ChatPageState extends State<ChatPage> {
     if (_unseenNew > 0 && _isNearBottom) {
       setState(() => _unseenNew = 0);
     }
+    _scheduleViewportAlertCheck();
   }
 
-  void _scrollToBottom({bool animate = true, bool force = false}) {
+  void _scrollToBottom({
+    bool animate = true,
+    bool force = false,
+    VoidCallback? onSettled,
+  }) {
     if (!force && !_isNearBottom) {
+      onSettled?.call();
       return;
     }
     final int epoch = _scrollEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _applyBottomScroll(animate: animate, attempt: 0, epoch: epoch);
+      _applyBottomScroll(
+        animate: animate,
+        attempt: 0,
+        epoch: epoch,
+        onSettled: onSettled,
+      );
     });
   }
 
   void _goToLatest() {
     setState(() => _unseenNew = 0);
-    _scrollToBottom(animate: true, force: true);
+    _scrollToBottom(
+      animate: true,
+      force: true,
+      onSettled: _scheduleViewportAlertCheck,
+    );
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _scrollEpoch += 1;
-      // The reader took over: stop following the keyboard.
+      // The reader took over: stop following the keyboard and allow normal
+      // viewport alert confirmation as the reader scrolls manually.
       _pinBottomOnKeyboard = false;
+      _quoteSuppressTimer?.cancel();
+      _suppressViewportAlerts = false;
     }
     // The list is chronological, so the top edge is where the past lives.
     // `_loadOlder` guards itself against repeat entry.
     if (notification is ScrollUpdateNotification &&
+        !_jumpingToMessage &&
         notification.depth == 0 &&
         notification.metrics.pixels <= 240) {
       unawaited(_loadOlder());
+    }
+    if (notification.depth == 0 &&
+        !_suppressViewportAlerts &&
+        (notification is ScrollEndNotification ||
+            notification is ScrollUpdateNotification)) {
+      _scheduleViewportAlertCheck();
     }
     return false;
   }
@@ -1475,14 +1700,17 @@ class _ChatPageState extends State<ChatPage> {
     required bool animate,
     required int attempt,
     required int epoch,
+    VoidCallback? onSettled,
   }) {
     if (!mounted || !_scrollController.hasClients || epoch != _scrollEpoch) {
+      onSettled?.call();
       return;
     }
     final ScrollPosition position = _scrollController.position;
     final double target = position.maxScrollExtent;
     final double remaining = target - position.pixels;
     if (remaining.abs() <= 1) {
+      onSettled?.call();
       return;
     }
     if (animate && attempt == 0) {
@@ -1496,7 +1724,14 @@ class _ChatPageState extends State<ChatPage> {
             if (mounted &&
                 _scrollController.hasClients &&
                 epoch == _scrollEpoch) {
-              _applyBottomScroll(animate: false, attempt: 1, epoch: epoch);
+              _applyBottomScroll(
+                animate: false,
+                attempt: 1,
+                epoch: epoch,
+                onSettled: onSettled,
+              );
+            } else {
+              onSettled?.call();
             }
           });
       return;
@@ -1505,12 +1740,430 @@ class _ChatPageState extends State<ChatPage> {
     // over ~160ms; a short attempt budget would stop short of the bottom and
     // leave the newest message a few pixels below the fold.
     if (attempt >= 12) {
+      onSettled?.call();
       return;
     }
     _scrollController.jumpTo(target);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _applyBottomScroll(animate: false, attempt: attempt + 1, epoch: epoch);
+      _applyBottomScroll(
+        animate: false,
+        attempt: attempt + 1,
+        epoch: epoch,
+        onSettled: onSettled,
+      );
     });
+  }
+
+  void _enterReply(ChatMessage message) {
+    if (_revoked || message.id.isEmpty) {
+      return;
+    }
+    final String fallback = (message.senderUsername?.isNotEmpty ?? false)
+        ? message.senderUsername!
+        : _displayName;
+    final ReplyQuote quote = replyQuoteFromMessage(
+      message,
+      fallbackAuthor: fallback,
+    );
+    _composerController.setReplyTarget(quote);
+  }
+
+  void _setMessageHighlight(String messageId, MessageHighlightKind kind) {
+    _highlightTimer?.cancel();
+    setState(() {
+      _highlightedMessageId = messageId;
+      _highlightedKind = kind;
+    });
+    final bool reducedMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _highlightTimer = Timer(
+      Duration(milliseconds: reducedMotion ? 900 : 1400),
+      () {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          if (_highlightedMessageId == messageId) {
+            _highlightedMessageId = null;
+            _highlightedKind = null;
+          }
+        });
+      },
+    );
+  }
+
+  Future<void> _nextFrame() {
+    final Completer<void> completer = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return completer.future;
+  }
+
+  Future<bool> _scrollToMessage(
+    String messageId, {
+    required MessageHighlightKind highlightKind,
+  }) async {
+    final int epoch = _pageEpoch;
+    final int scrollEpoch = ++_scrollEpoch;
+    _pinBottomOnKeyboard = false;
+    final double? previousOffset = _scrollController.hasClients
+        ? _scrollController.offset
+        : null;
+    bool jumpIsCurrent() =>
+        mounted &&
+        _pageEpoch == epoch &&
+        _scrollEpoch == scrollEpoch &&
+        !_revoked;
+    bool restoreAfterFailure() {
+      if (jumpIsCurrent() &&
+          previousOffset != null &&
+          _scrollController.hasClients) {
+        final ScrollPosition position = _scrollController.position;
+        _scrollController.jumpTo(
+          previousOffset.clamp(
+            position.minScrollExtent,
+            position.maxScrollExtent,
+          ),
+        );
+      }
+      return false;
+    }
+
+    final ChatMessage? target = _messages.cast<ChatMessage?>().firstWhere(
+      (ChatMessage? m) => m?.id == messageId,
+      orElse: () => null,
+    );
+    if (target == null) {
+      return false;
+    }
+    final GlobalKey key = _rowKeyFor(target.identity);
+    final Key columnKey = _messageColumnKey(
+      target.operationId ??
+          _operationByMessage[target.identity] ??
+          target.identity,
+    );
+    final bool reducedMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    await _nextFrame();
+    int? previousDistance;
+    while (jumpIsCurrent() && _scrollController.hasClients) {
+      final BuildContext? sliverContext = _timelineSliverKey.currentContext;
+      final RenderSliverList? sliver =
+          sliverContext?.findRenderObject() as RenderSliverList?;
+      final int? index = (sliverContext?.widget as SliverList?)?.delegate
+          .findIndexByKey(columnKey);
+      final RenderBox? first = sliver?.firstChild;
+      final RenderBox? last = sliver?.lastChild;
+      if (sliver == null || index == null || first == null || last == null) {
+        return restoreAfterFailure();
+      }
+      final int firstIndex = sliver.indexOf(first);
+      final int lastIndex = sliver.indexOf(last);
+      if (index >= firstIndex && index <= lastIndex) {
+        break;
+      }
+      final bool earlier = index < firstIndex;
+      final int distance = earlier ? firstIndex - index : index - lastIndex;
+      if (previousDistance != null && distance >= previousDistance) {
+        return restoreAfterFailure();
+      }
+      previousDistance = distance;
+
+      // Move past the measured edge of the lazy list so the next layout
+      // reaches new rows even when a single message spans multiple screens.
+      final RenderBox edge = earlier ? first : last;
+      final ScrollPosition position = _scrollController.position;
+      final double start = RenderAbstractViewport.of(edge)
+          .getOffsetToReveal(edge, 0)
+          .offset;
+      final double offset =
+          start + (earlier ? -position.viewportDimension : edge.size.height);
+      position.jumpTo(
+        offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+      await _nextFrame();
+    }
+    if (!jumpIsCurrent() || !_scrollController.hasClients) {
+      return false;
+    }
+    final BuildContext? rowContext = key.currentContext;
+    if (rowContext == null || !rowContext.mounted) {
+      return restoreAfterFailure();
+    }
+    await Scrollable.ensureVisible(
+      rowContext,
+      alignment: 0.35,
+      duration: reducedMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+    if (!jumpIsCurrent()) {
+      return false;
+    }
+    await _nextFrame();
+    if (!jumpIsCurrent()) {
+      return false;
+    }
+    if (!_isMessageInForegroundViewport(target)) {
+      return restoreAfterFailure();
+    }
+    _setMessageHighlight(target.id, highlightKind);
+    return true;
+  }
+
+  Key _messageColumnKey(String bubbleKey) =>
+      ValueKey<String>('chat-column-$bubbleKey');
+
+  bool _isMessageInForegroundViewport(ChatMessage message) {
+    final RenderBox? viewportBox =
+        _listViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? itemBox =
+        _rowKeys[message.identity]?.currentContext?.findRenderObject()
+            as RenderBox?;
+    if (viewportBox == null ||
+        itemBox == null ||
+        !viewportBox.hasSize ||
+        !itemBox.hasSize ||
+        !viewportBox.attached ||
+        !itemBox.attached) {
+      return false;
+    }
+    final Offset topLeft = itemBox.localToGlobal(
+      Offset.zero,
+      ancestor: viewportBox,
+    );
+    final double top = topLeft.dy;
+    final double bottom = top + itemBox.size.height;
+    final double height = viewportBox.size.height;
+    return bottom > 8 && top < height - 8;
+  }
+
+  void _scheduleViewportAlertCheck() {
+    if (!mounted ||
+        _suppressViewportAlerts ||
+        _effectiveAlerts == null ||
+        _alertConversation == null) {
+      return;
+    }
+    _viewportAlertTimer?.cancel();
+    _viewportAlertTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) {
+        unawaited(_reportViewportVisibleAlerts());
+      }
+    });
+  }
+
+  Future<void> _reportViewportVisibleAlerts() async {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts == null ||
+        conversation == null ||
+        !_canConfirmDisplayed ||
+        _suppressViewportAlerts ||
+        _loading) {
+      return;
+    }
+    if (alerts.summaryLoadedOnce && !alerts.hasUnreadAlerts(conversation.id)) {
+      return;
+    }
+    final List<ChatMessage> visible = <ChatMessage>[
+      for (final ChatMessage message in _messages)
+        if (_isMessageInForegroundViewport(message)) message,
+    ];
+    if (visible.isEmpty) {
+      alerts.clearVisibleMessages(conversation.id);
+      return;
+    }
+    try {
+      await alerts.reportVisibleMessages(
+        conversation: conversation,
+        visibleMessages: visible,
+        isForegroundActive: _canConfirmDisplayed,
+      );
+    } catch (_) {
+      // Unacknowledged alerts stay visible and retryable on subsequent view checks.
+    }
+  }
+
+  Future<List<ChatMessage>?> _fetchContextWindow(String messageId) async {
+    final ConversationRef? groupConv = _conversation;
+    if (groupConv != null && widget.shared != null) {
+      final MessageContextRecord? record = await widget.shared!
+          .loadMessageContext(conversation: groupConv, messageId: messageId);
+      return record?.items;
+    }
+    final ContextResult? result = await widget.chat.query.getContext(
+      messageId: messageId,
+      beforeLimit: 25,
+      afterLimit: 25,
+    );
+    if (result == null) {
+      return null;
+    }
+    if (_isGroup) {
+      if (result.conversation != groupConv) {
+        return null;
+      }
+    } else if (result.peerAccount.isNotEmpty &&
+        result.peerAccount != widget._peer?.account) {
+      return null;
+    }
+    return result.items;
+  }
+
+  Future<void> _jumpToQuotedOriginal(String originalId) async {
+    if (_jumpingToMessage || _revoked) {
+      return;
+    }
+    final int epoch = _pageEpoch;
+    final String scope = _scopeId;
+    _jumpingToMessage = true;
+    _suppressViewportAlerts = true;
+    _quoteSuppressTimer?.cancel();
+    try {
+      final bool loaded = _messages.any((ChatMessage m) => m.id == originalId);
+      if (!loaded) {
+        final List<ChatMessage>? contextItems = await _fetchContextWindow(
+          originalId,
+        );
+        if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+          return;
+        }
+        if (contextItems == null ||
+            !contextItems.any((ChatMessage m) => m.id == originalId)) {
+          _showJumpError('原消息定位失败，未标记已读');
+          return;
+        }
+        _avatars.ensureAccounts(
+          contextItems.map((ChatMessage m) => m.senderAccount),
+        );
+        // Contract: quote context jumps inspect history without updating
+        // unread or alert confirmation watermarks.
+        setState(() {
+          _mergeMessages(contextItems);
+        });
+        widget.onMessagesChanged?.call(
+          List<ChatMessage>.unmodifiable(_messages),
+        );
+      }
+      final bool landed = await _scrollToMessage(
+        originalId,
+        highlightKind: MessageHighlightKind.quote,
+      );
+      if (!mounted) {
+        return;
+      }
+      if (!landed) {
+        _showJumpError('原消息定位失败，未标记已读');
+        return;
+      }
+      _quoteSuppressTimer = Timer(const Duration(milliseconds: 600), () {
+        if (mounted) {
+          _suppressViewportAlerts = false;
+        }
+      });
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        _showJumpError(failure.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showJumpError('原消息定位失败，未标记已读');
+      }
+    } finally {
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        _jumpingToMessage = false;
+        if (!(_quoteSuppressTimer?.isActive ?? false)) {
+          _suppressViewportAlerts = false;
+        }
+      }
+    }
+  }
+
+  Future<void> _jumpToNextAlert() async {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conversation = _alertConversation;
+    if (alerts == null ||
+        conversation == null ||
+        _jumpingToMessage ||
+        _revoked) {
+      return;
+    }
+    final int epoch = _pageEpoch;
+    final String scope = _scopeId;
+    setState(() => _jumpingToMessage = true);
+    _suppressViewportAlerts = true;
+    _quoteSuppressTimer?.cancel();
+    try {
+      final Set<String> loadedIds = <String>{
+        for (final ChatMessage m in _messages)
+          if (m.id.isNotEmpty) m.id,
+      };
+      final AlertJumpResolution? resolution = await alerts
+          .resolveNextJumpTarget(
+            conversation: conversation,
+            loadedMessageIds: loadedIds,
+            resetCursor: true,
+          );
+      if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+        return;
+      }
+      if (resolution == null) {
+        _showJumpError('本会话没有未读提醒了');
+        return;
+      }
+      final MessageContextRecord? contextRecord = resolution.context;
+      if (contextRecord != null) {
+        _avatars.ensureAccounts(
+          contextRecord.items.map((ChatMessage m) => m.senderAccount),
+        );
+        setState(() {
+          _mergeMessages(contextRecord.items);
+        });
+        widget.onMessagesChanged?.call(
+          List<ChatMessage>.unmodifiable(_messages),
+        );
+      }
+      final bool landed = await _scrollToMessage(
+        resolution.alert.messageId,
+        highlightKind: MessageHighlightKind.alert,
+      );
+      if (!mounted || epoch != _pageEpoch || scope != _scopeId) {
+        return;
+      }
+      if (!landed) {
+        _showJumpError('定位失败 · 未标记已读');
+        return;
+      }
+      _suppressViewportAlerts = false;
+      await _reportViewportVisibleAlerts();
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        _showJumpError(failure.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showJumpError('定位失败 · 未标记已读');
+      }
+    } finally {
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        setState(() => _jumpingToMessage = false);
+        _suppressViewportAlerts = false;
+      }
+    }
+  }
+
+  void _showJumpError(String message) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _saveAs(Attachment attachment) async {
@@ -1963,6 +2616,16 @@ class _ChatPageState extends State<ChatPage> {
         _scrollToBottom(animate: false, force: true);
       }
     }
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? alertConv = _alertConversation;
+    final UnreadAlert? latestAlert =
+        (alerts != null && alertConv != null && !_revoked)
+        ? alerts.latestAlertFor(alertConv.id)
+        : null;
+    final int alertJumpCount =
+        (alerts != null && alertConv != null && !_revoked)
+        ? alerts.unreadAlertMessageCountFor(alertConv.id)
+        : 0;
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -1999,22 +2662,49 @@ class _ChatPageState extends State<ChatPage> {
         child: Column(
           children: <Widget>[
             Expanded(
-              child: Stack(
-                children: <Widget>[
-                  Positioned.fill(child: _buildBody()),
-                  if (_unseenNew > 0)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: AppSpacing.sm,
-                      child: Center(
-                        child: _NewMessagesPill(
-                          count: _unseenNew,
-                          onTap: _goToLatest,
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints box) {
+                  final bool compactJump =
+                      MediaQuery.sizeOf(context).width < 600;
+                  final double jumpTop = (box.maxHeight * 0.30).clamp(
+                    12.0,
+                    math.max(12.0, box.maxHeight - 56.0),
+                  );
+                  return Stack(
+                    children: <Widget>[
+                      Positioned.fill(
+                        child: KeyedSubtree(
+                          key: _listViewportKey,
+                          child: _buildBody(),
                         ),
                       ),
-                    ),
-                ],
+                      if (latestAlert != null && alertJumpCount > 0)
+                        Positioned(
+                          right: compactJump ? 12 : 18,
+                          top: jumpTop,
+                          child: FloatingAlertJumpButton(
+                            latestAlert: latestAlert,
+                            unreadMessageCount: alertJumpCount,
+                            compact: compactJump,
+                            loading: _jumpingToMessage,
+                            onTap: _jumpToNextAlert,
+                          ),
+                        ),
+                      if (_unseenNew > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: AppSpacing.sm,
+                          child: Center(
+                            child: _NewMessagesPill(
+                              count: _unseenNew,
+                              onTap: _goToLatest,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
             ChatComposer(
@@ -2023,6 +2713,8 @@ class _ChatPageState extends State<ChatPage> {
               peerAccount: widget._peer?.account ?? '',
               conversation: _conversation,
               shared: widget.shared,
+              groups: widget.groups,
+              profile: widget.profile,
               draftKey: _scopeId,
               enabled: !_revoked,
               clipboard: widget.clipboard,
@@ -2031,6 +2723,13 @@ class _ChatPageState extends State<ChatPage> {
               onSent: _onSent,
               onSentOperations: _onSentOperations,
               onPendingChanged: _onPendingChanged,
+              onReplyTargetChanged: (ReplyQuote? target) {
+                if (mounted) {
+                  setState(() {
+                    _composingReplyTargetId = target?.messageId;
+                  });
+                }
+              },
             ),
           ],
         ),
@@ -2150,17 +2849,28 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
         ];
+        final ConversationRef? alertConv = _alertConversation;
+        final Map<String, UnreadAlert> alertsById =
+            (_effectiveAlerts != null && alertConv != null && !_revoked)
+            ? _effectiveAlerts!.alertsByMessageFor(alertConv.id)
+            : const <String, UnreadAlert>{};
         DateTime? previous;
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
+          final String rowId = entry.operationId ?? message.identity;
+          final bool highlighted = _highlightedMessageId == message.id;
           if (message.isSystem) {
             timeline.add(
               _readingColumn(
-                key: ValueKey<String>('chat-system-column-${message.identity}'),
-                child: ChatSystemEntry(
-                  key: ValueKey<String>('chat-system-${message.identity}'),
-                  text: message.systemText ?? '',
+                key: _messageColumnKey(rowId),
+                child: KeyedSubtree(
+                  key: _rowKeyFor(message.identity),
+                  child: ChatSystemEntry(
+                    key: ValueKey<String>('chat-system-${message.identity}'),
+                    text: message.systemText ?? '',
+                    highlighted: highlighted,
+                  ),
                 ),
               ),
             );
@@ -2206,7 +2916,6 @@ class _ChatPageState extends State<ChatPage> {
             previous = message.createdAt;
           }
           final Attachment? attachment = message.attachment;
-          final String bubbleKey = entry.operationId ?? message.identity;
           final bool pendingFirstFrame =
               entry.pending != null &&
               !_pendingEntered.contains(entry.operationId);
@@ -2215,7 +2924,7 @@ class _ChatPageState extends State<ChatPage> {
               entry.pending?.state == SendFeedbackState.failed &&
               !_confirmedFailedOperations.contains(entry.operationId);
           final Widget bubble = MessageBubble(
-            key: ValueKey<String>('chat-bubble-$bubbleKey'),
+            key: ValueKey<String>('chat-bubble-$rowId'),
             message: message,
             selfAccount: widget.chat.selfAccount,
             peerUsername: (message.senderUsername?.isNotEmpty ?? false)
@@ -2233,6 +2942,11 @@ class _ChatPageState extends State<ChatPage> {
             onRetry: entry.pending?.state == SendFeedbackState.failed
                 ? () => _composerController.retryFailed(entry.operationId!)
                 : null,
+            onReply: committed && !_revoked ? () => _enterReply(message) : null,
+            onTapQuote: committed ? _jumpToQuotedOriginal : null,
+            highlightKind: committed && highlighted ? _highlightedKind : null,
+            composingReplyTarget:
+                committed && _composingReplyTargetId == message.id,
             showAvatar: runStart,
             isRunEnd: runEnd,
             originKeyFor: (ChatMessage message, int? partIndex) =>
@@ -2258,22 +2972,26 @@ class _ChatPageState extends State<ChatPage> {
                 : null,
             localMediaPreview: _previewFor,
             mediaMaxWidth: mediaMaxWidth,
+            unreadAlert: committed ? alertsById[message.id] : null,
           );
           timeline.add(
             _readingColumn(
               // The keyed wrapper (not the inner row) is the ListView child, so a
               // day separator inserted above must not recreate the message element
               // and reset its entrance/feedback state.
-              key: ValueKey<String>('chat-column-$bubbleKey'),
+              key: _messageColumnKey(rowId),
               child: Padding(
-                key: ValueKey<String>('chat-row-$bubbleKey'),
+                key: ValueKey<String>('chat-row-$rowId'),
                 padding: EdgeInsets.only(top: runStart ? 10 : 2),
                 child: MessageEntrance(
-                  key: ValueKey<String>('chat-entrance-$bubbleKey'),
+                  key: ValueKey<String>('chat-entrance-$rowId'),
                   animate: entry.pending != null
                       ? pendingFirstFrame
                       : _animateIdentities.contains(message.identity),
-                  child: bubble,
+                  child: KeyedSubtree(
+                    key: committed ? _rowKeyFor(message.identity) : null,
+                    child: bubble,
+                  ),
                 ),
               ),
             ),
@@ -2307,8 +3025,9 @@ class _ChatPageState extends State<ChatPage> {
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: _onScrollNotification,
-            child: ListView(
+            child: _ChatTimeline(
               key: ChatPage.listKey,
+              sliverKey: _timelineSliverKey,
               controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md,
@@ -2383,6 +3102,22 @@ class _NewMessagesPill extends StatelessWidget {
 }
 
 /// One row in the visible timeline: a committed message or a local pending one.
+class _ChatTimeline extends ListView {
+  _ChatTimeline({
+    super.key,
+    super.controller,
+    super.padding,
+    required super.children,
+    required this.sliverKey,
+  });
+
+  final GlobalKey sliverKey;
+
+  @override
+  Widget buildChildLayout(BuildContext context) =>
+      SliverList(key: sliverKey, delegate: childrenDelegate);
+}
+
 class _TimelineEntry {
   const _TimelineEntry({required this.message, this.operationId, this.pending});
 

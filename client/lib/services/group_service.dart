@@ -12,6 +12,8 @@ import 'dart:typed_data';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import '../models/group_models.dart';
+import '../models/mention_models.dart';
+import '../models/reply_models.dart';
 import 'auth_session.dart';
 import 'avatar_cache.dart';
 import 'avatar_source.dart';
@@ -887,8 +889,7 @@ enum ServerEventDisposition {
 
 /// Pure-Dart shared conversation queries & revocable media byte store.
 ///
-/// Complements `ChatService` without touching `chat_service.dart` (owned by
-/// DEA-503): uses `ChatApiClient` and [ConversationAccessController] so group
+/// Uses `ChatApiClient` and [ConversationAccessController] so group
 /// conversations, history, and media caches respect membership revocation.
 class SharedConversationService {
   SharedConversationService({
@@ -896,6 +897,7 @@ class SharedConversationService {
     required this.session,
     required this.access,
     MediaSourceResolver? resolver,
+    this.durableChat,
   }) : _resolver = resolver ?? MediaSourceResolver() {
     access.registerPurger(_purgeMemoryForConversation);
   }
@@ -904,6 +906,7 @@ class SharedConversationService {
   final AuthSession session;
   final ConversationAccessController access;
   final MediaSourceResolver _resolver;
+  final ChatService? durableChat;
 
   final Map<String, Uint8List> _thumbCache = <String, Uint8List>{};
   final Map<String, Uint8List> _originalCache = <String, Uint8List>{};
@@ -1211,10 +1214,73 @@ class SharedConversationService {
     }
   }
 
+  Future<ReplyPage<UnreadReply>> listUnreadReplies({
+    required String conversationId,
+    int? beforePosition,
+    int limit = 50,
+    AuthIdentity? captured,
+  }) async {
+    final identity = _requireIdentity(captured);
+    if (!isValidConversationId(conversationId)) {
+      throw GroupService._validation('conversation_id', 'conversation_id 无效');
+    }
+    if (beforePosition != null && !isValidPositivePosition(beforePosition)) {
+      throw GroupService._validation(
+        'before_position',
+        'before_position 必须大于 0',
+      );
+    }
+    if (limit < 1 || limit > 100) {
+      throw GroupService._validation('limit', 'limit 必须在 1–100 之间');
+    }
+    final page = await api.listUnreadReplies(
+      token: identity.token,
+      conversationId: conversationId,
+      beforePosition: beforePosition,
+      limit: limit,
+    );
+    _requireIdentity(identity);
+    return page;
+  }
+
+  Future<ReplyPage<ReplyMessage>> listDirectReplies({
+    required String originalMessageId,
+    int? beforePosition,
+    int limit = 50,
+    AuthIdentity? captured,
+  }) async {
+    final identity = _requireIdentity(captured);
+    if (!isValidMessageId(originalMessageId)) {
+      throw GroupService._validation(
+        'original_message_id',
+        'original_message_id 无效',
+      );
+    }
+    if (beforePosition != null && !isValidPositivePosition(beforePosition)) {
+      throw GroupService._validation(
+        'before_position',
+        'before_position 必须大于 0',
+      );
+    }
+    if (limit < 1 || limit > 100) {
+      throw GroupService._validation('limit', 'limit 必须在 1–100 之间');
+    }
+    final page = await api.listDirectReplies(
+      token: identity.token,
+      originalMessageId: originalMessageId,
+      beforePosition: beforePosition,
+      limit: limit,
+    );
+    _requireIdentity(identity);
+    return page;
+  }
+
   Future<ChatMessage> sendGroupMessage({
     required ConversationRef conversation,
     required String clientNonce,
     required List<MessagePart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1223,6 +1289,13 @@ class SharedConversationService {
         status: 422,
         code: 'validation_error',
         message: '需要群会话 ID',
+      );
+    }
+    validateMentionAccounts(mentionedAccounts, isGroup: true);
+    if (replyToMessageId != null && !isValidMessageId(replyToMessageId)) {
+      throw GroupService._validation(
+        'reply_to_message_id',
+        'reply_to_message_id 无效',
       );
     }
     try {
@@ -1231,17 +1304,17 @@ class SharedConversationService {
         conversation: conversation,
         clientNonce: clientNonce,
         content: content,
+        mentionedAccounts: mentionedAccounts,
+        replyToMessageId: replyToMessageId,
       );
       if (!session.isCurrent(identity)) {
         throw staleIdentity;
       }
       return message;
     } on AuthFailure catch (failure) {
-      if (failure.status == 403 ||
-          failure.status == 404 ||
-          failure.code == 'group_unavailable') {
-        await access.revoke(identity.account, conversation.id);
-      }
+      await _recheckFailedGroupWrite(
+        conversation, identity, failure, replyToMessageId,
+      );
       rethrow;
     }
   });
@@ -1250,6 +1323,7 @@ class SharedConversationService {
     required ConversationRef conversation,
     required String clientNonce,
     required String mediaId,
+    String? replyToMessageId,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1260,12 +1334,19 @@ class SharedConversationService {
         message: '需要群会话 ID',
       );
     }
+    if (replyToMessageId != null && !isValidMessageId(replyToMessageId)) {
+      throw GroupService._validation(
+        'reply_to_message_id',
+        'reply_to_message_id 无效',
+      );
+    }
     try {
       final ChatMessage message = await api.sendConversationAttachment(
         token: identity.token,
         conversation: conversation,
         clientNonce: clientNonce,
         mediaId: mediaId,
+        replyToMessageId: replyToMessageId,
       );
       if (!session.isCurrent(identity)) {
         throw staleIdentity;
@@ -1273,14 +1354,35 @@ class SharedConversationService {
       access.registerMedia(identity.account, conversation.id, mediaId);
       return message;
     } on AuthFailure catch (failure) {
-      if (failure.status == 403 ||
-          failure.status == 404 ||
-          failure.code == 'group_unavailable') {
-        await access.revoke(identity.account, conversation.id);
-      }
+      await _recheckFailedGroupWrite(
+        conversation, identity, failure, replyToMessageId,
+      );
       rethrow;
     }
   });
+
+  Future<void> _recheckFailedGroupWrite(
+    ConversationRef conversation,
+    AuthIdentity identity,
+    AuthFailure failure,
+    String? replyToMessageId,
+  ) async {
+    if (failure.status == 404 && replyToMessageId != null) {
+      // The server also returns 404 for an unavailable original message.
+      // History access can confirm lost membership without exposing the quote.
+      try {
+        await loadConversationHistory(
+          conversation: conversation, limit: 1, captured: identity,
+        );
+      } on AuthFailure {
+        // The history check handles revocation. Preserve the send error.
+      }
+    } else if (failure.status == 403 ||
+        failure.status == 404 ||
+        failure.code == 'group_unavailable') {
+      await access.revoke(identity.account, conversation.id);
+    }
+  }
 
   /// Sends one ordered body message to a group and wraps the outcome with the
   /// same [SendOutcome] shape used by `ChatComposer` retries.
@@ -1288,9 +1390,14 @@ class SharedConversationService {
     required ConversationRef conversation,
     required List<OutgoingPart> content,
     required String operationId,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
+    final List<String> frozenMentions = List<String>.unmodifiable(
+      mentionedAccounts,
+    );
     if (!conversation.isGroup) {
       return SendOutcome(
         operationId: operationId,
@@ -1300,9 +1407,24 @@ class SharedConversationService {
           message: '需要群会话 ID',
         ),
         part: content,
+        mentionedAccounts: frozenMentions,
       );
     }
     try {
+      validateMentionAccounts(frozenMentions, isGroup: true);
+      final ChatService? sender = durableChat;
+      if (sender != null &&
+          (frozenMentions.isNotEmpty || replyToMessageId != null)) {
+        final SendOutcome outcome = await sender.sendBody(
+          targetAccount: conversation.id,
+          content: content,
+          mentionedAccounts: frozenMentions,
+          replyToMessageId: replyToMessageId,
+          operationId: operationId,
+        );
+        _requireIdentity(identity);
+        return outcome;
+      }
       final List<MessagePart> wireParts = <MessagePart>[];
       for (final OutgoingPart part in content) {
         if (part is OutgoingText) {
@@ -1322,14 +1444,21 @@ class SharedConversationService {
         conversation: conversation,
         clientNonce: operationId,
         content: wireParts,
+        mentionedAccounts: frozenMentions,
+        replyToMessageId: replyToMessageId,
         captured: identity,
       );
-      return SendOutcome(operationId: operationId, message: committed);
+      return SendOutcome(
+        operationId: operationId,
+        message: committed,
+        mentionedAccounts: frozenMentions,
+      );
     } on AuthFailure catch (failure) {
       return SendOutcome(
         operationId: operationId,
         failure: failure,
         part: content,
+        mentionedAccounts: frozenMentions,
       );
     }
   });
@@ -1340,6 +1469,7 @@ class SharedConversationService {
     required ConversationRef conversation,
     required OutgoingAttachment attachment,
     required String operationId,
+    String? replyToMessageId,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1355,6 +1485,17 @@ class SharedConversationService {
       );
     }
     try {
+      final ChatService? sender = durableChat;
+      if (sender != null && replyToMessageId != null) {
+        final SendOutcome outcome = await sender.sendAttachment(
+          targetAccount: conversation.id,
+          attachment: attachment,
+          operationId: operationId,
+          replyToMessageId: replyToMessageId,
+        );
+        _requireIdentity(identity);
+        return outcome;
+      }
       String? coverMediaId;
       if (attachment.cover != null) {
         final Attachment cover = await uploadConversationMedia(
@@ -1374,6 +1515,7 @@ class SharedConversationService {
         conversation: conversation,
         clientNonce: operationId,
         mediaId: uploaded.mediaId,
+        replyToMessageId: replyToMessageId,
         captured: identity,
       );
       return SendOutcome(operationId: operationId, message: committed);
@@ -1392,6 +1534,8 @@ class SharedConversationService {
     required ConversationRef conversation,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     String? operationSeed,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
@@ -1407,7 +1551,9 @@ class SharedConversationService {
       bodyOutcome = await sendGroupBodyOutcome(
         conversation: conversation,
         content: cleaned,
+        replyToMessageId: replyToMessageId,
         operationId: '$seed-b',
+        mentionedAccounts: mentionedAccounts,
         captured: identity,
       );
     }
@@ -1416,6 +1562,8 @@ class SharedConversationService {
         await sendGroupAttachmentOutcome(
           conversation: conversation,
           attachment: attachments[i],
+          replyToMessageId:
+              cleaned.isEmpty && i == 0 ? replyToMessageId : null,
           operationId: '$seed-a$i',
           captured: identity,
         ),
@@ -1427,6 +1575,245 @@ class SharedConversationService {
       operationSeed: seed,
     );
   });
+
+  /// Fetches one page of conversations that still have unread alerts
+  /// (`POST /chat/alerts/summary`).
+  Future<ClientAlertSummaryPage> listAlertSummary({
+    String? afterConversationId,
+    int limit = mentionDefaultPageLimit,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final ClientAlertSummaryPage page = await api.alertSummary(
+      token: identity.token,
+      afterConversationId: afterConversationId,
+      limit: limit.clamp(1, mentionMaxPageLimit),
+    );
+    if (!session.isCurrent(identity)) {
+      throw staleIdentity;
+    }
+    return page;
+  }
+
+  /// Pages through all conversations with remaining unread alerts, guarding
+  /// against non-advancing cursors.
+  Future<List<ClientAlertSummary>> listAllAlertSummaries({
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final List<ClientAlertSummary> summaries = <ClientAlertSummary>[];
+    final Set<String> seen = <String>{};
+    String? afterConversationId;
+    while (true) {
+      final ClientAlertSummaryPage page = await listAlertSummary(
+        afterConversationId: afterConversationId,
+        limit: mentionMaxPageLimit,
+        captured: identity,
+      );
+      for (final ClientAlertSummary item in page.items) {
+        final bool revoked =
+            item.conversation.isGroup &&
+            access.isRevoked(identity.account, item.conversationId);
+        if (!revoked && seen.add(item.conversationId)) {
+          summaries.add(item);
+        }
+      }
+      final String? next = page.nextCursor;
+      if (next == null) {
+        return List<ClientAlertSummary>.unmodifiable(summaries);
+      }
+      if (afterConversationId != null &&
+          next.compareTo(afterConversationId) <= 0) {
+        throw upstreamMalformed;
+      }
+      afterConversationId = next;
+    }
+  }
+
+  /// Fetches one reverse-ordered page of unread alerts in [conversation]
+  /// (`POST /chat/alerts/list`).
+  Future<AlertPage> listConversationAlerts({
+    required ConversationRef conversation,
+    int? beforePosition,
+    int limit = mentionDefaultPageLimit,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (conversation.isGroup &&
+        access.isRevoked(identity.account, conversation.id)) {
+      throw const AuthFailure(
+        status: 403,
+        code: 'forbidden',
+        message: '已无权查看该群未读提醒',
+      );
+    }
+    try {
+      final AlertPage page = await api.listAlerts(
+        token: identity.token,
+        conversation: conversation,
+        beforePosition: beforePosition,
+        limit: limit.clamp(1, mentionMaxPageLimit),
+      );
+      if (!session.isCurrent(identity)) {
+        throw staleIdentity;
+      }
+      return page;
+    } on AuthFailure catch (failure) {
+      if (conversation.isGroup &&
+          (failure.status == 403 ||
+              failure.status == 404 ||
+              failure.code == 'group_unavailable')) {
+        await access.revoke(identity.account, conversation.id);
+      }
+      rethrow;
+    }
+  }
+
+  /// Fetches one reverse-ordered page of unread mentions in a group
+  /// (`POST /chat/mentions/list`).
+  Future<MentionPage> listGroupMentions({
+    required ConversationRef conversation,
+    int? beforePosition,
+    int limit = mentionDefaultPageLimit,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (!conversation.isGroup) {
+      throw GroupService._validation('conversation', '需要群会话 ID');
+    }
+    if (access.isRevoked(identity.account, conversation.id)) {
+      throw const AuthFailure(
+        status: 404,
+        code: 'not_found',
+        message: '已无权查看该群提及记录',
+      );
+    }
+    try {
+      final MentionPage page = await api.listMentions(
+        token: identity.token,
+        conversation: conversation,
+        beforePosition: beforePosition,
+        limit: limit.clamp(1, mentionMaxPageLimit),
+      );
+      if (!session.isCurrent(identity)) {
+        throw staleIdentity;
+      }
+      return page;
+    } on AuthFailure catch (failure) {
+      if (failure.status == 403 ||
+          failure.status == 404 ||
+          failure.code == 'group_unavailable') {
+        await access.revoke(identity.account, conversation.id);
+      }
+      rethrow;
+    }
+  }
+
+  /// Submits exact foreground-visible alert message IDs (chunked by 100) to
+  /// `POST /chat/alerts/mark_seen` and returns the latest [AlertCounts].
+  Future<AlertCounts> markConversationAlertsSeen({
+    required ConversationRef conversation,
+    required List<String> messageIds,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (messageIds.isEmpty) {
+      throw GroupService._validation('message_ids', '至少需要一条消息 ID');
+    }
+    if (conversation.isGroup &&
+        access.isRevoked(identity.account, conversation.id)) {
+      throw const AuthFailure(
+        status: 403,
+        code: 'forbidden',
+        message: '已无权更新该群提醒已读状态',
+      );
+    }
+    final List<String> deduped = <String>[];
+    final Set<String> seen = <String>{};
+    for (final String id in messageIds) {
+      if (seen.add(id)) {
+        deduped.add(id);
+      }
+    }
+    try {
+      late AlertCounts latest;
+      for (int offset = 0; offset < deduped.length; offset += mentionMaxPageLimit) {
+        final int end = (offset + mentionMaxPageLimit).clamp(0, deduped.length);
+        latest = await api.markAlertsSeen(
+          token: identity.token,
+          conversation: conversation,
+          messageIds: deduped.sublist(offset, end),
+        );
+        if (!session.isCurrent(identity)) {
+          throw staleIdentity;
+        }
+      }
+      return latest;
+    } on AuthFailure catch (failure) {
+      if (conversation.isGroup &&
+          (failure.status == 403 ||
+              failure.status == 404 ||
+              failure.code == 'group_unavailable')) {
+        await access.revoke(identity.account, conversation.id);
+      }
+      rethrow;
+    }
+  }
+
+  /// Loads surrounding context for an unloaded conversation message via
+  /// `GET /messages/{message_id}/context`.
+  Future<MessageContextRecord?> loadMessageContext({
+    required ConversationRef conversation,
+    required String messageId,
+    int beforeLimit = 25,
+    int afterLimit = 25,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (conversation.isGroup &&
+        access.isRevoked(identity.account, conversation.id)) {
+      throw const AuthFailure(
+        status: 403,
+        code: 'forbidden',
+        message: '已无权查看该群历史上下文',
+      );
+    }
+    try {
+      final MessageContextRecord? record = await api.messageContext(
+        token: identity.token,
+        messageId: messageId,
+        beforeLimit: beforeLimit.clamp(0, 49),
+        afterLimit: afterLimit.clamp(0, 49),
+      );
+      if (!session.isCurrent(identity)) {
+        throw staleIdentity;
+      }
+      if (record == null) {
+        return null;
+      }
+      final bool matches = conversation.isGroup
+          ? record.conversation == conversation
+          : (record.conversation == conversation ||
+                (record.conversation == null &&
+                    record.peerAccount ==
+                        conversation.directPeerFor(identity.account)));
+      if (!matches) {
+        throw upstreamMalformed;
+      }
+      if (conversation.isGroup) {
+        for (final ChatMessage message in record.items) {
+          _registerMessageMedia(identity.account, conversation.id, message);
+        }
+      }
+      return record;
+    } on AuthFailure catch (failure) {
+      if (conversation.isGroup &&
+          (failure.status == 403 || failure.code == 'group_unavailable')) {
+        await access.revoke(identity.account, conversation.id);
+      }
+      rethrow;
+    }
+  }
 
   Future<Attachment> uploadConversationMedia({
     required ConversationRef conversation,

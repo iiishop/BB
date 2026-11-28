@@ -7,6 +7,7 @@ import 'dart:typed_data' show Uint8List;
 import '../config/media_policy.dart';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/mention_models.dart';
 import 'auth_session.dart';
 import 'install_safety_gate.dart';
 import 'chat_api_client.dart';
@@ -67,6 +68,7 @@ class SendOutcome {
     this.failure,
     this.part,
     this.attachment,
+    this.mentionedAccounts = const <String>[],
   });
 
   final String operationId;
@@ -78,6 +80,9 @@ class SendOutcome {
 
   /// Original attachment (attachment sends only) for a retry.
   final OutgoingAttachment? attachment;
+
+  /// Original unique group mention accounts (body sends only) for a retry.
+  final List<String> mentionedAccounts;
 
   bool get succeeded => message != null;
 }
@@ -1555,12 +1560,16 @@ class ChatService {
   Future<SendOutcome> sendBody({
     required String targetAccount,
     required List<OutgoingPart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
   }) => InstallSafetyGate.instance.protect(
     () => _sendBody(
       targetAccount: targetAccount,
       content: content,
+      mentionedAccounts: mentionedAccounts,
+      replyToMessageId: replyToMessageId,
       operationId: operationId,
       expectedIdentity: expectedIdentity,
     ),
@@ -1569,9 +1578,21 @@ class ChatService {
   Future<SendOutcome> _sendBody({
     required String targetAccount,
     required List<OutgoingPart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
   }) async {
+    validateMentionAccounts(
+      mentionedAccounts,
+      isGroup: isGroupId(targetAccount),
+    );
+    final List<String> frozenMentions = List<String>.unmodifiable(
+      mentionedAccounts.toList()..sort(),
+    );
+    if (replyToMessageId != null && !isValidMessageId(replyToMessageId)) {
+      throw _validation('reply_to_message_id 必须是有效的消息 ID');
+    }
     final AuthIdentity? maybeCurrent = session.identity;
     if (maybeCurrent == null) {
       throw unauthenticated;
@@ -1595,7 +1616,12 @@ class ChatService {
     if (cleaned.isEmpty) {
       throw _validation('正文不能为空');
     }
-    final String sourceDigest = _digestOfBody(targetAccount, cleaned);
+    final String sourceDigest = _digestOfBody(
+      targetAccount,
+      cleaned,
+      mentionedAccounts: frozenMentions,
+      replyToMessageId: replyToMessageId,
+    );
     ChatOperationRecord? record = await ledger.operation(account, opId);
     final String? owner = await ledger.accountForOperation(opId);
     if (owner != null && owner != account) {
@@ -1614,6 +1640,7 @@ class ChatService {
           operationId: opId,
           message: record.message,
           part: cleaned,
+          mentionedAccounts: frozenMentions,
         );
       }
       if (record.state == 'failed' && record.errorStatus == 409) {
@@ -1669,6 +1696,8 @@ class ChatService {
           state: 'prepared',
           sourceDigest: sourceDigest,
           parts: _storedParts(cleaned, mediaIds),
+          mentionedAccounts: frozenMentions,
+          replyToMessageId: replyToMessageId,
           resolvedMediaIds: List<String>.from(mediaIds),
           attempts: (record?.attempts ?? 0) + 1,
           createdAt: record?.createdAt ?? _clock(),
@@ -1686,6 +1715,8 @@ class ChatService {
       state: 'prepared',
       sourceDigest: sourceDigest,
       parts: _storedParts(cleaned, mediaIds),
+      mentionedAccounts: frozenMentions,
+      replyToMessageId: replyToMessageId,
       resolvedMediaIds: mediaIds,
       attempts: (record?.attempts ?? 0) + 1,
       message: record?.message,
@@ -1702,6 +1733,7 @@ class ChatService {
       record,
       () => _submitBody(captured, account, record!, cleaned, mediaIds),
       parts: cleaned,
+      mentionedAccounts: frozenMentions,
     );
     await requireSameGroupMembership(captured, member);
     return outcome;
@@ -1730,6 +1762,7 @@ class ChatService {
     Future<SendOutcome> Function() submit, {
     List<OutgoingPart>? parts,
     OutgoingAttachment? attachment,
+    List<String> mentionedAccounts = const <String>[],
   }) async {
     try {
       return await submit();
@@ -1746,6 +1779,7 @@ class ChatService {
           message: latest!.message!.withOperationId(record.operationId),
           part: parts,
           attachment: attachment,
+          mentionedAccounts: mentionedAccounts,
         );
       }
       rethrow;
@@ -1759,16 +1793,27 @@ class ChatService {
     required String targetAccount,
     required String clientNonce,
     required List<MessagePart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
         final message = isGroupId(targetAccount)
             ? await api.sendConversationMessage(
-                token: captured.token, conversation: ConversationRef.group(targetAccount),
-                clientNonce: clientNonce, content: content)
+                token: captured.token,
+                conversation: ConversationRef.group(targetAccount),
+                clientNonce: clientNonce,
+                content: content,
+                mentionedAccounts: mentionedAccounts,
+                replyToMessageId: replyToMessageId,
+              )
             : await api.sendMessage(
-                token: captured.token, targetAccount: targetAccount,
-                clientNonce: clientNonce, content: content);
+                token: captured.token,
+                targetAccount: targetAccount,
+                clientNonce: clientNonce,
+                content: content,
+                replyToMessageId: replyToMessageId,
+              );
         return _associatedMessage(
           message,
           captured.account,
@@ -1803,16 +1848,25 @@ class ChatService {
     required String targetAccount,
     required String clientNonce,
     required String mediaId,
+    String? replyToMessageId,
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
         final message = isGroupId(targetAccount)
             ? await api.sendConversationAttachment(
-                token: captured.token, conversation: ConversationRef.group(targetAccount),
-                clientNonce: clientNonce, mediaId: mediaId)
+                token: captured.token,
+                conversation: ConversationRef.group(targetAccount),
+                clientNonce: clientNonce,
+                mediaId: mediaId,
+                replyToMessageId: replyToMessageId,
+              )
             : await api.sendAttachment(
-                token: captured.token, targetAccount: targetAccount,
-                clientNonce: clientNonce, mediaId: mediaId);
+                token: captured.token,
+                targetAccount: targetAccount,
+                clientNonce: clientNonce,
+                mediaId: mediaId,
+                replyToMessageId: replyToMessageId,
+              );
         return _associatedMessage(
           message,
           captured.account,
@@ -1893,6 +1947,7 @@ class ChatService {
           operationId: record.operationId,
           message: resolved.message,
           part: content,
+          mentionedAccounts: record.mentionedAccounts,
         );
       }
     }
@@ -1902,6 +1957,8 @@ class ChatService {
         targetAccount: record.targetAccount,
         clientNonce: record.operationId,
         content: parts,
+        mentionedAccounts: record.mentionedAccounts,
+        replyToMessageId: record.replyToMessageId,
       );
       // The remote commit already happened under the captured identity. Record
       // it in the original account's ledger first; a later switch only turns
@@ -1918,6 +1975,7 @@ class ChatService {
         operationId: record.operationId,
         message: message,
         part: content,
+        mentionedAccounts: record.mentionedAccounts,
       );
     } on AuthFailure catch (failure) {
       if (_isUncertain(failure)) {
@@ -1938,6 +1996,7 @@ class ChatService {
             operationId: record.operationId,
             message: resolved.message,
             part: content,
+            mentionedAccounts: record.mentionedAccounts,
           );
         }
         // Identical retry with the same nonce: at most one message commits.
@@ -1947,6 +2006,8 @@ class ChatService {
             targetAccount: record.targetAccount,
             clientNonce: record.operationId,
             content: parts,
+            mentionedAccounts: record.mentionedAccounts,
+            replyToMessageId: record.replyToMessageId,
           );
           await _succeed(account, record, message);
           if (!session.isCurrent(captured)) {
@@ -1956,6 +2017,7 @@ class ChatService {
             operationId: record.operationId,
             message: message,
             part: content,
+            mentionedAccounts: record.mentionedAccounts,
           );
         } on AuthFailure catch (again) {
           if (_isUncertain(again)) {
@@ -1983,12 +2045,14 @@ class ChatService {
   Future<SendOutcome> sendAttachment({
     required String targetAccount,
     required OutgoingAttachment attachment,
+    String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
   }) => InstallSafetyGate.instance.protect(
     () => _sendAttachment(
       targetAccount: targetAccount,
       attachment: attachment,
+      replyToMessageId: replyToMessageId,
       operationId: operationId,
       expectedIdentity: expectedIdentity,
     ),
@@ -1997,9 +2061,13 @@ class ChatService {
   Future<SendOutcome> _sendAttachment({
     required String targetAccount,
     required OutgoingAttachment attachment,
+    String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
   }) async {
+    if (replyToMessageId != null && !isValidMessageId(replyToMessageId)) {
+      throw _validation('reply_to_message_id 必须是有效的消息 ID');
+    }
     final AuthIdentity? maybeCurrent = session.identity;
     if (maybeCurrent == null) {
       throw unauthenticated;
@@ -2016,7 +2084,11 @@ class ChatService {
     final ExpectedIdentity currentIdentity = context.binding.identity;
     final String opId = operationId ?? newOperationId('a');
     _validateOperationId(opId);
-    final String sourceDigest = _digestOfAttachment(targetAccount, attachment);
+    final String sourceDigest = _digestOfAttachment(
+      targetAccount,
+      attachment,
+      replyToMessageId: replyToMessageId,
+    );
     ChatOperationRecord? record = await ledger.operation(account, opId);
     final String? owner = await ledger.accountForOperation(opId);
     if (owner != null && owner != account) {
@@ -2113,6 +2185,7 @@ class ChatService {
         state: 'prepared',
         sourceDigest: sourceDigest,
         parts: const <Map<String, dynamic>>[],
+        replyToMessageId: replyToMessageId,
         attachmentSource: <String, dynamic>{
           'filename': filename,
           'mime_type': mimeType,
@@ -2133,6 +2206,7 @@ class ChatService {
       state: 'prepared',
       sourceDigest: sourceDigest,
       parts: const <Map<String, dynamic>>[],
+      replyToMessageId: replyToMessageId,
       attachmentSource: <String, dynamic>{
         'filename': filename,
         'mime_type': mimeType,
@@ -2193,6 +2267,7 @@ class ChatService {
         targetAccount: record.targetAccount,
         clientNonce: record.operationId,
         mediaId: record.resolvedMediaId!,
+        replyToMessageId: record.replyToMessageId,
       );
       await _succeed(account, record, message);
       if (!session.isCurrent(captured)) {
@@ -2233,6 +2308,7 @@ class ChatService {
             targetAccount: record.targetAccount,
             clientNonce: record.operationId,
             mediaId: record.resolvedMediaId!,
+            replyToMessageId: record.replyToMessageId,
           );
           await _succeed(account, record, message);
           if (!session.isCurrent(captured)) {
@@ -2271,12 +2347,16 @@ class ChatService {
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     String? operationSeed,
   }) => InstallSafetyGate.instance.protect(
     () => _sendComposed(
       targetAccount: targetAccount,
       body: body,
       attachments: attachments,
+      mentionedAccounts: mentionedAccounts,
+      replyToMessageId: replyToMessageId,
       operationSeed: operationSeed,
     ),
   );
@@ -2285,8 +2365,17 @@ class ChatService {
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
     String? operationSeed,
   }) async {
+    validateMentionAccounts(
+      mentionedAccounts,
+      isGroup: isGroupId(targetAccount),
+    );
+    final List<String> frozenMentions = List<String>.unmodifiable(
+      mentionedAccounts,
+    );
     final AuthIdentity? captured = session.identity;
     if (captured == null) {
       throw unauthenticated;
@@ -2304,12 +2393,15 @@ class ChatService {
           operationId: '$seed-b',
           failure: unauthenticated,
           part: cleaned,
+          mentionedAccounts: frozenMentions,
         );
       } else {
         try {
           bodyOutcome = await sendBody(
             targetAccount: targetAccount,
             content: cleaned,
+            mentionedAccounts: frozenMentions,
+            replyToMessageId: replyToMessageId,
             operationId: '$seed-b',
           );
         } on AuthFailure catch (failure) {
@@ -2317,6 +2409,7 @@ class ChatService {
             operationId: '$seed-b',
             failure: failure,
             part: cleaned,
+            mentionedAccounts: frozenMentions,
           );
         }
       }
@@ -2337,6 +2430,8 @@ class ChatService {
           await sendAttachment(
             targetAccount: targetAccount,
             attachment: attachments[i],
+            replyToMessageId:
+                cleaned.isEmpty && i == 0 ? replyToMessageId : null,
             operationId: '$seed-a$i',
           ),
         );
@@ -2383,6 +2478,7 @@ class ChatService {
         operationId: record.operationId,
         message: resolved.message,
         part: content,
+        mentionedAccounts: record.mentionedAccounts,
       );
     }
     await _markUncertain(account, record);
@@ -3194,7 +3290,12 @@ class ChatService {
     return _coverExtractor.extract(path: path, filename: video.filename);
   }
 
-  String _digestOfBody(String targetAccount, List<OutgoingPart> content) {
+  String _digestOfBody(
+    String targetAccount,
+    List<OutgoingPart> content, {
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
+  }) {
     final List<Map<String, dynamic>> canonical = <Map<String, dynamic>>[
       for (final OutgoingPart part in content)
         if (part is OutgoingText)
@@ -3208,6 +3309,9 @@ class ChatService {
           'kind': 'message',
           'target': targetAccount,
           'content': canonical,
+          if (mentionedAccounts.isNotEmpty)
+            'mentioned_accounts': mentionedAccounts,
+          'reply_to_message_id': ?replyToMessageId,
         }),
       ),
     );
@@ -3215,8 +3319,9 @@ class ChatService {
 
   String _digestOfAttachment(
     String targetAccount,
-    OutgoingAttachment attachment,
-  ) {
+    OutgoingAttachment attachment, {
+    String? replyToMessageId,
+  }) {
     return sha256Hex(
       utf8.encode(
         _canonical(<String, dynamic>{
@@ -3224,6 +3329,7 @@ class ChatService {
           'target': targetAccount,
           'source': attachment.source.toJson(),
           'cover': attachment.cover?.toJson(),
+          'reply_to_message_id': ?replyToMessageId,
         }),
       ),
     );
