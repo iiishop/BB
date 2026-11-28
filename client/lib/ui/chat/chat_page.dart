@@ -2855,6 +2855,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ? _effectiveAlerts!.alertsByMessageFor(alertConv.id)
             : const <String, UnreadAlert>{};
         ChatMessage? previous;
+        // Count across the merged history, before the sliver lays out any rows.
+        int messagesSinceTimeLabel = 0;
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
@@ -2881,16 +2883,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final bool runEnd =
               index == entries.length - 1 || !sameRun(index, index + 1);
           if (committed) {
+            messagesSinceTimeLabel += 1;
             final bool firstOfDay = shouldShowDaySeparator(
               previous?.createdAt,
               message.createdAt,
             );
             if (firstOfDay ||
+                messagesSinceTimeLabel > 20 ||
                 shouldShowGapLabel(
                   previous?.createdAt,
                   message.createdAt,
                   sameSender: previous?.senderAccount == message.senderAccount,
                 )) {
+              messagesSinceTimeLabel = 0;
               final String label = firstOfDay
                   ? '${formatDaySeparator(message.createdAt)} '
                         '${formatClockTime(message.createdAt)}'

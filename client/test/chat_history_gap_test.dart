@@ -16,7 +16,7 @@ const ChatUser _bob = ChatUser(
   presence: Presence.online,
 );
 
-/// Positions 1..1000, alternating sender.
+/// Positions 1..1000, alternating sender with pauses at 889 and 954.
 List<ChatMessage> thousandMessages() {
   final DateTime base = DateTime.utc(2026, 1, 1, 12);
   return <ChatMessage>[
@@ -26,7 +26,12 @@ List<ChatMessage> thousandMessages() {
         position: position,
         senderAccount: position.isEven ? _self.account : _bob.account,
         targetAccount: position.isEven ? _bob.account : _self.account,
-        createdAt: base.add(Duration(seconds: position)),
+        createdAt: base.add(
+          Duration(
+            seconds: position,
+            minutes: (position >= 889 ? 12 : 0) + (position >= 954 ? 12 : 0),
+          ),
+        ),
         kind: ChatMessageKind.body,
         parts: <MessagePart>[TextPart('m$position')],
       ),
@@ -101,14 +106,23 @@ void main() {
     await pumpChat(tester, chat);
     expect(chat.beforeCalls, hasLength(1));
     final Finder list = find.byKey(ChatPage.listKey);
-    const Key boundaryTime = ValueKey<String>('chat-time-column-m901@901');
+    Key timeKey(int position) =>
+        ValueKey<String>('chat-time-column-m$position@$position');
     Iterable<Key?> timelineKeys() =>
         (tester.widget<ListView>(list).childrenDelegate
                 as SliverChildListDelegate)
             .children
             .map((Widget row) => row.key);
     // The initial day label exists even when the first row is off screen.
-    expect(timelineKeys(), contains(boundaryTime));
+    expect(timelineKeys(), contains(timeKey(901)));
+    expect(timelineKeys(), contains(timeKey(922)));
+    final Finder stableTime = find.byKey(timeKey(996));
+    final Finder stableMessage = find.text('m996');
+    expect(stableTime, findsOneWidget);
+    expect(
+      tester.getBottomLeft(stableTime).dy,
+      lessThanOrEqualTo(tester.getTopLeft(stableMessage).dy),
+    );
 
     // Drag toward the past until a second page has been requested.
     for (int attempt = 0; attempt < 12; attempt++) {
@@ -126,8 +140,37 @@ void main() {
     );
     // The second boundary is the oldest loaded position, so the pages abut.
     expect(chat.beforeCalls[1], 901);
-    expect(find.text('m900'), findsWidgets);
-    expect(timelineKeys(), isNot(contains(boundaryTime)));
+    // The earlier real gap at 889 extends across the seam to 910. The
+    // existing gap at 954 still anchors the label on message 996.
+    expect(timelineKeys(), containsAllInOrder([timeKey(889), timeKey(910)]));
+    expect(timelineKeys(), isNot(contains(timeKey(901))));
+    expect(timelineKeys(), isNot(contains(timeKey(922))));
+    expect(find.byKey(timeKey(910)), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('m900'),
+      -120,
+      scrollable: find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('m900'), findsOneWidget);
+
+    expect(stableTime, findsNothing);
+    expect(stableMessage, findsNothing);
+
+    final ScrollController controller = tester
+        .widget<ListView>(list)
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(stableTime, findsOneWidget);
+    expect(
+      tester.getBottomLeft(stableTime).dy,
+      lessThanOrEqualTo(tester.getTopLeft(stableMessage).dy),
+    );
     expect(tester.takeException(), isNull);
   });
 }
