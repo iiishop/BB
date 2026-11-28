@@ -1066,6 +1066,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(MessageBubble.replyActionKey));
     await tester.pumpAndSettle();
+    expect(find.byKey(ChatComposer.replyBarKey), findsOneWidget);
     await tester.enterText(find.byKey(ChatComposer.inputKey), 'linux-ui-reply');
     expect(originalBubble, findsNothing);
     final Finder quote = find.byKey(
@@ -1083,15 +1084,28 @@ void main() {
       findsOneWidget,
     );
     expect((await unread()).single['message_id'], olderReply['id']);
-    await tester.tap(find.byKey(ChatComposer.sendKey));
-    await tester.pumpAndSettle();
-    final direct = await post('/chat/replies/direct', {
-      'original_message_id': mixed['id'],
-    }, token: bob.token);
+    expect(find.byKey(ChatComposer.replyBarKey), findsOneWidget);
     expect(
-      (direct['items'] as List).single['content'].single['text'],
+      tester
+          .widget<TextField>(find.byKey(ChatComposer.inputKey))
+          .controller!
+          .text,
       'linux-ui-reply',
     );
+    await tester.tap(find.byKey(ChatComposer.sendKey));
+    // A quiet Flutter frame can precede the remote commit and its local ledger write.
+    final Stopwatch waitForCommit = Stopwatch()..start();
+    List<dynamic> replies = [];
+    do {
+      await tester.pump(const Duration(milliseconds: 100));
+      final direct = await post('/chat/replies/direct', {
+        'original_message_id': mixed['id'],
+      }, token: bob.token);
+      replies = direct['items'] as List;
+    } while (replies.isEmpty &&
+        waitForCommit.elapsed < const Duration(seconds: 6));
+    expect(replies, hasLength(1));
+    expect(replies.single['content'].single['text'], 'linux-ui-reply');
     await tester.pumpWidget(const SizedBox.shrink());
   }, skip: replyTestApi.isEmpty);
 
