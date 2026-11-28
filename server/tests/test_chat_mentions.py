@@ -59,6 +59,12 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
     with sqlite3.connect(path) as db:
         db.execute("DROP TABLE chat_replies")
         db.execute("DROP TABLE chat_unread_alerts")
+        db.execute("DROP TABLE federation_direct_messages")
+        db.execute("DROP TABLE federation_direct_sessions")
+        db.execute("DROP TABLE federation_group_cache")
+        db.execute("DROP TABLE federation_group_cache_grants")
+        db.execute("DROP TABLE federation_group_messages")
+        db.execute("DROP TABLE federation_group_members")
         db.execute("DROP TABLE federation_group_requests")
         db.execute("DROP TRIGGER users_create_federation_id")
         db.execute("DROP TRIGGER users_keep_federation_id")

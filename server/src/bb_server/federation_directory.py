@@ -1,7 +1,5 @@
 """Signed, one-hop discovery and group enrollment requests."""
 
-from secrets import token_hex
-
 from bb_auth_contract import ContractError, ErrorResponse
 from bb_auth_contract.federation import Signed
 from bb_auth_contract.federation_directory import (
@@ -32,65 +30,34 @@ from bb_auth_contract.federation_directory import (
 from fastapi import Depends, Response
 
 from .chat import fail
-from .federation import payload_digest, sign_payload, verify_signature
 from .federation_directory_store import DirectoryStore
+from .federation_peer import PeerExchange
 from .federation_store import wrong_identity
 
-_PEER_TTL = 60
 _DIRECTORY_REPLY_LIMIT = 32 * 1024
 
 
 class Directory:
     def __init__(self, federation, group_avatars):
         self.federation = federation
+        self.exchange = PeerExchange(federation)
         self.data = DirectoryStore(federation.database, group_avatars, federation.clock)
 
     def _call(self, peer, operation, body):
-        key, local, _ = self.federation.store.local()
-        identity = peer.identity
-        domain = peer.domain
-        self.federation.https.prove(domain, identity.instance_id)
-        input_type, output_type = PEER[operation]
-        call = PeerCall[input_type](
-            sender=local.instance_id,
-            recipient=identity.instance_id,
-            nonce=token_hex(32),
-            expires_at=int(self.federation.clock()) + _PEER_TTL,
-            body=body,
-        )
-        purpose = "directory/" + operation
-        signed = self.federation.https.post(
-            domain,
-            PEER_PREFIX + "/" + operation,
-            sign_payload(key, purpose, call),
-            Signed[PeerResult[output_type]],
-            response_limit=AVATAR_REPLY_LIMIT
+        return self.exchange.call(
+            peer,
+            "directory/" + operation,
+            body,
+            PEER[operation][1],
+            AVATAR_REPLY_LIMIT
             if operation == "group-avatar"
             else _DIRECTORY_REPLY_LIMIT,
         )
-        verify_signature(
-            identity, purpose + "-reply", signed.payload.model_dump(), signed.signature
-        )
-        if signed.payload.request_digest != payload_digest(purpose, call):
-            raise wrong_identity()
-        return signed.payload.body
 
     def receive(self, operation, signed):
-        key, local, binding = self.federation.store.local()
-        call = signed.payload
-        now = self.federation.clock()
-        if (
-            binding is None
-            or call.recipient != local.instance_id
-            or not now < call.expires_at <= now + _PEER_TTL * 2
-        ):
-            raise ContractError(
-                403, "peer_call_rejected", "实例请求的接收方或有效期不符"
-            )
-        peer = self.federation.store.peer(call.sender)
         purpose = "directory/" + operation
-        verify_signature(peer.identity, purpose, call.model_dump(), signed.signature)
-
+        key, local = self.exchange.authenticate(purpose, signed)
+        call = signed.payload
         body = call.body
         if (
             operation in ("apply", "invitations")
@@ -99,20 +66,18 @@ class Directory:
             raise wrong_identity()
         if (
             operation in ("group-profile", "group-avatar", "apply")
-            and body.group.instance_id != local.instance_id
+            and body.group.instance_id != local
         ):
             raise wrong_identity()
-        if operation == "user" and body.instance_id != local.instance_id:
+        if operation == "user" and body.instance_id != local:
             raise wrong_identity()
 
         # Peer routes only call the destination's database. They never fan out.
         result_type = PEER[operation][1]
         handler = getattr(self.data, operation.replace("-", "_"))
-        result = PeerResult[result_type](
-            request_digest=payload_digest(purpose, call),
-            body=handler(local.instance_id, body),
+        return self.exchange.reply(
+            key, purpose, call, handler(local, body), result_type
         )
-        return sign_payload(key, purpose + "-reply", result)
 
     def _sources(self, instance_id=None):
         state = self.federation.store.status()
@@ -239,13 +204,17 @@ class Directory:
         existing = self.data.find_invitation(local, account, body)
         if existing is not None:
             return existing
-        recipient = self._call(peer, "user", body.user)
-        if recipient is None:
-            fail(404, "not_found")
-        if recipient.user != body.user:
-            raise wrong_identity()
+        self.lookup_user(peer, body.user)
         # Recheck the permission in the write transaction after the network call.
         return self.data.invite(local, account, body)
+
+    def lookup_user(self, peer, ref):
+        recipient = self._call(peer, "user", ref)
+        if recipient is None:
+            fail(404, "not_found")
+        if recipient.user != ref:
+            raise wrong_identity()
+        return recipient
 
     def apply(self, account, body):
         _, identity, _ = self.federation.store.local()

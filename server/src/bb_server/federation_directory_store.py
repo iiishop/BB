@@ -20,7 +20,7 @@ from .chat import fail
 from .storage import connection
 
 
-def _user_card(instance_id, row):
+def user_card(instance_id, row):
     return UserCard(
         user=UserRef(instance_id=instance_id, user_id=row["federation_id"]),
         account=row["account"],
@@ -39,7 +39,7 @@ def _group_profile(instance_id, row):
     )
 
 
-def _request(instance_id, row):
+def group_request(instance_id, row):
     return GroupRequest(
         request_id=row["id"],
         group=GroupRef(instance_id=instance_id, group_id=row["group_id"]),
@@ -59,13 +59,17 @@ class DirectoryStore:
 
     @staticmethod
     def _viewer(db, instance_id, account):
+        return DirectoryStore.viewer_card(db, instance_id, account).user
+
+    @staticmethod
+    def viewer_card(db, instance_id, account):
         row = db.execute(
             "SELECT account,username,federation_id FROM users WHERE account=?",
             (account,),
         ).fetchone()
         if row is None:
             fail(404, "not_found")
-        return _user_card(instance_id, row).user
+        return user_card(instance_id, row)
 
     def viewer(self, instance_id, account):
         with connection(self.path) as db:
@@ -86,7 +90,7 @@ class DirectoryStore:
                 ),
             ).fetchall()
         return FederatedUserPage(
-            items=[_user_card(instance_id, row) for row in rows[: body.limit]],
+            items=[user_card(instance_id, row) for row in rows[: body.limit]],
             next_after_account=rows[body.limit - 1]["account"]
             if len(rows) > body.limit
             else None,
@@ -98,7 +102,7 @@ class DirectoryStore:
                 "SELECT account,username,federation_id FROM users WHERE federation_id=?",
                 (body.user_id,),
             ).fetchone()
-        return _user_card(instance_id, row) if row else None
+        return user_card(instance_id, row) if row else None
 
     def group_number(self, instance_id, body):
         with connection(self.path) as db:
@@ -136,12 +140,18 @@ class DirectoryStore:
             )
 
     def _record(self, db, instance_id, group, user, actor, kind):
+        if db.execute(
+            """SELECT 1 FROM federation_group_members
+               WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
+            (group["conversation_id"], user.instance_id, user.user_id),
+        ).fetchone():
+            fail(409, "already_member")
         now = chat_store.timestamp(self.clock)
         db.execute(
             """INSERT INTO federation_group_requests
                (id,group_id,user_instance,user_id,actor_instance,actor_user_id,kind,created_at)
                VALUES (?,?,?,?,?,?,?,?)
-               ON CONFLICT(group_id,user_instance,user_id,kind) DO NOTHING""",
+               ON CONFLICT(group_id,user_instance,user_id,kind) WHERE state='pending' DO NOTHING""",
             (
                 uuid4().hex,
                 group["conversation_id"],
@@ -155,10 +165,10 @@ class DirectoryStore:
         )
         row = db.execute(
             """SELECT * FROM federation_group_requests
-               WHERE group_id=? AND user_instance=? AND user_id=? AND kind=?""",
+               WHERE group_id=? AND user_instance=? AND user_id=? AND kind=? AND state='pending'""",
             (group["conversation_id"], user.instance_id, user.user_id, kind),
         ).fetchone()
-        return _request(instance_id, dict(row) | {"name": group["name"]})
+        return group_request(instance_id, dict(row) | {"name": group["name"]})
 
     def find_invitation(self, instance_id, account, body):
         with connection(self.path) as db:
@@ -166,11 +176,11 @@ class DirectoryStore:
             groups.require_inviter(db, group, account)
             row = db.execute(
                 """SELECT * FROM federation_group_requests
-                   WHERE group_id=? AND user_instance=? AND user_id=? AND kind='invitation'""",
+                   WHERE group_id=? AND user_instance=? AND user_id=? AND kind='invitation' AND state='pending'""",
                 (body.group.group_id, body.user.instance_id, body.user.user_id),
             ).fetchone()
         if row:
-            return _request(instance_id, dict(row) | {"name": group["name"]})
+            return group_request(instance_id, dict(row) | {"name": group["name"]})
         return None
 
     def invite(self, instance_id, account, body):
@@ -197,13 +207,13 @@ class DirectoryStore:
         rows = db.execute(
             """SELECT r.*,g.name FROM federation_group_requests r
                JOIN chat_groups g ON g.conversation_id=r.group_id
-               WHERE g.status='active' AND r.id<? AND """
+               WHERE g.status='active' AND r.state='pending' AND r.id<? AND """
             + filter_sql
             + " ORDER BY r.id DESC LIMIT ?",
             (body.before_request_id or "g", *parameters, body.limit + 1),
         ).fetchall()
         return RequestPage(
-            items=[_request(instance_id, row) for row in rows[: body.limit]],
+            items=[group_request(instance_id, row) for row in rows[: body.limit]],
             next_before_request_id=rows[body.limit - 1]["id"]
             if len(rows) > body.limit
             else None,

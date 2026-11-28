@@ -1,6 +1,9 @@
 from bb_auth_contract import ContractError
 from bb_auth_contract.cover import MAX_COVER_BYTES, UPLOAD_PATH
 from bb_auth_contract.federation import BODY_LIMIT, PUBLIC_PREFIX
+from bb_auth_contract.federation_chat import BODY_LIMIT as CHAT_BODY_LIMIT
+from bb_auth_contract.federation_chat import CLIENT as CHAT_CLIENT
+from bb_auth_contract.federation_chat import PEER_PREFIX as CHAT_PEER_PREFIX
 from bb_auth_contract.federation_directory import CLIENT_PREFIX
 from bb_auth_contract.group import REMOTE
 from bb_auth_contract.profile import MAX_AVATAR_BYTES
@@ -9,6 +12,7 @@ from starlette.responses import JSONResponse
 _GROUP_AVATAR_ROUTES = {REMOTE[name][0] for name in ("create_group", "update_group")}
 # Allow base64 plus JSON metadata and retain the decoder's 5 MiB binary limit.
 _GROUP_AVATAR_BODY = ((MAX_AVATAR_BYTES + 2) // 3) * 4 + 64 * 1024
+_FEDERATED_CHAT_PATHS = {CLIENT_PREFIX + path for path in CHAT_CLIENT}
 
 
 class UploadLimit:
@@ -41,6 +45,10 @@ class UploadLimit:
             limit = (
                 48 * 1024 * 1024 if scope["path"] == "/space/add_image" else 1024 * 1024
             )
+        elif scope["path"] in _FEDERATED_CHAT_PATHS or scope["path"].startswith(
+            CHAT_PEER_PREFIX + "/"
+        ):
+            limit = CHAT_BODY_LIMIT
         elif scope["path"].startswith((PUBLIC_PREFIX + "/", CLIENT_PREFIX + "/")):
             limit = BODY_LIMIT
         length = dict(scope.get("headers", [])).get(b"content-length")

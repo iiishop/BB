@@ -13,6 +13,49 @@ from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
 
 
+def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeypatch):
+    path = tmp_path / "v15-federation.db"
+    read_text = Path.read_text
+    with monkeypatch.context() as old_schema:
+        old_schema.setattr(
+            Path,
+            "read_text",
+            lambda p, **kwargs: (
+                "" if p.name == "016_federation_chat.sql" else read_text(p, **kwargs)
+            ),
+        )
+        migrate(path)
+    with connection(path, write=True) as db:
+        db.execute("PRAGMA user_version=15")
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Owner','$argon2id$fixture')"
+        )
+        group = create_group_conversation(
+            db, "12345678", "12345678", "Original", "", "time"
+        )
+        old = (
+            "a" * 32,
+            group,
+            "b" * 64,
+            "c" * 32,
+            "b" * 64,
+            "c" * 32,
+            "application",
+            "time",
+        )
+        db.execute(
+            "INSERT INTO federation_group_requests VALUES (?,?,?,?,?,?,?,?)", old
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert tuple(
+            db.execute("SELECT * FROM federation_group_requests").fetchone()
+        ) == (*old, "pending")
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_failed_migration_rolls_back_entire_schema(tmp_path, monkeypatch):
     path = tmp_path / "failed.db"
     monkeypatch.setattr(
@@ -50,12 +93,14 @@ def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypa
             "read_text",
             lambda p, **kwargs: (
                 ""
-                if p.name in {
+                if p.name
+                in {
                     "011_group_profile_revision.sql",
                     "012_chat_alerts.sql",
                     "013_chat_replies.sql",
-                        "014_notice_changes.sql",
-                        "015_federation_directory.sql",
+                    "014_notice_changes.sql",
+                    "015_federation_directory.sql",
+                    "016_federation_chat.sql",
                 }
                 else read_text(p, **kwargs)
             ),
@@ -104,7 +149,12 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
             "read_text",
             lambda p, **kwargs: (
                 ""
-                if p.name in {"014_notice_changes.sql", "015_federation_directory.sql"}
+                if p.name
+                in {
+                    "014_notice_changes.sql",
+                    "015_federation_directory.sql",
+                    "016_federation_chat.sql",
+                }
                 else read_text(p, **kwargs)
             ),
         )

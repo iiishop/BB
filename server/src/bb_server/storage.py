@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 logger = logging.getLogger(__name__)
 
 
@@ -91,6 +91,7 @@ def migrate(path: Path):
             (13, "013_chat_replies.sql"),
             (14, "014_notice_changes.sql"),
             (15, "015_federation_directory.sql"),
+            (16, "016_federation_chat.sql"),
         ]:
             if version >= number:
                 continue

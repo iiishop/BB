@@ -131,14 +131,18 @@ def set_group_membership(db, conversation_id, account, active, occurred_at):
     return True
 
 
-def append_entry(
-    db, conversation_id, fields, created_at, *, direct_accounts=None, media_ids=()
-):
-    position = db.execute(
+def next_position(db, conversation_id):
+    return db.execute(
         """UPDATE chat_conversations SET last_position=last_position+1
         WHERE id=? RETURNING last_position""",
         (conversation_id,),
     ).fetchone()[0]
+
+
+def append_entry(
+    db, conversation_id, fields, created_at, *, direct_accounts=None, media_ids=()
+):
+    position = next_position(db, conversation_id)
     item = {
         "id": uuid.uuid4().hex,
         "position": position,

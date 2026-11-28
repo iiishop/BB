@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=15` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=16` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -91,3 +91,5 @@ uv run --project server --locked python -m bb_server.export_admin_openapi server
 先按上节设置并启动 `bb-server` 和 `bb-admin`。对于 Tunnel 或 VPS 反向代理，将对外 HTTPS 443 转发至业务端口和原始路径，管理端口留在本机。部署者设置 DNS、证书及代理；互联绑定不需要 Cloudflare Token。操作、请求体和故障恢复约定见 [实例互联合约](contract/federation-v1.md)。
 
 阶段②的直连目录、完整归属引用、群资料与跨服请求入口见 [实例目录与跨服入群请求](contract/federation-directory-v1.md)。
+
+阶段③的入群决定、群主服授权与历史、成员区间和直连私聊见 [跨服聊天与群主服授权](contract/federation-chat-v1.md)。

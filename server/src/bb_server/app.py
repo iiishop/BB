@@ -50,6 +50,7 @@ from bb_server import (
     chat_media_gc,
     chat_mentions,
     chat_replies,
+    federation_chat,
     federation_directory,
     groups,
     space,
@@ -458,10 +459,9 @@ def create_app(
         current_session,
         no_query,
     )
-    federation_directory.install(
-        app,
-        federation_directory.Directory(federation, avatars / "groups"),
-        current_session,
-        no_query,
+    directory = federation_directory.Directory(federation, avatars / "groups")
+    federation_directory.install(app, directory, current_session, no_query)
+    federation_chat.install(
+        app, federation_chat.FederationChat(directory), current_session, no_query
     )
     return app
