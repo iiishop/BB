@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import '../models/mention_models.dart';
 import '../models/reply_models.dart';
@@ -650,6 +651,155 @@ class GroupService {
     );
     _ensureCurrent(identity);
     return notice;
+  }
+
+  Future<FederatedUserSearchResult> searchFederatedUsers({
+    required String query,
+    int limit = 15,
+    String? instanceId,
+    String? afterAccount,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final String trimmed = query.trim();
+    if (trimmed.isEmpty || trimmed.runes.length > 24) {
+      throw _validation('query', '搜索关键词长度必须在 1–24 个字符之间');
+    }
+    if (limit < 1 || limit > 15) {
+      throw _validation('limit', 'limit 必须在 1–15 之间');
+    }
+    if (instanceId != null && !isValidFederationHex32(instanceId)) {
+      throw _validation('instance_id', 'instance_id 无效');
+    }
+    if (afterAccount != null) {
+      if (instanceId == null) {
+        throw _validation('instance_id', '分页必须指明来源实例');
+      }
+      if (!isValidAccount(afterAccount)) {
+        throw _validation('after_account', 'after_account 必须是 8 位 BB 号');
+      }
+    }
+    final FederatedUserSearchResult result = await api.searchFederatedUsers(
+      token: identity.token,
+      query: trimmed,
+      limit: limit,
+      instanceId: instanceId,
+      afterAccount: afterAccount,
+    );
+    _ensureCurrent(identity);
+    return result;
+  }
+
+  Future<FederatedGroupSearchResult> searchFederatedGroups(
+    String groupNumber, {
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (!isValidGroupNumber(groupNumber)) {
+      throw _validation('group_number', '群号必须是 8 位数字且首位非零');
+    }
+    final FederatedGroupSearchResult result = await api.searchFederatedGroups(
+      token: identity.token,
+      groupNumber: groupNumber,
+    );
+    _ensureCurrent(identity);
+    return result;
+  }
+
+  Future<FederatedLocatedGroup> fetchFederatedGroupProfile(
+    FederatedGroupRef group, {
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final FederatedLocatedGroup profile = await api.fetchFederatedGroupProfile(
+      token: identity.token,
+      group: group,
+    );
+    _ensureCurrent(identity);
+    return profile;
+  }
+
+  Future<Uint8List> loadFederatedGroupAvatar({
+    required FederatedGroupRef group,
+    String? expectedVersion,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final String key =
+        'fed-group-${group.instanceId}-${group.groupId.replaceAll(':', '-')}';
+    final CachedAvatar? cached = await avatarCache.read(key, thumb: true);
+    if (cached != null &&
+        expectedVersion != null &&
+        cached.version == expectedVersion) {
+      return cached.bytes;
+    }
+    final FederatedGroupAvatar fetched = await api.fetchFederatedGroupAvatar(
+      token: identity.token,
+      group: group,
+    );
+    _ensureCurrent(identity);
+    final Uint8List bytes = fetched.decodeBytes();
+    await avatarCache.write(key, bytes, fetched.avatarVersion, thumb: true);
+    return bytes;
+  }
+
+  Future<FederatedGroupRequest> inviteFederatedUser({
+    required FederatedGroupRef group,
+    required FederatedUserRef user,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final FederatedGroupRequest request = await api.inviteFederatedUser(
+      token: identity.token,
+      group: group,
+      user: user,
+    );
+    _ensureCurrent(identity);
+    return request;
+  }
+
+  Future<FederatedGroupRequest> applyToFederatedGroup(
+    FederatedGroupRef group, {
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final FederatedGroupRequest request = await api.applyToFederatedGroup(
+      token: identity.token,
+      group: group,
+    );
+    _ensureCurrent(identity);
+    return request;
+  }
+
+  Future<FederatedInboxResult> fetchFederatedInbox({
+    String? instanceId,
+    int limit = 15,
+    String? beforeRequestId,
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    if (limit < 1 || limit > 15) {
+      throw _validation('limit', 'limit 必须在 1–15 之间');
+    }
+    if (instanceId != null && !isValidFederationHex32(instanceId)) {
+      throw _validation('instance_id', 'instance_id 无效');
+    }
+    if (beforeRequestId != null) {
+      if (instanceId == null) {
+        throw _validation('instance_id', '分页必须指明来源实例');
+      }
+      if (!isValidFederationLocalId(beforeRequestId)) {
+        throw _validation('before_request_id', 'before_request_id 无效');
+      }
+    }
+    final FederatedInboxResult result = await api.fetchFederatedInbox(
+      token: identity.token,
+      instanceId: instanceId,
+      limit: limit,
+      beforeRequestId: beforeRequestId,
+    );
+    _ensureCurrent(identity);
+    return result;
   }
 
   /// Loads and caches a group avatar separately from user avatars.
@@ -1314,7 +1464,10 @@ class SharedConversationService {
       return message;
     } on AuthFailure catch (failure) {
       await _recheckFailedGroupWrite(
-        conversation, identity, failure, replyToMessageId,
+        conversation,
+        identity,
+        failure,
+        replyToMessageId,
       );
       rethrow;
     }
@@ -1356,7 +1509,10 @@ class SharedConversationService {
       return message;
     } on AuthFailure catch (failure) {
       await _recheckFailedGroupWrite(
-        conversation, identity, failure, replyToMessageId,
+        conversation,
+        identity,
+        failure,
+        replyToMessageId,
       );
       rethrow;
     }
@@ -1373,7 +1529,9 @@ class SharedConversationService {
       // History access can confirm lost membership without exposing the quote.
       try {
         await loadConversationHistory(
-          conversation: conversation, limit: 1, captured: identity,
+          conversation: conversation,
+          limit: 1,
+          captured: identity,
         );
       } on AuthFailure {
         // The history check handles revocation. Preserve the send error.
@@ -1567,8 +1725,7 @@ class SharedConversationService {
         await sendGroupAttachmentOutcome(
           conversation: conversation,
           attachment: attachments[i],
-          replyToMessageId:
-              cleaned.isEmpty && i == 0 ? replyToMessageId : null,
+          replyToMessageId: cleaned.isEmpty && i == 0 ? replyToMessageId : null,
           operationId: '$seed-a$i',
           captured: identity,
         ),
@@ -1742,7 +1899,11 @@ class SharedConversationService {
     }
     try {
       late AlertCounts latest;
-      for (int offset = 0; offset < deduped.length; offset += mentionMaxPageLimit) {
+      for (
+        int offset = 0;
+        offset < deduped.length;
+        offset += mentionMaxPageLimit
+      ) {
         final int end = (offset + mentionMaxPageLimit).clamp(0, deduped.length);
         latest = await api.markAlertsSeen(
           token: identity.token,
