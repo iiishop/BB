@@ -11,7 +11,10 @@ import {
   type ActionPlan,
   type AdminSession,
   type AdminTask,
+  type CurrentUpdate,
   type PublicConfig,
+  type UpdateCheck,
+  type UpdatePlan,
 } from '../api/types';
 
 // Probe admission returns 409 for several distinct reasons; only `task_busy`
@@ -79,6 +82,21 @@ export function createAdminState(
   const restoring = ref(false);
   const authorizationPrompt = ref(false);
   const unauthorizedHandler = shallowRef<(() => void) | null>(null);
+  const updateCurrent = ref<CurrentUpdate | null>(null);
+  const updateCheck = ref<UpdateCheck | null>(null);
+  const updatePlan = ref<UpdatePlan | null>(null);
+  const updateError = ref<string | null>(null);
+  const updateReadFailed = ref(false);
+  const updateBusy = ref<'read' | 'check' | 'execute' | null>(null);
+  const updateAwaitingPlanId = ref<string | null>(null);
+  const updateRunning = computed(() => {
+    const stage = updateCurrent.value?.task?.state;
+    return stage === 'queued' || stage === 'deploying';
+  });
+  const updateNeedsPolling = computed(() => updateRunning.value || updateAwaitingPlanId.value !== null);
+  const updateLocked = computed(() =>
+    updateNeedsPolling.value || updateCurrent.value?.task?.state === 'recovery_required',
+  );
 
   let closeStream: (() => void) | null = null;
   let probeKey: string | null = null;
@@ -164,6 +182,13 @@ export function createAdminState(
     restoring.value = false;
     configState.value = 'idle';
     taskState.value = 'idle';
+    updateCurrent.value = null;
+    updateCheck.value = null;
+    updatePlan.value = null;
+    updateError.value = null;
+    updateReadFailed.value = false;
+    updateBusy.value = null;
+    updateAwaitingPlanId.value = null;
     if (noticeText) notice.value = noticeText;
   }
 
@@ -411,7 +436,114 @@ export function createAdminState(
   }
 
   async function refreshWorkspace(): Promise<void> {
-    await Promise.all([loadConfig(), loadCurrentTask()]);
+    await Promise.all([loadConfig(), loadCurrentTask(), loadCurrentUpdate()]);
+  }
+
+  function reportUpdateError(cause: unknown, fallback: string) {
+    if (cause instanceof AdminApiError && cause.isUnauthenticated) {
+      handleUnauthorized();
+      return;
+    }
+    updateError.value = cause instanceof AdminApiError ? cause.message : fallback;
+  }
+
+  async function readUpdate(epoch: number): Promise<void> {
+    try {
+      const next = await api.currentUpdate();
+      if (!sessionStillCurrent(epoch)) return;
+      updateCurrent.value = next;
+      updateReadFailed.value = false;
+      const expected = updateAwaitingPlanId.value;
+      updateAwaitingPlanId.value = null;
+      updateError.value = expected && expected !== next.task?.plan_id
+        ? '服务端尚未返回本次确认的任务。请刷新更新状态，或重新检查后确认。'
+        : null;
+      const check = updateCheck.value;
+      if (check?.plan && (updateLocked.value || check.plan.running_sha !== next.running_sha)) {
+        updateCheck.value = null;
+        updatePlan.value = null;
+        updateError.value = '服务端状态已变化，请重新检查更新。';
+      }
+    } catch (cause) {
+      if (!sessionStillCurrent(epoch)) return;
+      updateReadFailed.value = true;
+      updatePlan.value = null;
+      updateCheck.value = null;
+      reportUpdateError(cause, '无法读取服务端更新状态，请刷新重试。');
+    }
+  }
+
+  async function loadCurrentUpdate(): Promise<void> {
+    if (!session.value || updateBusy.value) return;
+    const epoch = sessionEpoch;
+    updateBusy.value = 'read';
+    try {
+      await readUpdate(epoch);
+    } finally {
+      if (sessionStillCurrent(epoch)) updateBusy.value = null;
+    }
+  }
+
+  async function checkForUpdate(): Promise<void> {
+    if (!session.value || updateBusy.value || updateLocked.value) return;
+    const epoch = sessionEpoch;
+    updateBusy.value = 'check';
+    updateError.value = null;
+    updateCheck.value = null;
+    updatePlan.value = null;
+    try {
+      const next = await api.checkUpdate();
+      if (!sessionStillCurrent(epoch)) return;
+      updateCheck.value = next;
+      if (next.state === 'update_in_progress') await readUpdate(epoch);
+    } catch (cause) {
+      if (sessionStillCurrent(epoch)) reportUpdateError(cause, '无法检查服务端更新，请重试。');
+    } finally {
+      if (sessionStillCurrent(epoch)) updateBusy.value = null;
+    }
+  }
+
+  function openUpdatePlan(): void {
+    if (updateBusy.value || updateLocked.value || updateCheck.value?.state !== 'available') return;
+    updatePlan.value = updateCheck.value.plan;
+  }
+
+  function cancelUpdatePlan(): void {
+    updatePlan.value = null;
+  }
+
+  async function confirmUpdate(): Promise<void> {
+    const selected = updatePlan.value;
+    updatePlan.value = null;
+    if (!session.value || !selected || updateBusy.value || updateLocked.value) return;
+    updateCheck.value = null;
+    if (selected.expires_at * 1000 <= now()) {
+      updateError.value = '更新计划已过期，请重新检查并确认。';
+      return;
+    }
+    const epoch = sessionEpoch;
+    updateBusy.value = 'execute';
+    updateError.value = null;
+    try {
+      await api.executeUpdate(selected);
+      if (!sessionStillCurrent(epoch)) return;
+      updateAwaitingPlanId.value = selected.plan_id;
+      await readUpdate(epoch);
+    } catch (cause) {
+      if (!sessionStillCurrent(epoch)) return;
+      if (cause instanceof AdminApiError &&
+        ((cause.status < 500 && cause.status !== 408) || cause.code === 'update_unavailable')) {
+        if (cause.status === 409) await readUpdate(epoch);
+        if (sessionStillCurrent(epoch)) reportUpdateError(cause, '更新请求被拒绝，请重新检查。');
+        return;
+      }
+      // The request may already have been admitted. Reconcile with the server
+      // before enabling another check, and never replay the POST automatically.
+      updateAwaitingPlanId.value = selected.plan_id;
+      await readUpdate(epoch);
+    } finally {
+      if (sessionStillCurrent(epoch)) updateBusy.value = null;
+    }
   }
 
   function setDomainDraft(value: string) {
@@ -700,6 +832,15 @@ export function createAdminState(
     planOpen,
     activeTask,
     streamDisconnected,
+    updateCurrent,
+    updateCheck,
+    updatePlan,
+    updateError,
+    updateReadFailed,
+    updateBusy,
+    updateAwaitingPlanId,
+    updateNeedsPolling,
+    updateLocked,
     // actions
     restoreSession,
     login,
@@ -708,6 +849,11 @@ export function createAdminState(
     loadConfig,
     loadCurrentTask,
     refreshWorkspace,
+    loadCurrentUpdate,
+    checkForUpdate,
+    openUpdatePlan,
+    cancelUpdatePlan,
+    confirmUpdate,
     setDomainDraft,
     discardDomainDraft,
     saveDomain,

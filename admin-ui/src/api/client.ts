@@ -4,8 +4,12 @@ import type {
   AdminTask,
   ApiErrorBody,
   CurrentTask,
+  CurrentUpdate,
   ErrorField,
   PublicConfig,
+  UpdateCheck,
+  UpdatePlan,
+  UpdateTask,
 } from './types';
 
 export class AdminApiError extends Error {
@@ -91,6 +95,9 @@ export interface AdminApi {
   createPlan(expectedVersion: number, probeTaskId: string, action: string): Promise<ActionPlan>;
   executePlan(plan: ActionPlan, idempotencyKey: string, managementToken?: string): Promise<AdminTask>;
   currentTask(): Promise<CurrentTask>;
+  currentUpdate(): Promise<CurrentUpdate>;
+  checkUpdate(): Promise<UpdateCheck>;
+  executeUpdate(plan: UpdatePlan): Promise<UpdateTask>;
   authorizeTask(taskId: string, managementToken: string): Promise<AdminTask>;
   subscribeTask(taskId: string, afterSeq: number, handlers: TaskStreamHandlers): () => void;
 }
@@ -184,6 +191,19 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
         csrf: getCsrf(),
       }),
     currentTask: () => request<CurrentTask>('/tasks/current'),
+    currentUpdate: () =>
+      request<CurrentUpdate>('/updates/current', { signal: AbortSignal.timeout(10_000) }),
+    checkUpdate: () =>
+      request<UpdateCheck>('/updates/check', {
+        method: 'POST', body: {}, csrf: getCsrf(), signal: AbortSignal.timeout(45_000),
+      }),
+    executeUpdate: ({ plan_id, target_sha }) =>
+      request<UpdateTask>('/updates', {
+        method: 'POST',
+        body: { plan_id, target_sha, confirmed: true },
+        csrf: getCsrf(),
+        signal: AbortSignal.timeout(35_000),
+      }),
     authorizeTask: (taskId, managementToken) =>
       request<AdminTask>(`/tasks/${taskId}/authorization`, {
         method: 'POST',

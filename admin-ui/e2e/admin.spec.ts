@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import type { ActionPlan, AdminTask } from '../src/api/types';
+import type { ActionPlan, AdminTask, CurrentUpdate, UpdateCheck, UpdatePlan } from '../src/api/types';
 
 const INITIAL_PASSWORD = 'admin';
 const NEW_PASSWORD = 'Muse-Admin-Pass-2026';
@@ -245,7 +245,120 @@ async function installMockStageB(page: Page, state: MockState) {
   });
 }
 
-test('DEA-469 admin UI: real backend config, then stage B contract preview @real-a @b-preview', async ({
+async function exerciseServerUpdates(page: Page) {
+  const card = page.getByRole('region', { name: '服务端更新' });
+  const checkButton = card.getByRole('button', { name: '检查更新' });
+  const openButton = card.getByRole('button', { name: '更新服务端' });
+  const dialog = page.getByRole('dialog', { name: '确认服务端更新' });
+  const confirm = dialog.getByRole('button', { name: '确认并更新' });
+  const pinned: UpdatePlan = {
+    plan_id: '55555555-5555-4555-8555-555555555555',
+    running_sha: 'a'.repeat(40),
+    target_sha: 'b'.repeat(40),
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  };
+
+  // The real management origin is authenticated, but this harness runs without a supervisor.
+  await checkButton.click();
+  await expect(card.getByText('当前启动方式未启用服务端更新。')).toBeVisible();
+  await expect(openButton).toHaveCount(0);
+
+  let check: UpdateCheck = {
+    state: 'up_to_date', running_sha: pinned.running_sha, main_sha: pinned.running_sha, plan: null,
+  };
+  let current: CurrentUpdate = { running_sha: pinned.running_sha, task: null };
+  let checks = 0;
+  let readsOffline = false;
+  const submissions: unknown[] = [];
+
+  await page.route(/\/admin\/api\/updates(?:\/|$)/, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/check') && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({});
+      checks += 1;
+      return json(route, 200, check);
+    }
+    if (path.endsWith('/current') && request.method() === 'GET') {
+      return readsOffline ? route.abort('connectionreset') : json(route, 200, current);
+    }
+    if (path.endsWith('/updates') && request.method() === 'POST') {
+      submissions.push(request.postDataJSON());
+      current = {
+        running_sha: pinned.running_sha,
+        task: {
+          plan_id: pinned.plan_id, from_sha: pinned.running_sha, target_sha: pinned.target_sha,
+          state: 'deploying', issue_code: null,
+        },
+      };
+      readsOffline = true;
+      return route.abort('connectionreset');
+    }
+    throw new Error(`Unexpected update route: ${request.method()} ${path}`);
+  });
+
+  await checkButton.click();
+  await expect(card.getByText('当前已是最新版本')).toBeVisible();
+  await expect(openButton).toHaveCount(0);
+  check = { ...check, state: 'remote_unreachable', main_sha: null };
+  await checkButton.click();
+  await expect(card.getByText(/无法连接 GitHub main/)).toBeVisible();
+  await expect(openButton).toHaveCount(0);
+  check = { ...check, state: 'available', main_sha: pinned.target_sha, plan: pinned };
+
+  await checkButton.click();
+  await expect(card.getByText('发现可用更新')).toBeVisible();
+  await openButton.click();
+  await expect(dialog).toBeFocused();
+  await expect(dialog.getByText(pinned.running_sha)).toBeVisible();
+  await expect(dialog.getByText(pinned.target_sha)).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.screenshot({ path: '.evidence/screens/13-server-update-confirm-390x844.png' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(openButton).toBeFocused();
+  expect(submissions).toHaveLength(0);
+
+  await openButton.click();
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await dialog.getByRole('checkbox').check();
+  await confirm.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(card.getByText('无法读取服务端更新状态，请刷新重试。')).toBeVisible();
+  await expect(checkButton).toBeDisabled();
+  expect(submissions).toEqual([{ plan_id: pinned.plan_id, target_sha: pinned.target_sha, confirmed: true }]);
+
+  readsOffline = false;
+  await page.reload();
+  await expect(card.getByText('正在部署并重启服务端…')).toBeVisible();
+  expect(checks).toBe(3);
+  const deployed: CurrentUpdate = {
+    running_sha: pinned.running_sha, task: { ...current.task!, state: 'succeeded' },
+  };
+  current = deployed;
+  await expect(card.getByText('更新任务已完成，待核对当前运行提交。')).toBeVisible();
+  current = { ...deployed, running_sha: pinned.target_sha };
+  await page.getByRole('button', { name: '刷新当前状态' }).click();
+  await expect(card.getByText('更新成功，服务端正在运行目标提交。')).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await card.screenshot({ path: '.evidence/screens/14-server-update-success-1440x900.png' });
+
+  current = {
+    running_sha: pinned.target_sha,
+    task: {
+      plan_id: '66666666-6666-4666-8666-666666666666', from_sha: pinned.target_sha,
+      target_sha: 'c'.repeat(40), state: 'rolled_back', issue_code: 'startup_failed',
+    },
+  };
+  await page.reload();
+  await expect(card.getByText('更新失败，已回滚至原服务版本。')).toBeVisible();
+  await expect(card.getByText('startup_failed')).toBeVisible();
+  expect(submissions).toHaveLength(1);
+}
+
+test('DEA-469 admin UI and DEA-539 updates with the real management session @real-a @b-preview', async ({
   page,
 }) => {
   mkdirSync('.evidence/screens', { recursive: true });
@@ -456,6 +569,8 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.goto('/admin/config');
   await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
   await shot('12-mobile-config');
+
+  await exerciseServerUpdates(page);
 
   // Real logout still works against the real stage A app.
   await page.getByRole('button', { name: '退出登录' }).click();

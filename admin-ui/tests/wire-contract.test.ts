@@ -10,7 +10,13 @@ import {
 
 interface Schema {
   required?: string[];
-  properties?: Record<string, { enum?: string[]; format?: string; items?: { enum?: string[] } }>;
+  properties?: Record<string, {
+    const?: boolean;
+    enum?: string[];
+    format?: string;
+    pattern?: string;
+    items?: { enum?: string[] };
+  }>;
 }
 
 const contract = JSON.parse(
@@ -113,6 +119,22 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     const planExecute = schema('PlanExecute').properties ?? {};
     expect(planExecute.idempotency_key?.format).toBe('uuid');
     expect(sorted(schema('PlanExecute').required ?? [])).toContain('idempotency_key');
+  });
+
+  it('keeps local update reads and exact plan confirmation on the management contract', () => {
+    const paths = contract.paths;
+    expect(paths['/admin/api/updates/current']?.get?.['x-implementation-stage']).toBe('DEA-539');
+    expect(paths['/admin/api/updates/check']?.post?.['x-implementation-stage']).toBe('DEA-539');
+    expect(paths['/admin/api/updates']?.post?.['x-implementation-stage']).toBe('DEA-539');
+    expect(schema('UpdateCheckRequest').properties).toEqual({});
+    expect(sorted(schema('UpdateExecute').required ?? [])).toEqual(['confirmed', 'plan_id', 'target_sha']);
+    expect(schema('UpdateExecute').properties?.confirmed?.const).toBe(true);
+    expect(schema('UpdateExecute').properties?.plan_id?.format).toBe('uuid');
+    expect(schema('UpdateExecute').properties?.target_sha?.pattern).toBe('^[0-9a-f]{40}$');
+    expect(sorted(schema('UpdateCheck').required ?? [])).toEqual(['main_sha', 'plan', 'running_sha', 'state']);
+    expect(sorted(schema('UpdatePlan').required ?? [])).toEqual(['expires_at', 'plan_id', 'running_sha', 'target_sha']);
+    expect(sorted(schema('CurrentUpdate').required ?? [])).toEqual(['running_sha', 'task']);
+    expect(sorted(schema('UpdateTask').required ?? [])).toEqual(['from_sha', 'issue_code', 'plan_id', 'state', 'target_sha']);
   });
 
   it('requires the session fields the UI relies on after a refresh', () => {
