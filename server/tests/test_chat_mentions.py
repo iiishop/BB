@@ -153,8 +153,8 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
     assert len(post(DETAIL_PATH, other, conversation_id=group)["items"]) == 1
 
 
-@pytest.mark.parametrize("inline", [False, True])
-def test_mention_send_and_unread_state_commit_together(chat, inline):
+@pytest.mark.parametrize("shape", ["legacy", "mcp", "composer"])
+def test_mention_send_and_unread_state_commit_together(chat, shape):
     api, path, (owner, recipient, outsider) = chat
     group = make_group(path, owner, "10000001", "Atomic", recipient)
     body = {
@@ -165,13 +165,25 @@ def test_mention_send_and_unread_state_commit_together(chat, inline):
 
     def send(*accounts):
         request = {**body, "mentioned_accounts": list(accounts)}
-        if inline:
+        if shape == "mcp":
             request = {
                 **body,
                 "content": [
                     *body["content"],
                     *({"type": "mention", "account": account} for account in accounts),
                 ],
+            }
+        if shape == "composer":
+            request = {
+                **body,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "@ recipient",
+                        "mentions": [{"start": 0, "end": 11, "account": account}],
+                    }
+                    for account in accounts
+                ] or body["content"],
             }
         return api.post(
             "/messages",
@@ -281,6 +293,105 @@ def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
         ).status_code
         == 409
     )
+
+
+@pytest.mark.parametrize("composer", [False, True], ids=["mcp", "composer"])
+def test_same_name_mentions_keep_each_utf16_range_on_every_read(chat, composer):
+    api, path, (owner, first, second) = chat
+    group = make_group(path, owner, "10000001", "Inline", first, second)
+    for member in first, second:
+        assert api.patch(
+            "/me/profile", headers=member[1], json={"username": "Same"}
+        ).status_code == 200
+
+    def text(value):
+        return {"type": "text", "text": value}
+
+    def send(client, nonce, content):
+        result = client.post(
+            "/messages",
+            headers=owner[1],
+            json={
+                "conversation": group_ref(group),
+                "client_nonce": nonce,
+                "content": content,
+            },
+        )
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    sent = []
+    for index, (left, right) in enumerate(((first, second), (second, first))):
+        nonce = f"ordered-{index}"
+        expected_ranges = [
+            {"start": 3, "end": 8, "account": left[0]},
+            {"start": 11, "end": 16, "account": right[0]},
+        ]
+        if composer:
+            content = [
+                {**text("🙂 @Stal / @Stal / @Same"), "mentions": expected_ranges},
+            ]
+        else:
+            content = [
+                text("🙂 "),
+                {"type": "mention", "account": left[0]},
+                text(" / "),
+                {"type": "mention", "account": right[0]},
+                text(" / @Same"),
+            ]
+        receipt = send(api, nonce, content)
+        assert receipt["content"] == [text("🙂 @Same / @Same / @Same")]
+        assert receipt["mention_spans"] == [
+            {"part_index": 0, **item} for item in expected_ranges
+        ]
+        sent.append((nonce, content, receipt))
+
+    plain = send(api, "plain", [text("🙂 @Same / @Same / @Same")])
+    assert "mention_spans" not in plain
+    assert api.patch(
+        "/me/profile", headers=first[1], json={"username": "Renamed"}
+    ).status_code == 200
+
+    with TestClient(create_app(path)) as restarted:
+        history = restarted.get(f"/chat/conversations/{group}/messages", headers=first[1])
+        assert history.status_code == 200
+        assert history.json()["items"] == [item[2] for item in sent] + [plain]
+        detail = restarted.post(
+            DETAIL_PATH, headers=first[1], json={"conversation_id": group}
+        )
+        assert detail.status_code == 200
+        assert [item["mention_spans"] for item in detail.json()["items"]] == [
+            item[2]["mention_spans"] for item in reversed(sent)
+        ]
+        for nonce, content, receipt in sent:
+            assert send(restarted, nonce, content) == receipt
+            operation = restarted.get(f"/operations/{nonce}", headers=owner[1])
+            assert operation.status_code == 200 and operation.json()["message"] == receipt
+            message_path = f"/messages/{receipt['id']}"
+            message = restarted.get(message_path, headers=first[1])
+            assert message.status_code == 200 and message.json() == receipt
+            context = restarted.get(f"{message_path}/context", headers=first[1])
+            assert context.status_code == 200 and receipt in context.json()["items"]
+
+
+@pytest.mark.parametrize("start,end", [(1, 7), (2, 7), (2, 9), (2, 3), (5, 7)])
+def test_composer_rejects_invalid_utf16_mention_ranges(chat, start, end):
+    api, path, (owner, recipient, _) = chat
+    group = make_group(path, owner, "10000001", "Inline", recipient)
+    response = api.post(
+        "/messages",
+        headers=owner[1],
+        json={
+            "conversation": group_ref(group),
+            "client_nonce": "invalid-range",
+            "content": [{
+                "type": "text",
+                "text": "🙂@A🙂🙂",
+                "mentions": [{"start": start, "end": end, "account": recipient[0]}],
+            }],
+        },
+    )
+    assert response.status_code == 422
 
 
 def test_shared_alerts_deduplicate_mixed_message_and_include_reply_only_direct(chat):

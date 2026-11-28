@@ -309,7 +309,13 @@ class _FakeChatApiClient extends ChatApiClient {
       conversation: conversation,
       createdAt: DateTime.utc(2026, 11, 28, 16, 10),
       kind: ChatMessageKind.body,
-      parts: content.cast<MessagePart>(),
+      parts: <MessagePart>[
+        for (final part in content)
+          if (part is MentionedTextSendPart)
+            TextPart(part.text, mentions: part.mentions)
+          else
+            part as MessagePart,
+      ],
       operationId: clientNonce,
     );
   }
@@ -679,13 +685,118 @@ void main() {
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
         expect(svc.backend.sentMessages, hasLength(1));
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          '10000002',
-          '10000004',
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '明今晚@星与星依  一起看@张三 @星依',
+            'mentions': [
+              {'start': 3, 'end': 8, 'account': '10000002'},
+              {'start': 13, 'end': 16, 'account': '10000004'},
+            ],
+          },
+          {'type': 'image', 'media_id': 'img-1'},
         ]);
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final (action, pasteImage, reopenDraft) in [
+      ('tap Send', false, false),
+      ('paste an image and reopen', true, true),
+      ('reopen the draft', false, true),
+    ]) {
+      testWidgets('IME composition rebases the bound mention on $action', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(900, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final svc = _buildServices();
+        Widget composer() => MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ChatComposer(
+                chat: svc.chat,
+                peerAccount: '',
+                conversation: _groupItem.conversation,
+                shared: svc.shared,
+                groups: svc.groups,
+                profile: FakeProfileGateway(),
+                clipboard: _ImageClipboard(),
+                onSent: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpWidget(composer());
+        final input = find.byKey(ChatComposer.inputKey);
+        await tester.tap(input);
+        final editable = tester.state<EditableTextState>(
+          find.descendant(of: input, matching: find.byType(EditableText)),
+        );
+        void edit(TextEditingValue value) => editable
+            .userUpdateTextEditingValue(value, SelectionChangedCause.keyboard);
+        edit(
+          const TextEditingValue(
+            text: '今晚@星依 一起看',
+            selection: TextSelection.collapsed(offset: 5),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(MentionMemberPickerOverlay.rowKey('10000002')),
+        );
+        await tester.pumpAndSettle();
+        expect(editable.textEditingValue.text, '今晚@星与星依  一起看');
+
+        edit(
+          editable.textEditingValue.copyWith(
+            selection: const TextSelection.collapsed(offset: 0),
+          ),
+        );
+        edit(
+          const TextEditingValue(
+            text: '明今晚@星与星依  一起看',
+            selection: TextSelection.collapsed(offset: 1),
+            composing: TextRange(start: 0, end: 1),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          editable.textEditingValue.composing,
+          const TextRange(start: 0, end: 1),
+        );
+
+        if (pasteImage) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+          expect(editable.textEditingValue.text, isEmpty);
+        }
+        if (reopenDraft) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(composer());
+          await tester.pumpAndSettle();
+        }
+        expect(svc.backend.sentMessages, isEmpty);
+        await tester.tap(find.byKey(ChatComposer.sendKey));
+        await tester.pumpAndSettle();
+        expect(svc.backend.sentMessages, hasLength(1));
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '明今晚@星与星依  一起看',
+            'mentions': [
+              {'start': 3, 'end': 8, 'account': '10000002'},
+            ],
+          },
+          if (pasteImage) {'type': 'image', 'media_id': 'img-1'},
+        ]);
+      });
+    }
 
     for (final scenario in [
       (first: '10000003', second: '10000004', deleteFirst: true),
@@ -771,8 +882,16 @@ void main() {
         final String? remaining = scenario.deleteFirst
             ? scenario.second
             : scenario.first;
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          ?remaining,
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '@张三',
+            if (remaining != null)
+              'mentions': [
+                {'start': 0, 'end': 3, 'account': remaining},
+              ],
+          },
         ]);
       });
     }
@@ -872,8 +991,15 @@ void main() {
 
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
-          '10000004',
+        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
+        expect(svc.backend.sentMessages.single['content'], [
+          {
+            'type': 'text',
+            'text': '请 @张三 再 @',
+            'mentions': [
+              {'start': 2, 'end': 5, 'account': '10000004'},
+            ],
+          },
         ]);
         expect(tester.takeException(), isNull);
       },

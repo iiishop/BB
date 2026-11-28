@@ -25,23 +25,61 @@ def member_names(db, conversation_id, accounts):
     return {row["account"]: row["username"] for row in rows}
 
 
+def expand_selections(content):
+    """Map editor ranges to the same ordered segments as MCP input."""
+    for part in content:
+        if not part.get("mentions"):
+            yield part
+            continue
+        text = part["text"].encode("utf-16-le")
+        offset = 0
+        for selection in part["mentions"]:
+            start, end = selection["start"] * 2, selection["end"] * 2
+            if start > offset:
+                yield {
+                    "type": "text", "text": text[offset:start].decode("utf-16-le")
+                }
+            yield {"type": "mention", "account": selection["account"]}
+            offset = end
+        if offset < len(text):
+            yield {"type": "text", "text": text[offset:].decode("utf-16-le")}
+
+
 def render_inline(content, names):
-    """Materialize display text for the existing bubble and history readers."""
+    """Snapshot the display text and bind each selection to its rendered range."""
     rendered = []
+    spans = []
     text = []
+    offset = 0
     for part in content:
         if part["type"] == "image":
             if text:
                 rendered.append({"type": "text", "text": "".join(text)})
                 text.clear()
+                offset = 0
             rendered.append(part)
-        elif part["type"] == "mention":
-            text.append("@" + " ".join(names[part["account"]].splitlines()))
-        else:
-            text.append(part["text"])
+            continue
+        is_mention = part["type"] == "mention"
+        value = (
+            "@" + " ".join(names[part["account"]].splitlines())
+            if is_mention
+            else part["text"]
+        )
+        end = offset + len(value.encode("utf-16-le")) // 2
+        if is_mention:
+            spans.append(
+                {
+                    "part_index": len(rendered),
+                    "start": offset,
+                    "end": end,
+                    "account": part["account"],
+                }
+            )
+        text.append(value)
+        offset = end
     if text:
         rendered.append({"type": "text", "text": "".join(text)})
-    return rendered
+    return rendered, spans
 
 
 def details(path, account, body):
@@ -69,6 +107,7 @@ def details(path, account, body):
                 **fields,
                 "sender_username": message["sender_username"],
                 "content": message["content"],
+                "mention_spans": message.get("mention_spans"),
             }
         )
     return {
