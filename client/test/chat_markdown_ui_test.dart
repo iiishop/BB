@@ -1,8 +1,11 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/services/chat_markdown_syntax.dart';
+import 'package:bb_client/services/mermaid_snapshot.dart';
 import 'package:bb_client/ui/chat/chat_avatars.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
+import 'package:bb_client/ui/chat/chat_markdown.dart';
 import 'package:bb_client/ui/chat/chat_reply_helpers.dart';
 import 'package:bb_client/ui/chat/markdown_focus_editor.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
@@ -216,4 +219,163 @@ void main() {
       expect(messageQuotePreview(message), startsWith('计划 到场 返程'));
     },
   );
+
+  for (final mode in ['plain', 'compact-preview', 'fullscreen']) {
+    testWidgets('Backspace joins two lines in $mode', (tester) async {
+      final chat = FakeChatService(self: _self, users: const []);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: ChatComposer(
+              chat: chat,
+              peerAccount: _peer,
+              onSent: (_, _) {},
+            ),
+          ),
+        ),
+      );
+      final field = find.byKey(ChatComposer.inputKey);
+      final draft = tester.widget<TextField>(field).controller!;
+      final first = mode == 'compact-preview' ? '# first' : 'first';
+      await tester.enterText(field, '$first\nsecond');
+      await tester.pumpAndSettle();
+      if (mode == 'fullscreen') {
+        await tester.tap(find.byKey(ChatComposer.expandKey));
+        await tester.pumpAndSettle();
+      }
+      final active = mode == 'fullscreen'
+          ? find.byKey(MarkdownFocusEditor.inputKey)
+          : field;
+      await tester.tap(active);
+      draft.selection = TextSelection.collapsed(offset: first.length + 1);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(active).focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(draft.text, '${first}second');
+      expect(draft.selection, TextSelection.collapsed(offset: first.length));
+      expect(chat.sendCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('Delete at line end joins next line in focus mode', (
+    tester,
+  ) async {
+    final draft = TextEditingController(text: '# first\n\nsecond');
+    final focus = FocusNode();
+    addTearDown(() {
+      draft.dispose();
+      focus.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: MarkdownFocusEditor(draft: draft, focusNode: focus),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(MarkdownFocusEditor.inputKey));
+    draft.selection = const TextSelection.collapsed(offset: 7);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(draft.text, '# first\nsecond');
+    expect(draft.selection, const TextSelection.collapsed(offset: 7));
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(draft.text, '# firstsecond');
+    expect(draft.selection, const TextSelection.collapsed(offset: 7));
+  });
+
+  testWidgets(
+    'Invalid Mermaid shows its local error and preserves adjacent text',
+    (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final nodes = chatMarkdown().parse(
+        'Before\n\n```mermaid\n!! broken\n```\n\nAfter',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: ChatMarkdown(
+                nodes: nodes,
+                style: const TextStyle(),
+                editPreview: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      final builder = tester.widget<FutureBuilder<dynamic>>(
+        find.byWidgetPredicate((w) => w is FutureBuilder<dynamic>),
+      );
+      final result = await tester.runAsync(() async => await builder.future);
+      expect(result, isNull);
+      await tester.pump();
+      expect(find.text('After', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('!! broken', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('复制本块'), findsOneWidget);
+      expect(find.textContaining('语法错误', findRichText: true), findsOneWidget);
+      expect(find.textContaining('准备超时', findRichText: true), findsNothing);
+      await tester.tap(find.byTooltip('复制本块'));
+      await tester.pump();
+      expect(copied, '!! broken\n');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Timed-out Mermaid preview stays distinct from syntax error', (
+    tester,
+  ) async {
+    final nodes = chatMarkdown().parse(
+      'Before\n\n```mermaid\nflowchart LR\nA --> B\n```\n\nAfter',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: ChatMarkdown(
+            nodes: nodes,
+            style: const TextStyle(),
+            editPreview: true,
+            mermaidRenderer: (_, _) async => const MermaidSnapshotResult(
+              status: MermaidSnapshotStatus.timeout,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('After', findRichText: true), findsOneWidget);
+    expect(find.textContaining('A --> B', findRichText: true), findsOneWidget);
+    expect(find.byTooltip('复制本块'), findsOneWidget);
+    expect(find.text('Mermaid 准备超时'), findsOneWidget);
+    expect(find.textContaining('预览准备超时', findRichText: true), findsOneWidget);
+    expect(find.textContaining('语法错误', findRichText: true), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -55,6 +55,11 @@ class _ObjectSyntax extends md.InlineSyntax {
   }
 }
 
+typedef MermaidSnapshotRenderer = Future<MermaidSnapshotResult> Function(
+  String source,
+  Duration timeout,
+);
+
 /// Renders the same syntax tree for chat bubbles and inactive draft blocks.
 class ChatMarkdown extends StatelessWidget {
   const ChatMarkdown({
@@ -63,12 +68,14 @@ class ChatMarkdown extends StatelessWidget {
     required this.style,
     this.objects,
     this.editPreview = false,
+    this.mermaidRenderer,
   });
 
   final List<md.Node> nodes;
   final TextStyle style;
   final MarkdownObjects? objects;
   final bool editPreview;
+  final MermaidSnapshotRenderer? mermaidRenderer;
 
   @override
   Widget build(BuildContext context) => _blocks(nodes);
@@ -160,7 +167,12 @@ class ChatMarkdown extends StatelessWidget {
         final code = node.textContent;
         final block = _CodeBlock(code: code, language: language, style: style);
         if (editPreview && language.toLowerCase() == 'mermaid') {
-          return _MermaidPreview(code: code, fallback: block);
+          return _MermaidPreview(
+            code: code,
+            style: style,
+            fallback: block,
+            render: mermaidRenderer,
+          );
         }
         return block;
       case 'table':
@@ -451,33 +463,216 @@ class _CodeBlock extends StatelessWidget {
 }
 
 class _MermaidPreview extends StatefulWidget {
-  const _MermaidPreview({required this.code, required this.fallback});
+  const _MermaidPreview({
+    required this.code,
+    required this.style,
+    required this.fallback,
+    this.render,
+  });
   final String code;
+  final TextStyle style;
   final Widget fallback;
+  final MermaidSnapshotRenderer? render;
 
   @override
   State<_MermaidPreview> createState() => _MermaidPreviewState();
 }
 
 class _MermaidPreviewState extends State<_MermaidPreview> {
+  int _token = 0;
+  MermaidSnapshotResult? _outcome;
   late Future<Uint8List?> _image = _render();
 
-  Future<Uint8List?> _render() =>
-      renderMermaidSnapshot(widget.code, const Duration(seconds: 20));
+  Future<Uint8List?> _render() async {
+    final token = ++_token;
+    final outcome = await (widget.render ?? renderMermaidSnapshotDetail)(
+      widget.code,
+      const Duration(seconds: 20),
+    );
+    if (token == _token) {
+      _outcome = outcome;
+    }
+    return outcome.bytes;
+  }
 
   @override
   void didUpdateWidget(covariant _MermaidPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.code != oldWidget.code) _image = _render();
+    if (widget.code != oldWidget.code || widget.render != oldWidget.render) {
+      _outcome = null;
+      _image = _render();
+    }
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
     future: _image,
-    builder: (context, snapshot) => snapshot.data == null
-        ? widget.fallback
-        : Image.memory(snapshot.data!, fit: BoxFit.contain),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return widget.fallback;
+      }
+      if (snapshot.data != null) {
+        return Image.memory(snapshot.data!, fit: BoxFit.contain);
+      }
+      final outcome = _outcome;
+      if (outcome?.status == MermaidSnapshotStatus.timeout) {
+        return _MermaidNoticeBlock(
+          code: widget.code,
+          style: widget.style,
+          icon: Icons.schedule_rounded,
+          title: 'Mermaid 准备超时',
+          detail: '预览准备超时 · 不影响其余块',
+          accent: AppColors.warning,
+          surface: AppColors.warningSurface,
+          border: AppColors.warningBorder,
+        );
+      }
+      final line = outcome?.line;
+      final message = outcome?.errorMessage?.trim();
+      return _MermaidNoticeBlock(
+        code: widget.code,
+        style: widget.style,
+        icon: Icons.error_outline_rounded,
+        title: line == null ? 'Mermaid 语法错误' : 'Mermaid 语法错误 · 第 $line 行',
+        detail: message != null && message.isNotEmpty
+            ? '$message · 不影响其余块'
+            : '不影响其余块',
+        accent: AppColors.danger,
+        surface: AppColors.dangerSurface,
+        border: AppColors.dangerBorder,
+      );
+    },
   );
+}
+
+class _MermaidNoticeBlock extends StatelessWidget {
+  const _MermaidNoticeBlock({
+    required this.code,
+    required this.style,
+    required this.icon,
+    required this.title,
+    required this.detail,
+    required this.accent,
+    required this.surface,
+    required this.border,
+  });
+
+  final String code;
+  final TextStyle style;
+  final IconData icon;
+  final String title;
+  final String detail;
+  final Color accent;
+  final Color surface;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    final displayed = code.endsWith('\n')
+        ? code.substring(0, code.length - 1)
+        : code;
+    final codeStyle = style.copyWith(
+      fontFamily: 'monospace',
+      fontSize: 12.5,
+      color: const Color(0xFF5B2A26),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(icon, size: 15, color: accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: border.withValues(alpha: 0.7)),
+            MarkdownHorizontal(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Text(displayed, softWrap: false, style: codeStyle),
+              ),
+            ),
+            Divider(height: 1, color: border.withValues(alpha: 0.55)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 4, 7, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.inkMuted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: '复制本块',
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          Clipboard.setData(ClipboardData(text: code)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(0, 28),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        side: BorderSide(color: border),
+                        backgroundColor: AppColors.surface.withValues(
+                          alpha: 0.75,
+                        ),
+                        foregroundColor: accent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      child: const Text('复制源码'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class MarkdownHorizontal extends StatefulWidget {

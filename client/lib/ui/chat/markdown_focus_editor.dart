@@ -241,6 +241,59 @@ class _MarkdownFocusEditorState extends State<MarkdownFocusEditor> {
     );
   }
 
+  bool _canDeleteBoundary({required bool forward}) {
+    if (!widget.enabled) return false;
+    final value = _edit.value;
+    if (value.isComposingRangeValid && !value.composing.isCollapsed) {
+      return false;
+    }
+    if (!value.selection.isValid || !value.selection.isCollapsed) {
+      return false;
+    }
+    final offset = value.selection.extentOffset;
+    return forward
+        ? offset == _edit.text.length && _last < _rows.length - 1
+        : offset == 0 && _first > 0;
+  }
+
+  void _deleteBoundary({required bool forward}) {
+    final text = widget.draft.text;
+    late final int deleteStart;
+    late final int deleteEnd;
+    if (!forward) {
+      if (_start >= 2 &&
+          text.codeUnitAt(_start - 2) == 0x0D &&
+          text.codeUnitAt(_start - 1) == 0x0A) {
+        deleteStart = _start - 2;
+        deleteEnd = _start;
+      } else if (_start >= 1 &&
+          (text.codeUnitAt(_start - 1) == 0x0A ||
+              text.codeUnitAt(_start - 1) == 0x0D)) {
+        deleteStart = _start - 1;
+        deleteEnd = _start;
+      } else {
+        return;
+      }
+    } else {
+      if (_end + 2 <= text.length &&
+          text.codeUnitAt(_end) == 0x0D &&
+          text.codeUnitAt(_end + 1) == 0x0A) {
+        deleteStart = _end;
+        deleteEnd = _end + 2;
+      } else if (_end < text.length &&
+          (text.codeUnitAt(_end) == 0x0A || text.codeUnitAt(_end) == 0x0D)) {
+        deleteStart = _end;
+        deleteEnd = _end + 1;
+      } else {
+        return;
+      }
+    }
+    widget.draft.value = TextEditingValue(
+      text: text.replaceRange(deleteStart, deleteEnd, ''),
+      selection: TextSelection.collapsed(offset: deleteStart),
+    );
+  }
+
   void _activate(_Unit row) {
     if (!widget.enabled) return;
     widget.draft.selection = TextSelection.collapsed(offset: row.start);
@@ -333,23 +386,33 @@ class _MarkdownFocusEditorState extends State<MarkdownFocusEditor> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                TextField(
-                  key: widget.fieldKey,
-                  controller: _edit,
-                  focusNode: widget.focusNode,
-                  enabled: widget.enabled,
-                  style: _style,
-                  maxLines: null,
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: widget.compactHint ?? '输入消息…',
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 3),
+                Actions(
+                  actions: <Type, Action<Intent>>{
+                    DeleteCharacterIntent: _BoundaryDeleteAction(
+                      canHandle: (forward) =>
+                          _canDeleteBoundary(forward: forward),
+                      onBoundary: (forward) =>
+                          _deleteBoundary(forward: forward),
+                    ),
+                  },
+                  child: TextField(
+                    key: widget.fieldKey,
+                    controller: _edit,
+                    focusNode: widget.focusNode,
+                    enabled: widget.enabled,
+                    style: _style,
+                    maxLines: null,
+                    textInputAction: TextInputAction.newline,
+                    decoration: InputDecoration(
+                      hintText: widget.compactHint ?? '输入消息…',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 3),
+                    ),
                   ),
                 ),
                 if (!widget.compact && _edit.text.isNotEmpty)
@@ -394,6 +457,33 @@ class _MarkdownFocusEditorState extends State<MarkdownFocusEditor> {
           ),
     ],
   );
+}
+
+class _BoundaryDeleteAction extends Action<DeleteCharacterIntent> {
+  _BoundaryDeleteAction({required this.canHandle, required this.onBoundary});
+
+  final bool Function(bool forward) canHandle;
+  final void Function(bool forward) onBoundary;
+
+  @override
+  bool get isActionEnabled => callingAction?.isActionEnabled ?? true;
+
+  @override
+  bool isEnabled(DeleteCharacterIntent intent) =>
+      canHandle(intent.forward) || (callingAction?.isEnabled(intent) ?? false);
+
+  @override
+  bool consumesKey(DeleteCharacterIntent intent) =>
+      callingAction?.consumesKey(intent) ?? true;
+
+  @override
+  Object? invoke(DeleteCharacterIntent intent) {
+    if (canHandle(intent.forward)) {
+      onBoundary(intent.forward);
+      return null;
+    }
+    return callingAction?.invoke(intent);
+  }
 }
 
 class _SourceController extends TextEditingController {
