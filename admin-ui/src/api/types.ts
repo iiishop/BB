@@ -50,6 +50,45 @@ export interface AdminSession {
   expires_at: number;
 }
 
+export interface AdminAvatar {
+  avatar_url: string;
+  avatar_version: string;
+}
+
+export interface AdminUser extends AdminAvatar {
+  account: string;
+  username: string;
+  registered_at: string | null;
+  last_spoke_at: string | null;
+}
+
+export interface AdminGroup extends AdminAvatar {
+  group_number: string;
+  name: string;
+  creator: { account: string; username: string };
+  created_at: string;
+  last_spoke_at: string | null;
+  status: 'active' | 'dissolved';
+}
+
+export interface AdminGroupMember extends AdminAvatar {
+  account: string;
+  username: string;
+  role: 'owner' | 'member';
+}
+
+export interface AdminProfilePage<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export type AdminAvatarMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export interface AdminAvatarEdit {
+  avatar?: { base64: string; mime_type: AdminAvatarMime };
+  reset_avatar?: boolean;
+}
+
 export interface ActiveConfig {
   domain: string;
   verified_at: number;

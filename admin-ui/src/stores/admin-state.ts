@@ -172,6 +172,10 @@ export function createAdminState(
     unauthorizedHandler.value?.();
   }
 
+  function expireSession(snapshot: AdminSession | null) {
+    if (snapshot && session.value === snapshot) handleUnauthorized();
+  }
+
   function handleError(cause: unknown, fallback?: string) {
     if (cause instanceof AdminApiError) {
       if (cause.isUnauthenticated) {
@@ -720,6 +724,7 @@ export function createAdminState(
     closeAuthorizationPrompt,
     authorizeTask,
     setUnauthorizedHandler,
+    expireSession,
     closeTaskStream,
     reset,
   };
