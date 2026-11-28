@@ -221,10 +221,26 @@ sealed class MessagePart extends BodySendPart {
       parts.map((MessagePart part) => part.digestKey).join('\u0001');
 }
 
+/// A bound account and its visible range in a [TextPart], in Dart string units.
+///
+/// Presentation input. The existing wire text part carries only visible text.
+class MessageMention {
+  const MessageMention({
+    required this.account,
+    required this.start,
+    required this.end,
+  });
+
+  final String account;
+  final int start;
+  final int end;
+}
+
 class TextPart extends MessagePart {
-  const TextPart(this.text);
+  const TextPart(this.text, {this.mentions = const <MessageMention>[]});
 
   final String text;
+  final List<MessageMention> mentions;
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
