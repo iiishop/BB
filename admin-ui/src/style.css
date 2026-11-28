@@ -259,7 +259,7 @@ code,
 /* ---------- Shell ---------- */
 .shell {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: 238px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -269,29 +269,36 @@ code,
   align-self: start;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 22px;
   height: 100vh;
-  padding: 32px 20px 24px;
-  border-right: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.62);
-  backdrop-filter: blur(12px);
+  padding: 20px 16px 16px;
+  border-right: var(--line-width) solid var(--border-strong);
+  background: var(--accent-night);
+  color: var(--on-night);
+}
+
+.sidebar :focus-visible {
+  outline-color: var(--accent);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 8px;
+  gap: 10px;
+  padding: 2px 4px 0;
 }
 
 .brand__mark {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-  background: var(--accent-night);
-  color: #f4e9d8;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border: var(--line-width) solid var(--border-strong);
+  border-radius: var(--radius-field);
+  background: var(--accent);
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--accent-edge);
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.04em;
@@ -309,37 +316,41 @@ code,
 }
 
 .brand__meta {
-  color: var(--ink-faint);
-  font-size: 12px;
-  letter-spacing: 0.08em;
+  color: var(--on-night-muted);
+  font: 500 10px/1.4 var(--mono);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .nav {
   display: grid;
-  gap: 4px;
+  gap: 5px;
 }
 
 .nav__link {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 14px;
-  border-radius: 12px;
-  color: var(--ink-muted);
+  min-height: 35px;
+  padding: 6px 11px;
+  border: var(--line-width) solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--on-night-muted);
   text-decoration: none;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .nav__link:hover {
-  background: var(--surface);
-  color: var(--ink);
+  background: #433c33;
+  color: var(--on-night);
 }
 
-.nav__link.router-link-active {
-  background: var(--accent-soft);
-  color: var(--accent-night);
-  font-weight: 600;
+.nav__link[aria-current='page'] {
+  background: var(--accent);
+  border-color: var(--ink);
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--accent-edge);
 }
 
 .nav__dot {
@@ -350,42 +361,81 @@ code,
   opacity: 0.4;
 }
 
-.nav__link.router-link-active .nav__dot {
+.nav__link[aria-current='page'] .nav__dot {
   opacity: 1;
-  background: var(--accent);
 }
 
 .sidebar__footer {
   margin-top: auto;
   display: grid;
   gap: 12px;
-  padding: 16px 8px 0;
-  border-top: 1px solid var(--border);
+  padding: 16px 4px 0;
+  border-top: 1px dashed #746c5d;
 }
 
 .sidebar__identity {
   display: grid;
   gap: 2px;
   font-size: 13px;
-  color: var(--ink-muted);
+  color: var(--on-night-muted);
 }
 
 .sidebar__identity strong {
-  color: var(--ink);
+  color: var(--on-night);
   font-size: 14px;
+}
+
+.sidebar__footer .btn {
+  min-height: 34px;
+  background: var(--surface);
+  box-shadow: 0 2px 0 var(--border);
+  font-size: 13px;
+}
+
+.sidebar__footer .btn:hover:not(:disabled) {
+  background: var(--surface-muted);
 }
 
 .main {
   min-width: 0;
-  padding: 48px clamp(20px, 5vw, 64px) 72px;
 }
 
 .page {
-  max-width: 880px;
+  max-width: 1240px;
   margin: 0 auto;
   display: grid;
-  gap: 28px;
+  gap: 20px;
+  padding: 24px 32px 40px;
   animation: rise 240ms ease both;
+}
+
+.workspace-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 54px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 28px;
+  border-bottom: var(--line-width) solid var(--border-strong);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.workspace-top__section,
+.workspace-top__identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.workspace-top .chip {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: var(--surface);
 }
 
 @keyframes rise {
@@ -789,15 +839,6 @@ code,
   gap: 12px;
 }
 
-.auth-card__brand .brand__mark {
-  flex: 0 0 auto;
-  border: var(--line-width) solid var(--border-strong);
-  border-radius: var(--radius-button);
-  background: var(--accent);
-  color: var(--ink);
-  box-shadow: 0 3px 0 var(--accent-edge);
-}
-
 .auth-title {
   font-size: 32px;
   line-height: 1.15;
@@ -1064,7 +1105,7 @@ code,
     border-top: none;
   }
 
-  .main {
+  .page {
     padding: 28px 20px 56px;
   }
 }
