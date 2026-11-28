@@ -84,6 +84,8 @@ def structural_error(errors: list[dict]) -> ContractError:
                     "username",
                     "password",
                     "account",
+                    "confirm_account",
+                    "confirm_group_number",
                     "signature",
                     "value",
                     "path",

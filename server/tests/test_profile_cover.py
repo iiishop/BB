@@ -2,6 +2,7 @@ import hashlib
 import io
 import random
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -275,12 +276,24 @@ def test_legacy_wrong_hash_alias_is_rechecked_after_restart(
             if int(file.name[:3]) <= schema_version:
                 db.executescript(file.read_text())
         db.execute(f"PRAGMA user_version={schema_version}")
+        alice, bob = "10000001", "10000002"
+        db.executemany(
+            "INSERT INTO users(account,username,password) VALUES (?,?,'$argon2id$fixture')",
+            [(alice, "Alice"), (bob, "Other")],
+        )
+        tokens = ("synthetic-legacy-alice", "synthetic-legacy-bob")
+        db.executemany(
+            "INSERT INTO sessions(token_hash,account,last_seen_at) VALUES (?,?,?)",
+            [
+                (hashlib.sha256(token.encode()).hexdigest(), account, time.time())
+                for token, account in zip(tokens, (alice, bob), strict=True)
+            ],
+        )
+        a, b = ({"Authorization": f"Bearer {token}"} for token in tokens)
     with monkeypatch.context() as patch:
         # Populate using the profile routes before running the real upgrade.
         patch.setattr("bb_server.app.migrate", lambda _path: None)
         with TestClient(create_app(path)) as api:
-            alice, a = login(api)
-            bob, b = login(api, "Other")
             saved = upload(api, a, first)
             assert saved.status_code == 200
     with closing(sqlite3.connect(path)) as db, db:

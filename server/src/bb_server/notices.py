@@ -152,6 +152,42 @@ def invalidate_for_group(db, conversation_id, now):
     publish_changes(db, rows, now)
 
 
+def forward_group_applications(db, group, new_owner, now):
+    rows = db.execute(
+        """UPDATE bb_notices
+        SET state='invalidated'
+        WHERE recipient=? AND kind=? AND state='pending'
+        AND request_id IN (SELECT id FROM chat_group_join_requests
+            WHERE conversation_id=? AND state='pending')
+        RETURNING *""",
+        (group["owner"], APPLICATION, group["conversation_id"]),
+    ).fetchall()
+    publish_changes(db, rows, now)
+    for row in rows:
+        db.execute("UPDATE bb_notices SET request_id=NULL WHERE id=?", (row["id"],))
+        insert(
+            db,
+            new_owner,
+            APPLICATION,
+            row["title"],
+            row["text"],
+            now,
+            link=(row["link_type"], row["link_id"]),
+            request_id=row["request_id"],
+            initiator=row["initiator"],
+        )
+
+
+def invalidate_account_applications(db, account, now):
+    rows = db.execute(
+        """UPDATE chat_group_join_requests SET state='invalidated'
+        WHERE account=? AND state='pending' RETURNING id""",
+        (account,),
+    ).fetchall()
+    for row in rows:
+        invalidate_for_request(db, row["id"], now)
+
+
 def check_action(row, action_id):
     if row["state"] == "processed" and row["chosen_action"] == action_id:
         return False

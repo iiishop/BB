@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 16
 logger = logging.getLogger(__name__)
 
 
@@ -40,12 +40,15 @@ def _lock_statement(db, statement):
 
 
 @contextmanager
-def connection(path: Path, *, write=False):
+def connection(path: Path, *, write=False, existing=False):
     # `timeout` is SQLite's busy_timeout: the lock wait happens inside the C
     # layer, so a collision no longer unwinds to Python and re-runs the statement.
     # Every route in this server is a sync `def`, so FastAPI dispatches it to the
     # threadpool — a waiting connection never blocks the event loop.
-    db = sqlite3.connect(path, timeout=LOCK_WAIT_SECONDS, isolation_level=None)
+    target = path.resolve().as_uri() + "?mode=rw" if existing else path
+    db = sqlite3.connect(
+        target, uri=existing, timeout=LOCK_WAIT_SECONDS, isolation_level=None
+    )
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys=ON")
@@ -90,6 +93,8 @@ def migrate(path: Path):
             (12, "012_chat_alerts.sql"),
             (13, "013_chat_replies.sql"),
             (14, "014_notice_changes.sql"),
+            (15, "015_management_profiles.sql"),
+            (16, "016_account_deletion.sql"),
         ]:
             if version >= number:
                 continue
@@ -117,7 +122,9 @@ def insert_user(path: Path, username: str, password_hash: str) -> str:
         for _ in range(100):
             account = str(10_000_000 + secrets.randbelow(90_000_000))
             cursor = db.execute(
-                "INSERT INTO users(account,username,password) VALUES (?,?,?) ON CONFLICT(account) DO NOTHING",
+                """INSERT INTO users(account,username,password,registered_at)
+                VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(account) DO NOTHING""",
                 (account, username, password_hash),
             )
             if cursor.rowcount:
@@ -128,15 +135,20 @@ def insert_user(path: Path, username: str, password_hash: str) -> str:
 def find_user(path: Path, account: str):
     with connection(path) as db:
         return db.execute(
-            "SELECT account,username,password FROM users WHERE account=?", (account,)
+            """SELECT account,username,password FROM users
+            WHERE account=? AND deleted_at IS NULL""",
+            (account,),
         ).fetchone()
 
 
 def insert_session(path: Path, account: str, token_hash: str, now: float | None = None):
     with connection(path, write=True) as db:
-        db.execute(
-            "INSERT INTO sessions(token_hash,account,last_seen_at) VALUES (?,?,?)",
-            (token_hash, account, time.time() if now is None else now),
+        return bool(
+            db.execute(
+                """INSERT INTO sessions(token_hash,account,last_seen_at)
+            SELECT ?,account,? FROM users WHERE account=? AND deleted_at IS NULL""",
+                (token_hash, time.time() if now is None else now, account),
+            ).rowcount
         )
 
 
@@ -202,7 +214,8 @@ def delete_session(path: Path, token_hash: str):
 def get_profile(path: Path, account: str):
     with connection(path) as db:
         return db.execute(
-            "SELECT account,username,signature,avatar_path,avatar_version FROM users WHERE account=?",
+            """SELECT account,username,signature,avatar_path,avatar_version FROM users
+            WHERE account=? AND deleted_at IS NULL""",
             (account,),
         ).fetchone()
 
@@ -212,6 +225,6 @@ def update_profile(path: Path, account: str, changes: dict):
         for field in ("username", "signature"):
             if field in changes:
                 db.execute(
-                    f"UPDATE users SET {field}=? WHERE account=?",
+                    f"UPDATE users SET {field}=? WHERE account=? AND deleted_at IS NULL",
                     (changes[field], account),
                 )

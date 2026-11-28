@@ -7,7 +7,7 @@ DEA-469 阶段 C 的 `admin-ui/`。消费现行管理机器契约
 
 - 构建产物：`dist/`（不提交），资源 base `/admin/`，API 相对 `/admin/api`。
 - 由独立的 `bb-admin` 管理 origin 同源提供；业务监听不挂载管理页。
-- 只含 Home、配置与登录/改密。Home 显示本机可见网卡的近期收发速率和业务数据库所在卷的已用、可用空间，进入页面时读取，也可手动刷新。
+- 包含 Home、配置、本站用户与群组、登录和改密。Home 显示本机可见网卡的近期收发速率和业务数据库所在卷的已用、可用空间，进入页面时读取，也可手动刷新。
 
 ## 开发与校验
 
@@ -17,6 +17,7 @@ npm run build        # 生产构建到 dist/
 npm run typecheck    # vue-tsc --noEmit
 npm test             # Vitest 单元/组件/契约测试
 npm run test:e2e     # Playwright + 真实 bb-admin（见下）
+npm run test:e2e:profiles  # 真实 bb-admin、bb-server 和隔离资料库，需先构建
 ```
 
 `npm test` 中包含一个规范 DTO 回归：优先使用 `server/.venv` 的 Python，否则执行
@@ -93,6 +94,10 @@ npm run test:e2e
 
 `e2e/prepare.mjs` 只清理 `admin-ui/.evidence` 与 `test-results` 下的旧产物，并为
 每次运行创建隔离的管理数据库。
+
+`npm run test:e2e:profiles` 通过产品入口验证 DEA-538 的分页、资料读回和危险操作。
+测试仅在回环上运行，通过业务 API 创建虚构账号和群。保留在
+`.evidence/profiles/screens/` 的截图可用于和 DEA-540 v2 A 对照。
 
 ## 已知限制
 

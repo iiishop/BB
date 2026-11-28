@@ -29,6 +29,11 @@ from bb_auth_contract.cover import (
     UPLOAD_PATH,
     CoverResponse,
 )
+from bb_auth_contract.deletion import (
+    SELF_DELETE_PATH,
+    ConfirmAccountDeletion,
+    require_confirmation,
+)
 from bb_auth_contract.profile import (
     MAX_AVATAR_BYTES,
     AvatarResponse,
@@ -54,6 +59,7 @@ from bb_server import (
     space,
     space_media,
 )
+from bb_server.account_deletion import delete_account
 from bb_server.avatars import (
     default_version,
     etag_matches,
@@ -199,12 +205,13 @@ def create_app(
         if user is None:
             raise ContractError(401, "invalid_credentials", "账号或密码错误")
         token = secrets.token_hex(32)
-        insert_session(
+        if not insert_session(
             path,
             payload.account,
             hashlib.sha256(token.encode("ascii")).hexdigest(),
             clock(),
-        )
+        ):
+            raise ContractError(401, "invalid_credentials", "账号或密码错误")
         return LoginResponse(
             account=user["account"], username=user["username"], token=token
         )
@@ -248,6 +255,18 @@ def create_app(
     )
     def logout(identity: Identity):
         delete_session(path, identity["digest"])
+        return Response(status_code=204)
+
+    @app.post(
+        SELF_DELETE_PATH,
+        status_code=204,
+        responses={**protected_errors, 413: {"model": ErrorResponse}},
+        dependencies=mutations,
+    )
+    def close_account(body: ConfirmAccountDeletion, identity: Identity):
+        account = identity["account"]
+        require_confirmation("confirm_account", body.confirm_account, account)
+        delete_account(path, avatars, account, clock, session_digest=identity["digest"])
         return Response(status_code=204)
 
     @app.post(
@@ -379,7 +398,9 @@ def create_app(
         if len(form.multi_items()) != 1 or list(form) != ["file"]:
             invalid("body", "extra", "只允许一个 file 字段")
         raw = await file.read(MAX_COVER_BYTES + 1)
-        return await run_in_threadpool(replace_cover, path, identity["digest"], raw, clock)
+        return await run_in_threadpool(
+            replace_cover, path, identity["digest"], raw, clock
+        )
 
     cover_headers = {
         "ETag": {"schema": {"type": "string"}},
