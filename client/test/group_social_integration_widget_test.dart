@@ -78,6 +78,9 @@ class _UiSocialServer {
   GroupRole? selfRole = GroupRole.owner;
   int group1HistoryThrough = 0;
   int noticeListCalls = 0;
+  final List<Map<String, dynamic>> pendingCountRequests = [];
+  Map<String, String>? noticeReplayQuery;
+  int pendingCount = 1;
   bool accessRevokedEventPending = false;
   bool mixedEventsPagePending = false;
   bool inviteNoticeAccepted = false;
@@ -89,6 +92,7 @@ class _UiSocialServer {
   bool paginatedSecondPendingAccepted = false;
   bool notificationEventPending = false;
   bool notificationEventArrived = false;
+  String notificationEventType = 'notification.available';
   Completer<void>? holdNoticeRefresh;
   bool noticeRefreshHeldStarted = false;
   Completer<void>? holdNoticeLoadMore;
@@ -304,6 +308,9 @@ class _UiSocialServer {
       return;
     }
     if (request.method == 'GET' && path == '/events') {
+      if (request.uri.queryParameters['include_notice_changes'] == 'true') {
+        noticeReplayQuery = request.uri.queryParameters;
+      }
       final List<Map<String, dynamic>> events = <Map<String, dynamic>>[];
       int nextEventId = 0;
       if (mixedEventsPagePending) {
@@ -333,7 +340,7 @@ class _UiSocialServer {
         events.add(<String, dynamic>{
           'version': 1,
           'event_id': 1,
-          'type': 'notification.available',
+          'type': notificationEventType,
           'occurred_at': '2026-11-27T11:13:00Z',
           'notification_id': 'notice-event-added-1',
         });
@@ -486,6 +493,28 @@ class _UiSocialServer {
       return;
     }
     if (request.method == 'POST' && path == '/chat/notices/list') {
+      if (jsonBody?['limit'] == 1) {
+        pendingCountRequests.add(jsonBody!);
+        await _json(request, 200, <String, dynamic>{
+          'items': [
+            if (pendingCount > 0 && !inviteNoticeAccepted)
+              {
+                'id': 'notice-invite-1',
+                'type': 'group_invite',
+                'title': '群聊邀请',
+                'text': 'Bob 邀请你加入 Beta群',
+                'created_at': '2026-11-27T10:30:00Z',
+                'read': inviteNoticeRead,
+                'state': 'pending',
+                'actions': const <Object>[],
+              },
+          ],
+          'next_cursor': pendingCount > 1 ? 'more-pending-notices' : null,
+          'unread_count': 23,
+          'pending_count': inviteNoticeAccepted ? 0 : pendingCount,
+        });
+        return;
+      }
       noticeListCalls += 1;
       if (paginatedNoticesMode) {
         final String filter = jsonBody?['filter'] as String? ?? 'all';
@@ -965,6 +994,49 @@ void main() {
     );
     await _settle(tester);
   }
+
+  testWidgets('pending notice count refreshes before opening notifications', (
+    WidgetTester tester,
+  ) async {
+    await pumpHome(tester);
+    expect(server.pendingCountRequests, [
+      {'filter': 'pending', 'limit': 1},
+    ]);
+    await tester.tap(find.byKey(HomeView.navSpaceKey));
+    await _settle(tester);
+    expect(find.text('BB空间暂不可用'), findsOneWidget);
+
+    server.notificationEventType = 'notification.changed';
+    server.notificationEventPending = true;
+    await tester.pump(const Duration(seconds: 3));
+    await _waitFor(
+      tester,
+      () => server.pendingCountRequests.length == 2,
+      reason: 'pending total to be reread on the Space tab',
+    );
+    expect(server.noticeReplayQuery, {
+      'include_groups': 'true',
+      'include_notice_changes': 'true',
+    });
+    expect(server.pendingCountRequests.last, {'filter': 'pending', 'limit': 1});
+    expect(find.text('BB空间暂不可用'), findsOneWidget);
+
+    await tester.tap(find.byKey(HomeView.navNotificationsKey));
+    await _settle(tester);
+    final action = find.byKey(
+      NotificationCenter.actionKey('notice-invite-1', 'accept'),
+    );
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await _waitFor(
+      tester,
+      () => server.pendingCountRequests.length == 3,
+      reason: 'a successful local action to refresh the total without an event',
+    );
+    expect(server.executeActions, ['notice-invite-1:accept']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 35));
+  });
 
   testWidgets(
     'A1/A4/A5/A6/A10: create solo group from Home, send message with sender attribution, edit profile, navigate member->DM',

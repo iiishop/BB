@@ -135,6 +135,7 @@ class NotificationCenterHost extends StatefulWidget {
     this.refreshTrigger,
     this.onOpenDirectChat,
     this.onGroupsChanged,
+    this.onNoticeActionSucceeded,
     this.onSessionExpired,
   });
 
@@ -145,6 +146,7 @@ class NotificationCenterHost extends StatefulWidget {
   final ValueListenable<int>? refreshTrigger;
   final Future<void> Function(ChatUser user)? onOpenDirectChat;
   final VoidCallback? onGroupsChanged;
+  final VoidCallback? onNoticeActionSucceeded;
   final VoidCallback? onSessionExpired;
 
   @override
@@ -483,6 +485,10 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         notificationId: notice.id,
         actionId: action.id,
       );
+      if (!mounted) {
+        return;
+      }
+      widget.onNoticeActionSucceeded?.call();
       _feeds.remove(_otherFilter);
       widget.onGroupsChanged?.call();
       await reload(silent: true);
