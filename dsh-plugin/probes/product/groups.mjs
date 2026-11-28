@@ -245,12 +245,16 @@ export async function probeGroups({client, ctx, tool, executeTool, settings, unt
   assert.equal(sent.sender_account, client.account);
   const receivedMention = (await post("/chat/mentions/list", mentionQuery, token)).items[0];
   assert.equal(receivedMention.message_id, sent.id);
+  assert.equal(receivedMention.body_format, "markdown");
   assert.deepEqual(receivedMention.content, sent.content);
-  assert.deepEqual(receivedMention.content.map(({type}) => type), ["text", "image", "text"]);
+  assert.deepEqual(receivedMention.content.map(({type}) => type),
+    ["text", "mention", "text", "image", "text"]);
   const peer = (await invoke("list_group_members", {conversation})).items.find(
     ({account}) => account === client.peer,
   );
-  assert.equal(receivedMention.content[0].text, `Please @${peer.username} see the image`);
+  assert.deepEqual(receivedMention.content[1], {
+    type: "mention", account: client.peer, text: `@${peer.username}`,
+  });
   assert.equal((await invoke("get_operation", {operation_id: sent.operation_id})).message.id,
     sent.id);
   assert.deepEqual(await mentionPage({}), {items: [], next_cursor: null});

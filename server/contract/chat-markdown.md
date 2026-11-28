@@ -4,7 +4,8 @@
 正文含 `body_format: "markdown"` 时使用本约定。服务端 JSON POST 与本地
 `/v2/chat` 请求均接受这个可选字段。省略字段沿用现有正文解释及操作摘要，
 已有历史无需重写。新版 Flutter 与 MCP 的正文发送默认填 `markdown`；
-正文附件消息和系统消息沿用原模型。
+正文附件消息和系统消息沿用原模型。MCP 测试旧投递协议时可显式传
+`body_format: null`，插件会向本地发送入口省略该字段。
 
 ## 有序正文
 
@@ -40,7 +41,8 @@ Flutter 草稿及三个 MCP 正文工具（`send_message`、`send_reply`、
 本地发送层用现有身份绑定和操作账本；已有提交返回相同回执。
 本地 `content` 的手动图片仍使用 `{type:"image",source:{filename,mime_type,base64|path|url}}`。
 文字 part 可直接带 Markdown 源码。语法解析识别真实图节点与 Mermaid 围栏，忽略代码、
-转义及字面 @。解析、解析结果的合成及上传均在调用既有 `POST /messages` 前进行。
+转义及字面 @。解析、图片准备及上传均在调用既有 `POST /messages` 前进行。Markdown
+自动抓取只处理 HTTP(S) 图片，请求不携带 BB 会话凭据。
 任何图片仍在准备且未超时，零条投递。发送层可异步准备图片，最终按 part 原顺序提交一次。
 
 已在发送方准备字节的图片可在本地请求的 image part 加 `markdown_source` 和
