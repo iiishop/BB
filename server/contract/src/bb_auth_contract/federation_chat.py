@@ -14,6 +14,12 @@ from .federation_directory import (
     UserCard,
     UserRef,
 )
+from .federation_media import (
+    FederationGroupSegment,
+    FederationMediaChunk,
+    GroupMediaQuery,
+    PeerGroupMedia,
+)
 
 PEER_PREFIX = PUBLIC_PREFIX + "/chat"
 BODY_LIMIT = 16 * 1024
@@ -75,6 +81,9 @@ class FederatedGroupMessage(FederationModel):
     text: str
     reply_to: OpaqueId | None = None
     mentions: list[UserRef] = Field(default_factory=list)
+    segments: list[FederationGroupSegment] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class HistoryBounds(FederationModel):
@@ -181,7 +190,7 @@ class DirectSessionPage(FederationModel):
 
 
 class ChatDenial(FederationModel):
-    status: Literal[403, 404, 409, 422]
+    status: Literal[403, 404, 409, 416, 422]
     code: str
 
 
@@ -202,6 +211,7 @@ PEER = {
     "group-history": (PeerGroupHistory, GroupHistoryPage),
     "group-members": (PeerGroupMembers, GroupRoster),
     "group-leave": (GroupViewer, GroupGrant),
+    "group-media": (PeerGroupMedia, FederationMediaChunk),
     "direct-send": (PeerDirectSend, DirectResult),
     "direct-replica": (DirectMessage, DirectResult),
 }
@@ -210,6 +220,7 @@ CLIENT = {
     "/groups/decide": ("decide", EnrollmentDecision, EnrollmentResult),
     "/groups/send": ("group_send", GroupSend, FederatedGroupMessage),
     "/groups/history": ("group_history", GroupHistoryQuery, GroupHistoryPage),
+    "/groups/media": ("group_media", GroupMediaQuery, FederationMediaChunk),
     "/groups/members": ("group_members", GroupMemberQuery, GroupRoster),
     "/groups/leave": ("group_leave", FederatedGroupTarget, GroupGrant),
     "/groups/remove": ("group_remove", FederatedGroupInvite, GroupGrant),

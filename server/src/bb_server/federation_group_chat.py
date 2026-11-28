@@ -15,9 +15,10 @@ from bb_auth_contract.federation_chat import (
 from bb_auth_contract.federation_directory import UserRef
 
 from . import chat_store, groups
-from .chat import fail
+from .chat import fail, media_view
 from .federation import payload_digest
 from .federation_directory_store import group_request
+from .federation_media import read_chunk
 from .storage import connection
 
 
@@ -104,7 +105,35 @@ def _reply_position(db, group_id, message_id):
     return row[0] if row else None
 
 
-def _legacy_message(local, row):
+def _legacy_segments(db, payload):
+    if payload["kind"] == "system":
+        return None
+    if payload["kind"] == "attachment":
+        content = [{"type": "image", "media_id": payload["attachment"]["media_id"]}]
+    else:
+        content = payload["content"]
+    if not any(part["type"] == "image" for part in content):
+        return None
+    linked = {
+        row["id"]: media_view(row)
+        for row in db.execute(
+            """SELECT m.* FROM chat_message_media relation JOIN media m ON m.id=relation.media_id
+               WHERE relation.message_id=?""",
+            (payload["id"],),
+        )
+    }
+    segments = []
+    for part in content:
+        if part["type"] == "text":
+            segments.append(part)
+        elif part["media_id"] in linked:
+            segments.append({"type": "media", "media": linked[part["media_id"]]})
+        else:
+            segments.append({"type": "text", "text": "[附件]"})
+    return segments
+
+
+def _legacy_message(db, local, row):
     payload = json.loads(row["payload"])
     kind = payload["kind"]
     text = (
@@ -127,13 +156,15 @@ def _legacy_message(local, row):
         kind="text" if kind == "body" else kind,
         text=text,
         reply_to=(payload.get("reply_to") or {}).get("message_id"),
+        segments=_legacy_segments(db, payload),
     )
 
 
 class GroupChat:
-    def __init__(self, path, clock):
+    def __init__(self, path, clock, media_root=None):
         self.path = path
         self.clock = clock
+        self.media_root = media_root
 
     def approval_target(self, local, account, body):
         """Check owner and state before contacting the applicant's home."""
@@ -285,7 +316,7 @@ class GroupChat:
                 item = (
                     FederatedGroupMessage.model_validate_json(row["payload"])
                     if row["federated"]
-                    else _legacy_message(local, row)
+                    else _legacy_message(db, local, row)
                 )
                 if (
                     item.reply_to
@@ -340,6 +371,11 @@ class GroupChat:
         return GroupRoster(
             items=items, next_user=items[-1].user if len(rows) > body.limit else None
         )
+
+    def media(self, local, body):
+        with connection(self.path, write=True) as db:
+            grant = _require_grant(db, local, body.group.group_id, body.viewer)
+            return read_chunk(db, self.media_root, body, grant.visible_after)
 
     def cache(
         self,

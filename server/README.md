@@ -97,3 +97,5 @@ uv run --project server --locked python -m bb_server.export_admin_openapi server
 阶段④的发送队列、逐用户补收和冷启动回读见 [跨服断线恢复](contract/federation-recovery-v1.md)。
 
 主动解除后保留已获准的历史，重新配对使用新代际。见 [主动解除与重新配对](contract/federation-unpair-v1.md)。
+
+群主服既有附件的分块读取及设备缓存见 [跨服群媒体](contract/federation-media-v1.md)。

@@ -475,7 +475,7 @@ def create_app(
     )
     directory = federation_directory.Directory(federation, avatars / "groups")
     federation_directory.install(app, directory, current_session, no_query)
-    cross_chat = federation_chat.FederationChat(directory)
+    cross_chat = federation_chat.FederationChat(directory, media_root)
     federation_chat.install(app, cross_chat, current_session, no_query)
     recovery = federation_recovery.Recovery(cross_chat)
     federation_recovery.install(app, recovery, current_session, no_query)

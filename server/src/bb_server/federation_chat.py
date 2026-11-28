@@ -20,6 +20,7 @@ from bb_auth_contract.federation_chat import (
     PEER as CHAT_PEER,
 )
 from bb_auth_contract.federation_directory import CLIENT_PREFIX, PeerCall, PeerResult
+from bb_auth_contract.federation_media import PeerGroupMedia
 from bb_auth_contract.federation_recovery import (
     RECOVERY_PEER,
     QueuedGroupSend,
@@ -31,19 +32,22 @@ from .chat import fail
 from .federation_direct_chat import DirectChat, conversation_id
 from .federation_directory_store import DirectoryStore
 from .federation_group_chat import GroupChat
+from .federation_media import check_chunk
 from .federation_store import wrong_identity
 from .storage import connection
 
-_AUTHORIZED_ERRORS = {403, 404, 409, 422}
+_AUTHORIZED_ERRORS = {403, 404, 409, 416, 422}
 PEER = CHAT_PEER | RECOVERY_PEER
 
 
 class FederationChat:
-    def __init__(self, directory):
+    def __init__(self, directory, media_root=None):
         self.directory = directory
         self.federation = directory.federation
         self.exchange = directory.exchange
-        self.group = GroupChat(self.federation.database, self.federation.clock)
+        self.group = GroupChat(
+            self.federation.database, self.federation.clock, media_root
+        )
         self.direct = DirectChat(self.federation.database, self.federation.clock)
 
     def _local(self):
@@ -154,6 +158,19 @@ class FederationChat:
         return self._group_call(
             local, "group-members", PeerGroupMembers(**body.model_dump(), viewer=viewer)
         )
+
+    def group_media(self, account, body):
+        local = self._local()
+        viewer = self._viewer(local, account).user
+        request = PeerGroupMedia(**body.model_dump(), viewer=viewer)
+        try:
+            chunk = self._group_call(local, "group-media", request)
+        except ContractError as error:
+            if error.status == 502:
+                fail(502, "federation_media_unavailable")
+            raise
+        check_chunk(body, chunk)
+        return chunk
 
     def group_leave(self, account, body):
         local = self._local()
@@ -315,21 +332,31 @@ def install(app, service, current_session, no_query):
         return endpoint
 
     for path, (name, input_type, output_type) in CLIENT.items():
+        responses = (
+            errors | {416: {"model": ErrorResponse}}
+            if name == "group_media"
+            else errors
+        )
         app.add_api_route(
             CLIENT_PREFIX + path,
             client_handler(name, input_type),
             methods=["POST"],
             response_model=output_type,
-            responses=errors,
+            responses=responses,
             dependencies=[Depends(no_query)],
         )
     for operation, (input_type, output_type) in PEER.items():
+        responses = (
+            errors | {416: {"model": ErrorResponse}}
+            if operation == "group-media"
+            else errors
+        )
         app.add_api_route(
             PEER_PREFIX + "/" + operation,
             peer_handler(operation, Signed[PeerCall[input_type]]),
             methods=["POST"],
             response_model=Signed[PeerResult[ChatPeerAnswer[output_type]]],
-            responses=errors,
+            responses=responses,
             openapi_extra={"security": []},
             dependencies=[Depends(no_query)],
         )

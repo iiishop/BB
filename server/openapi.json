@@ -10712,6 +10712,129 @@
         ]
       }
     },
+    "/chat/federation/groups/media": {
+      "post": {
+        "summary": "Federated Group Media",
+        "operationId": "federated_group_media_chat_federation_groups_media_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupMediaQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FederationMediaChunk"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Range Not Satisfiable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/chat/federation/groups/members": {
       "post": {
         "summary": "Federated Group Members",
@@ -11923,6 +12046,125 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/group-media": {
+      "post": {
+        "summary": "Peer Chat Group Media",
+        "operationId": "peer_chat_group_media_federation_v1_chat_group_media_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerGroupMedia__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_FederationMediaChunk___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Range Not Satisfiable",
             "content": {
               "application/json": {
                 "schema": {
@@ -14234,6 +14476,7 @@
               403,
               404,
               409,
+              416,
               422
             ],
             "title": "Status"
@@ -14331,6 +14574,33 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[FederatedGroupMessage]"
+      },
+      "ChatPeerAnswer_FederationMediaChunk_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FederationMediaChunk"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[FederationMediaChunk]"
       },
       "ChatPeerAnswer_GroupGrant_": {
         "properties": {
@@ -15850,6 +16120,34 @@
             },
             "type": "array",
             "title": "Mentions"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FederationTextSegment"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FederationMediaSegment"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "type",
+                    "mapping": {
+                      "media": "#/components/schemas/FederationMediaSegment",
+                      "text": "#/components/schemas/FederationTextSegment"
+                    }
+                  }
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
           }
         },
         "additionalProperties": false,
@@ -15945,6 +16243,85 @@
           "next_after_account"
         ],
         "title": "FederatedUserPage"
+      },
+      "FederationMediaChunk": {
+        "properties": {
+          "media": {
+            "$ref": "#/components/schemas/Media"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 33554432.0,
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "base64": {
+            "type": "string",
+            "maxLength": 349528,
+            "minLength": 1,
+            "title": "Base64"
+          },
+          "sha256": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "media",
+          "offset",
+          "base64",
+          "sha256",
+          "complete"
+        ],
+        "title": "FederationMediaChunk"
+      },
+      "FederationMediaSegment": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "media",
+            "title": "Type",
+            "default": "media"
+          },
+          "media": {
+            "$ref": "#/components/schemas/Media"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "media"
+        ],
+        "title": "FederationMediaSegment"
+      },
+      "FederationTextSegment": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type",
+            "default": "text"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "FederationTextSegment"
       },
       "FieldError": {
         "properties": {
@@ -16373,6 +16750,38 @@
           "group_number"
         ],
         "title": "GroupLookup"
+      },
+      "GroupMediaQuery": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "media_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Media Id"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 33554432.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "message_id",
+          "media_id"
+        ],
+        "title": "GroupMediaQuery"
       },
       "GroupMember": {
         "properties": {
@@ -19335,6 +19744,66 @@
         ],
         "title": "PeerCall[PeerGroupHistory]"
       },
+      "PeerCall_PeerGroupMedia_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerGroupMedia"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerGroupMedia]"
+      },
       "PeerCall_PeerGroupMembers_": {
         "properties": {
           "sender": {
@@ -19743,6 +20212,42 @@
         ],
         "title": "PeerGroupHistory"
       },
+      "PeerGroupMedia": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "media_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Media Id"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 33554432.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "message_id",
+          "media_id",
+          "viewer"
+        ],
+        "title": "PeerGroupMedia"
+      },
       "PeerGroupMembers": {
         "properties": {
           "group": {
@@ -19889,6 +20394,27 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[FederatedGroupMessage]]"
+      },
+      "PeerResult_ChatPeerAnswer_FederationMediaChunk__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_FederationMediaChunk_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[FederationMediaChunk]]"
       },
       "PeerResult_ChatPeerAnswer_GroupGrant__": {
         "properties": {
@@ -21874,6 +22400,27 @@
         ],
         "title": "Signed[PeerCall[PeerGroupHistory]]"
       },
+      "Signed_PeerCall_PeerGroupMedia__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerGroupMedia_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerGroupMedia]]"
+      },
       "Signed_PeerCall_PeerGroupMembers__": {
         "properties": {
           "payload": {
@@ -22041,6 +22588,27 @@
           "signature"
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[FederatedGroupMessage]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_FederationMediaChunk___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_FederationMediaChunk__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[FederationMediaChunk]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_GroupGrant___": {
         "properties": {

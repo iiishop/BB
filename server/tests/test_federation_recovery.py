@@ -92,11 +92,38 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
         }
         _decide(bp, bh, _call(ap, "/groups/apply", {"group": group}, ah))
         _history(ap, ah, group)
+        b_ref = _call(
+            ap,
+            "/users/search",
+            {"query": ACCOUNT, "instance_id": group["instance_id"]},
+            ah,
+        )["pages"][0]["items"][0]["user"]
+        aid = bindings[0]["identity"]["instance_id"]
+        a_ref = _call(
+            bp,
+            "/users/search",
+            {"query": ACCOUNT, "instance_id": aid},
+            bh,
+        )["pages"][0]["items"][0]["user"]
 
         beta = DOMAINS[1]
         original_route = routes.pop(beta)
         dropped = _queue(ap, ah, group, "cancel-before-dispatch")
         kept = _queue(ap, ah, group, "queued-while-offline")
+        direct = _call(
+            ap,
+            "/outbox/enqueue",
+            {
+                "kind": "direct",
+                "message": {
+                    "peer": b_ref,
+                    "client_nonce": "direct-offline",
+                    "text": "下线私聊",
+                },
+            },
+            ah,
+            202,
+        )
         assert kept["state"] == "pending"
         assert _queue(ap, ah, group, "queued-while-offline") == kept
         assert _call(ap, "/outbox/cancel", {"id": dropped["id"]}, a2, 404)
@@ -114,6 +141,7 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
         life[0].close()
         ap = life[0].enter_context(a.business())
         assert _state(ap, ah, kept)["state"] == "pending"
+        assert _state(ap, ah, direct)["state"] == "pending"
         assert _state(ap, ah, dropped)["state"] == "cancelled"
         (listed,) = _call(ap, "/groups/sessions", {}, ah)["items"]
         assert listed["group"] == group
@@ -136,6 +164,16 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
             lambda: _state(ap, ah, kept), lambda result: result["state"] == "confirmed"
         )
         assert done["result"] == accepted[-1]
+        direct_done = _until(
+            lambda: _state(ap, ah, direct),
+            lambda result: result["state"] == "confirmed",
+        )["result"]["message"]
+        assert _call(ap, "/direct/history", {"peer": b_ref}, ah)["items"] == [
+            direct_done
+        ]
+        assert _call(bp, "/direct/history", {"peer": a_ref}, bh)["items"] == [
+            direct_done
+        ]
         cached = _until(
             lambda: _call(ap, "/groups/cached-history", {"group": group}, ah),
             lambda result: len(result["items"]) == 3,
@@ -246,7 +284,7 @@ def test_unpair_retires_queues_and_repair_rechecks_each_membership(tmp_path):
         assert replacement["identity"]["instance_id"] == cid
         b.write(ba, "/invitations", {"domain": alpha, "instance_id": aid}, expected=409)
         _history(cp, ch, group, status=404)
-        _call(cp, "/outbox/list", {}, ch)
+        assert _call(cp, "/outbox/list", {}, ch)["items"] == []
         routes[alpha] = a.port
 
         fresh = a.write(aa, "/invitations", _endpoint(bindings[1]))
