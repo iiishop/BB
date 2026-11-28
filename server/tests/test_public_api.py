@@ -1,5 +1,7 @@
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -7,11 +9,14 @@ from fastapi.testclient import TestClient
 from public_fixture import FakeCloud, FakePlatform, FakeVerifier
 
 from bb_server.admin import create_admin_app
+from bb_server.public_cloud import PublicFailure
 from bb_server.public_runtime import PublicRuntime
+from bb_server.public_store import PublicStore
 from bb_server.storage import connection
 
 ORIGIN = "http://127.0.0.1:9001"
 BASE = "/admin/api"
+MANUAL = BASE + "/public-config/verification"
 
 
 @pytest.fixture
@@ -68,6 +73,164 @@ def eventually(runtime, task_id, stage):
             return result
         time.sleep(0.01)
     raise AssertionError(runtime.store.get(task_id))
+
+
+def test_manual_verification_is_tokenless_and_persists_only_current_version(api):
+    client, headers, runtime = api
+
+    class Verifier:
+        def verify(self, domain, *, distinguish_failures):
+            assert distinguish_failures
+            if domain == "bb.wrong.test":
+                raise PublicFailure(
+                    "public_target_mismatch", "synthetic remote response"
+                )
+            if domain == "bb.down.test":
+                raise PublicFailure(
+                    "public_dns_unavailable", "synthetic resolver failure"
+                )
+
+    runtime.verifier = Verifier()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("manual checks must not inspect Cloudflare or the platform")
+
+    runtime.cloud_factory = unexpected
+    runtime.adapter.inspect = unexpected
+    assert client.get(MANUAL).json() == {
+        "config_version": 0,
+        "domain": None,
+        "status": "not_checked",
+        "checked_at": None,
+    }
+    assert (
+        client.post(MANUAL, json={"expected_version": 0}, headers=headers).status_code
+        == 409
+    )
+    for version, (domain, status) in enumerate(
+        [
+            ("bb.correct.test", "reachable"),
+            ("bb.wrong.test", "target_mismatch"),
+            ("bb.down.test", "failed"),
+        ]
+    ):
+        saved = client.put(
+            BASE + "/public-config",
+            json={"expected_version": version, "domain": domain},
+            headers=headers,
+        )
+        assert saved.status_code == 200
+        assert saved.json()["active"] is None
+        unset = {
+            "config_version": version + 1,
+            "domain": domain,
+            "status": "not_checked",
+            "checked_at": None,
+        }
+        assert client.get(MANUAL).json() == unset
+        assert (
+            client.post(
+                MANUAL, json={"expected_version": version}, headers=headers
+            ).status_code
+            == 409
+        )
+        result = client.post(
+            MANUAL, json={"expected_version": version + 1}, headers=headers
+        )
+        assert result.status_code == 200
+        snapshot = result.json()
+        assert time.time() - 10 < snapshot["checked_at"] <= time.time()
+        assert snapshot == {
+            **unset,
+            "status": status,
+            "checked_at": snapshot["checked_at"],
+        }
+        assert client.get(MANUAL).json() == snapshot
+        restarted = PublicStore(runtime.store.path, time.time)
+        restarted.migrate()
+        assert (
+            restarted.manual_verification(runtime.manual_target).model_dump()
+            == snapshot
+        )
+        assert (
+            restarted.manual_verification("another-business-target").model_dump()
+            == unset
+        )
+    assert client.get(BASE + "/tasks/current").json() == {"task": None}
+
+
+def test_manual_verification_rejects_caller_target_and_csrf_or_forwarding(api):
+    client, headers, _ = api
+    for field in ("domain", "url", "port", "management_token"):
+        result = client.post(
+            MANUAL, json={"expected_version": 0, field: "rejected"}, headers=headers
+        )
+        assert result.status_code == 422
+        assert "rejected" not in result.text
+    for invalid in (
+        {"x-csrf-token": ""},
+        {"origin": "https://example.test"},
+        {"x-forwarded-for": "127.0.0.1"},
+    ):
+        assert (
+            client.post(
+                MANUAL, json={"expected_version": 0}, headers={**headers, **invalid}
+            ).status_code
+            == 403
+        )
+
+
+@pytest.mark.parametrize("invalidate_by", ["domain_save", "logout"])
+def test_manual_verification_does_not_publish_after_version_or_session_changes(
+    api, invalidate_by
+):
+    client, headers, runtime = api
+    entered, release = Event(), Event()
+
+    class Verifier:
+        def verify(self, domain, *, distinguish_failures):
+            entered.set()
+            assert release.wait(5)
+
+    runtime.verifier = Verifier()
+    assert (
+        client.put(
+            BASE + "/public-config",
+            json={"expected_version": 0, "domain": "bb.correct.test"},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+    def verify():
+        return client.post(MANUAL, json={"expected_version": 1}, headers=headers)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(verify)
+        try:
+            assert entered.wait(5)
+            busy = verify()
+            assert busy.status_code == 409
+            assert busy.json()["error"]["code"] == "verification_busy"
+            if invalidate_by == "domain_save":
+                saved = client.put(
+                    BASE + "/public-config",
+                    json={"expected_version": 1, "domain": "bb.changed.test"},
+                    headers=headers,
+                )
+                assert saved.status_code == 200
+            else:
+                assert (
+                    client.post(BASE + "/logout", json={}, headers=headers).status_code
+                    == 204
+                )
+        finally:
+            release.set()
+        result = pending.result(timeout=5)
+    assert result.status_code == (409 if invalidate_by == "domain_save" else 401)
+    latest = runtime.manual_verification()
+    assert latest.status == "not_checked" and latest.checked_at is None
+    assert latest.config_version == (2 if invalidate_by == "domain_save" else 1)
 
 
 def test_actual_api_refresh_authorization_and_sse_replay(api):
