@@ -451,6 +451,7 @@ export function createAdminState(
     try {
       const next = await api.currentUpdate();
       if (!sessionStillCurrent(epoch)) return;
+      const previousPlanId = updateCurrent.value?.task?.plan_id;
       updateCurrent.value = next;
       updateReadFailed.value = false;
       const expected = updateAwaitingPlanId.value;
@@ -459,10 +460,11 @@ export function createAdminState(
         ? '服务端尚未返回本次确认的任务。请刷新更新状态，或重新检查后确认。'
         : null;
       const check = updateCheck.value;
-      if (check?.plan && (updateLocked.value || check.plan.running_sha !== next.running_sha)) {
+      if (check && (check.running_sha !== next.running_sha ||
+        updateLocked.value || previousPlanId !== next.task?.plan_id)) {
         updateCheck.value = null;
         updatePlan.value = null;
-        updateError.value = '服务端状态已变化，请重新检查更新。';
+        if (check.plan) updateError.value = '服务端状态已变化，请重新检查更新。';
       }
     } catch (cause) {
       if (!sessionStillCurrent(epoch)) return;

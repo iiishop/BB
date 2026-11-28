@@ -28,6 +28,22 @@ async function ready(now?: () => number) {
 }
 
 describe('admin update authority', () => {
+  it('replaces an older check when a fresh read sees another tab has deployed', async () => {
+    const { api, state } = setup();
+    await state.restoreSession();
+    api.checkUpdate.mockResolvedValue({
+      state: 'up_to_date', running_sha: UPDATE_PLAN.running_sha,
+      main_sha: UPDATE_PLAN.running_sha, plan: null,
+    });
+    await state.checkForUpdate();
+    api.currentUpdate.mockResolvedValue({
+      running_sha: UPDATE_PLAN.target_sha, task: { ...deploying, state: 'succeeded' },
+    });
+    await state.loadCurrentUpdate();
+    expect(state.updateCheck.value).toBeNull();
+    expect(state.updateCurrent.value?.running_sha).toBe(UPDATE_PLAN.target_sha);
+  });
+
   it('does not replay a lost confirmation and recovers from a failed status read', async () => {
     const { api, state } = await ready();
     api.executeUpdate.mockRejectedValueOnce(new TypeError('Connection lost'));
