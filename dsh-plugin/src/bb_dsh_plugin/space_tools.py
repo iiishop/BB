@@ -2,11 +2,12 @@
 
 import base64
 import json
-from pathlib import Path
 
 from bb_auth_contract import ContractError, space, structural_error
 from mcp.types import CallToolResult, ImageContent, TextContent
-from pydantic import Field, ValidationError, model_validator
+from pydantic import ConfigDict, Field, ValidationError
+
+from .image_sources import SOURCE_SCHEMA, ImageSourceInput, read_image_source
 
 # MCP exposure is an explicit product boundary, not every HTTP capability.
 # Keep models in the shared authority; adding an HTTP action grants no tool.
@@ -89,40 +90,33 @@ DETAILS = {
     "space_ack_notifications": "Acknowledge only each explicitly selected notification_id and the version actually observed.",
     "space_mark_read": "Explicitly mark only selected post_ids read; independent from visits and interaction notifications.",
     "space_list_visitors": "Author-only visitor detail; other accounts may query get_view_summary total only.",
-    "space_add_image": "Append one image to a draft. Pass a local file path (preferred) and this adapter reads the bytes itself; inline base64 works for callers that already hold the bytes. Supply exactly one.",
+    "space_add_image": "Append one PNG, JPEG or WebP to a private draft (32 MiB maximum). Supply exactly one of a local file path, a public HTTP(S) URL, or raw base64. Include a filename with base64.",
 }
 
 
-class AddImageInput(space.AddImage):
-    """Tool-level input for space_add_image.
-
-    ``base64`` is the HTTP body's wire format, not something a model can
-    produce: a 1.4 MB photo becomes roughly 1.9 MB of text, far past any
-    tool-call budget, and two tool calls cannot hand raw bytes to each other.
-    A local agent therefore hands over a path and the adapter reads the file.
-    """
+class AddImageInput(space.AddImage, ImageSourceInput):
+    model_config = ConfigDict(
+        json_schema_extra={
+            **SOURCE_SCHEMA,
+            "if": {"required": ["base64"], "properties": {"base64": {"minLength": 1}}},
+            "then": {
+                "required": ["filename"],
+                "properties": {"filename": {"minLength": 1}},
+            },
+        }
+    )
 
     base64: str = Field(
         default="",
         max_length=4 * ((space.MAX_IMAGE_BYTES + 2) // 3),
-        description="Inline image bytes, base64-encoded. Only for callers that already hold the bytes in the conversation.",
+        repr=False,
+        description="Raw base64 image bytes. Include a filename.",
     )
     filename: str = Field(
         default="",
         max_length=255,
-        description="File name kept with the upload. Defaults to the source file's name.",
+        description="File name kept with the upload. Required with base64. Defaults to the local basename for a path or 'image' for a URL.",
     )
-    path: str = Field(
-        default="",
-        max_length=4096,
-        description="Local absolute path to the image. This adapter reads the file and uploads it — use this rather than pasting base64.",
-    )
-
-    @model_validator(mode="after")
-    def one_source(self):
-        if bool(self.base64) == bool(self.path):
-            raise ValueError("supply exactly one of path or base64")
-        return self
 
 
 class ProfileTimelineInput(space.ProfileTimeline):
@@ -137,36 +131,19 @@ TOOL_INPUTS = {
 TOOL_SCHEMAS = {name: model.model_json_schema() for name, model in TOOL_INPUTS.items()}
 
 
-def materialize_image(tool_input):
-    """Read a tool-level image input into the contract's wire payload."""
-    data = tool_input.base64
-    filename = tool_input.filename
-    if tool_input.path:
-        file = Path(tool_input.path).expanduser()
-        if not file.is_file():
-            raise ContractError(
-                422, "validation_error", "image path is not a readable file"
-            )
-        size = file.stat().st_size
-        if size == 0:
-            raise ContractError(422, "validation_error", "image file is empty")
-        if size > space.MAX_IMAGE_BYTES:
-            raise ContractError(
-                413,
-                "payload_too_large",
-                f"image is {size} bytes; limit is {space.MAX_IMAGE_BYTES}",
-            )
-        data = base64.b64encode(file.read_bytes()).decode()
-        filename = filename or file.name
-    if not filename:
+async def materialize_image(client, tool_input):
+    if tool_input.base64 and not tool_input.filename:
         raise ContractError(
             422, "validation_error", "filename is required with inline base64"
         )
+    data, source_filename = await read_image_source(
+        client, tool_input, space.MAX_IMAGE_BYTES
+    )
     return space.AddImage(
         operation_id=tool_input.operation_id,
         draft_id=tool_input.draft_id,
         expected_version=tool_input.expected_version,
-        filename=filename,
+        filename=tool_input.filename or source_filename or "image",
         base64=data,
     ).model_dump()
 
@@ -187,7 +164,7 @@ async def invoke_space(client, name, arguments):
         try:
             tool_input = TOOL_INPUTS[name].model_validate(arguments)
             payload = (
-                materialize_image(tool_input)
+                await materialize_image(client, tool_input)
                 if name == "space_add_image"
                 else tool_input.model_dump()
             )

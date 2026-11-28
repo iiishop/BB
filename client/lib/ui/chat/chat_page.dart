@@ -2854,7 +2854,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             (_effectiveAlerts != null && alertConv != null && !_revoked)
             ? _effectiveAlerts!.alertsByMessageFor(alertConv.id)
             : const <String, UnreadAlert>{};
-        DateTime? previous;
+        ChatMessage? previous;
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
           final ChatMessage message = entry.message;
@@ -2881,13 +2881,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final bool runEnd =
               index == entries.length - 1 || !sameRun(index, index + 1);
           if (committed) {
-            // One centred timestamp per group, never per bubble. The first group of
-            // a day also names the day, which replaces the old separator pill.
-            if (runStart) {
-              final bool firstOfDay = shouldShowDaySeparator(
-                previous,
-                message.createdAt,
-              );
+            final bool firstOfDay = shouldShowDaySeparator(
+              previous?.createdAt,
+              message.createdAt,
+            );
+            if (firstOfDay ||
+                shouldShowGapLabel(
+                  previous?.createdAt,
+                  message.createdAt,
+                  sameSender: previous?.senderAccount == message.senderAccount,
+                )) {
               final String label = firstOfDay
                   ? '${formatDaySeparator(message.createdAt)} '
                         '${formatClockTime(message.createdAt)}'
@@ -2900,8 +2903,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       padding: const EdgeInsets.only(top: 12, bottom: 4),
                       child: Text(
                         label,
-                        // One constant key: a test can point at "the group
-                        // time" without knowing the message identity.
                         key: ChatPage.groupTimeKey,
                         style: const TextStyle(
                           fontSize: 12,
@@ -2913,7 +2914,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               );
             }
-            previous = message.createdAt;
+            previous = message;
           }
           final Attachment? attachment = message.attachment;
           final bool pendingFirstFrame =

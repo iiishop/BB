@@ -23,8 +23,12 @@ class SendTarget(Wire):
         return self
 
 
-class Text(Wire):
+class RenderedText(Wire):
     type: Literal["text"]
+    text: str = Field(min_length=1)
+
+
+class Text(RenderedText):
     text: str = Field(min_length=1, max_length=20000)
 
 
@@ -33,10 +37,15 @@ class Image(Wire):
     media_id: str
 
 
+class InlineMention(Wire):
+    type: Literal["mention"]
+    account: Account = Field(description="Eight-digit account of a current group member.")
+
+
 class SendMessage(SendTarget):
     client_nonce: OperationId
     reply_to_message_id: OpaqueId | None = None
-    content: list[Annotated[Text | Image, Field(discriminator="type")]] = Field(
+    content: list[Annotated[Text | Image | InlineMention, Field(discriminator="type")]] = Field(
         min_length=1, max_length=100
     )
     mentioned_accounts: list[Account] = Field(
@@ -45,7 +54,10 @@ class SendMessage(SendTarget):
 
     @model_validator(mode="after")
     def group_mentions(self):
-        if self.mentioned_accounts and (
+        inline = any(isinstance(part, InlineMention) for part in self.content)
+        if inline and self.mentioned_accounts:
+            raise ValueError("use either inline mentions or mentioned_accounts")
+        if (inline or self.mentioned_accounts) and (
             self.conversation is None or self.conversation.type != "group"
         ):
             raise ValueError("mentions require a group conversation")
@@ -85,7 +97,7 @@ class ReplyQuote(Wire):
 class UserMessage(MessageEntry):
     sender_account: Account
     kind: Literal["body", "attachment"]
-    content: list[Annotated[Text | Image, Field(discriminator="type")]] | None = None
+    content: list[Annotated[RenderedText | Image, Field(discriminator="type")]] | None = None
     attachment: Media | None = None
     reply_to: ReplyQuote | None = None
 
@@ -266,7 +278,7 @@ class Presentation(Wire):
 class VisibleMessage(Wire):
     message: ChatMessage
     presentation: Presentation | None = None
-    blocks: list[Annotated[Text | VisibleImage, Field(discriminator="type")]]
+    blocks: list[Annotated[RenderedText | VisibleImage, Field(discriminator="type")]]
 
 
 class ReadResult(Wire):

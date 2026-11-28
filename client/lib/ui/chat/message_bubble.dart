@@ -1404,8 +1404,7 @@ class _StatusSlot extends StatelessWidget {
         ],
       );
     } else {
-      // A committed message carries no per-message time: the transcript shows
-      // one centred timestamp per group instead.
+      // The transcript renders committed-message timestamps separately.
       return const SizedBox.shrink();
     }
     return ConstrainedBox(

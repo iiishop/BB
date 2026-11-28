@@ -1278,7 +1278,7 @@ class SharedConversationService {
   Future<ChatMessage> sendGroupMessage({
     required ConversationRef conversation,
     required String clientNonce,
-    required List<MessagePart> content,
+    required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     AuthIdentity? captured,
@@ -1414,7 +1414,9 @@ class SharedConversationService {
       validateMentionAccounts(frozenMentions, isGroup: true);
       final ChatService? sender = durableChat;
       if (sender != null &&
-          (frozenMentions.isNotEmpty || replyToMessageId != null)) {
+          (frozenMentions.isNotEmpty ||
+              replyToMessageId != null ||
+              content.any((part) => part is OutgoingMention))) {
         final SendOutcome outcome = await sender.sendBody(
           targetAccount: conversation.id,
           content: content,
@@ -1425,7 +1427,7 @@ class SharedConversationService {
         _requireIdentity(identity);
         return outcome;
       }
-      final List<MessagePart> wireParts = <MessagePart>[];
+      final List<BodySendPart> wireParts = <BodySendPart>[];
       for (final OutgoingPart part in content) {
         if (part is OutgoingText) {
           if (part.text.isNotEmpty) {
@@ -1438,6 +1440,8 @@ class SharedConversationService {
             captured: identity,
           );
           wireParts.add(ImagePart(uploaded.mediaId));
+        } else if (part is OutgoingMention) {
+          wireParts.add(part.toWirePart(null));
         }
       }
       final ChatMessage committed = await sendGroupMessage(

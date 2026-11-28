@@ -2,9 +2,17 @@
 
 from typing import Annotated
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field
 
-from .chat import Account, Image, LocalImage, OperationId, Text
+from .chat import (
+    Account,
+    Image,
+    InlineMention,
+    LocalImage,
+    OperationId,
+    RenderedText,
+    Text,
+)
 from .chat_alerts import PositivePosition
 from .chat_query import MessageId
 from .conversation import GroupConversationId, GroupConversationRef
@@ -25,7 +33,7 @@ class MentionMessage(Wire):
     sender_account: Account
     sender_username: str
     created_at: str
-    content: list[Annotated[Text | Image, Field(discriminator="type")]]
+    content: list[Annotated[RenderedText | Image, Field(discriminator="type")]]
 
 
 class MentionPage(Wire):
@@ -33,18 +41,20 @@ class MentionPage(Wire):
     next_cursor: PositivePosition | None
 
 
+def require_inline_mention(parts):
+    if not any(isinstance(part, InlineMention) for part in parts):
+        raise ValueError("content must contain an inline mention")
+    return parts
+
+
 class GroupMentionSend(Wire):
     conversation: GroupConversationRef
     operation_id: OperationId
-    mentioned_accounts: list[Account] = Field(
-        min_length=1, max_length=100, json_schema_extra={"uniqueItems": True}
+    content: Annotated[
+        list[Annotated[Text | InlineMention | LocalImage, Field(discriminator="type")]],
+        Field(min_length=1, max_length=100),
+        AfterValidator(require_inline_mention),
+    ] = Field(
+        description="Ordered parts of one message, with at least one mention at its display position.",
+        json_schema_extra={"contains": {"properties": {"type": {"const": "mention"}}}},
     )
-    content: list[Annotated[Text | LocalImage, Field(discriminator="type")]] = Field(
-        min_length=1, max_length=100
-    )
-
-    @model_validator(mode="after")
-    def unique_recipients(self):
-        if len(set(self.mentioned_accounts)) != len(self.mentioned_accounts):
-            raise ValueError("mention accounts must be unique")
-        return self

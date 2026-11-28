@@ -133,7 +133,7 @@ def create_server(client: LocalClient, guarded=None) -> Server:
                 name=name,
                 description=mention_queries.get(name) or {
                     "view_cover": "View a BB profile's current display cover, including the default. Omit account to view your own cover.",
-                    "update_cover": "Replace the signed-in BB account's profile cover with a PNG, JPEG or WebP supplied as raw base64 (8 MiB decoded maximum).",
+                    "update_cover": "Replace the bound BB account's profile cover with a PNG, JPEG or WebP (8 MiB maximum). Supply exactly one of a local file path, a public HTTP(S) URL, or raw base64.",
                     "get_notifications": "Query this account’s persistent notification setting. Does not mark messages read.",
                     "set_notifications": "Enable/disable account notifications. Off leaves queries, waits and sends available. Manually enabling skips notifications from the disabled interval.",
                     "create_group": "Create a group with your account as owner. Optional invitees must accept. Retry an uncertain create with the same operation ID and intent.",
@@ -150,7 +150,15 @@ def create_server(client: LocalClient, guarded=None) -> Server:
                     "mark_notice_read": "Mark one general BB notification read by notification_id. This leaves its action state unchanged.",
                     "execute_notice_action": "Explicitly execute a currently available action using the notification_id and action_id from list_notices. Requery notification state after an uncertain result.",
                     "list_conversations": "List authorized chats; incoming_unread counts received unread messages. Use unread_only/order=recent with the returned snapshot cursor, or list all for proactive chat.",
-                    "send_group_mention": "Send one group message and explicitly mention selected current members by their eight-digit BB account IDs. Supply the group conversation reference and an ordered content array. Query get_operation with the original operation ID if the outcome is uncertain.",
+                    "send_group_mention": (
+                        "Send one message in one group bubble. Put each mention at its exact display position "
+                        'in content as {"type":"mention","account":"10000002"}, using the eight-digit account '
+                        "from list_group_members. Interleave text, mentions and optional images. BB supplies "
+                        "each @display name and adds no spaces or line breaks. Plain @ text never alerts. "
+                        "Repeated positions for one account generate one alert. Replace the old mentioned_accounts "
+                        "list and hand-written names with mention parts. Query get_operation with the original "
+                        "operation ID if the outcome is uncertain."
+                    ),
                     "read_messages": "Read a history page using an account or conversation reference (optional unread_only). Empty filtered pages may have more; follow has_more/next_position. Full successful model presentation is confirmed by the host, previews are not.",
                     "send_message": "Send one chat message. NOTE: content is NOT qq_send_message's messages array. In QQ an array means several separate messages; here the array is the ordered parts of ONE message, shown inside a single bubble, and a newline inside a part is only a line break. QQ's 分条 rule does not apply on BB. Want two short lines as two bubbles? Call this tool twice, one text part each.",
                 }.get(name, "BB guarded client: only explicit send tools send. Full successful model presentation, not query invocation, permits read confirmation."),

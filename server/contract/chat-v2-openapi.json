@@ -8941,13 +8941,13 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
@@ -9164,13 +9164,13 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
@@ -9223,6 +9223,27 @@
           "target_account"
         ],
         "title": "Message",
+        "type": "object"
+      },
+      "RenderedText": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "RenderedText",
         "type": "object"
       },
       "ReplyQuote": {
@@ -9326,28 +9347,6 @@
           "text"
         ],
         "title": "SystemMessage",
-        "type": "object"
-      },
-      "Text": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "text",
-            "title": "Type",
-            "type": "string"
-          },
-          "text": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "text"
-        ],
-        "title": "Text",
         "type": "object"
       },
       "Reply_ConsumerConversationPage": {
@@ -9472,13 +9471,13 @@
               "discriminator": {
                 "mapping": {
                   "image": "#/components/schemas/VisibleImage",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/RenderedText"
                 },
                 "propertyName": "type"
               },
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/VisibleImage"
@@ -9947,13 +9946,13 @@
                   "discriminator": {
                     "mapping": {
                       "image": "#/components/schemas/Image",
-                      "text": "#/components/schemas/Text"
+                      "text": "#/components/schemas/RenderedText"
                     },
                     "propertyName": "type"
                   },
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Text"
+                      "$ref": "#/components/schemas/RenderedText"
                     },
                     {
                       "$ref": "#/components/schemas/Image"
@@ -10245,6 +10244,28 @@
           "filename"
         ],
         "title": "Source",
+        "type": "object"
+      },
+      "Text": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "Text",
         "type": "object"
       },
       "SendReply": {
@@ -11957,13 +11978,13 @@
               "discriminator": {
                 "mapping": {
                   "image": "#/components/schemas/Image",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/RenderedText"
                 },
                 "propertyName": "type"
               },
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/RenderedText"
                 },
                 {
                   "$ref": "#/components/schemas/Image"
@@ -12033,6 +12054,28 @@
         "title": "Reply[MentionPage]",
         "type": "object"
       },
+      "InlineMention": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "mention",
+            "title": "Type",
+            "type": "string"
+          },
+          "account": {
+            "description": "Eight-digit account of a current group member.",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "account"
+        ],
+        "title": "InlineMention",
+        "type": "object"
+      },
       "SendGroupMention": {
         "additionalProperties": false,
         "properties": {
@@ -12044,22 +12087,20 @@
             "title": "Operation Id",
             "type": "string"
           },
-          "mentioned_accounts": {
-            "items": {
-              "pattern": "^[1-9][0-9]{7}$",
-              "type": "string"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Mentioned Accounts",
-            "type": "array",
-            "uniqueItems": true
-          },
           "content": {
+            "contains": {
+              "properties": {
+                "type": {
+                  "const": "mention"
+                }
+              }
+            },
+            "description": "Ordered parts of one message, with at least one mention at its display position.",
             "items": {
               "discriminator": {
                 "mapping": {
                   "image": "#/components/schemas/LocalImage",
+                  "mention": "#/components/schemas/InlineMention",
                   "text": "#/components/schemas/Text"
                 },
                 "propertyName": "type"
@@ -12067,6 +12108,9 @@
               "oneOf": [
                 {
                   "$ref": "#/components/schemas/Text"
+                },
+                {
+                  "$ref": "#/components/schemas/InlineMention"
                 },
                 {
                   "$ref": "#/components/schemas/LocalImage"
@@ -12085,7 +12129,6 @@
         "required": [
           "conversation",
           "operation_id",
-          "mentioned_accounts",
           "content",
           "expected_identity"
         ],

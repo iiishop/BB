@@ -62,12 +62,18 @@ void main() {
     final FakeChatService chat = FakeChatService(
       self: _self,
       users: const <ChatUser>[_bob],
-      conversations: <String, List<ChatMessage>>{_bob.account: thousandMessages()},
+      conversations: <String, List<ChatMessage>>{
+        _bob.account: thousandMessages(),
+      },
       pageSize: 100,
     );
 
     List<ChatMessage> captured = const <ChatMessage>[];
-    await pumpChat(tester, chat, onMessages: (List<ChatMessage> m) => captured = m);
+    await pumpChat(
+      tester,
+      chat,
+      onMessages: (List<ChatMessage> m) => captured = m,
+    );
 
     // One backward request, one page: 901..1000. Not ten serial round trips.
     expect(chat.beforeCalls.length, 1);
@@ -86,16 +92,27 @@ void main() {
     final FakeChatService chat = FakeChatService(
       self: _self,
       users: const <ChatUser>[_bob],
-      conversations: <String, List<ChatMessage>>{_bob.account: thousandMessages()},
+      conversations: <String, List<ChatMessage>>{
+        _bob.account: thousandMessages(),
+      },
       pageSize: 100,
     );
 
     await pumpChat(tester, chat);
     expect(chat.beforeCalls, hasLength(1));
+    final Finder list = find.byKey(ChatPage.listKey);
+    const Key boundaryTime = ValueKey<String>('chat-time-column-m901@901');
+    Iterable<Key?> timelineKeys() =>
+        (tester.widget<ListView>(list).childrenDelegate
+                as SliverChildListDelegate)
+            .children
+            .map((Widget row) => row.key);
+    // The initial day label exists even when the first row is off screen.
+    expect(timelineKeys(), contains(boundaryTime));
 
     // Drag toward the past until a second page has been requested.
     for (int attempt = 0; attempt < 12; attempt++) {
-      await tester.drag(find.byKey(ChatPage.listKey), const Offset(0, 700));
+      await tester.drag(list, const Offset(0, 700));
       await tester.pumpAndSettle();
       if (chat.beforeCalls.length > 1) {
         break;
@@ -110,6 +127,7 @@ void main() {
     // The second boundary is the oldest loaded position, so the pages abut.
     expect(chat.beforeCalls[1], 901);
     expect(find.text('m900'), findsWidgets);
+    expect(timelineKeys(), isNot(contains(boundaryTime)));
     expect(tester.takeException(), isNull);
   });
 }

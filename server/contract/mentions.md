@@ -7,10 +7,14 @@
 ## 发送与候选
 
 复用群成员页的账号、昵称、头像。编辑器在原光标处插入可读文字，独立跟踪选中的账号。
-`POST /messages` 在群正文请求上接受可选 `mentioned_accounts: string[]`，最多 100 个唯一
-BB 账号。目标账号须仍为本群有效成员，否则整条发送返回 `422 validation_error`。
-服务器按账号绑定。自己发出的消息已经由发送者看到，自己的提及或回复不产生提醒。
-发送重试复用原 nonce 和账号集合，已有消息及省略字段的发送维持原语义。
+`POST /messages` 的群正文支持 `{type: "mention", account}`。目标账号须仍为本群有效成员，
+否则整条发送返回 `422 validation_error`。服务器在发送事务内取与群成员列表相同的显示名，
+将昵称里的换行替换为空格，并在遇到图片前将连续文字和提及拼成一个文字 part。历史显示发送时
+的名字与顺序，图片保留在原位置。消息与按账号去重的提醒一起提交，自我提及沿用现有免提醒规则。
+同一 nonce 重试必须保留有序输入（包括账号与位置），提交成功的消息原样重放。
+
+手动点选客户端继续使用原有的文字与可选 `mentioned_accounts: string[]`，最多 100 个唯一账号。
+服务端拒绝同时传入行内提及和非空账号列表。已有消息和原 nonce 保留兼容。
 
 ## Flutter/Dart 到服务端
 
@@ -42,8 +46,35 @@ BB 账号。目标账号须仍为本群有效成员，否则整条发送返回 `
 - 首项工具沿用 `list_unread_mention_groups`，范围扩展到群聊和私聊。请求沿用汇总分页，
   结果每会话仅有 ID、名称、两种未读数量，无正文或跳转元数据。
 - `list_unread_mentions` 继续接受群会话 ID，返回该账号被明确提及的消息及分页。
-- `send_group_mention` 接受 `conversation`（群引用）、有序 `content` 与非空
-  `mentioned_accounts`。沿用发送的 `operation_id` 和 `get_operation` 恢复机制。
+- `send_group_mention` 接受 `conversation`（群引用）、`operation_id` 和有序的
+  `content`。一次调用发送一个气泡，`content` 最多 100 个 part，至少有一项
+  `mention`。把 `mention` 放在文字中需要显示的位置，账号可从 `list_group_members`
+  取得。普通 `text` 内的 @ 不产生提醒。图片使用与 `send_message` 相同的
+  `{type: "image", source: {...}}`，指定 `filename`、`mime_type` 及
+  `base64`、`path`、`url` 三者之一。
+
+```json
+{
+  "conversation": {"type": "group", "id": "group:0123456789abcdef0123456789abcdef"},
+  "operation_id": "example-group-mention",
+  "content": [
+    {"type": "text", "text": "请 "},
+    {"type": "mention", "account": "10000002"},
+    {"type": "text", "text": " 看图，"},
+    {"type": "mention", "account": "10000003"},
+    {"type": "text", "text": " 回一下"}
+  ]
+}
+```
+
+若两个账号的显示名分别为小林和小陈，提交后气泡显示「请 @小林 看图，@小陈 回一下」。
+旧 MCP 请求中的 `mentioned_accounts` 返回 `422 validation_error`。迁移时把正文里的可见
+提及和账号列表合成上面的有序 part。对结果未知的旧请求，先用原 `operation_id` 调
+`get_operation` 对账，再决定是否发送新请求。
+
+Linux 隔离实测（先在 `client/` 执行 `flutter pub get`），在仓库根目录运行
+`xvfb-run -a uv run --project dsh-plugin --locked python dsh-plugin/probes/group_mention_mcp.py`。
+脚本用临时数据库、合成账号、独立 Dart、MCP stdio 与 Flutter 群聊页验证发送、提醒及重开。
 
 本地路由为 `/v2/chat/<工具名>`，沿用 `expected_identity`、owner capability 及
 identity/result 回执。两个查询工具没有读状态副作用。可视确认是 Flutter 客户端入口。

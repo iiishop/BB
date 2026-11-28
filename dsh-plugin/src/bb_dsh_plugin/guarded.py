@@ -10,11 +10,12 @@ import json
 import httpx
 from bb_auth_contract import ContractError, space, structural_error
 from bb_auth_contract import chat_v2 as v2
-from bb_auth_contract.cover import MAX_DISPLAY_BYTES, READ_PATH
+from bb_auth_contract.cover import MAX_COVER_BYTES, MAX_DISPLAY_BYTES, READ_PATH
 from bb_auth_contract.profile import PROFILE_TOOLS, parse_profile_tool
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import TypeAdapter, ValidationError, create_model
 
+from .image_sources import CoverImageInput, read_image_source
 from .space_tools import SPACE_ERRORS, SPACE_TOOLS
 
 INTERNAL = {
@@ -38,13 +39,17 @@ TOOL_MODELS = {
         },
     )
     for name, (_, request, _, _, _) in GUARDED_OPERATIONS.items()
-    if name not in INTERNAL
+    if name not in INTERNAL and name != "update_cover"
 }
 TOOL_MODELS.update(PROFILE_TOOLS)
+TOOL_MODELS["update_cover"] = CoverImageInput
 
 
 class AwaitingBinding:
     async def call(self, operation, payload):
+        await self.check_binding()
+
+    async def check_binding(self):
         raise ContractError(409, "stale_binding", "Login and bind the BB bridge first")
 
 
@@ -59,6 +64,46 @@ class GuardedTransport:
             self.identity = v2.ExpectedIdentity.model_validate(identity).model_dump()
         except ValidationError:
             raise ValueError("Invalid local consumer binding configuration") from None
+
+    async def _post(self, path, body, timeout):
+        try:
+            async with httpx.AsyncClient(
+                transport=self.local.transport,
+                trust_env=False,
+                follow_redirects=False,
+                timeout=timeout,
+            ) as client:
+                return await client.post(
+                    self.local.base_url + path,
+                    json=body,
+                    headers={v2.OWNER_HEADER: self.owner},
+                )
+        except httpx.TimeoutException:
+            raise ContractError(504, "upstream_timeout", "客户端请求超时") from None
+        except httpx.RequestError:
+            raise ContractError(502, "upstream_unavailable", "无法连接客户端") from None
+
+    async def check_binding(self):
+        path, request, response_model, status, _ = v2.BOOTSTRAP["consumer_get"]
+        body = request(
+            expected_auth=v2.AuthIdentity(
+                account=self.identity["account"],
+                auth_generation=self.identity["auth_generation"],
+            ),
+            consumer_id=self.identity["consumer_id"],
+        ).model_dump()
+        response = await self._post(path, body, self.local.timeout)
+        try:
+            if response.status_code != status:
+                error = v2.ErrorEnvelope.model_validate(response.json()).error
+                if v2.ERRORS.get(error.code, (None,))[0] == response.status_code:
+                    raise ContractError(response.status_code, error.code, error.code)
+                raise ValueError("Unexpected binding response status")
+            binding = response_model.model_validate(response.json())
+        except ValueError:
+            raise ContractError(502, "upstream_unavailable", "客户端响应格式错误") from None
+        if not binding.active or binding.identity.model_dump() != self.identity:
+            raise ContractError(409, "stale_binding", "消费者绑定版本已变化")
 
     async def call(self, operation, payload):
         if operation in SPACE_TOOLS:
@@ -82,22 +127,9 @@ class GuardedTransport:
             # Canonical nullable field: the local attachment parser requires an
             # explicit null when no cover was provided.
             body.setdefault("cover", None)
-        try:
-            async with httpx.AsyncClient(
-                transport=self.local.transport,
-                trust_env=False,
-                follow_redirects=False,
-                timeout=max(self.local.timeout, payload.get("timeout", 0) + 5),
-            ) as client:
-                response = await client.post(
-                    self.local.base_url + path,
-                    json=body,
-                    headers={v2.OWNER_HEADER: self.owner},
-                )
-        except httpx.TimeoutException:
-            raise ContractError(504, "upstream_timeout", "客户端请求超时") from None
-        except httpx.RequestError:
-            raise ContractError(502, "upstream_unavailable", "无法连接客户端") from None
+        response = await self._post(
+            path, body, max(self.local.timeout, payload.get("timeout", 0) + 5)
+        )
         try:
             if response.status_code == status:
                 parsed = response_model.model_validate(response.json()).model_dump()
@@ -130,15 +162,16 @@ async def invoke_guarded(client, name, arguments):
 
     try:
         try:
-            payload = (
-                parse_profile_tool(name, arguments)
-                if name in PROFILE_TOOLS
-                else (
-                    TOOL_MODELS[name]
-                    .model_validate(arguments)
-                    .model_dump(exclude_none=True)
+            if name == "update_cover":
+                source = CoverImageInput.model_validate(arguments)
+                data, _ = await read_image_source(client, source, MAX_COVER_BYTES)
+                payload = {"base64": data}
+            elif name in PROFILE_TOOLS:
+                payload = parse_profile_tool(name, arguments)
+            else:
+                payload = TOOL_MODELS[name].model_validate(arguments).model_dump(
+                    exclude_none=True
                 )
-            )
         except ValidationError as error:
             raise structural_error(error.errors(include_input=False)) from None
         body = await client.call(name, payload)
