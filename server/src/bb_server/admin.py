@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from bb_auth_contract import ContractError, ErrorResponse, structural_error
@@ -14,7 +15,10 @@ from bb_auth_contract.admin import (
     SESSION_SECONDS,
     AdminLogin,
     AdminSession,
+    HomeMetrics,
+    NetworkSample,
     PasswordChange,
+    StorageSample,
 )
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -189,7 +193,7 @@ def create_admin_app(
 
     app = FastAPI(
         title="BB Local Management",
-        version="1.1.0",
+        version="1.2.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -236,6 +240,37 @@ def create_admin_app(
     def session(request: Request):
         return request.state.admin_session
 
+    @app.get(
+        PREFIX + "/home-metrics",
+        response_model=HomeMetrics,
+        openapi_extra={"x-implementation-stage": "DEA-537"},
+        description=(
+            "Network rates aggregate the interfaces visible to the local server, "
+            "including loopback and virtual interfaces. Storage is for the entire "
+            "filesystem containing the configured business database. Metrics without "
+            "an available sample carry null values."
+        ),
+    )
+    def home_metrics():
+        sampled_at = datetime.now(UTC)
+        return HomeMetrics(
+            network=NetworkSample(
+                scope="host_network_interfaces",
+                status="unavailable",
+                sampled_at=sampled_at,
+                window_seconds=None,
+                receive_bytes_per_second=None,
+                send_bytes_per_second=None,
+            ),
+            storage=StorageSample(
+                scope="business_data_volume",
+                status="unavailable",
+                sampled_at=sampled_at,
+                used_bytes=None,
+                available_bytes=None,
+            ),
+        )
+
     @app.post(PREFIX + "/password", status_code=204)
     def password(body: PasswordChange, request: Request, response: Response):
         store.change_password(
@@ -265,7 +300,7 @@ def create_admin_app(
         schema = original_openapi()
         if schema.get("x-bb-admin-contract"):
             return schema
-        schema["x-bb-admin-contract"] = "1.1.0"
+        schema["x-bb-admin-contract"] = app.version
         schema["components"]["securitySchemes"] = {
             "AdminCookie": {"type": "apiKey", "in": "cookie", "name": COOKIE}
         }
