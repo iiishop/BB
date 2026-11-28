@@ -18,8 +18,34 @@ export type FederationApi = Pick<
 
 export type FederationBusyAction = 'load' | 'bind' | 'invite' | 'confirm' | 'refresh' | null;
 
+export interface PeerMigrationNotice {
+  instanceId: string;
+  fromDomain: string;
+  toDomain: string;
+  revision: number;
+  via: 'auto' | 'refresh';
+  detectedAt: number;
+}
+
+export interface LocalMigrationNotice {
+  fromDomain: string;
+  toDomain: string;
+  revision: number;
+  detectedAt: number;
+}
+
+export interface KeyConflictNotice {
+  action: 'invite' | 'confirm' | 'refresh';
+  domain: string;
+  expectedInstanceId: string;
+  message: string;
+  existingPeer: InstanceBinding | null;
+  detectedAt: number;
+}
+
 export interface FederationStateOptions {
   onUnauthorized?: () => void;
+  now?: () => number;
 }
 
 function messageOf(error: unknown): string {
@@ -47,6 +73,7 @@ export function createFederationState(
   api: FederationApi,
   options: FederationStateOptions = {},
 ) {
+  const now = options.now ?? (() => Date.now());
   const status = ref<FederationStatus | null>(null);
   const loadState = ref<'idle' | 'loading' | 'ready' | 'unavailable' | 'error'>('idle');
   const busy = ref<FederationBusyAction>(null);
@@ -57,6 +84,11 @@ export function createFederationState(
   const lastInvitation = ref<SignedInvitation | null>(null);
   const lastConfirmedPeer = ref<InstanceBinding | null>(null);
   const lastRefreshedPeer = ref<InstanceBinding | null>(null);
+  const rebindNotices = ref<PeerMigrationNotice[]>([]);
+  const localMigration = ref<LocalMigrationNotice | null>(null);
+  const keyConflict = ref<KeyConflictNotice | null>(null);
+
+  const knownPeers = new Map<string, InstanceBinding>();
 
   let generation = 0;
   let loadSerial = 0;
@@ -85,6 +117,48 @@ export function createFederationState(
     notice.value = null;
   }
 
+  function recordMigration(
+    previous: InstanceBinding | undefined,
+    next: InstanceBinding,
+    via: 'auto' | 'refresh',
+  ): void {
+    knownPeers.set(next.identity.instance_id, next);
+    if (!previous) return;
+    if (next.revision <= previous.revision && next.domain === previous.domain) return;
+    const entry: PeerMigrationNotice = {
+      instanceId: next.identity.instance_id,
+      fromDomain: previous.domain,
+      toDomain: next.domain,
+      revision: next.revision,
+      via,
+      detectedAt: now(),
+    };
+    rebindNotices.value = [
+      entry,
+      ...rebindNotices.value.filter((item) => item.instanceId !== entry.instanceId),
+    ];
+  }
+
+  function applyLoadedStatus(next: FederationStatus): void {
+    for (const peer of next.peers) {
+      recordMigration(knownPeers.get(peer.identity.instance_id), peer, 'auto');
+    }
+    status.value = next;
+    loadState.value = 'ready';
+  }
+
+  function dismissRebindNotice(instanceId: string): void {
+    rebindNotices.value = rebindNotices.value.filter((item) => item.instanceId !== instanceId);
+  }
+
+  function dismissLocalMigration(): void {
+    localMigration.value = null;
+  }
+
+  function dismissConflict(): void {
+    keyConflict.value = null;
+  }
+
   function reset(): void {
     generation += 1;
     status.value = null;
@@ -95,6 +169,10 @@ export function createFederationState(
     lastInvitation.value = null;
     lastConfirmedPeer.value = null;
     lastRefreshedPeer.value = null;
+    rebindNotices.value = [];
+    localMigration.value = null;
+    keyConflict.value = null;
+    knownPeers.clear();
   }
 
   function recordError(cause: unknown, fallback: string): void {
@@ -114,6 +192,27 @@ export function createFederationState(
     errorFields.value = [];
   }
 
+  function maybeRecordKeyConflict(
+    cause: unknown,
+    action: KeyConflictNotice['action'],
+    domain: string,
+    expectedInstanceId: string,
+  ): void {
+    if (cause instanceof AdminApiError && cause.code === 'instance_identity_mismatch') {
+      const existingPeer =
+        status.value?.peers.find((item) => item.identity.instance_id === expectedInstanceId) ??
+        null;
+      keyConflict.value = {
+        action,
+        domain,
+        expectedInstanceId,
+        message: cause.message,
+        existingPeer,
+        detectedAt: now(),
+      };
+    }
+  }
+
   async function refreshAfterConflict(expectedGeneration: number): Promise<void> {
     const request = ++loadSerial;
     const startedMutationEpoch = mutationEpoch;
@@ -126,8 +225,7 @@ export function createFederationState(
       ) {
         return;
       }
-      status.value = next;
-      loadState.value = 'ready';
+      applyLoadedStatus(next);
     } catch (cause) {
       if (expectedGeneration !== generation) return;
       if (cause instanceof AdminApiError && cause.isUnauthenticated) {
@@ -149,8 +247,7 @@ export function createFederationState(
       if (gen !== generation || request !== loadSerial || startedMutationEpoch !== mutationEpoch) {
         return null;
       }
-      status.value = next;
-      loadState.value = 'ready';
+      applyLoadedStatus(next);
       return next;
     } catch (cause) {
       if (gen !== generation) return null;
@@ -182,14 +279,15 @@ export function createFederationState(
   ): Promise<InstanceBinding | null> {
     if (busy.value !== null) return null;
     const gen = generation;
-    const revision = expectedRevision ?? status.value?.binding?.revision ?? 0;
+    const previousBinding = status.value?.binding ?? null;
+    const revision = expectedRevision ?? previousBinding?.revision ?? 0;
     const trimmed = domain.trim();
     clearFeedback();
     const busyToken = beginBusy('bind');
     try {
       const binding = await api.bindFederationDomain(revision, trimmed);
       if (gen !== generation) return null;
-      const previousRevision = status.value?.binding?.revision ?? 0;
+      const previousRevision = previousBinding?.revision ?? 0;
       mutationEpoch += 1;
       status.value = {
         identity: binding.identity,
@@ -199,6 +297,14 @@ export function createFederationState(
       loadState.value = 'ready';
       if (binding.revision > previousRevision) {
         lastInvitation.value = null;
+        if (previousBinding && previousBinding.domain !== binding.domain) {
+          localMigration.value = {
+            fromDomain: previousBinding.domain,
+            toDomain: binding.domain,
+            revision: binding.revision,
+            detectedAt: now(),
+          };
+        }
       }
       notice.value =
         binding.revision === previousRevision
@@ -230,12 +336,14 @@ export function createFederationState(
     try {
       const invitation = await api.inviteFederationPeer(trimmedDomain, trimmedId);
       if (gen !== generation) return null;
+      keyConflict.value = null;
       lastInvitation.value = invitation;
       notice.value = '已生成定向配对邀请。';
       return invitation;
     } catch (cause) {
       if (gen !== generation) return null;
       recordError(cause, '生成跨服配对邀请失败。');
+      maybeRecordKeyConflict(cause, 'invite', trimmedDomain, trimmedId);
       if (cause instanceof AdminApiError && cause.code === 'binding_changed') {
         await refreshAfterConflict(gen);
       }
@@ -253,11 +361,14 @@ export function createFederationState(
     const gen = generation;
     clearFeedback();
     const busyToken = beginBusy('confirm');
+    const effectiveDomain = issuerDomain?.trim() || invitation.payload.issuer.domain;
     try {
       const peer = await api.confirmFederationInvitation(invitation, issuerDomain);
       if (gen !== generation) return null;
       mutationEpoch += 1;
+      keyConflict.value = null;
       lastConfirmedPeer.value = peer;
+      knownPeers.set(peer.identity.instance_id, peer);
       if (status.value) {
         status.value = {
           ...status.value,
@@ -269,6 +380,12 @@ export function createFederationState(
     } catch (cause) {
       if (gen !== generation) return null;
       recordError(cause, '确认跨服配对邀请失败。');
+      maybeRecordKeyConflict(
+        cause,
+        'confirm',
+        effectiveDomain,
+        invitation.payload.issuer.identity.instance_id,
+      );
       if (cause instanceof AdminApiError && cause.code === 'binding_changed') {
         await refreshAfterConflict(gen);
       }
@@ -292,7 +409,9 @@ export function createFederationState(
       const peer = await api.refreshFederationPeer(trimmedDomain, trimmedId);
       if (gen !== generation) return null;
       mutationEpoch += 1;
+      keyConflict.value = null;
       lastRefreshedPeer.value = peer;
+      recordMigration(knownPeers.get(peer.identity.instance_id), peer, 'refresh');
       if (status.value) {
         status.value = {
           ...status.value,
@@ -304,6 +423,7 @@ export function createFederationState(
     } catch (cause) {
       if (gen !== generation) return null;
       recordError(cause, '刷新伙伴入口失败。');
+      maybeRecordKeyConflict(cause, 'refresh', trimmedDomain, trimmedId);
       if (cause instanceof AdminApiError && cause.code === 'binding_changed') {
         await refreshAfterConflict(gen);
       }
@@ -331,6 +451,9 @@ export function createFederationState(
     lastInvitation,
     lastConfirmedPeer,
     lastRefreshedPeer,
+    rebindNotices,
+    localMigration,
+    keyConflict,
     identity,
     binding,
     peers,
@@ -342,6 +465,9 @@ export function createFederationState(
     invitePeer,
     confirmInvitation,
     refreshPeer,
+    dismissRebindNotice,
+    dismissLocalMigration,
+    dismissConflict,
     reset,
   };
 }

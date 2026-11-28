@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "node e2e/prepare.mjs && playwright test",
+    "test:e2e:federation": "playwright test --config=playwright-federation.config.ts",
     "test:e2e:real": "node e2e/prepare.mjs && playwright test --grep @real-a",
     "test:e2e:preview": "node e2e/prepare.mjs && playwright test --grep @b-preview",
     "verify": "npm run typecheck && npm test && npm run build"

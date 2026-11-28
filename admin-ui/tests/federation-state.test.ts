@@ -172,4 +172,64 @@ describe('federation pairing state', () => {
     expect((await first)?.revision).toBe(1);
     expect(state.busy.value).toBeNull();
   });
+
+  it('records 2B peer migration notices when loadStatus or refreshPeer observes a domain/revision change', async () => {
+    const api = new FakeApi();
+    const peerV1 = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    const peerV2 = { ...peerV1, domain: 'new-alpha.bb.test', revision: 2 };
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerV1] });
+    const state = createFederationState(api, { now: () => 1_700_000_000_000 });
+    await state.loadStatus();
+    expect(state.rebindNotices.value).toEqual([]);
+
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerV2] });
+    await state.loadStatus();
+    expect(state.rebindNotices.value).toEqual([
+      {
+        instanceId: peerV1.identity.instance_id,
+        fromDomain: 'alpha.bb.test',
+        toDomain: 'new-alpha.bb.test',
+        revision: 2,
+        via: 'auto',
+        detectedAt: 1_700_000_000_000,
+      },
+    ]);
+
+    state.dismissRebindNotice(peerV1.identity.instance_id);
+    expect(state.rebindNotices.value).toEqual([]);
+  });
+
+  it('records keyConflict on 409 instance_identity_mismatch while keeping existing peer intact', async () => {
+    const api = new FakeApi();
+    const peerA = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'new-alpha.bb.test',
+      revision: 2,
+    });
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerA] });
+    const state = createFederationState(api, { now: () => 1_700_000_000_000 });
+    await state.loadStatus();
+
+    api.refreshFederationResult = async () => {
+      throw new AdminApiError(409, 'instance_identity_mismatch', '实例身份或签名与预期不符');
+    };
+
+    expect(await state.refreshPeer('alpha.bb.test', peerA.identity.instance_id)).toBeNull();
+    expect(state.keyConflict.value).toEqual({
+      action: 'refresh',
+      domain: 'alpha.bb.test',
+      expectedInstanceId: peerA.identity.instance_id,
+      message: '实例身份或签名与预期不符',
+      existingPeer: peerA,
+      detectedAt: 1_700_000_000_000,
+    });
+    expect(state.peers.value).toEqual([peerA]);
+
+    state.dismissConflict();
+    expect(state.keyConflict.value).toBeNull();
+  });
 });
