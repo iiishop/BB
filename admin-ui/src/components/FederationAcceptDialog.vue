@@ -35,13 +35,17 @@ let previousFocus: HTMLElement | null = null;
 const effectiveDomain = computed(
   () => props.issuerDomainOverride.trim() || props.invitation.payload.issuer.domain,
 );
+const signedDomain = computed(() => props.invitation.payload.issuer.domain);
+const hasDomainOverride = computed(
+  () => Boolean(props.issuerDomainOverride.trim() && props.issuerDomainOverride.trim() !== signedDomain.value),
+);
 
 const issuerId = computed(() => props.invitation.payload.issuer.identity.instance_id);
 const sasWords = computed(() =>
   computeSasWords(
     issuerId.value,
     props.invitation.payload.recipient_id,
-    effectiveDomain.value,
+    signedDomain.value,
   ),
 );
 const expiryLabel = computed(() => formatExpiryRemaining(props.invitation.payload.expires_at));
@@ -199,7 +203,10 @@ onBeforeUnmount(() => {
                 <span v-for="(word, index) in sasWords" :key="index">{{ word }}</span>
               </div>
               <p class="fed-hint">
-                这 4 个词由发起方指纹、接收方指纹与入口域名共同算出。两边念出来一致，再对比完整指纹，才能确认没有被替换。
+                这 4 个词由发起方指纹、接收方指纹与签名签发域名（<code>{{ signedDomain }}</code>）共同算出。两边念出来一致，再对比完整指纹，才能确认没有被替换。
+                <template v-if="hasDomainOverride">
+                  当前填写的探测覆盖域名为 <code>{{ effectiveDomain }}</code>，核对词仍以签名域名 <code>{{ signedDomain }}</code> 为准。
+                </template>
               </p>
             </div>
 

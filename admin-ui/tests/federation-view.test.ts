@@ -129,6 +129,100 @@ describe('FederationView', () => {
     wrapper.unmount();
   });
 
+  it('keeps signed issuing domain for 4-word SAS even when issuer_domain override is entered', async () => {
+    const api = new FakeApi();
+    const localBinding = makeInstanceBinding({
+      identity: { instance_id: '4'.repeat(64), public_key: '8'.repeat(64) },
+      domain: 'beta.bb.test',
+      revision: 1,
+    });
+    api.federationStatusResult = async () =>
+      makeFederationStatus({
+        identity: localBinding.identity,
+        binding: localBinding,
+        peers: [],
+      });
+
+    const { computeSasWords } = await import('../src/lib/federation-format');
+    const invitation = makeSignedInvitation();
+    const expectedSignedSas = computeSasWords(
+      invitation.payload.issuer.identity.instance_id,
+      invitation.payload.recipient_id,
+      'alpha.bb.test',
+    );
+    const wrongOverrideSas = computeSasWords(
+      invitation.payload.issuer.identity.instance_id,
+      invitation.payload.recipient_id,
+      'new-alpha.bb.test',
+    );
+
+    const { wrapper } = mountFederationView(api);
+    await flushPromises();
+
+    await wrapper.find('#accept-json-input').setValue(JSON.stringify(invitation));
+    await wrapper.find('#accept-issuer-override').setValue('new-alpha.bb.test');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('签名域名：alpha.bb.test');
+    expect(wrapper.text()).toContain('探测覆盖：new-alpha.bb.test');
+    expect(wrapper.text()).toContain(expectedSignedSas.join(' · '));
+    expect(wrapper.text()).not.toContain(wrongOverrideSas.join(' · '));
+
+    await wrapper.findAll('button').find((btn) => btn.text().includes('核对并接受'))?.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(expectedSignedSas.join(''));
+    expect(wrapper.text()).toContain('alpha.bb.test');
+    expect(wrapper.text()).toContain('new-alpha.bb.test');
+    wrapper.unmount();
+  });
+
+  it('renders persistent bindingEvents and observed conflict identity across reload', async () => {
+    const api = new FakeApi();
+    const peerV1 = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    const peerV2 = { ...peerV1, domain: 'new-alpha.bb.test', revision: 2 };
+    const charlie = makeInstanceBinding({
+      identity: { instance_id: 'c'.repeat(64), public_key: '9'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerV2] });
+    api.federationEventsResult = async () => ({
+      items: [
+        {
+          sequence: 1,
+          kind: 'peer_rebound',
+          recorded_at: 1_700_000_001,
+          previous: peerV1,
+          observed: peerV2,
+        },
+        {
+          sequence: 2,
+          kind: 'peer_identity_conflict',
+          recorded_at: 1_700_000_002,
+          previous: peerV2,
+          observed: charlie,
+        },
+      ],
+      next_after_sequence: 2,
+      has_more: false,
+    });
+
+    const { wrapper } = mountFederationView(api);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('持久变更与异钥日志 · 2');
+    expect(wrapper.text()).toContain('异钥观察 · 已隔离');
+    expect(wrapper.text()).toContain('2B 同钥换域');
+    expect(wrapper.text()).toContain('CCCC CCCC CCCC CCCC…');
+    expect(wrapper.text()).toContain('已互联 · 1');
+    wrapper.unmount();
+  });
+
   it('never uses inline style attributes under self-only CSP', () => {
     const files = [
       'src/views/FederationView.vue',

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { InstanceBinding } from '../api/types';
+import type { FederationBindingEvent, InstanceBinding } from '../api/types';
 import FederationAcceptDialog from '../components/FederationAcceptDialog.vue';
 import FederationChangeDialog from '../components/FederationChangeDialog.vue';
 import FederationPartnerDialog from '../components/FederationPartnerDialog.vue';
@@ -37,6 +37,7 @@ const {
   lastInvitation,
   lastConfirmedPeer,
   rebindNotices,
+  bindingEvents,
   localMigration,
   keyConflict,
 } = federation;
@@ -114,12 +115,22 @@ const acceptPreviewDomain = computed(() => {
   return acceptIssuerDomainOverride.value.trim() || parsedInvitation.value.payload.issuer.domain;
 });
 
+const acceptSignedDomain = computed(() => parsedInvitation.value?.payload.issuer.domain ?? '');
+
+const acceptHasDomainOverride = computed(() =>
+  Boolean(
+    parsedInvitation.value &&
+      acceptIssuerDomainOverride.value.trim() &&
+      acceptIssuerDomainOverride.value.trim() !== parsedInvitation.value.payload.issuer.domain,
+  ),
+);
+
 const acceptPreviewSas = computed(() => {
   if (!parsedInvitation.value) return null;
   return computeSasWords(
     parsedInvitation.value.payload.issuer.identity.instance_id,
     parsedInvitation.value.payload.recipient_id,
-    acceptPreviewDomain.value,
+    parsedInvitation.value.payload.issuer.domain,
   );
 });
 
@@ -240,6 +251,34 @@ function openConflictDialog(conflict: KeyConflictNotice) {
   activeChangeConflict.value = conflict;
 }
 
+function openEventDialog(event: FederationBindingEvent) {
+  if (event.kind === 'peer_rebound') {
+    openMigrationDialog({
+      instanceId: event.observed.identity.instance_id,
+      fromDomain: event.previous.domain,
+      toDomain: event.observed.domain,
+      revision: event.observed.revision,
+      via: 'auto',
+      detectedAt: Math.round(event.recorded_at * 1000),
+      sequence: event.sequence,
+    });
+    return;
+  }
+  const existingPeer =
+    peers.value.find((item) => item.identity.instance_id === event.previous.identity.instance_id) ??
+    null;
+  openConflictDialog({
+    action: 'refresh',
+    domain: event.observed.domain,
+    expectedInstanceId: event.previous.identity.instance_id,
+    observedInstanceId: event.observed.identity.instance_id,
+    message: `${event.observed.domain} 应答了不同的实例身份密钥`,
+    existingPeer,
+    detectedAt: Math.round(event.recorded_at * 1000),
+    sequence: event.sequence,
+  });
+}
+
 function closeChangeDialog() {
   activeChangeMigration.value = null;
   activeChangeConflict.value = null;
@@ -340,7 +379,13 @@ onBeforeUnmount(() => {
               <div class="fed-diff__arrow">≠</div>
               <div class="fed-diff__side">
                 <span>{{ keyConflict.domain }} 实际应答</span>
-                <b>另一密钥（未匹配）</b>
+                <b>
+                  {{
+                    keyConflict.observedInstanceId
+                      ? shortFingerprint(keyConflict.observedInstanceId)
+                      : '另一密钥（未匹配）'
+                  }}
+                </b>
               </div>
               <span class="fed-tag fed-tag--rust">不同实例</span>
             </div>
@@ -611,8 +656,11 @@ onBeforeUnmount(() => {
                           指纹 {{ shortFingerprint(parsedInvitation.payload.issuer.identity.instance_id) }}
                           · {{ formatExpiryRemaining(parsedInvitation.payload.expires_at) }}
                         </p>
+                        <p v-if="acceptHasDomainOverride" class="fed-mono">
+                          签名域名：{{ acceptSignedDomain }} · 探测覆盖：{{ acceptPreviewDomain }}
+                        </p>
                         <p v-if="acceptPreviewSas" class="fed-mono">
-                          核对词：{{ acceptPreviewSas.join(' · ') }}
+                          核对词（按签名域名）：{{ acceptPreviewSas.join(' · ') }}
                         </p>
                       </div>
                       <button
@@ -803,6 +851,57 @@ onBeforeUnmount(() => {
                   详情
                 </button>
               </div>
+            </div>
+          </section>
+
+          <section
+            v-if="bindingEvents.length"
+            class="fed-board fed-board--soft"
+            aria-labelledby="federation-events-title"
+          >
+            <div class="fed-sechead">
+              <h2 id="federation-events-title">持久变更与异钥日志 · {{ bindingEvents.length }}</h2>
+              <span class="fed-cap">EVENTS · 非可信列表</span>
+            </div>
+            <p class="fed-hint">
+              由服务端持久保存的换域与异钥观察记录。异钥记录与上方可信伙伴严格隔离，不会自动建立或继承配对关系。
+            </p>
+            <div
+              v-for="ev in bindingEvents"
+              :key="ev.sequence"
+              class="fed-linkrow"
+            >
+              <span
+                class="fed-av"
+                :class="instanceToneClass(ev.observed.identity.instance_id)"
+                aria-hidden="true"
+              >
+                {{ instanceInitial(ev.observed.domain, ev.observed.identity.instance_id) }}
+              </span>
+              <div class="fed-linkrow__text">
+                <div class="fed-linkrow__title">
+                  <span>{{ ev.previous.domain }} → {{ ev.observed.domain }}</span>
+                  <span class="fed-mono fed-linkrow__ver">#{{ ev.sequence }} · v{{ ev.observed.revision }}</span>
+                </div>
+                <div class="fed-linkrow__meta">
+                  预期 {{ shortFingerprint(ev.previous.identity.instance_id) }} ·
+                  实际 {{ shortFingerprint(ev.observed.identity.instance_id) }} ·
+                  {{ formatTimestamp(ev.recorded_at) }}
+                </div>
+              </div>
+              <span
+                class="fed-tag"
+                :class="ev.kind === 'peer_identity_conflict' ? 'fed-tag--rust' : 'fed-tag--ok'"
+              >
+                {{ ev.kind === 'peer_identity_conflict' ? '异钥观察 · 已隔离' : '2B 同钥换域' }}
+              </span>
+              <button
+                type="button"
+                class="fed-key fed-key--paper fed-key--sm"
+                @click="openEventDialog(ev)"
+              >
+                查看详情
+              </button>
             </div>
           </section>
         </template>

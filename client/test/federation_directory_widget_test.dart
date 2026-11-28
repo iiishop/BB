@@ -101,6 +101,8 @@ class _FederationMockServer {
       <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> federatedInboxRequests =
       <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> federatedDecideRequests =
+      <Map<String, dynamic>>[];
 
   Future<void> close() => _server.close(force: true);
 
@@ -549,6 +551,37 @@ class _FederationMockServer {
         'kind': 'invitation',
         'group_name': '甲服重号群',
         'created_at': '2026-11-28T21:11:00Z',
+      });
+      return;
+    }
+    if (path == '/chat/federation/groups/decide') {
+      federatedDecideRequests.add(body!);
+      final String requestId = body['request_id'] as String;
+      final bool accept = body['accept'] as bool;
+      await _json(request, 200, <String, dynamic>{
+        'request': <String, dynamic>{
+          'request_id': requestId,
+          'group': body['group'],
+          'user': <String, dynamic>{
+            'instance_id': _peerBInstanceId,
+            'user_id': 'b0000000000000000000000000000001',
+          },
+          'actor': <String, dynamic>{
+            'instance_id': _peerBInstanceId,
+            'user_id': 'b0000000000000000000000000000001',
+          },
+          'kind': 'application',
+          'group_name': '甲服重号群',
+          'created_at': '2026-11-28T21:12:00Z',
+        },
+        'state': accept ? 'accepted' : 'rejected',
+      });
+      return;
+    }
+    if (path == '/chat/federation/direct/sessions') {
+      await _json(request, 200, <String, dynamic>{
+        'items': <Map<String, dynamic>>[],
+        'next_after_conversation_id': null,
       });
       return;
     }
@@ -1202,7 +1235,7 @@ void main() {
           'before_request_id': '33333333333333333333333333333333',
         });
 
-        // Preserve Stage 3 approval decision on application.
+        // Submit real Stage 3 approval decision via /chat/federation/groups/decide.
         await tester.ensureVisible(
           find.byKey(
             const ValueKey<String>(
@@ -1218,10 +1251,26 @@ void main() {
           ),
         );
         await _settle(tester);
+        expect(server.federatedDecideRequests.single, <String, dynamic>{
+          'group': <String, dynamic>{
+            'instance_id': _localInstanceId,
+            'group_id': _localGroupId,
+          },
+          'request_id': '55555555555555555555555555555555',
+          'accept': true,
+        });
         expect(
           find.byKey(
             const ValueKey<String>(
-              'fed-inbox-pending-55555555555555555555555555555555',
+              'fed-inbox-decided-55555555555555555555555555555555',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'fed-inbox-55555555555555555555555555555555-open-chat',
             ),
           ),
           findsOneWidget,

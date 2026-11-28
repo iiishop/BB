@@ -695,6 +695,9 @@ class _HomeViewState extends State<HomeView>
       onSelectFederatedDirectChat: widget.onSelectFederatedDirectChat,
       onSessionExpired: widget.onSessionExpired,
     );
+    if (mounted) {
+      _bumpGroupsRefresh();
+    }
   }
 
   @override

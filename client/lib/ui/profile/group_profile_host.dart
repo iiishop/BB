@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
+import '../../models/federation_chat_models.dart';
 import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../services/chat_service.dart';
@@ -14,6 +15,7 @@ import '../../services/group_service.dart';
 import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
+import '../chat/federated_chat_pages.dart';
 import '../chat/user_directory_picker.dart';
 import '../chat/user_identity_row.dart';
 import '../notifications/notification_center.dart';
@@ -110,6 +112,7 @@ Future<void> openFindGroupDialog(
       group: found.remoteGroup!,
       initialProfile: found.initialRemoteProfile,
       localInstanceId: found.localInstanceId,
+      onGroupsChanged: onGroupsChanged,
       onSessionExpired: onSessionExpired,
     );
     return;
@@ -233,8 +236,9 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   FederatedInboxResult? _federatedInbox;
   String? _federatedError;
   final Set<String> _loadingMoreFederatedOrigins = <String>{};
-  final Map<String, FederatedPendingDecisionSelection> _preservedDecisions =
-      <String, FederatedPendingDecisionSelection>{};
+  final Set<String> _decidingFederatedRequests = <String>{};
+  final Map<String, FederatedEnrollmentResult> _decidedFederatedResults =
+      <String, FederatedEnrollmentResult>{};
 
   void _onRefreshSignal() {
     if (mounted) {
@@ -691,26 +695,93 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       groups: widget.groups,
       group: group,
       localInstanceId: localInstanceId,
+      onGroupsChanged: widget.onGroupsChanged,
       onSessionExpired: widget.onSessionExpired,
     );
   }
 
-  void _preserveFederatedDecision(
+  Future<void> _decideFederatedRequest(
     FederatedGroupRequest request,
     FederatedOrigin origin,
     String action,
-  ) {
-    final FederatedPendingDecisionSelection selection =
+  ) async {
+    if (_decidingFederatedRequests.contains(request.requestId)) {
+      return;
+    }
+    final bool accept = action == 'accept';
+    setState(() => _decidingFederatedRequests.add(request.requestId));
+    try {
+      final FederatedEnrollmentResult result = await widget.groups
+          .decideFederatedGroupRequest(
+            group: request.group,
+            requestId: request.requestId,
+            accept: accept,
+            groupName: request.groupName,
+            origin: origin,
+          );
+      if (!mounted) {
+        return;
+      }
+      widget.onSelectFederatedInboxDecision?.call(
         FederatedPendingDecisionSelection(
-          request: request,
+          request: result.request,
           origin: origin,
           action: action,
-        );
-    widget.onSelectFederatedInboxDecision?.call(selection);
-    setState(() {
-      _preservedDecisions[request.requestId] = selection;
-    });
-    _snack('已保留引用（${request.requestId.substring(0, 8)}…），跨服审批将在阶段③生效');
+        ),
+      );
+      setState(() {
+        _decidingFederatedRequests.remove(request.requestId);
+        _decidedFederatedResults[request.requestId] = result;
+      });
+      widget.onGroupsChanged?.call();
+      widget.onNoticeActionSucceeded?.call();
+      _snack(
+        result.state == FederatedEnrollmentState.accepted
+            ? (request.kind == FederatedGroupRequestKind.application
+                  ? '已同意入群申请'
+                  : '已接受跨服群聊邀请')
+            : '已拒绝该请求',
+      );
+    } on AuthFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _decidingFederatedRequests.remove(request.requestId));
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      } else {
+        _snack(failure.message);
+      }
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _decidingFederatedRequests.remove(request.requestId));
+      _snack('跨服审批提交失败，请重试');
+    }
+  }
+
+  Future<void> _openFederatedGroupChat(
+    FederatedGroupRequest request,
+    FederatedOrigin origin,
+    String localInstanceId,
+  ) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FederatedGroupChatPage(
+          groups: widget.groups,
+          group: request.group,
+          name: request.groupName,
+          origin: origin,
+          localInstanceId: localInstanceId,
+          onGroupsChanged: widget.onGroupsChanged,
+          onSessionExpired: widget.onSessionExpired,
+        ),
+      ),
+    );
+    if (mounted) {
+      await reload(silent: true);
+    }
   }
 
   Widget? _buildFederatedBanner() {
@@ -809,14 +880,20 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
             request: entry.item,
             origin: entry.page.origin,
             localInstanceId: inbox.localInstanceId,
-            preservedDecision: _preservedDecisions[entry.item.requestId],
+            busy: _decidingFederatedRequests.contains(entry.item.requestId),
+            decidedResult: _decidedFederatedResults[entry.item.requestId],
             onOpenGroupProfile: () => unawaited(
               _openFederatedInboxGroup(entry.item.group, inbox.localInstanceId),
             ),
-            onDecision: (String action) => _preserveFederatedDecision(
-              entry.item,
-              entry.page.origin,
-              action,
+            onOpenGroupChat: () => unawaited(
+              _openFederatedGroupChat(
+                entry.item,
+                entry.page.origin,
+                inbox.localInstanceId,
+              ),
+            ),
+            onDecision: (String action) => unawaited(
+              _decideFederatedRequest(entry.item, entry.page.origin, action),
             ),
           ),
         for (final FederatedOriginRequestsPage page in inbox.pages)
@@ -906,16 +983,20 @@ class _FederatedInboxCard extends StatelessWidget {
     required this.request,
     required this.origin,
     required this.localInstanceId,
-    this.preservedDecision,
+    this.busy = false,
+    this.decidedResult,
     required this.onOpenGroupProfile,
+    required this.onOpenGroupChat,
     required this.onDecision,
   });
 
   final FederatedGroupRequest request;
   final FederatedOrigin origin;
   final String localInstanceId;
-  final FederatedPendingDecisionSelection? preservedDecision;
+  final bool busy;
+  final FederatedEnrollmentResult? decidedResult;
   final VoidCallback onOpenGroupProfile;
+  final VoidCallback onOpenGroupChat;
   final ValueChanged<String> onDecision;
 
   @override
@@ -983,21 +1064,34 @@ class _FederatedInboxCard extends StatelessWidget {
             'request_id ${request.requestId.substring(0, 8)}… · 群 ${request.group.groupId}',
             style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
           ),
-          if (preservedDecision != null) ...<Widget>[
+          if (decidedResult != null) ...<Widget>[
             const SizedBox(height: 8),
             Container(
-              key: ValueKey<String>('fed-inbox-pending-${request.requestId}'),
+              key: ValueKey<String>('fed-inbox-decided-${request.requestId}'),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AppColors.accentSoft,
+                color: decidedResult!.state == FederatedEnrollmentState.accepted
+                    ? AppColors.successSurface
+                    : AppColors.accentSoft,
                 borderRadius: BorderRadius.circular(10),
+                border:
+                    decidedResult!.state == FederatedEnrollmentState.accepted
+                    ? Border.all(color: AppColors.successBorder)
+                    : null,
               ),
               child: Text(
-                '已保留选定引用（${preservedDecision!.action == 'accept' ? '同意' : '拒绝'} · request_id ${request.requestId}），待接入阶段③跨服审批生效接口。',
-                style: const TextStyle(
+                decidedResult!.state == FederatedEnrollmentState.accepted
+                    ? (isApplication
+                          ? '已通过入群审批（request_id ${request.requestId.substring(0, 8)}…）'
+                          : '已接受跨服群聊邀请（可立即进入群聊）')
+                    : '已拒绝该跨服请求',
+                style: TextStyle(
                   fontSize: 12,
                   height: 1.4,
-                  color: AppColors.accentDeep,
+                  color:
+                      decidedResult!.state == FederatedEnrollmentState.accepted
+                      ? AppColors.success
+                      : AppColors.accentDeep,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1016,24 +1110,44 @@ class _FederatedInboxCard extends StatelessWidget {
                 onPressed: onOpenGroupProfile,
                 child: const Text('查看群资料'),
               ),
-              FilledButton(
-                key: ValueKey<String>('fed-inbox-${request.requestId}-accept'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 38),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+              if (decidedResult?.state == FederatedEnrollmentState.accepted)
+                FilledButton.tonal(
+                  key: ValueKey<String>(
+                    'fed-inbox-${request.requestId}-open-chat',
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  onPressed: onOpenGroupChat,
+                  child: const Text('进入跨服群聊'),
+                )
+              else if (decidedResult == null) ...<Widget>[
+                FilledButton(
+                  key: ValueKey<String>(
+                    'fed-inbox-${request.requestId}-accept',
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  onPressed: busy ? null : () => onDecision('accept'),
+                  child: Text(
+                    busy ? '处理中…' : (isApplication ? '同意入群' : '接受邀请'),
+                  ),
                 ),
-                onPressed: () => onDecision('accept'),
-                child: Text(isApplication ? '同意入群' : '接受邀请'),
-              ),
-              OutlinedButton(
-                key: ValueKey<String>('fed-inbox-${request.requestId}-reject'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 38),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                OutlinedButton(
+                  key: ValueKey<String>(
+                    'fed-inbox-${request.requestId}-reject',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  onPressed: busy ? null : () => onDecision('reject'),
+                  child: const Text('拒绝'),
                 ),
-                onPressed: () => onDecision('reject'),
-                child: const Text('拒绝'),
-              ),
+              ],
             ],
           ),
         ],

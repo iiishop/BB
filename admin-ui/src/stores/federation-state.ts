@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { AdminApiError, type AdminApi } from '../api/client';
 import type {
   ErrorField,
+  FederationBindingEvent,
   FederationStatus,
   InstanceBinding,
   SignedInvitation,
@@ -10,6 +11,7 @@ import type {
 export type FederationApi = Pick<
   AdminApi,
   | 'getFederationStatus'
+  | 'getFederationEvents'
   | 'bindFederationDomain'
   | 'inviteFederationPeer'
   | 'confirmFederationInvitation'
@@ -25,6 +27,7 @@ export interface PeerMigrationNotice {
   revision: number;
   via: 'auto' | 'refresh';
   detectedAt: number;
+  sequence?: number;
 }
 
 export interface LocalMigrationNotice {
@@ -38,9 +41,11 @@ export interface KeyConflictNotice {
   action: 'invite' | 'confirm' | 'refresh';
   domain: string;
   expectedInstanceId: string;
+  observedInstanceId?: string;
   message: string;
   existingPeer: InstanceBinding | null;
   detectedAt: number;
+  sequence?: number;
 }
 
 export interface FederationStateOptions {
@@ -85,10 +90,12 @@ export function createFederationState(
   const lastConfirmedPeer = ref<InstanceBinding | null>(null);
   const lastRefreshedPeer = ref<InstanceBinding | null>(null);
   const rebindNotices = ref<PeerMigrationNotice[]>([]);
+  const bindingEvents = ref<FederationBindingEvent[]>([]);
   const localMigration = ref<LocalMigrationNotice | null>(null);
   const keyConflict = ref<KeyConflictNotice | null>(null);
 
   const knownPeers = new Map<string, InstanceBinding>();
+  const dismissedEventSequences = new Set<number>();
 
   let generation = 0;
   let loadSerial = 0;
@@ -139,6 +146,76 @@ export function createFederationState(
     ];
   }
 
+  function applyLoadedEvents(events: FederationBindingEvent[], peers: InstanceBinding[]): void {
+    const orderedAsc = [...events].sort((a, b) => a.sequence - b.sequence);
+    bindingEvents.value = [...orderedAsc].reverse();
+
+    const nextMigrations = [...rebindNotices.value];
+    let latestConflictEvent: FederationBindingEvent | null = null;
+    for (const event of orderedAsc) {
+      if (dismissedEventSequences.has(event.sequence)) continue;
+      if (event.kind === 'peer_rebound') {
+        const entry: PeerMigrationNotice = {
+          instanceId: event.observed.identity.instance_id,
+          fromDomain: event.previous.domain,
+          toDomain: event.observed.domain,
+          revision: event.observed.revision,
+          via: 'auto',
+          detectedAt: Math.round(event.recorded_at * 1000),
+          sequence: event.sequence,
+        };
+        const existingIndex = nextMigrations.findIndex((item) => item.instanceId === entry.instanceId);
+        if (existingIndex >= 0 && nextMigrations[existingIndex].revision > entry.revision) {
+          continue;
+        }
+        const filtered = nextMigrations.filter((item) => item.instanceId !== entry.instanceId);
+        nextMigrations.splice(0, nextMigrations.length, entry, ...filtered);
+      } else if (event.kind === 'peer_identity_conflict') {
+        latestConflictEvent = event;
+      }
+    }
+    rebindNotices.value = nextMigrations;
+
+    if (latestConflictEvent) {
+      const existingPeer =
+        peers.find(
+          (item) => item.identity.instance_id === latestConflictEvent.previous.identity.instance_id,
+        ) ?? null;
+      if (
+        !keyConflict.value ||
+        keyConflict.value.sequence === undefined ||
+        latestConflictEvent.sequence >= keyConflict.value.sequence
+      ) {
+        keyConflict.value = {
+          action: 'refresh',
+          domain: latestConflictEvent.observed.domain,
+          expectedInstanceId: latestConflictEvent.previous.identity.instance_id,
+          observedInstanceId: latestConflictEvent.observed.identity.instance_id,
+          message: `${latestConflictEvent.observed.domain} 应答了与预期不一致的实例身份密钥`,
+          existingPeer,
+          detectedAt: Math.round(latestConflictEvent.recorded_at * 1000),
+          sequence: latestConflictEvent.sequence,
+        };
+      }
+    }
+  }
+
+  async function fetchAllEvents(): Promise<FederationBindingEvent[]> {
+    const collected = new Map<number, FederationBindingEvent>();
+    let afterSequence = 0;
+    for (let pageIndex = 0; pageIndex < 200; pageIndex += 1) {
+      const page = await api.getFederationEvents(afterSequence, 50);
+      for (const item of page.items) {
+        collected.set(item.sequence, item);
+      }
+      if (!page.has_more || page.next_after_sequence <= afterSequence) {
+        break;
+      }
+      afterSequence = page.next_after_sequence;
+    }
+    return [...collected.values()];
+  }
+
   function applyLoadedStatus(next: FederationStatus): void {
     for (const peer of next.peers) {
       recordMigration(knownPeers.get(peer.identity.instance_id), peer, 'auto');
@@ -148,6 +225,11 @@ export function createFederationState(
   }
 
   function dismissRebindNotice(instanceId: string): void {
+    for (const item of rebindNotices.value) {
+      if (item.instanceId === instanceId && item.sequence !== undefined) {
+        dismissedEventSequences.add(item.sequence);
+      }
+    }
     rebindNotices.value = rebindNotices.value.filter((item) => item.instanceId !== instanceId);
   }
 
@@ -156,6 +238,9 @@ export function createFederationState(
   }
 
   function dismissConflict(): void {
+    if (keyConflict.value?.sequence !== undefined) {
+      dismissedEventSequences.add(keyConflict.value.sequence);
+    }
     keyConflict.value = null;
   }
 
@@ -170,9 +255,11 @@ export function createFederationState(
     lastConfirmedPeer.value = null;
     lastRefreshedPeer.value = null;
     rebindNotices.value = [];
+    bindingEvents.value = [];
     localMigration.value = null;
     keyConflict.value = null;
     knownPeers.clear();
+    dismissedEventSequences.clear();
   }
 
   function recordError(cause: unknown, fallback: string): void {
@@ -244,10 +331,12 @@ export function createFederationState(
     const busyToken = beginBusy('load');
     try {
       const next = await api.getFederationStatus();
+      const events = await fetchAllEvents();
       if (gen !== generation || request !== loadSerial || startedMutationEpoch !== mutationEpoch) {
         return null;
       }
       applyLoadedStatus(next);
+      applyLoadedEvents(events, next.peers);
       return next;
     } catch (cause) {
       if (gen !== generation) return null;
@@ -452,6 +541,7 @@ export function createFederationState(
     lastConfirmedPeer,
     lastRefreshedPeer,
     rebindNotices,
+    bindingEvents,
     localMigration,
     keyConflict,
     identity,
