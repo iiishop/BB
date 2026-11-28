@@ -8,7 +8,7 @@ import 'mermaid_raster.dart'
     if (dart.library.ui) 'mermaid_raster_flutter.dart'
     as raster;
 
-enum MermaidSnapshotStatus { ok, syntaxError, timeout, failed }
+enum MermaidSnapshotStatus { ok, syntaxError, sizeLimit, timeout, failed }
 
 class MermaidSnapshotResult {
   const MermaidSnapshotResult({
@@ -31,7 +31,7 @@ Future<Uint8List?> renderMermaidSnapshot(
   Duration timeout,
 ) async => (await renderMermaidSnapshotDetail(source, timeout)).bytes;
 
-/// Renders [source] and distinguishes syntax errors from preparation timeouts.
+/// Renders [source] and classifies syntax errors, size limits, timeouts, and other failures.
 Future<MermaidSnapshotResult> renderMermaidSnapshotDetail(
   String source,
   Duration timeout,
@@ -69,8 +69,13 @@ Future<MermaidSnapshotResult> renderMermaidSnapshotDetail(
       );
     }
     if (value is (String, int?, String)) {
+      final status = switch (value.$1) {
+        'syntaxError' => MermaidSnapshotStatus.syntaxError,
+        'sizeLimit' => MermaidSnapshotStatus.sizeLimit,
+        _ => MermaidSnapshotStatus.failed,
+      };
       return MermaidSnapshotResult(
-        status: MermaidSnapshotStatus.syntaxError,
+        status: status,
         line: value.$2,
         errorMessage: value.$3,
       );
@@ -78,8 +83,11 @@ Future<MermaidSnapshotResult> renderMermaidSnapshotDetail(
     return const MermaidSnapshotResult(status: MermaidSnapshotStatus.failed);
   } on TimeoutException {
     return const MermaidSnapshotResult(status: MermaidSnapshotStatus.timeout);
-  } catch (_) {
-    return const MermaidSnapshotResult(status: MermaidSnapshotStatus.failed);
+  } catch (error) {
+    return MermaidSnapshotResult(
+      status: MermaidSnapshotStatus.failed,
+      errorMessage: error.toString(),
+    );
   } finally {
     isolate.kill(priority: Isolate.immediate);
     result.close();
@@ -90,29 +98,30 @@ Future<void> _render((String, SendPort) request) async {
   final (source, reply) = request;
   await runZoned(() async {
     try {
+      if (detectDiagramType(source) == DiagramType.unknown) {
+        Isolate.exit(reply, ('syntaxError', 1, '未识别的图表类型声明'));
+      }
       final scene = const Mermaid(measurer: ApproximateTextMeasurer())
           .render(source);
       final width = scene.size.width;
       final height = scene.size.height;
       const maxSide = 2048;
-      if (!width.isFinite ||
-          !height.isFinite ||
-          width < 1 ||
-          height < 1 ||
-          width > maxSide ||
-          height > maxSide) {
-        Isolate.exit(reply, ('syntaxError', null, '图表尺寸无效'));
+      if (!width.isFinite || !height.isFinite || width < 1 || height < 1) {
+        Isolate.exit(reply, ('failed', null, '图表尺寸无效'));
+      }
+      if (width > maxSide || height > maxSide) {
+        Isolate.exit(reply, ('sizeLimit', null, '图表尺寸超出 $maxSide×$maxSide 限制'));
       }
       if (raster.requiresRootIsolate) Isolate.exit(reply, scene);
       Isolate.exit(reply, await raster.rasterMermaid(scene));
     } on MermaidParseException catch (error) {
       Isolate.exit(reply, ('syntaxError', error.line, error.message));
     } on UnsupportedError catch (error) {
-      Isolate.exit(reply, ('syntaxError', null, error.message ?? '不支持的图表类型'));
+      Isolate.exit(reply, ('failed', null, error.message ?? '暂不支持该图表类型'));
     } on FormatException catch (error) {
-      Isolate.exit(reply, ('syntaxError', null, error.message));
+      Isolate.exit(reply, ('failed', null, error.message));
     } catch (error) {
-      Isolate.exit(reply, ('syntaxError', null, error.toString()));
+      Isolate.exit(reply, ('failed', null, error.toString()));
     }
   }, zoneSpecification: ZoneSpecification(print: (_, _, _, _) {}));
 }

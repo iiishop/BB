@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -14,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mermaid_core/mermaid_core.dart';
 
 import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
@@ -377,5 +380,141 @@ void main() {
     expect(find.textContaining('预览准备超时', findRichText: true), findsOneWidget);
     expect(find.textContaining('语法错误', findRichText: true), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  for (final key in [LogicalKeyboardKey.backspace, LogicalKeyboardKey.delete]) {
+    testWidgets('CRLF is removed as a unit by ${key.keyLabel}', (tester) async {
+      final draft = TextEditingController(text: 'abc\r\ndef');
+      draft.selection = TextSelection.collapsed(
+        offset: key == LogicalKeyboardKey.delete ? 3 : 5,
+      );
+      final focus = FocusNode();
+      addTearDown(() {
+        draft.dispose();
+        focus.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: MarkdownFocusEditor(draft: draft, focusNode: focus),
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(draft.text, 'abcdef');
+      expect(draft.selection.extentOffset, 3);
+    });
+  }
+
+  testWidgets('Valid wide Mermaid hits size limit without a syntax error', (
+    tester,
+  ) async {
+    final graph =
+        'flowchart LR\n${List.generate(40, (i) => 'A$i').join(' --> ')}';
+    final scene = const Mermaid(measurer: ApproximateTextMeasurer())
+        .render(graph);
+    expect(scene.size.width, greaterThan(2048));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            child: ChatMarkdown(
+              nodes: chatMarkdown().parse('```mermaid\n$graph\n```\n\nAfter'),
+              style: const TextStyle(),
+              editPreview: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    final builder = tester.widget<FutureBuilder<dynamic>>(
+      find.byWidgetPredicate((w) => w is FutureBuilder<dynamic>),
+    );
+    final result = await tester.runAsync(() async => await builder.future);
+    expect(result, isNull);
+    await tester.pump();
+    expect(find.text('After', findRichText: true), findsOneWidget);
+    expect(find.textContaining('A39', findRichText: true), findsOneWidget);
+    expect(find.byTooltip('复制本块'), findsOneWidget);
+    expect(find.text('Mermaid 超出尺寸限制'), findsOneWidget);
+    expect(find.textContaining('2048', findRichText: true), findsOneWidget);
+    expect(find.textContaining('语法错误', findRichText: true), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Other Mermaid failure stays distinct from syntax error', (
+    tester,
+  ) async {
+    final nodes = chatMarkdown().parse(
+      'Before\n\n```mermaid\nflowchart LR\nA --> B\n```\n\nAfter',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: ChatMarkdown(
+            nodes: nodes,
+            style: const TextStyle(),
+            editPreview: true,
+            mermaidRenderer: (_, _) async => const MermaidSnapshotResult(
+              status: MermaidSnapshotStatus.failed,
+              errorMessage: '暂不支持该图表类型',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('After', findRichText: true), findsOneWidget);
+    expect(find.textContaining('A --> B', findRichText: true), findsOneWidget);
+    expect(find.byTooltip('复制本块'), findsOneWidget);
+    expect(find.text('Mermaid 预览未完成'), findsOneWidget);
+    expect(
+      find.textContaining('暂不支持该图表类型', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('语法错误', findRichText: true), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('An obsolete render result cannot replace the newer notice', (
+    tester,
+  ) async {
+    final a = Completer<MermaidSnapshotResult>();
+    final b = Completer<MermaidSnapshotResult>();
+    Future<MermaidSnapshotResult> render(String code, Duration _) =>
+        code.contains('old') ? a.future : b.future;
+    Future<void> show(String source) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: ChatMarkdown(
+            nodes: chatMarkdown().parse('```mermaid\n$source\n```'),
+            style: const TextStyle(),
+            editPreview: true,
+            mermaidRenderer: render,
+          ),
+        ),
+      ),
+    );
+    await show('old');
+    await show('new');
+    b.complete(
+      const MermaidSnapshotResult(status: MermaidSnapshotStatus.timeout),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mermaid 准备超时'), findsOneWidget);
+    a.complete(
+      const MermaidSnapshotResult(status: MermaidSnapshotStatus.syntaxError),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mermaid 准备超时'), findsOneWidget);
+    expect(find.textContaining('语法错误'), findsNothing);
   });
 }

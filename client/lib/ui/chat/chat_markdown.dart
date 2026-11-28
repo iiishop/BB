@@ -489,7 +489,7 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
       widget.code,
       const Duration(seconds: 20),
     );
-    if (token == _token) {
+    if (token == _token && mounted) {
       _outcome = outcome;
     }
     return outcome.bytes;
@@ -515,8 +515,37 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
         return Image.memory(snapshot.data!, fit: BoxFit.contain);
       }
       final outcome = _outcome;
-      if (outcome?.status == MermaidSnapshotStatus.timeout) {
-        return _MermaidNoticeBlock(
+      final message = outcome?.errorMessage?.trim();
+      final detail = message != null && message.isNotEmpty
+          ? '$message · 不影响其余块'
+          : '不影响其余块';
+      return switch (outcome?.status) {
+        MermaidSnapshotStatus.syntaxError => _MermaidNoticeBlock(
+          code: widget.code,
+          style: widget.style,
+          icon: Icons.error_outline_rounded,
+          title: outcome?.line == null
+              ? 'Mermaid 语法错误'
+              : 'Mermaid 语法错误 · 第 ${outcome!.line} 行',
+          detail: detail,
+          accent: AppColors.danger,
+          surface: AppColors.dangerSurface,
+          border: AppColors.dangerBorder,
+          codeColor: const Color(0xFF5B2A26),
+        ),
+        MermaidSnapshotStatus.sizeLimit => _MermaidNoticeBlock(
+          code: widget.code,
+          style: widget.style,
+          icon: Icons.aspect_ratio_rounded,
+          title: 'Mermaid 超出尺寸限制',
+          detail: message != null && message.isNotEmpty
+              ? '$message · 发送时将保留源码 · 不影响其余块'
+              : '图表超出本地渲染尺寸上限 · 发送时将保留源码 · 不影响其余块',
+          accent: AppColors.warning,
+          surface: AppColors.warningSurface,
+          border: AppColors.warningBorder,
+        ),
+        MermaidSnapshotStatus.timeout => _MermaidNoticeBlock(
           code: widget.code,
           style: widget.style,
           icon: Icons.schedule_rounded,
@@ -525,22 +554,20 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
           accent: AppColors.warning,
           surface: AppColors.warningSurface,
           border: AppColors.warningBorder,
-        );
-      }
-      final line = outcome?.line;
-      final message = outcome?.errorMessage?.trim();
-      return _MermaidNoticeBlock(
-        code: widget.code,
-        style: widget.style,
-        icon: Icons.error_outline_rounded,
-        title: line == null ? 'Mermaid 语法错误' : 'Mermaid 语法错误 · 第 $line 行',
-        detail: message != null && message.isNotEmpty
-            ? '$message · 不影响其余块'
-            : '不影响其余块',
-        accent: AppColors.danger,
-        surface: AppColors.dangerSurface,
-        border: AppColors.dangerBorder,
-      );
+        ),
+        MermaidSnapshotStatus.failed ||
+        MermaidSnapshotStatus.ok ||
+        null => _MermaidNoticeBlock(
+          code: widget.code,
+          style: widget.style,
+          icon: Icons.info_outline_rounded,
+          title: 'Mermaid 预览未完成',
+          detail: detail,
+          accent: AppColors.inkMuted,
+          surface: AppColors.paper,
+          border: AppColors.border,
+        ),
+      };
     },
   );
 }
@@ -555,6 +582,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
     required this.accent,
     required this.surface,
     required this.border,
+    this.codeColor = AppColors.ink,
   });
 
   final String code;
@@ -565,6 +593,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
   final Color accent;
   final Color surface;
   final Color border;
+  final Color codeColor;
 
   @override
   Widget build(BuildContext context) {
@@ -574,7 +603,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
     final codeStyle = style.copyWith(
       fontFamily: 'monospace',
       fontSize: 12.5,
-      color: const Color(0xFF5B2A26),
+      color: codeColor,
     );
     return DecoratedBox(
       decoration: BoxDecoration(
