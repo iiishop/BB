@@ -2,7 +2,7 @@
 
 DEA-469 execution specification v1, management contract 1.1.0. Stage B extends stage A `8a9936547e96aae70d5f7d951030160c020f4ca9` and the B/C authorization addendum. The original main baseline is `58c748a8254d4f1c7ed5cd5d0cce5962b1696db9`. Forge owns management identity and all configuration/task persistence. Orion owns integration; Muse consumes this contract. No business, client or DSH identity changes.
 
-The machine-readable contract is `server/contract/admin-openapi.json`, generated from the pure DTOs in `server/contract/src/bb_auth_contract/admin.py` and the management routes in `server/src/bb_server/admin.py`. Do not hand-edit the JSON or create separate frontend wire definitions with different semantics. The snapshot test detects drift. Export with:
+The current machine-readable contract is `server/contract/admin-openapi.json` (1.2.0 after DEA-537), generated from the pure DTOs in `server/contract/src/bb_auth_contract/admin.py` and the management routes in `server/src/bb_server/admin.py`. Do not hand-edit the JSON or create separate frontend wire definitions with different semantics. The snapshot test detects drift. Export with:
 
 ```bash
 uv run --project server --locked python -m bb_server.export_admin_openapi server/contract/admin-openapi.json
@@ -36,6 +36,7 @@ All paths below are under `/admin/api`; exact field types are in the snapshot.
 | --- | --- | --- |
 | A | POST `/login` | `{username,password}` → session/CSRF and cookie; no previous session required |
 | A | GET `/session` | session/CSRF, `must_change_password`, absolute Unix `expires_at` |
+| DEA-537 | GET `/home-metrics` | recent host interface rates and business database volume usage |
 | A | POST `/password` | `{old_password,new_password}` → 204; revoke all sessions and clear cookie |
 | A | POST `/logout` | JSON `{}` → 204; revoke current session and clear cookie |
 | B | GET / PUT `/public-config` | read/save domain draft with `expected_version`; response keeps `active` separate |
@@ -48,6 +49,12 @@ All paths below are under `/admin/api`; exact field types are in the snapshot.
 | B | GET `/tasks/{task_id}/events?after_seq=N` | same-origin cookie-authenticated SSE, specified below |
 
 Common error envelope remains `{error:{code,message,fields:[]}}`. Unauthenticated/expired/revoked or ordinary BB bearer/cookie: 401. Initial password restriction, old password failure, CSRF/source/cross-origin: 403 with distinct codes. Draft/plan/idempotency conflicts: 409 (B). Missing task: 404 (B). Invalid fields/domain: 422. Oversized body: 413. Non-JSON mutation: 415. Budget: 429. Storage: 503 (`storage_busy`, `storage_io_error`, `storage_unavailable`) with `Retry-After: 1`. Missing static build assets return 404; management SPA navigation falls back to its index, never for `/admin/api/*`. Login is the sole unauthenticated API exception; it never accepts a BB identity.
+
+## Home metrics (DEA-537)
+
+The management process refreshes the in-memory snapshot about once per second. The network sample aggregates cumulative receive and send octet deltas across OS-reported interfaces, including loopback and virtual interfaces where reported. It covers the interfaces visible to the management process and can count the same traffic at multiple interfaces. Linux uses `/proc/net/dev` and Windows uses the IP Helper interface table. Rates are in bytes per second over the returned monotonic `window_seconds`. The first valid reading, a change in interfaces, a counter reset or a gap over five seconds starts a new window. `warming_up` or `unavailable` has null rates and interval. [Windows IP Helper reference](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2)
+
+Storage measures the filesystem containing the resolved `BB_DATABASE_PATH`, including other data on that volume. Used and available bytes come from filesystem capacity statistics. An inaccessible or missing database directory returns null byte counts with `unavailable`. Each section reports its own UTC sample time and status. Source unavailability still returns HTTP 200 for a valid administrator session so the page can display the other source. The sampler only reads counters and capacity metadata, and the response contains aggregate values, status, scope and timestamps.
 
 ## State and recovery contract for B
 

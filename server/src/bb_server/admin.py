@@ -1,11 +1,11 @@
 """Local management ASGI app. Never mount this on the business app."""
 
+import asyncio
 import ipaddress
 import secrets
 import sqlite3
 import time
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from bb_auth_contract import ContractError, ErrorResponse, structural_error
@@ -16,9 +16,7 @@ from bb_auth_contract.admin import (
     AdminLogin,
     AdminSession,
     HomeMetrics,
-    NetworkSample,
     PasswordChange,
-    StorageSample,
 )
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -27,6 +25,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
+from bb_server.admin_metrics import SAMPLE_INTERVAL_SECONDS, HomeMetricsSampler
 from bb_server.admin_storage import AdminStore, unauthenticated
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
@@ -167,6 +166,7 @@ def create_admin_app(
     clock=time.time,
     public_runtime=None,
     ui_directory=None,
+    business_database_path: Path | None = None,
 ):
     if not 1 <= port <= 65535:
         raise ValueError("BB_ADMIN_PORT must be between 1 and 65535")
@@ -179,15 +179,26 @@ def create_admin_app(
     if public_store.path.resolve() != Path(database_path).resolve():
         raise ValueError("Management runtime database mismatch")
 
+    async def refresh_home_metrics(app, sampler):
+        while True:
+            await asyncio.sleep(SAMPLE_INTERVAL_SECONDS)
+            app.state.home_metrics = await run_in_threadpool(sampler.sample)
+
     @asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(store.migrate)
         await run_in_threadpool(public_store.migrate)
+        sampler = HomeMetricsSampler(business_database_path)
+        app.state.home_metrics = await run_in_threadpool(sampler.sample)
         if public_runtime:
             await run_in_threadpool(public_runtime.start)
+        metrics_task = asyncio.create_task(refresh_home_metrics(app, sampler))
         try:
             yield
         finally:
+            metrics_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await metrics_task
             if public_runtime:
                 await run_in_threadpool(public_runtime.close)
 
@@ -251,25 +262,8 @@ def create_admin_app(
             "an available sample carry null values."
         ),
     )
-    def home_metrics():
-        sampled_at = datetime.now(UTC)
-        return HomeMetrics(
-            network=NetworkSample(
-                scope="host_network_interfaces",
-                status="unavailable",
-                sampled_at=sampled_at,
-                window_seconds=None,
-                receive_bytes_per_second=None,
-                send_bytes_per_second=None,
-            ),
-            storage=StorageSample(
-                scope="business_data_volume",
-                status="unavailable",
-                sampled_at=sampled_at,
-                used_bytes=None,
-                available_bytes=None,
-            ),
-        )
+    async def home_metrics():
+        return app.state.home_metrics
 
     @app.post(PREFIX + "/password", status_code=204)
     def password(body: PasswordChange, request: Request, response: Response):

@@ -1,9 +1,16 @@
-"""DEA-469 management wire types. No database, network or shell operations."""
+"""Management wire types. No database, network or shell operations."""
 
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+)
 
 PREFIX = "/admin/api"
 COOKIE = "bb_admin_session"
@@ -34,18 +41,22 @@ class AdminSession(AdminModel):
 class NetworkSample(AdminModel):
     scope: Literal["host_network_interfaces"]
     status: Literal["warming_up", "available", "unavailable"]
-    sampled_at: AwareDatetime = Field(description="UTC time of the latest sampling attempt")
-    window_seconds: float | None = Field(default=..., gt=0, allow_inf_nan=False)
-    receive_bytes_per_second: float | None = Field(default=..., ge=0, allow_inf_nan=False)
-    send_bytes_per_second: float | None = Field(default=..., ge=0, allow_inf_nan=False)
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    window_seconds: float | None = Field(gt=0, allow_inf_nan=False)
+    receive_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
+    send_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
 
 
 class StorageSample(AdminModel):
     scope: Literal["business_data_volume"]
     status: Literal["available", "unavailable"]
-    sampled_at: AwareDatetime = Field(description="UTC time of the latest sampling attempt")
-    used_bytes: int | None = Field(default=..., ge=0)
-    available_bytes: int | None = Field(default=..., ge=0)
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    used_bytes: int | None = Field(ge=0)
+    available_bytes: int | None = Field(ge=0)
 
 
 class HomeMetrics(AdminModel):
