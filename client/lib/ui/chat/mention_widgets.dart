@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -679,22 +680,61 @@ Future<GroupMember?> showMentionMemberSheet({
   required String initialQuery,
   ProfileGateway? profile,
 }) {
-  return showModalBottomSheet<GroupMember>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: AppColors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (BuildContext sheetContext) {
-      return _MentionMemberSheet(
+  final NavigatorState navigator = Navigator.of(context);
+  final MaterialLocalizations localizations = MaterialLocalizations.of(context);
+  return navigator.push(
+    _MentionMemberSheetRoute(
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: localizations.scrimLabel,
+      barrierOnTapHint: localizations.scrimOnTapHint(
+        localizations.bottomSheetLabel,
+      ),
+      builder: (_) => _MentionMemberSheet(
         mentionController: mentionController,
         totalGroupMemberCount: totalGroupMemberCount,
         initialQuery: initialQuery,
         profile: profile,
-      );
-    },
+      ),
+    ),
   );
+}
+
+class _MentionMemberSheetRoute extends ModalBottomSheetRoute<GroupMember> {
+  _MentionMemberSheetRoute({
+    required super.builder,
+    required super.capturedThemes,
+    required super.barrierLabel,
+    required super.barrierOnTapHint,
+  }) : super(
+         isScrollControlled: true,
+         backgroundColor: AppColors.surface,
+         modalBarrierColor: AppColors.ink.withValues(alpha: 0.26),
+         shape: const RoundedRectangleBorder(
+           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+         ),
+       );
+
+  @override
+  Widget buildModalBarrier() {
+    final Animation<double> progress = animation!;
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: progress,
+        child: super.buildModalBarrier(),
+        builder: (context, child) {
+          final double sigma = 7 * progress.value;
+          return BackdropFilter(
+            enabled: !offstage && sigma > 0,
+            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _MentionMemberSheet extends StatefulWidget {

@@ -763,7 +763,7 @@ void main() {
     }
 
     testWidgets(
-      'phone half-sheet search filters candidates and inserts selected member into composer',
+      'phone half-sheet blurs the chat, supports dismissal, and inserts a searched member',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(390, 780);
         tester.view.devicePixelRatio = 1;
@@ -775,21 +775,13 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             debugShowCheckedModeBanner: false,
-            home: Scaffold(
-              body: Column(
-                children: <Widget>[
-                  const Spacer(),
-                  ChatComposer(
-                    chat: svc.chat,
-                    peerAccount: '',
-                    conversation: _groupItem.conversation,
-                    shared: svc.shared,
-                    groups: svc.groups,
-                    profile: FakeProfileGateway(),
-                    onSent: (_, _) {},
-                  ),
-                ],
-              ),
+            home: ChatPage(
+              group: _groupItem,
+              chat: svc.chat,
+              profile: FakeProfileGateway(),
+              shared: svc.shared,
+              groups: svc.groups,
+              alerts: svc.alerts,
             ),
           ),
         );
@@ -801,6 +793,7 @@ void main() {
         final EditableTextState editable = tester.state<EditableTextState>(
           find.descendant(of: inputFinder, matching: find.byType(EditableText)),
         );
+        await _capture(tester, 'phone-sheet-closed');
         editable.userUpdateTextEditingValue(
           const TextEditingValue(
             text: '请 @',
@@ -810,7 +803,19 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('mention-mobile-sheet')), findsOneWidget);
+        final Finder sheet = find.byKey(const Key('mention-mobile-sheet'));
+        expect(sheet, findsOneWidget);
+        await _capture(tester, 'phone-sheet-open');
+        final Finder backdrop = find.ancestor(
+          of: find.byType(AnimatedModalBarrier),
+          matching: find.byType(BackdropFilter),
+        );
+        expect(backdrop, findsOneWidget);
+        final BackdropFilter filter = tester.widget<BackdropFilter>(backdrop);
+        expect(filter.enabled, isTrue);
+        expect(filter.filter, ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7));
+        expect(find.ancestor(of: sheet, matching: backdrop), findsNothing);
+
         await tester.enterText(
           find.byKey(const Key('mention-mobile-sheet-search')),
           '10000004',
@@ -834,6 +839,22 @@ void main() {
 
         expect(find.byKey(const Key('mention-mobile-sheet')), findsNothing);
         expect(editable.textEditingValue.text, '请 @张三 ');
+        editable.userUpdateTextEditingValue(
+          const TextEditingValue(
+            text: '请 @张三 再 @',
+            selection: TextSelection.collapsed(offset: 9),
+          ),
+          SelectionChangedCause.keyboard,
+        );
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        await tester.tapAt(const Offset(195, 100));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        expect(backdrop, findsNothing);
+        expect(editable.textEditingValue.text, '请 @张三 再 @');
+        expect(editable.widget.focusNode.hasFocus, isTrue);
+
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
         expect(svc.backend.sentMessages.single['mentioned_accounts'], <String>[
