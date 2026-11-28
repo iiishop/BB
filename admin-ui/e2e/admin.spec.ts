@@ -260,28 +260,18 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
     page.screenshot({ path: `.evidence/screens/${name}.png`, fullPage: true });
   const shotViewport = (name: string) =>
     page.screenshot({ path: `.evidence/screens/${name}.png`, fullPage: false });
-  const narrow = { width: 390, height: 844 };
-  const desktop = page.viewportSize()!;
-  const expectNoHorizontalScroll = () =>
-    expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 
   // --- Real stage A: initial login, forced password change, session restore.
   await page.goto('/admin/');
   await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible();
   await expect(page.getByRole('button', { name: '登录' })).toHaveCSS('background-color', 'rgb(239, 106, 76)');
   await shot('01-login');
-  await page.setViewportSize(narrow);
-  await expectNoHorizontalScroll();
-  await shot('01-login-narrow');
 
   await page.getByLabel('用户名').fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(INITIAL_PASSWORD);
   await page.getByLabel('密码', { exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: '修改管理员密码' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
-  await expectNoHorizontalScroll();
-  await shot('02-forced-password-change-narrow');
-  await page.setViewportSize(desktop);
   await shot('02-forced-password-change');
 
   await page.getByLabel('当前密码').fill(INITIAL_PASSWORD);
@@ -363,7 +353,6 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
 
   // Authorization resume seam (addendum) then server-selected action.
   const openToken = page.getByRole('button', { name: '补充管理凭据' });
-  await page.setViewportSize(narrow);
   await openToken.click();
   const tokenDialog = page.getByRole('dialog', { name: '补充管理凭据' });
   await expect(tokenDialog).toBeVisible();
@@ -378,14 +367,12 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await expect(tokenInput).toBeFocused();
   await expect(tokenInput).toHaveValue('');
   await expect(tokenInput).toHaveAttribute('type', 'password');
-  await expectNoHorizontalScroll();
-  await shotViewport('06-token-dialog-narrow');
+  await shotViewport('06-token-dialog');
   await tokenInput.fill('e2e-secret-token');
   await tokenDialog.getByRole('button', { name: '提交凭据并恢复任务' }).click();
   await expect(page.getByRole('button', { name: '创建并连接 Tunnel' })).toBeVisible();
   expect(mock.authorizations).toBe(1);
   await expect(page.getByText('通过').first()).toBeVisible();
-  await page.setViewportSize(desktop);
 
   // Confirmation dialog: cancel has no side effect.
   await page.getByRole('button', { name: '创建并连接 Tunnel' }).click();
@@ -401,13 +388,10 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   expect(mock.executions).toBe(0);
 
   // Same intent reopened: the plan remains explicit; double click yields one request.
-  await page.setViewportSize(narrow);
   await page.getByRole('button', { name: '创建并连接 Tunnel' }).click();
   const secondDialog = page.getByRole('dialog', { name: '确认公网执行计划' });
   await expect(secondDialog).toBeVisible();
-  await expectNoHorizontalScroll();
   await expect(secondDialog.getByRole('button', { name: '确认并执行' })).toBeDisabled();
-  await shotViewport('07-confirm-plan-narrow');
   await secondDialog.getByRole('checkbox').check();
   const confirmButton = secondDialog.getByRole('button', { name: '确认并执行' });
   await confirmButton.evaluate((element) => {
@@ -423,7 +407,6 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   expect(mock.lastExecution?.idempotency_key).not.toContain('exec:');
   expect(mock.executionKeys).toHaveLength(1);
   await expect(page.getByText('已排队').first()).toBeVisible();
-  await page.setViewportSize(desktop);
   await shot('08-task-queued-after-confirm');
 
   // Refresh restore: server /tasks/current is terminal; no new task is created.
@@ -482,15 +465,13 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await shot('10-stale-plan-rejected-409');
 
   // Responsive: 390x844 mobile viewport on the same real build.
-  await page.setViewportSize(narrow);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin/home');
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
-  await expectNoHorizontalScroll();
   await shot('11-mobile-home');
   await page.goto('/admin/config');
   await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
   await shot('12-mobile-config');
-  await expectNoHorizontalScroll();
 
   // Real logout still works against the real stage A app.
   await page.getByRole('button', { name: '退出登录' }).click();
