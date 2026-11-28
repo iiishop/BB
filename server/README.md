@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=16` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=17` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -93,3 +93,5 @@ uv run --project server --locked python -m bb_server.export_admin_openapi server
 阶段②的直连目录、完整归属引用、群资料与跨服请求入口见 [实例目录与跨服入群请求](contract/federation-directory-v1.md)。
 
 阶段③的入群决定、群主服授权与历史、成员区间和直连私聊见 [跨服聊天与群主服授权](contract/federation-chat-v1.md)。
+
+阶段④的发送队列、逐用户补收和冷启动回读见 [跨服断线恢复](contract/federation-recovery-v1.md)。

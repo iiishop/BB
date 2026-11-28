@@ -46,7 +46,7 @@ class UploadLimit:
                 48 * 1024 * 1024 if scope["path"] == "/space/add_image" else 1024 * 1024
             )
         elif scope["path"] in _FEDERATED_CHAT_PATHS or scope["path"].startswith(
-            CHAT_PEER_PREFIX + "/"
+            (CHAT_PEER_PREFIX + "/", CLIENT_PREFIX + "/outbox/")
         ):
             limit = CHAT_BODY_LIMIT
         elif scope["path"].startswith((PUBLIC_PREFIX + "/", CLIENT_PREFIX + "/")):

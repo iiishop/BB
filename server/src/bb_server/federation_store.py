@@ -344,6 +344,10 @@ class FederationStore:
                 raise ContractError(403, "peer_required", "该实例尚未配对")
             return _binding(row)
 
+    def generation(self, instance_id):
+        self.peer(instance_id)
+        return "legacy"
+
     def claim_notice(self, now):
         with self._connection() as db:
             candidates = db.execute(

@@ -192,12 +192,14 @@ class GroupChat:
             )
             return _grant(db, local, group.group_id, viewer)
 
-    def send(self, local, body):
+    def send(self, local, body, *, expected_revision=None):
         group_id, viewer = body.group.group_id, body.viewer
         key = (group_id, *_ref_key(viewer), body.client_nonce)
         digest = payload_digest("group-message", body)
         with connection(self.path, write=True) as db:
             grant = _require_grant(db, local, group_id, viewer)
+            if expected_revision is not None and grant.revision != expected_revision:
+                fail(409, "group_grant_changed")
             prior = db.execute(
                 """SELECT digest,payload,position FROM federation_group_messages
                    WHERE group_id=? AND author_instance=? AND author_id=? AND client_nonce=?""",
@@ -339,7 +341,17 @@ class GroupChat:
             items=items, next_user=items[-1].user if len(rows) > body.limit else None
         )
 
-    def cache(self, viewer, group, grant, items=()):
+    def cache(
+        self,
+        viewer,
+        group,
+        grant,
+        items=(),
+        *,
+        generation=None,
+        synced_from=None,
+        name=None,
+    ):
         scope = (viewer.user_id, group.instance_id, group.group_id)
         positions = [item.position for item in items]
         if positions != sorted(set(positions)) or any(
@@ -348,7 +360,8 @@ class GroupChat:
             fail(502, "invalid_group_history")
         with connection(self.path, write=True) as db:
             prior = db.execute(
-                """SELECT active,revision,visible_after FROM federation_group_cache_grants
+                """SELECT active,revision,visible_after,verified_generation,sync_after
+                   FROM federation_group_cache_grants
                    WHERE viewer_id=? AND group_instance=? AND group_id=?""",
                 scope,
             ).fetchone()
@@ -372,11 +385,36 @@ class GroupChat:
                     "DELETE FROM federation_group_cache WHERE viewer_id=? AND group_instance=? AND group_id=?",
                     scope,
                 )
+            cursor = grant.visible_after
+            verified = generation
+            if prior and prior["revision"] == grant.revision and grant.active:
+                cursor = (
+                    prior["sync_after"] if prior["sync_after"] is not None else cursor
+                )
+                verified = (
+                    generation
+                    if generation is not None
+                    else prior["verified_generation"]
+                )
+            if synced_from is not None and synced_from <= cursor and positions:
+                cursor = max(cursor, positions[-1])
             db.execute(
-                """INSERT INTO federation_group_cache_grants VALUES (?,?,?,?,?,?)
+                """INSERT INTO federation_group_cache_grants
+                   (viewer_id,group_instance,group_id,active,revision,visible_after,verified_generation,sync_after,reachable,name)
+                   VALUES (?,?,?,?,?,?,?,?,1,?)
                    ON CONFLICT(viewer_id,group_instance,group_id) DO UPDATE SET
-                   active=excluded.active,revision=excluded.revision,visible_after=excluded.visible_after""",
-                (*scope, int(grant.active), grant.revision, grant.visible_after),
+                   active=excluded.active,revision=excluded.revision,visible_after=excluded.visible_after,
+                   verified_generation=excluded.verified_generation,sync_after=excluded.sync_after,
+                   reachable=1,name=coalesce(excluded.name,federation_group_cache_grants.name)""",
+                (
+                    *scope,
+                    int(grant.active),
+                    grant.revision,
+                    grant.visible_after,
+                    verified,
+                    cursor,
+                    name,
+                ),
             )
             db.executemany(
                 """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)

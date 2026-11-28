@@ -52,6 +52,7 @@ from bb_server import (
     chat_replies,
     federation_chat,
     federation_directory,
+    federation_recovery,
     groups,
     space,
     space_media,
@@ -152,9 +153,21 @@ def create_app(
                     except (sqlite3.Error, OSError) as error:
                         storage_failure(error, route="federation_rebind")
 
+        async def recover_chat():
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
+                except TimeoutError:
+                    for step in (recovery.deliver_next, recovery.sync_next):
+                        try:
+                            await run_in_threadpool(step)
+                        except (sqlite3.Error, OSError) as error:
+                            storage_failure(error, route="federation_recovery")
+
         workers = [
             asyncio.create_task(maintain()),
             asyncio.create_task(announce_bindings()),
+            asyncio.create_task(recover_chat()),
         ]
         try:
             yield
@@ -461,7 +474,8 @@ def create_app(
     )
     directory = federation_directory.Directory(federation, avatars / "groups")
     federation_directory.install(app, directory, current_session, no_query)
-    federation_chat.install(
-        app, federation_chat.FederationChat(directory), current_session, no_query
-    )
+    cross_chat = federation_chat.FederationChat(directory)
+    federation_chat.install(app, cross_chat, current_session, no_query)
+    recovery = federation_recovery.Recovery(cross_chat)
+    federation_recovery.install(app, recovery, current_session, no_query)
     return app

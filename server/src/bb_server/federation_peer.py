@@ -16,9 +16,12 @@ class PeerExchange:
     def __init__(self, federation):
         self.federation = federation
 
-    def call(self, peer, purpose, body, output_type, response_limit):
+    def call(self, peer, purpose, body, output_type, response_limit, *, generation=None):
         key, local, _ = self.federation.store.local()
         identity = peer.identity
+        actual = self.federation.store.generation(identity.instance_id)
+        if generation is not None and actual != generation:
+            raise ContractError(409, "pairing_changed", "互联已变更")
         self.federation.prove_peer(peer)
         call = PeerCall[type(body)](
             sender=local.instance_id,
@@ -39,6 +42,8 @@ class PeerExchange:
         )
         if signed.payload.request_digest != payload_digest(purpose, call):
             raise wrong_identity()
+        if self.federation.store.generation(identity.instance_id) != actual:
+            raise ContractError(409, "pairing_changed", "互联已变更")
         return signed.payload.body
 
     def authenticate(self, purpose, signed):

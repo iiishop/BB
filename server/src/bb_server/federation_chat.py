@@ -4,7 +4,6 @@ from bb_auth_contract import ContractError, ErrorResponse
 from bb_auth_contract.federation import Signed
 from bb_auth_contract.federation_chat import (
     CLIENT,
-    PEER,
     PEER_PREFIX,
     REPLY_LIMIT,
     ChatDenial,
@@ -17,7 +16,15 @@ from bb_auth_contract.federation_chat import (
     PeerGroupMembers,
     PeerGroupSend,
 )
+from bb_auth_contract.federation_chat import (
+    PEER as CHAT_PEER,
+)
 from bb_auth_contract.federation_directory import CLIENT_PREFIX, PeerCall, PeerResult
+from bb_auth_contract.federation_recovery import (
+    RECOVERY_PEER,
+    QueuedGroupSend,
+    SyncedGroup,
+)
 from fastapi import Depends, Response
 
 from .chat import fail
@@ -28,6 +35,7 @@ from .federation_store import wrong_identity
 from .storage import connection
 
 _AUTHORIZED_ERRORS = {403, 404, 409, 422}
+PEER = CHAT_PEER | RECOVERY_PEER
 
 
 class FederationChat:
@@ -49,13 +57,14 @@ class FederationChat:
     def _peer(self, instance_id):
         return self.federation.store.peer(instance_id)
 
-    def _call(self, instance_id, operation, body):
+    def _call(self, instance_id, operation, body, *, generation=None):
         answer = self.exchange.call(
             self._peer(instance_id),
             "chat/" + operation,
             body,
             ChatPeerAnswer[PEER[operation][1]],
             REPLY_LIMIT,
+            generation=generation,
         )
         if answer.error:
             fail(answer.error.status, answer.error.code)
@@ -93,11 +102,28 @@ class FederationChat:
         return result
 
     def group_send(self, account, body):
+        return self.group_delivery(account, body)
+
+    def group_delivery(self, account, body, expected_revision=None, *, generation=None):
         local = self._local()
         viewer = self._viewer(local, account).user
-        message = self._group_call(
-            local, "group-send", PeerGroupSend(**body.model_dump(), viewer=viewer)
-        )
+        submission = PeerGroupSend(**body.model_dump(), viewer=viewer)
+        if expected_revision is None:
+            message = self._group_call(local, "group-send", submission)
+        elif body.group.instance_id == local:
+            message = self.group.send(
+                local, submission, expected_revision=expected_revision
+            )
+        else:
+            queued = QueuedGroupSend(
+                **submission.model_dump(), expected_revision=expected_revision
+            )
+            message = self._call(
+                body.group.instance_id,
+                "group-queued-send",
+                queued,
+                generation=generation,
+            )
         if message.author != viewer or message.kind != "text" or message.position == 0:
             raise wrong_identity()
         return message
@@ -105,11 +131,19 @@ class FederationChat:
     def group_history(self, account, body):
         local = self._local()
         viewer = self._viewer(local, account).user
+        target = body.group.instance_id
+        generation = (
+            self.federation.store.generation(target) if target != local else None
+        )
         page = self._group_call(
             local, "group-history", PeerGroupHistory(**body.model_dump(), viewer=viewer)
         )
-        if body.group.instance_id != local:
-            self.group.cache(viewer, body.group, page.grant, page.items)
+        if generation is not None:
+            if self.federation.store.generation(target) != generation:
+                fail(409, "pairing_changed")
+            self.group.cache(
+                viewer, body.group, page.grant, page.items, generation=generation
+            )
         if not page.grant.active:
             fail(404, "not_found")
         return page
@@ -153,11 +187,18 @@ class FederationChat:
             raise wrong_identity()
 
     def direct_send(self, account, body):
+        return self.direct_delivery(account, body)
+
+    def direct_delivery(self, account, body, *, generation=None):
         local = self._local()
         remote = body.peer.instance_id
         if remote == local:
             fail(409, "local_direct_operation")
         peer = self._peer(remote)
+        current = self.federation.store.generation(remote)
+        if generation is not None and generation != current:
+            fail(409, "pairing_changed")
+        generation = current
         viewer = self._viewer(local, account).user
         draft = PeerDirectSend(
             text=body.text,
@@ -169,12 +210,16 @@ class FederationChat:
             self.directory.lookup_user(peer, body.peer)
             message, confirmed = self.direct.order(local, draft)
             if not confirmed:
-                result = self._call(remote, "direct-replica", message)
+                result = self._call(
+                    remote, "direct-replica", message, generation=generation
+                )
                 if result.message != message:
                     raise wrong_identity()
                 self.direct.confirm(message)
         else:
-            message = self._call(remote, "direct-send", draft).message
+            message = self._call(
+                remote, "direct-send", draft, generation=generation
+            ).message
             self._check_direct_message(message, draft)
             self.direct.copy(local, message)
         return DirectResult(message=message)
@@ -183,7 +228,6 @@ class FederationChat:
         local = self._local()
         if body.peer.instance_id == local:
             fail(409, "local_direct_operation")
-        self._peer(body.peer.instance_id)
         return self.direct.history(self._viewer(local, account).user, body)
 
     def direct_sessions(self, account, body):
@@ -209,6 +253,19 @@ class FederationChat:
             return self.group.decide(local, body, card=body.actor)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "group-queued-send":
+            original = PeerGroupSend(**body.model_dump(exclude={"expected_revision"}))
+            return self.group.send(
+                local, original, expected_revision=body.expected_revision
+            )
+        if operation == "group-sync":
+            page = self.group.history(local, body)
+            profile = (
+                self.directory.data.group_profile(local, body)
+                if page.grant.active
+                else None
+            )
+            return SyncedGroup(page=page, name=profile.name if profile else None)
         if operation == "group-leave":
             return self.group.leave(local, body.group, body.viewer)
         return getattr(self.group, operation.removeprefix("group-"))(local, body)

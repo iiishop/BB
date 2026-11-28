@@ -75,6 +75,9 @@ def test_openapi_snapshot_and_security_do_not_drift():
     }
     peer_routes.update(PEER_PREFIX + "/" + operation for operation in PEER)
     peer_routes.update(CHAT_PEER_PREFIX + "/" + operation for operation in CHAT_PEER)
+    from bb_auth_contract.federation_recovery import RECOVERY_PEER
+
+    peer_routes.update(CHAT_PEER_PREFIX + "/" + operation for operation in RECOVERY_PEER)
     assert peer_routes <= schema["paths"].keys()
     for path, operations in schema["paths"].items():
         if path in peer_routes:

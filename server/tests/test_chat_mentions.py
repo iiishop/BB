@@ -62,6 +62,7 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
         db.execute("DROP TABLE federation_direct_messages")
         db.execute("DROP TABLE federation_direct_sessions")
         db.execute("DROP TABLE federation_group_cache")
+        db.execute("DROP TABLE federation_outbox")
         db.execute("DROP TABLE federation_group_cache_grants")
         db.execute("DROP TABLE federation_group_messages")
         db.execute("DROP TABLE federation_group_members")
