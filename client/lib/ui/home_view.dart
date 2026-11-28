@@ -56,7 +56,6 @@ class HomeView extends StatefulWidget {
     this.chat,
     this.groups,
     this.shared,
-    this.alerts,
     this.avatarPicker,
     this.space,
     this.notificationBuilder,
@@ -74,7 +73,6 @@ class HomeView extends StatefulWidget {
   final ChatService? chat;
   final GroupService? groups;
   final SharedConversationService? shared;
-  final MentionRecipientController? alerts;
   final AvatarImagePicker? avatarPicker;
   final SpaceGateway? space;
   final Widget Function(BuildContext context, bool active)? notificationBuilder;
@@ -150,6 +148,7 @@ class _HomeViewState extends State<HomeView>
   /// surfaces read the same last-confirmed presence instead of each keeping a
   /// snapshot or its own poll.
   PresenceDirectory? _presence;
+  MentionRecipientController? _mentionAlerts;
 
   /// Conversation the list marks with its message note. On the phone list the
   /// chat itself is a pushed page, so the note is what remains after coming
@@ -173,20 +172,6 @@ class _HomeViewState extends State<HomeView>
   /// One "only online" state shared by the phone and split lists: growing the
   /// window swaps the arrangement, never the user's filter.
   final ValueNotifier<bool> _onlineFilter = ValueNotifier<bool>(false);
-  MentionRecipientController? _ownedAlerts;
-
-  MentionRecipientController? get _alerts => widget.alerts ?? _ownedAlerts;
-
-  void _syncAlertsController() {
-    if (widget.alerts != null || widget.shared == null) {
-      _ownedAlerts?.dispose();
-      _ownedAlerts = null;
-    } else if (_ownedAlerts == null ||
-        !identical(_ownedAlerts!.shared, widget.shared)) {
-      _ownedAlerts?.dispose();
-      _ownedAlerts = MentionRecipientController(shared: widget.shared!);
-    }
-  }
 
   @override
   void initState() {
@@ -196,9 +181,10 @@ class _HomeViewState extends State<HomeView>
     if (chat != null) {
       _presence = PresenceDirectory(chat: chat);
     }
-    _syncAlertsController();
     _followStore = _buildFollowStore();
     if (widget.shared != null) {
+      _mentionAlerts = MentionRecipientController(shared: widget.shared!);
+      unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
       unawaited(_pollGroupEvents());
       unawaited(_ensureGroupEventSocket());
       _groupEventsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -219,14 +205,19 @@ class _HomeViewState extends State<HomeView>
   @override
   void didUpdateWidget(HomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.shared != widget.shared) {
+      _mentionAlerts?.dispose();
+      _mentionAlerts = widget.shared == null
+          ? null
+          : MentionRecipientController(shared: widget.shared!);
+      if (_mentionAlerts != null) {
+        unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
+      }
+    }
     if (oldWidget.space?.scopeKey != widget.space?.scopeKey) {
       _followStore?.dispose();
       _followStore = _buildFollowStore();
       _spaceStore = null;
-    }
-    if (oldWidget.alerts != widget.alerts ||
-        oldWidget.shared != widget.shared) {
-      _syncAlertsController();
     }
   }
 
@@ -238,9 +229,8 @@ class _HomeViewState extends State<HomeView>
     unawaited(_groupEventsSocket?.close());
     _groupEventsSub = null;
     _groupEventsSocket = null;
+    _mentionAlerts?.dispose();
     _presence?.dispose();
-    _ownedAlerts?.dispose();
-    _ownedAlerts = null;
     _followStore?.dispose();
     _onlineFilter.dispose();
     _groupsRefresh.dispose();
@@ -278,7 +268,13 @@ class _HomeViewState extends State<HomeView>
       case ServerEventDisposition.groupAccessRevoked:
       case ServerEventDisposition.groupCurrentMessage:
         _bumpGroupsRefresh();
+        if (_mentionAlerts != null) {
+          unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
+        }
       case ServerEventDisposition.directMessage:
+        if (_mentionAlerts != null) {
+          unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
+        }
       case ServerEventDisposition.staleGroupMessage:
       case ServerEventDisposition.revokedGroupMessage:
       case ServerEventDisposition.staleAccessEvent:
@@ -555,15 +551,12 @@ class _HomeViewState extends State<HomeView>
           chat: chat,
           profile: widget.profile,
           shared: widget.shared,
-          alerts: _alerts,
+          alerts: _mentionAlerts,
           presence: _presence,
         ),
       ),
     );
     await viewed;
-    unawaited(
-      _alerts?.refreshSummary().then<void>((_) {}, onError: (Object _) {}),
-    );
   }
 
   Future<void> _openGroup(GroupConversationItem group) async {
@@ -586,7 +579,7 @@ class _HomeViewState extends State<HomeView>
           profile: widget.profile,
           shared: widget.shared,
           groups: widget.groups,
-          alerts: _alerts,
+          alerts: _mentionAlerts,
           onOpenDirectChat: _openChat,
           onGroupsChanged: _bumpGroupsRefresh,
           onGroupRevoked: (_) => _bumpGroupsRefresh(),
@@ -594,9 +587,6 @@ class _HomeViewState extends State<HomeView>
       ),
     );
     _bumpGroupsRefresh();
-    unawaited(
-      _alerts?.refreshSummary().then<void>((_) {}, onError: (Object _) {}),
-    );
   }
 
   Future<void> _handleCreateGroup() async {
@@ -746,7 +736,7 @@ class _HomeViewState extends State<HomeView>
                   profile: widget.profile,
                   shared: widget.shared,
                   groups: widget.groups,
-                  alerts: _alerts,
+                  alerts: _mentionAlerts,
                   refreshTrigger: _groupsRefresh,
                   onGroupsChanged: _bumpGroupsRefresh,
                   presence: _presence,
@@ -867,7 +857,7 @@ class _HomeViewState extends State<HomeView>
                         profile: widget.profile,
                         shared: widget.shared,
                         groups: widget.groups,
-                        alerts: _alerts,
+                        alerts: _mentionAlerts,
                         refreshTrigger: _groupsRefresh,
                         presence: _presence,
                         onlineFilter: _onlineFilter,

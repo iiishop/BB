@@ -34,6 +34,7 @@ import 'clipboard_paste.dart';
 import 'media_actions.dart';
 import 'media_save.dart';
 import 'media_viewer.dart';
+import 'mention_widgets.dart';
 import 'message_bubble.dart';
 import 'pending_send.dart';
 
@@ -161,7 +162,7 @@ class ChatPage extends StatefulWidget {
   static const double headerAvatarSize = ChatHeader.headerAvatarSize;
   static const Key keyboardBodyKey = Key('chat-keyboard-body');
   static const Key mediaTransitionKey = Key('chat-media-transition');
-  static const Key alertJumpKey = Key('chat-alert-jump');
+  static const Key alertJumpKey = FloatingAlertJumpButton.buttonKey;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -189,9 +190,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Timer? _quoteSuppressTimer;
   bool _jumpingToMessage = false;
   bool _suppressViewportAlerts = false;
-  ({String conversation, int mentions, int replies, String? latest})?
-  _mixedBadgeKey;
-  Future<int?>? _mixedBadgeCount;
 
   /// Immutable page-level keys for the media thumbnails, so the viewer route
   /// can capture the tapped tile and expand it from its real position.
@@ -266,6 +264,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   int _groupAvatarTicket = 0;
   Uint8List? _groupAvatarBytes;
   Timer? _pollTimer;
+  MentionRecipientController? _ownedAlerts;
   late final ChatAvatarController _avatars;
 
   /// Highest contiguous server position whose page has been fetched.
@@ -317,14 +316,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   ConversationRef? get _conversation => widget.group?.conversation;
 
-  ConversationRef? get _alertConversation {
-    if (_isGroup) {
-      return widget.group?.conversation;
+  ConversationRef? get _alertConversation => _alertConversationFor(widget);
+
+  ConversationRef? _alertConversationFor(ChatPage page) {
+    if (page.group != null) {
+      return page.group!.conversation;
     }
-    final String? self = _selfAccount;
-    final String peer = widget._peer?.account ?? '';
-    if (self == null ||
-        peer.isEmpty ||
+    final String self = page.chat.selfAccount;
+    final String peer = page._peer?.account ?? '';
+    if (peer.isEmpty ||
         peer == self ||
         !isValidAccount(self) ||
         !isValidAccount(peer)) {
@@ -335,6 +335,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   GlobalKey _rowKeyFor(String identity) =>
       _rowKeys.putIfAbsent(identity, () => GlobalKey());
+  MentionRecipientController? get _effectiveAlerts =>
+      widget.alerts ?? _ownedAlerts;
 
   ConversationAccessController? get _access => widget.shared?.access;
 
@@ -356,8 +358,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       profile: widget.profile,
       accounts: initialAccounts,
     )..addListener(_onAvatarsChanged);
-    widget.alerts?.addListener(_onAlertsChanged);
-    _refreshMixedBadge();
     _scrollController.addListener(_onScrolled);
     if (!_isGroup) {
       widget.presence?.addListener(_onPresenceChanged);
@@ -367,12 +367,69 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _subscribeGroupUpdates();
       unawaited(_loadGroupAvatar());
     }
+    _attachAlerts();
     unawaited(_loadInitial());
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted && !_fetching && !_revoked) {
         unawaited(_pollNew());
       }
     });
+  }
+
+  void _attachAlerts() {
+    if (widget.alerts == null && widget.shared != null) {
+      _ownedAlerts ??= MentionRecipientController(shared: widget.shared!);
+    } else if (widget.alerts != null || widget.shared == null) {
+      _ownedAlerts?.dispose();
+      _ownedAlerts = null;
+    }
+    _effectiveAlerts?.addListener(_onAlertsChanged);
+    _syncConversationAlerts();
+  }
+
+  void _onAlertsChanged() {
+    if (mounted) {
+      setState(() {});
+      _syncConversationAlerts(refreshSummaryIfNeeded: false);
+      _scheduleViewportAlertCheck();
+    }
+  }
+
+  void _syncConversationAlerts({bool refreshSummaryIfNeeded = true}) {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conv = _alertConversation;
+    if (alerts == null || conv == null || _revoked) {
+      return;
+    }
+    if (refreshSummaryIfNeeded && widget.active) {
+      unawaited(
+        alerts.refreshSummary().then<void>(
+          (_) => _maybeRefreshDistinctCounts(),
+          onError: (_) {},
+        ),
+      );
+    } else {
+      _maybeRefreshDistinctCounts();
+    }
+  }
+
+  void _maybeRefreshDistinctCounts() {
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? conv = _alertConversation;
+    if (!mounted ||
+        alerts == null ||
+        conv == null ||
+        !widget.active ||
+        _revoked) {
+      return;
+    }
+    final AlertCounts counts = alerts.countsFor(conv.id);
+    if (!counts.hasAny) {
+      return;
+    }
+    if (!alerts.hasConversationAlertSnapshot(conv.id)) {
+      unawaited(alerts.refreshConversationAlerts(conv).catchError((_) => 0));
+    }
   }
 
   void _attachGroupAccess() {
@@ -539,15 +596,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant ChatPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.alerts != widget.alerts) {
-      oldWidget.alerts?.removeListener(_onAlertsChanged);
-      widget.alerts?.addListener(_onAlertsChanged);
-      _mixedBadgeKey = null;
-    }
-    _refreshMixedBadge();
     final String oldScope =
         oldWidget.group?.conversation.id ?? oldWidget._peer!.account;
     final String newScope = _scopeId;
+    if (oldScope != newScope ||
+        oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final ConversationRef? oldConversation = _alertConversationFor(oldWidget);
+      if (oldConversation != null) {
+        (oldWidget.alerts ?? _ownedAlerts)?.clearVisibleMessages(
+          oldConversation.id,
+        );
+      }
+    }
     if (oldWidget.shared?.access != widget.shared?.access) {
       _detachGroupAccess(oldWidget.shared?.access);
       if (_isGroup) {
@@ -573,12 +634,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         (oldWidget.group != null) != _isGroup) {
       _subscribeGroupUpdates();
     }
+    if (oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final MentionRecipientController? oldEffective =
+          oldWidget.alerts ?? _ownedAlerts;
+      oldEffective?.removeListener(_onAlertsChanged);
+      if (oldWidget.shared != widget.shared) {
+        _ownedAlerts?.dispose();
+        _ownedAlerts = null;
+      }
+      _attachAlerts();
+    }
     if (oldScope != newScope) {
       // Requests captured for the previous conversation must never write into
       // this page. A real navigation creates a new state; this guard also
       // covers a parent that reuses the widget with another target.
       _pageEpoch += 1;
       _revoked = false;
+      _highlightTimer?.cancel();
       _liveGroupProfile = null;
       _groupCounts = null;
       _groupCountsTicket += 1;
@@ -614,11 +687,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _highlightTimer?.cancel();
       _viewportAlertTimer?.cancel();
       _quoteSuppressTimer?.cancel();
+      _jumpingToMessage = false;
       _suppressViewportAlerts = false;
       if (_isGroup) {
         _attachGroupAccess();
         unawaited(_loadGroupAvatar());
       }
+      _syncConversationAlerts();
       unawaited(_loadInitial());
     } else {
       final GroupConversationItem? oldGroup = oldWidget.group;
@@ -646,6 +721,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // The pane just became visible again: only now do the arrivals that
         // were staged while it was hidden become display facts.
         _flushDisplayed();
+        _syncConversationAlerts();
         _scheduleViewportAlertCheck();
       } else if (oldWidget.active && !widget.active) {
         _clearAlertViewport();
@@ -661,8 +737,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _clearAlertViewport();
-    widget.alerts?.removeListener(_onAlertsChanged);
-    _highlightTimer?.cancel();
     _viewportAlertTimer?.cancel();
     _quoteSuppressTimer?.cancel();
     unawaited(_groupUpdatesSub?.cancel());
@@ -673,6 +747,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ..unwatch(widget._peer!.account);
     }
     _detachGroupAccess();
+    _effectiveAlerts?.removeListener(_onAlertsChanged);
+    _ownedAlerts?.dispose();
+    _ownedAlerts = null;
+    _highlightTimer?.cancel();
     _pollTimer?.cancel();
     _avatars
       ..removeListener(_onAvatarsChanged)
@@ -690,70 +768,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _onAvatarsChanged() {
     if (mounted) {
       setState(() {});
-    }
-  }
-
-  void _onAlertsChanged() {
-    if (mounted) {
-      _refreshMixedBadge();
-      setState(() {});
-    }
-  }
-
-  void _refreshMixedBadge() {
-    final MentionRecipientController? alerts = widget.alerts;
-    final ConversationRef? conversation = _alertConversation;
-    if (alerts == null || conversation == null || !widget.active) {
-      _mixedBadgeKey = null;
-      _mixedBadgeCount = null;
-      return;
-    }
-    final AlertCounts counts = alerts.countsFor(conversation.id);
-    final UnreadAlert? latest = alerts.latestAlertFor(conversation.id);
-    if (counts.unreadMentionCount == 0 || counts.unreadReplyCount == 0) {
-      _mixedBadgeKey = null;
-      _mixedBadgeCount = null;
-      return;
-    }
-    final key = (
-      conversation: conversation.id,
-      mentions: counts.unreadMentionCount,
-      replies: counts.unreadReplyCount,
-      latest: latest?.messageId,
-    );
-    if (_mixedBadgeKey != key) {
-      _mixedBadgeKey = key;
-      _mixedBadgeCount = _countMixedAlerts(alerts.shared, conversation);
-    }
-  }
-
-  Future<int?> _countMixedAlerts(
-    SharedConversationService shared,
-    ConversationRef conversation,
-  ) async {
-    final identity = shared.session.identity;
-    if (identity == null) return null;
-    int count = 0;
-    int? before;
-    try {
-      do {
-        final AlertPage page = await shared.listConversationAlerts(
-          conversation: conversation,
-          beforePosition: before,
-          limit: 100,
-          captured: identity,
-        );
-        count += page.items.length;
-        final int? next = page.nextCursor;
-        if (next != null && before != null && next >= before) return null;
-        before = next;
-      } while (before != null &&
-          mounted &&
-          widget.active &&
-          _alertConversation == conversation);
-      return before == null ? count : null;
-    } on AuthFailure {
-      return null;
     }
   }
 
@@ -1005,7 +1019,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (added > 0) {
             _scrollController.jumpTo(beforePixels + added);
           }
+          _scheduleViewportAlertCheck();
         });
+      } else {
+        _scheduleViewportAlertCheck();
       }
     } catch (_) {
       if (mounted) {
@@ -1108,6 +1125,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         );
       } else if (arrived.isNotEmpty) {
         _scheduleViewportAlertCheck();
+      }
+      if (arrived.isNotEmpty) {
+        _syncConversationAlerts();
       }
     } catch (_) {
       // Polling is best effort; the explicit refresh keeps the error visible.
@@ -1305,6 +1325,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _syncConversationAlerts();
       _flushDisplayed();
       _scheduleViewportAlertCheck();
     } else {
@@ -1314,16 +1335,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _clearAlertViewport() {
     _viewportAlertTimer?.cancel();
-    final MentionRecipientController? alerts = widget.alerts;
+    final MentionRecipientController? alerts = _effectiveAlerts;
     final ConversationRef? conversation = _alertConversation;
     if (alerts != null && conversation != null) {
-      unawaited(
-        alerts.reportVisibleMessages(
-          conversation: conversation,
-          visibleMessages: const <ChatMessage>[],
-          isForegroundActive: false,
-        ),
-      );
+      alerts.clearVisibleMessages(conversation.id);
     }
   }
 
@@ -1619,6 +1634,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_unseenNew > 0 && _isNearBottom) {
       setState(() => _unseenNew = 0);
     }
+    _scheduleViewportAlertCheck();
   }
 
   void _scrollToBottom({
@@ -1930,7 +1946,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _scheduleViewportAlertCheck() {
     if (!mounted ||
         _suppressViewportAlerts ||
-        widget.alerts == null ||
+        _effectiveAlerts == null ||
         _alertConversation == null) {
       return;
     }
@@ -1943,7 +1959,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _reportViewportVisibleAlerts() async {
-    final MentionRecipientController? alerts = widget.alerts;
+    final MentionRecipientController? alerts = _effectiveAlerts;
     final ConversationRef? conversation = _alertConversation;
     if (alerts == null ||
         conversation == null ||
@@ -1960,6 +1976,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (_isMessageInForegroundViewport(message)) message,
     ];
     if (visible.isEmpty) {
+      alerts.clearVisibleMessages(conversation.id);
       return;
     }
     try {
@@ -2059,16 +2076,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _showJumpError('原消息定位失败，未标记已读');
       }
     } finally {
-      _jumpingToMessage = false;
-      if (_quoteSuppressTimer == null ||
-          !(_quoteSuppressTimer?.isActive ?? false)) {
-        _suppressViewportAlerts = false;
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        _jumpingToMessage = false;
+        if (!(_quoteSuppressTimer?.isActive ?? false)) {
+          _suppressViewportAlerts = false;
+        }
       }
     }
   }
 
   Future<void> _jumpToNextAlert() async {
-    final MentionRecipientController? alerts = widget.alerts;
+    final MentionRecipientController? alerts = _effectiveAlerts;
     final ConversationRef? conversation = _alertConversation;
     if (alerts == null ||
         conversation == null ||
@@ -2078,7 +2096,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     final int epoch = _pageEpoch;
     final String scope = _scopeId;
-    _jumpingToMessage = true;
+    setState(() => _jumpingToMessage = true);
     _suppressViewportAlerts = true;
     _quoteSuppressTimer?.cancel();
     try {
@@ -2133,8 +2151,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _showJumpError('定位失败 · 未标记已读');
       }
     } finally {
-      _jumpingToMessage = false;
-      _suppressViewportAlerts = false;
+      if (mounted && epoch == _pageEpoch && scope == _scopeId) {
+        setState(() => _jumpingToMessage = false);
+        _suppressViewportAlerts = false;
+      }
     }
   }
 
@@ -2596,6 +2616,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _scrollToBottom(animate: false, force: true);
       }
     }
+    final MentionRecipientController? alerts = _effectiveAlerts;
+    final ConversationRef? alertConv = _alertConversation;
+    final UnreadAlert? latestAlert =
+        (alerts != null && alertConv != null && !_revoked)
+        ? alerts.latestAlertFor(alertConv.id)
+        : null;
+    final int alertJumpCount =
+        (alerts != null && alertConv != null && !_revoked)
+        ? alerts.unreadAlertMessageCountFor(alertConv.id)
+        : 0;
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -2632,33 +2662,49 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         child: Column(
           children: <Widget>[
             Expanded(
-              child: Stack(
-                children: <Widget>[
-                  Positioned.fill(
-                    child: KeyedSubtree(
-                      key: _listViewportKey,
-                      child: _buildBody(),
-                    ),
-                  ),
-                  if (_buildAlertOverlay() case final Widget alertOverlay)
-                    Positioned(
-                      top: AppSpacing.md,
-                      right: AppSpacing.md,
-                      child: alertOverlay,
-                    ),
-                  if (_unseenNew > 0)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: AppSpacing.sm,
-                      child: Center(
-                        child: _NewMessagesPill(
-                          count: _unseenNew,
-                          onTap: _goToLatest,
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints box) {
+                  final bool compactJump =
+                      MediaQuery.sizeOf(context).width < 600;
+                  final double jumpTop = (box.maxHeight * 0.30).clamp(
+                    12.0,
+                    math.max(12.0, box.maxHeight - 56.0),
+                  );
+                  return Stack(
+                    children: <Widget>[
+                      Positioned.fill(
+                        child: KeyedSubtree(
+                          key: _listViewportKey,
+                          child: _buildBody(),
                         ),
                       ),
-                    ),
-                ],
+                      if (latestAlert != null && alertJumpCount > 0)
+                        Positioned(
+                          right: compactJump ? 12 : 18,
+                          top: jumpTop,
+                          child: FloatingAlertJumpButton(
+                            latestAlert: latestAlert,
+                            unreadMessageCount: alertJumpCount,
+                            compact: compactJump,
+                            loading: _jumpingToMessage,
+                            onTap: _jumpToNextAlert,
+                          ),
+                        ),
+                      if (_unseenNew > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: AppSpacing.sm,
+                          child: Center(
+                            child: _NewMessagesPill(
+                              count: _unseenNew,
+                              onTap: _goToLatest,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
             ChatComposer(
@@ -2667,6 +2713,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               peerAccount: widget._peer?.account ?? '',
               conversation: _conversation,
               shared: widget.shared,
+              groups: widget.groups,
+              profile: widget.profile,
               draftKey: _scopeId,
               enabled: !_revoked,
               clipboard: widget.clipboard,
@@ -2801,6 +2849,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ),
         ];
+        final ConversationRef? alertConv = _alertConversation;
+        final Map<String, UnreadAlert> alertsById =
+            (_effectiveAlerts != null && alertConv != null && !_revoked)
+            ? _effectiveAlerts!.alertsByMessageFor(alertConv.id)
+            : const <String, UnreadAlert>{};
         DateTime? previous;
         for (int index = 0; index < entries.length; index += 1) {
           final _TimelineEntry entry = entries[index];
@@ -2916,6 +2969,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 : null,
             localMediaPreview: _previewFor,
             mediaMaxWidth: mediaMaxWidth,
+            unreadAlert: committed ? alertsById[message.id] : null,
           );
           timeline.add(
             _readingColumn(
@@ -2994,148 +3048,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _readingColumnMaxWidth),
         child: child,
-      ),
-    );
-  }
-
-  Widget? _buildAlertOverlay() {
-    final MentionRecipientController? alerts = widget.alerts;
-    final ConversationRef? conversation = _alertConversation;
-    if (alerts == null ||
-        conversation == null ||
-        _revoked ||
-        !alerts.hasUnreadAlerts(conversation.id)) {
-      return null;
-    }
-    final AlertCounts counts = alerts.countsFor(conversation.id);
-    final UnreadAlert? latest = alerts.latestAlertFor(conversation.id);
-    final bool showReply;
-    final bool showMention;
-    if (latest != null) {
-      showReply = latest.reply;
-      showMention = latest.mention;
-    } else {
-      showReply = counts.unreadReplyCount > 0;
-      showMention = counts.unreadMentionCount > 0;
-    }
-    final String label = showReply && showMention
-        ? '跳到回复 + @'
-        : (showReply ? '跳到回复' : '跳到 @');
-    return FutureBuilder<int?>(
-      future: _mixedBadgeCount,
-      builder: (_, snapshot) => _AlertJumpPill(
-        label: label,
-        count: counts.unreadMentionCount == 0 || counts.unreadReplyCount == 0
-            ? counts.unreadMentionCount + counts.unreadReplyCount
-            : snapshot.connectionState == ConnectionState.done
-            ? snapshot.data ?? 0
-            : 0,
-        hasReply: showReply,
-        onTap: _jumpToNextAlert,
-      ),
-    );
-  }
-}
-
-/// Shared right-middle-upper button jumping newest-to-oldest across unread `@`
-/// and reply alerts in this conversation.
-class _AlertJumpPill extends StatelessWidget {
-  const _AlertJumpPill({
-    required this.label,
-    required this.count,
-    required this.hasReply,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final bool hasReply;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color fg = hasReply ? AppColors.warning : AppColors.accentDeep;
-    final Color bg = hasReply ? AppColors.warningSurface : AppColors.surface;
-    final Color border = hasReply ? AppColors.warningBorder : AppColors.border;
-    final Icon icon = Icon(
-      hasReply ? Icons.reply_rounded : Icons.alternate_email_rounded,
-      size: 16,
-      color: fg,
-    );
-    if (MediaQuery.sizeOf(context).width < 600) {
-      final CircleBorder shape = CircleBorder(side: BorderSide(color: border));
-      return Tooltip(
-        message: label,
-        child: Material(
-          color: bg,
-          elevation: 3,
-          shape: shape,
-          child: InkWell(
-            key: ChatPage.alertJumpKey,
-            onTap: onTap,
-            customBorder: shape,
-            child: Badge(
-              label: Text('$count'),
-              isLabelVisible: count > 0,
-              backgroundColor: AppColors.accentDeep,
-              textColor: AppColors.surface,
-              child: SizedBox.square(dimension: 44, child: Center(child: icon)),
-            ),
-          ),
-        ),
-      );
-    }
-    return Material(
-      color: bg,
-      elevation: 3,
-      shape: StadiumBorder(side: BorderSide(color: border)),
-      child: InkWell(
-        key: ChatPage.alertJumpKey,
-        onTap: onTap,
-        customBorder: const StadiumBorder(),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 36),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                icon,
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (count > 0) ...<Widget>[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.accentDeep,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: const TextStyle(
-                        color: AppColors.surface,
-                        fontSize: 10.5,
-                        height: 1.1,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

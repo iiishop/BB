@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -173,13 +174,11 @@ class GroupMentionComposerController extends ChangeNotifier {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    if (oldValue.text != newValue.text) {
-      _spans = reconcileSpans(
-        oldText: oldValue.text,
-        newText: newValue.text,
-        spans: _spans,
-      );
-    }
+    _spans = reconcileSpans(
+      oldValue: oldValue,
+      newValue: newValue,
+      spans: _spans,
+    );
     _updateQueryFromValue(newValue);
     notifyListeners();
   }
@@ -409,34 +408,66 @@ class GroupMentionComposerController extends ChangeNotifier {
     return ni == nRunes.length ? first : null;
   }
 
-  /// Updates committed [spans] after editing [oldText] into [newText].
+  /// Updates committed [spans] after editing [oldValue] into [newValue].
   /// Overlapping edits invalidate the touched span rather than binding stale
   /// accounts to edited text.
   static List<MentionSpan> reconcileSpans({
-    required String oldText,
-    required String newText,
+    required TextEditingValue oldValue,
+    required TextEditingValue newValue,
     required List<MentionSpan> spans,
   }) {
     if (spans.isEmpty) {
       return const <MentionSpan>[];
     }
-    final int minLen = oldText.length < newText.length
-        ? oldText.length
-        : newText.length;
+    final String oldText = oldValue.text;
+    final String newText = newValue.text;
+    if (oldText == newText) {
+      return spans;
+    }
+    final int delta = newText.length - oldText.length;
+    final int minLen = math.min(oldText.length, newText.length);
     int prefix = 0;
     while (prefix < minLen &&
         oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
       prefix += 1;
     }
     int suffix = 0;
-    while (suffix < minLen - prefix &&
+    while (suffix < minLen &&
         oldText.codeUnitAt(oldText.length - 1 - suffix) ==
             newText.codeUnitAt(newText.length - 1 - suffix)) {
       suffix += 1;
     }
-    final int oldEditStart = prefix;
-    final int oldEditEnd = oldText.length - suffix;
-    final int delta = newText.length - oldText.length;
+
+    // Repeated text can make several edit ranges fit. Without a verified
+    // selection, retain only spans outside every minimal edit range.
+    final int unchanged = math.min(minLen, prefix + suffix);
+    int oldEditStart = unchanged - suffix;
+    int oldEditEnd = oldText.length - (unchanged - prefix);
+    final TextSelection before = oldValue.selection;
+    final TextSelection after = newValue.selection;
+    if (before.isValid &&
+        before.end <= oldText.length &&
+        after.isValid &&
+        after.isCollapsed &&
+        after.end <= newText.length) {
+      final int caret = after.end;
+      final int end = caret - delta;
+      final int start = before.isCollapsed
+          ? math.min(before.start, caret)
+          : before.start;
+      // Forward deletion keeps the caret at the start of the removed range.
+      final bool matchesSelection =
+          end == before.end || (before.isCollapsed && caret == before.start);
+      if (matchesSelection &&
+          start <= prefix &&
+          start <= caret &&
+          start <= end &&
+          end <= oldText.length &&
+          oldText.length - end <= suffix) {
+        oldEditStart = start;
+        oldEditEnd = end;
+      }
+    }
     final List<MentionSpan> next = <MentionSpan>[];
     for (final MentionSpan span in spans) {
       if (span.end <= oldEditStart) {
@@ -483,9 +514,14 @@ class MentionRecipientController extends ChangeNotifier {
   bool _summaryLoadedOnce = false;
   bool _summaryInFlight = false;
   bool _summaryRetryQueued = false;
+  bool _disposed = false;
 
   final Map<String, ClientAlertSummary> _summaries =
       <String, ClientAlertSummary>{};
+  final Map<String, int> _distinctMessageCounts = <String, int>{};
+  final Map<String, Map<String, UnreadAlert>> _alertsByMessage =
+      <String, Map<String, UnreadAlert>>{};
+  final Set<(int, String)> _refreshingAlertDetails = <(int, String)>{};
   final Map<String, int> _jumpCursors = <String, int>{};
   final Map<String, Set<String>> _submittedSeenIds = <String, Set<String>>{};
   final Map<String, Set<String>> _inFlightSeenIds = <String, Set<String>>{};
@@ -520,6 +556,38 @@ class MentionRecipientController extends ChangeNotifier {
   bool hasUnreadAlerts(String conversationId) =>
       countsFor(conversationId).hasAny;
 
+  /// Distinct unread alert message count for [conversationId] (one message with
+  /// both mention and reply counts as `1`). Falls back cleanly until
+  /// [refreshConversationAlerts] loads overlap details when both counts > 0.
+  int unreadAlertMessageCountFor(String conversationId) {
+    final AlertCounts counts = countsFor(conversationId);
+    if (!counts.hasAny) {
+      return 0;
+    }
+    if (counts.unreadMentionCount == 0) {
+      return counts.unreadReplyCount;
+    }
+    if (counts.unreadReplyCount == 0) {
+      return counts.unreadMentionCount;
+    }
+    return _distinctMessageCounts[conversationId] ??
+        math.max(counts.unreadMentionCount, counts.unreadReplyCount);
+  }
+
+  bool hasConversationAlertSnapshot(String conversationId) {
+    _syncIdentity();
+    return _alertsByMessage.containsKey(conversationId);
+  }
+
+  /// Cached unread alerts keyed by message ID for an open conversation.
+  Map<String, UnreadAlert> alertsByMessageFor(String conversationId) {
+    _syncIdentity();
+    final Map<String, UnreadAlert>? map = _alertsByMessage[conversationId];
+    return map == null
+        ? const <String, UnreadAlert>{}
+        : Map<String, UnreadAlert>.unmodifiable(map);
+  }
+
   UnreadAlert? latestAlertFor(String conversationId) {
     _syncIdentity();
     final latest = _summaries[conversationId]?.latestAlert;
@@ -531,6 +599,7 @@ class MentionRecipientController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     shared.access.removeListener(_onAccessChanged);
     _clearState();
     super.dispose();
@@ -538,12 +607,18 @@ class MentionRecipientController extends ChangeNotifier {
 
   /// Drops all in-memory pending display state for the prior session/account.
   void reset() {
+    if (_disposed) return;
     _clearState();
     notifyListeners();
   }
 
   void clearConversationJumpCursor(String conversationId) {
     _jumpCursors.remove(conversationId);
+  }
+
+  /// Drops a viewport snapshot on unmount or loss of foreground ownership.
+  void clearVisibleMessages(String conversationId) {
+    _foregroundVisibleInbound.remove(conversationId);
   }
 
   void _onAccessChanged() {
@@ -554,6 +629,7 @@ class MentionRecipientController extends ChangeNotifier {
     bool changed = false;
     final List<String> tracked = <String>{
       ..._summaries.keys,
+      ..._alertsByMessage.keys,
       ..._jumpCursors.keys,
       ..._submittedSeenIds.keys,
       ..._inFlightSeenIds.keys,
@@ -574,11 +650,15 @@ class MentionRecipientController extends ChangeNotifier {
 
   bool _dropConversationState(String conversationId) {
     final summary = _summaries.remove(conversationId);
+    final distinct = _distinctMessageCounts.remove(conversationId);
+    final alerts = _alertsByMessage.remove(conversationId);
     final cursor = _jumpCursors.remove(conversationId);
     final submitted = _submittedSeenIds.remove(conversationId);
     final inFlight = _inFlightSeenIds.remove(conversationId);
     final visible = _foregroundVisibleInbound.remove(conversationId);
     return summary != null ||
+        distinct != null ||
+        alerts != null ||
         cursor != null ||
         submitted != null ||
         inFlight != null ||
@@ -586,6 +666,7 @@ class MentionRecipientController extends ChangeNotifier {
   }
 
   AuthIdentity? _syncIdentity() {
+    if (_disposed) return null;
     final AuthIdentity? current = shared.session.identity;
     if (current == null) {
       if (_boundIdentity != null ||
@@ -611,6 +692,9 @@ class MentionRecipientController extends ChangeNotifier {
     _summaryInFlight = false;
     _summaryRetryQueued = false;
     _summaries.clear();
+    _distinctMessageCounts.clear();
+    _alertsByMessage.clear();
+    _refreshingAlertDetails.clear();
     _jumpCursors.clear();
     _submittedSeenIds.clear();
     _inFlightSeenIds.clear();
@@ -618,7 +702,9 @@ class MentionRecipientController extends ChangeNotifier {
   }
 
   bool _isEpochCurrent(int epoch, AuthIdentity identity) =>
-      _sessionEpoch == epoch && shared.session.isCurrent(identity);
+      !_disposed &&
+      _sessionEpoch == epoch &&
+      shared.session.isCurrent(identity);
 
   /// Refreshes per-conversation unread alert summaries from `/chat/alerts/summary`.
   Future<void> refreshSummary() async {
@@ -645,9 +731,26 @@ class MentionRecipientController extends ChangeNotifier {
               !shared.access.isRevoked(identity.account, item.conversationId))
             item.conversationId: item,
       };
+      for (final MapEntry<String, ClientAlertSummary> entry in next.entries) {
+        final ClientAlertSummary? prev = _summaries[entry.key];
+        if (prev == null ||
+            prev.unreadMentionCount != entry.value.unreadMentionCount ||
+            prev.unreadReplyCount != entry.value.unreadReplyCount ||
+            prev.latestAlert.messageId != entry.value.latestAlert.messageId) {
+          _distinctMessageCounts.remove(entry.key);
+          _alertsByMessage.remove(entry.key);
+        }
+      }
       _summaries
         ..clear()
         ..addAll(next);
+      _distinctMessageCounts.removeWhere(
+        (String convId, int _) => !_summaries.containsKey(convId),
+      );
+      _alertsByMessage.removeWhere(
+        (String convId, Map<String, UnreadAlert> _) =>
+            !_summaries.containsKey(convId),
+      );
       _summaryLoadedOnce = true;
       _jumpCursors.removeWhere(
         (String convId, int _) => !_summaries.containsKey(convId),
@@ -687,13 +790,16 @@ class MentionRecipientController extends ChangeNotifier {
     required bool isForegroundActive,
     bool forceCheckIfZero = false,
   }) async {
+    if (!isForegroundActive) {
+      clearVisibleMessages(conversation.id);
+      return null;
+    }
     final AuthIdentity? identity = _syncIdentity();
     if (identity == null) {
       return null;
     }
-    if (!isForegroundActive ||
-        (conversation.isGroup &&
-            shared.access.isRevoked(identity.account, conversation.id))) {
+    if (conversation.isGroup &&
+        shared.access.isRevoked(identity.account, conversation.id)) {
       _foregroundVisibleInbound.remove(conversation.id);
       return null;
     }
@@ -710,12 +816,12 @@ class MentionRecipientController extends ChangeNotifier {
       _foregroundVisibleInbound.remove(conversation.id);
       return null;
     }
-    _foregroundVisibleInbound[conversation.id] = List<ChatMessage>.unmodifiable(
-      inbound,
-    );
+    final snapshot = List<ChatMessage>.unmodifiable(inbound);
+    _foregroundVisibleInbound[conversation.id] = snapshot;
     if (!_summaryLoadedOnce) {
       await refreshSummary();
-      if (!_isEpochCurrent(epoch, identity)) {
+      if (!_isEpochCurrent(epoch, identity) ||
+          !identical(_foregroundVisibleInbound[conversation.id], snapshot)) {
         return null;
       }
     }
@@ -755,6 +861,18 @@ class MentionRecipientController extends ChangeNotifier {
         return null;
       }
       submitted.addAll(pendingIds);
+      final Map<String, UnreadAlert>? cachedAlerts =
+          _alertsByMessage[conversation.id];
+      if (cachedAlerts != null) {
+        for (final String id in pendingIds) {
+          cachedAlerts.remove(id);
+        }
+        if (counts.hasAny) {
+          _distinctMessageCounts[conversation.id] = cachedAlerts.length;
+        }
+      } else {
+        _distinctMessageCounts.remove(conversation.id);
+      }
       _applyCounts(conversation.id, counts);
       if (counts.hasAny && latestAlertFor(conversation.id) == null) {
         try {
@@ -773,6 +891,8 @@ class MentionRecipientController extends ChangeNotifier {
   void _applyCounts(String conversationId, AlertCounts counts) {
     if (!counts.hasAny) {
       _summaries.remove(conversationId);
+      _distinctMessageCounts.remove(conversationId);
+      _alertsByMessage.remove(conversationId);
       _jumpCursors.remove(conversationId);
     } else {
       final ClientAlertSummary? existing = _summaries[conversationId];
@@ -784,6 +904,59 @@ class MentionRecipientController extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  /// Read-only refresh of unread alert items in [conversation] so the open
+  /// transcript can show exact distinct jump counts and per-message unread
+  /// tags without advancing `mark_seen`.
+  Future<int> refreshConversationAlerts(ConversationRef conversation) async {
+    final AuthIdentity? identity = _syncIdentity();
+    if (identity == null ||
+        (conversation.isGroup &&
+            shared.access.isRevoked(identity.account, conversation.id))) {
+      return 0;
+    }
+    final int epoch = _sessionEpoch;
+    final key = (epoch, conversation.id);
+    if (!_refreshingAlertDetails.add(key)) {
+      return _distinctMessageCounts[conversation.id] ?? 0;
+    }
+    try {
+      final Map<String, UnreadAlert> byId = <String, UnreadAlert>{};
+      int? beforePosition;
+      while (true) {
+        final AlertPage page = await shared.listConversationAlerts(
+          conversation: conversation,
+          beforePosition: beforePosition,
+          limit: 100,
+          captured: identity,
+        );
+        if (!_isEpochCurrent(epoch, identity) ||
+            (conversation.isGroup &&
+                shared.access.isRevoked(identity.account, conversation.id))) {
+          return 0;
+        }
+        for (final UnreadAlert alert in page.items) {
+          byId[alert.messageId] = alert;
+        }
+        final int? next = page.nextCursor;
+        if (next == null ||
+            (beforePosition != null && next >= beforePosition)) {
+          break;
+        }
+        beforePosition = next;
+      }
+      final Set<String>? submitted = _submittedSeenIds[conversation.id];
+      if (submitted != null) {
+        byId.removeWhere((String id, UnreadAlert _) => submitted.contains(id));
+      }
+      _alertsByMessage[conversation.id] = byId;
+      _distinctMessageCounts[conversation.id] = byId.length;
+      notifyListeners();
+      return byId.length;
+    } finally {
+      _refreshingAlertDetails.remove(key);
+    }
   }
 
   /// Resolves the next unread alert in [conversation] from newest to oldest

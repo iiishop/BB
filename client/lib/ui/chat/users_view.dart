@@ -17,6 +17,7 @@ import '../../services/profile_service.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
 import 'conversation_order.dart';
+import 'mention_widgets.dart';
 import 'user_identity_row.dart';
 
 /// Width of the little speech tail that points from the current conversation's
@@ -106,10 +107,6 @@ class UsersListView extends StatefulWidget {
   static Key groupRowKey(String conversationId) =>
       Key('group-row-$conversationId');
   static Key unreadKey(String account) => Key('user-unread-$account');
-  static Key replyAlertKey(String conversationId) =>
-      Key('user-reply-alert-$conversationId');
-  static Key mentionAlertKey(String conversationId) =>
-      Key('user-mention-alert-$conversationId');
   static Key selectedKey(String account) => Key('user-selected-$account');
 
   /// The light-teal note around the current conversation. It exists only for
@@ -137,7 +134,11 @@ class _UsersListViewState extends State<UsersListView> {
   String? _error;
   Timer? _refreshTimer;
   StreamSubscription<void>? _displayedSub;
+  MentionRecipientController? _ownedAlerts;
   bool _inFlight = false;
+
+  MentionRecipientController? get _effectiveAlerts =>
+      widget.alerts ?? _ownedAlerts;
 
   /// Set when a refresh is requested while a directory read is still running
   /// (for example, returning from a chat whose send committed meanwhile).
@@ -188,12 +189,12 @@ class _UsersListViewState extends State<UsersListView> {
     super.initState();
     widget.presence?.addListener(_onPresenceChanged);
     widget.onlineFilter?.addListener(_onFilterChanged);
-    widget.alerts?.addListener(_onAlertsChanged);
     widget.shared?.access.addListener(_onAccessOrRefreshTriggered);
     _displayedSub = widget.shared?.displayedChanges.listen((_) {
       _onDisplayedChanged();
     });
     widget.refreshTrigger?.addListener(_onAccessOrRefreshTriggered);
+    _attachAlerts();
     unawaited(_load());
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && !_inFlight) {
@@ -202,16 +203,25 @@ class _UsersListViewState extends State<UsersListView> {
     });
   }
 
+  void _attachAlerts() {
+    if (widget.alerts == null && widget.shared != null) {
+      _ownedAlerts ??= MentionRecipientController(shared: widget.shared!);
+    } else if (widget.alerts != null || widget.shared == null) {
+      _ownedAlerts?.dispose();
+      _ownedAlerts = null;
+    }
+    _effectiveAlerts?.addListener(_onAlertsChanged);
+    if (_effectiveAlerts != null) {
+      unawaited(_effectiveAlerts!.refreshSummary().catchError((Object _) {}));
+    }
+  }
+
   @override
   void didUpdateWidget(covariant UsersListView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.onlineFilter != widget.onlineFilter) {
       oldWidget.onlineFilter?.removeListener(_onFilterChanged);
       widget.onlineFilter?.addListener(_onFilterChanged);
-    }
-    if (oldWidget.alerts != widget.alerts) {
-      oldWidget.alerts?.removeListener(_onAlertsChanged);
-      widget.alerts?.addListener(_onAlertsChanged);
     }
     if (oldWidget.shared?.access != widget.shared?.access) {
       oldWidget.shared?.access.removeListener(_onAccessOrRefreshTriggered);
@@ -227,19 +237,38 @@ class _UsersListViewState extends State<UsersListView> {
       oldWidget.refreshTrigger?.removeListener(_onAccessOrRefreshTriggered);
       widget.refreshTrigger?.addListener(_onAccessOrRefreshTriggered);
     }
+    if (oldWidget.alerts != widget.alerts ||
+        oldWidget.shared != widget.shared) {
+      final MentionRecipientController? oldEffective =
+          oldWidget.alerts ?? _ownedAlerts;
+      oldEffective?.removeListener(_onAlertsChanged);
+      if (oldWidget.shared != widget.shared) {
+        _ownedAlerts?.dispose();
+        _ownedAlerts = null;
+      }
+      _attachAlerts();
+    }
   }
 
   @override
   void dispose() {
     widget.presence?.removeListener(_onPresenceChanged);
     widget.onlineFilter?.removeListener(_onFilterChanged);
-    widget.alerts?.removeListener(_onAlertsChanged);
     widget.shared?.access.removeListener(_onAccessOrRefreshTriggered);
     unawaited(_displayedSub?.cancel());
     _displayedSub = null;
     widget.refreshTrigger?.removeListener(_onAccessOrRefreshTriggered);
+    _effectiveAlerts?.removeListener(_onAlertsChanged);
+    _ownedAlerts?.dispose();
+    _ownedAlerts = null;
     _refreshTimer?.cancel();
     super.dispose();
+  }
+
+  void _onAlertsChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onDisplayedChanged() {
@@ -263,12 +292,6 @@ class _UsersListViewState extends State<UsersListView> {
   }
 
   void _onFilterChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  void _onAlertsChanged() {
     if (mounted) {
       setState(() {});
     }
@@ -318,6 +341,9 @@ class _UsersListViewState extends State<UsersListView> {
         _unread = Map<String, int>.unmodifiable(unread);
         _coveredPreviews = covered;
       });
+      if (_effectiveAlerts != null) {
+        unawaited(_effectiveAlerts!.refreshSummary().catchError((Object _) {}));
+      }
       _unreadRetryNow = _unreadRetryNow || _previewsDifferFromCovered();
     } catch (_) {
       // Keep the last confirmed badges; the next list trigger retries.
@@ -483,12 +509,6 @@ class _UsersListViewState extends State<UsersListView> {
         };
         if (_unreadDirty || _previewsDifferFromCovered()) {
           unawaited(_refreshUnread());
-        }
-        final MentionRecipientController? alerts = widget.alerts;
-        if (alerts != null) {
-          unawaited(
-            alerts.refreshSummary().then<void>((_) {}, onError: (Object _) {}),
-          );
         }
         break;
       }
@@ -730,16 +750,21 @@ class _UsersListViewState extends State<UsersListView> {
               }
               final Object entry = rows[index];
               if (entry is GroupConversationItem) {
-                final String convId = entry.conversation.id;
+                final AlertCounts groupAlertCounts =
+                    _effectiveAlerts?.countsFor(entry.conversation.id) ??
+                    const AlertCounts(
+                      unreadMentionCount: 0,
+                      unreadReplyCount: 0,
+                    );
                 return _GroupRow(
-                  key: UsersListView.groupRowKey(convId),
+                  key: UsersListView.groupRowKey(entry.conversation.id),
                   group: entry,
-                  unread: _unread[convId] ?? 0,
-                  alertConversationId: convId,
-                  alertCounts: widget.alerts?.countsFor(convId),
+                  unread: _unread[entry.conversation.id] ?? 0,
+                  alertCounts: groupAlertCounts,
                   groups: widget.groups,
                   selfAccount: widget.chat.selfAccount,
-                  current: convId == widget.selectedConversationId,
+                  current:
+                      entry.conversation.id == widget.selectedConversationId,
                   compact: compact,
                   onTap: widget.onSelectGroup != null
                       ? () => widget.onSelectGroup!(entry)
@@ -747,25 +772,34 @@ class _UsersListViewState extends State<UsersListView> {
                 );
               }
               final ChatUser user = entry as ChatUser;
-              final String selfAccount = widget.chat.selfAccount;
-              final String? dmConvId =
-                  selfAccount.isNotEmpty &&
-                      user.account != selfAccount &&
-                      isValidAccount(selfAccount) &&
-                      isValidAccount(user.account)
-                  ? ConversationRef.direct(selfAccount, user.account).id
+              final String? directConvId =
+                  (user.account != widget.chat.selfAccount &&
+                      isValidAccount(widget.chat.selfAccount) &&
+                      isValidAccount(user.account))
+                  ? ConversationRef.direct(
+                      widget.chat.selfAccount,
+                      user.account,
+                    ).id
                   : null;
+              final AlertCounts directAlertCounts = directConvId == null
+                  ? const AlertCounts(
+                      unreadMentionCount: 0,
+                      unreadReplyCount: 0,
+                    )
+                  : (_effectiveAlerts?.countsFor(directConvId) ??
+                        const AlertCounts(
+                          unreadMentionCount: 0,
+                          unreadReplyCount: 0,
+                        ));
               return _UserRow(
                 key: UsersListView.rowKey(user.account),
                 user: user,
                 presence: _presenceOf(user),
                 unread: _unread[user.account] ?? 0,
-                alertConversationId: dmConvId,
-                alertCounts: dmConvId == null
-                    ? null
-                    : widget.alerts?.countsFor(dmConvId),
+                alertCounts: directAlertCounts,
+                directConversationId: directConvId,
                 profile: widget.profile,
-                selfAccount: selfAccount,
+                selfAccount: widget.chat.selfAccount,
                 current:
                     widget.selectedConversationId == null &&
                     user.account == widget.selectedAccount,
@@ -832,13 +866,16 @@ class _UserRow extends StatelessWidget {
     required this.user,
     required this.presence,
     required this.unread,
-    this.alertConversationId,
-    this.alertCounts,
     required this.profile,
     required this.selfAccount,
     required this.current,
     required this.compact,
     required this.onTap,
+    this.alertCounts = const AlertCounts(
+      unreadMentionCount: 0,
+      unreadReplyCount: 0,
+    ),
+    this.directConversationId,
   });
 
   final ChatUser user;
@@ -846,8 +883,8 @@ class _UserRow extends StatelessWidget {
 
   /// Server-derived incoming unread for this conversation; zero means no badge.
   final int unread;
-  final String? alertConversationId;
-  final AlertCounts? alertCounts;
+  final AlertCounts alertCounts;
+  final String? directConversationId;
   final ProfileGateway profile;
   final String selfAccount;
 
@@ -983,16 +1020,14 @@ class _UserRow extends StatelessWidget {
               ],
             ),
           ),
-          if (alertConversationId != null &&
-              alertCounts != null &&
-              alertCounts!.hasAny)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: _AlertNotesBar(
-                conversationId: alertConversationId!,
-                counts: alertCounts!,
-              ),
+          if (alertCounts.hasAny && directConversationId != null) ...<Widget>[
+            SizedBox(height: compact ? 3 : 4),
+            ConversationAlertNote(
+              conversationId: directConversationId!,
+              counts: alertCounts,
+              compact: compact,
             ),
+          ],
         ],
       ),
     );
@@ -1127,19 +1162,20 @@ class _GroupRow extends StatefulWidget {
     super.key,
     required this.group,
     required this.unread,
-    this.alertConversationId,
-    this.alertCounts,
     required this.selfAccount,
     required this.current,
     required this.compact,
     required this.onTap,
     this.groups,
+    this.alertCounts = const AlertCounts(
+      unreadMentionCount: 0,
+      unreadReplyCount: 0,
+    ),
   });
 
   final GroupConversationItem group;
   final int unread;
-  final String? alertConversationId;
-  final AlertCounts? alertCounts;
+  final AlertCounts alertCounts;
   final GroupService? groups;
   final String selfAccount;
   final bool current;
@@ -1334,16 +1370,14 @@ class _GroupRowState extends State<_GroupRow> {
               ],
             ),
           ),
-          if (widget.alertConversationId != null &&
-              widget.alertCounts != null &&
-              widget.alertCounts!.hasAny)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: _AlertNotesBar(
-                conversationId: widget.alertConversationId!,
-                counts: widget.alertCounts!,
-              ),
+          if (widget.alertCounts.hasAny) ...<Widget>[
+            SizedBox(height: widget.compact ? 3 : 4),
+            ConversationAlertNote(
+              conversationId: widget.group.conversation.id,
+              counts: widget.alertCounts,
+              compact: widget.compact,
             ),
+          ],
         ],
       ),
     );
@@ -1430,61 +1464,6 @@ class _UnreadBadge extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _AlertNotesBar extends StatelessWidget {
-  const _AlertNotesBar({required this.conversationId, required this.counts});
-
-  final String conversationId;
-  final AlertCounts counts;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: <Widget>[
-        if (counts.unreadReplyCount > 0)
-          Container(
-            key: UsersListView.replyAlertKey(conversationId),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppColors.warningSurface,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppColors.warningBorder),
-            ),
-            child: const Text(
-              '有人回复你',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF7A5100),
-              ),
-            ),
-          ),
-        if (counts.unreadMentionCount > 0)
-          Container(
-            key: UsersListView.mentionAlertKey(conversationId),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppColors.accentSoft,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: const Color(0xFFC7DEDA)),
-            ),
-            child: const Text(
-              '有人 @ 你',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-                color: AppColors.accentDeep,
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

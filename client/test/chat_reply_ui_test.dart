@@ -10,6 +10,7 @@ import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_drafts.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
+import 'package:bb_client/ui/chat/mention_widgets.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:flutter/gestures.dart';
@@ -862,13 +863,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(UsersListView.replyAlertKey(_groupId)), findsOneWidget);
       expect(
-        find.byKey(UsersListView.replyAlertKey(dmConv.id)),
+        find.byKey(ConversationAlertNote.mixedKey(_groupId)),
         findsOneWidget,
       );
-      expect(find.text('有人回复你'), findsNWidgets(2));
-      expect(find.text('有人 @ 你'), findsOneWidget);
+      expect(
+        find.byKey(ConversationAlertNote.replyKey(dmConv.id)),
+        findsOneWidget,
+      );
+      expect(find.byType(ConversationAlertNote), findsNWidgets(2));
 
       // 2) Open group ChatPage with reduced motion -> lands at bottom, does NOT mark g-12 or g-30 seen!
       await tester.pumpWidget(
@@ -1028,9 +1031,9 @@ void main() {
 
       // Opened at bottom (around pos 60): neither m-50 nor m-2 is visible yet.
       expect(alerts.unreadReplyCountFor(dmConv.id), 2);
-      expect(find.byTooltip('跳到回复'), findsOneWidget);
+      expect(find.byTooltip('跳到最新未读提醒：回复'), findsOneWidget);
       final Finder jump = find.byKey(ChatPage.alertJumpKey);
-      expect(tester.widget<InkWell>(jump).customBorder, isA<CircleBorder>());
+      expect(tester.widget<Material>(jump).shape, isA<CircleBorder>());
       expect(tester.getSize(jump), const Size.square(44));
 
       // Manually drag/scroll up slightly so m-50 enters foreground viewport while m-2 stays far off-screen.
