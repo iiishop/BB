@@ -11,6 +11,7 @@ import {
   type ActionPlan,
   type AdminSession,
   type AdminTask,
+  type HomeMetrics,
   type PublicConfig,
 } from '../api/types';
 
@@ -345,6 +346,22 @@ export function createAdminState(
     } finally {
       if (sessionStillCurrent(epoch)) clearSession();
       endBusy(busyToken);
+    }
+  }
+
+  async function loadHomeMetrics(signal: AbortSignal): Promise<HomeMetrics | null> {
+    if (!session.value || session.value.must_change_password) return null;
+    const epoch = sessionEpoch;
+    try {
+      const metrics = await api.getHomeMetrics(signal);
+      return sessionStillCurrent(epoch) && !signal.aborted ? metrics : null;
+    } catch (cause) {
+      if (!sessionStillCurrent(epoch) || signal.aborted) return null;
+      if (cause instanceof AdminApiError && cause.isUnauthenticated) {
+        handleUnauthorized();
+        return null;
+      }
+      throw cause;
     }
   }
 
@@ -709,6 +726,7 @@ export function createAdminState(
     login,
     changePassword,
     logout,
+    loadHomeMetrics,
     loadConfig,
     loadCurrentTask,
     refreshWorkspace,

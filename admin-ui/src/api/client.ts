@@ -10,6 +10,7 @@ import type {
   ApiErrorBody,
   CurrentTask,
   ErrorField,
+  HomeMetrics,
   PublicConfig,
 } from './types';
 
@@ -86,6 +87,7 @@ export interface AdminApi {
   session(): Promise<AdminSession>;
   changePassword(oldPassword: string, newPassword: string): Promise<void>;
   logout(): Promise<void>;
+  getHomeMetrics(signal: AbortSignal): Promise<HomeMetrics>;
   getPublicConfig(): Promise<PublicConfig>;
   savePublicConfig(expectedVersion: number, domain: string): Promise<PublicConfig>;
   startProbe(
@@ -167,6 +169,7 @@ export function createAdminApi(getCsrf: () => string | null) {
     logout: async () => {
       await request<void>('/logout', { method: 'POST', body: {}, csrf: getCsrf() });
     },
+    getHomeMetrics: (signal) => request<HomeMetrics>('/home-metrics', { signal }),
     getPublicConfig: () => request<PublicConfig>('/public-config'),
     savePublicConfig: (expectedVersion, domain) =>
       request<PublicConfig>('/public-config', {

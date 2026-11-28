@@ -56,6 +56,7 @@ def main():
             public_runtime=runtime,
             ui_directory=ui_directory,
             business_profiles=profiles,
+            business_database_path=business_database,
         ),
         host="127.0.0.1",
         port=port,

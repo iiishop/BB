@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminApiError, createAdminApi } from '../src/api/client';
-import { makeTask } from './helpers/fake-api';
+import { HOME_METRICS, makeTask } from './helpers/fake-api';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -42,6 +42,23 @@ describe('management API client', () => {
     expect(headers['X-BB-Admin']).toBe('1');
     expect(headers['Content-Type']).toBe('application/json');
     expect(init.body).toBe(JSON.stringify({ old_password: 'old-password', new_password: 'new-password-value' }));
+  });
+
+  it('reads Home metrics using the authenticated same-origin GET with cancellation', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(HOME_METRICS));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createAdminApi(() => 'csrf-value');
+    const { signal } = new AbortController();
+
+    await expect(api.getHomeMetrics(signal)).resolves.toEqual(HOME_METRICS);
+    expect(fetchMock).toHaveBeenCalledWith('/admin/api/home-metrics', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: undefined,
+      signal,
+    });
   });
 
   it('submits a write-only token to the authorization resume seam', async () => {

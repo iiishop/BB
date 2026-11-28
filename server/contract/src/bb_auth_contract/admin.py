@@ -1,9 +1,10 @@
-"""DEA-469 management wire types. No database, network or shell operations."""
+"""Management wire types. No database, network or shell operations."""
 
 from typing import Literal
 from uuid import UUID
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -137,6 +138,32 @@ class AdminGroupEdit(_AdminAvatarEdit):
         if self.name is None and self.avatar is None and not self.reset_avatar:
             raise ValueError("select at least one profile field")
         return self
+
+
+class NetworkSample(AdminModel):
+    scope: Literal["host_network_interfaces"]
+    status: Literal["warming_up", "available", "unavailable"]
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    window_seconds: float | None = Field(gt=0, allow_inf_nan=False)
+    receive_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
+    send_bytes_per_second: float | None = Field(ge=0, allow_inf_nan=False)
+
+
+class StorageSample(AdminModel):
+    scope: Literal["business_data_volume"]
+    status: Literal["available", "unavailable"]
+    sampled_at: AwareDatetime = Field(
+        description="UTC time of the latest sampling attempt"
+    )
+    used_bytes: int | None = Field(ge=0)
+    available_bytes: int | None = Field(ge=0)
+
+
+class HomeMetrics(AdminModel):
+    network: NetworkSample
+    storage: StorageSample
 
 
 class DraftSave(AdminModel):
