@@ -215,32 +215,23 @@ async def send_from_mcp(live, group, accounts, auth):
         assert alerts(lin) == [first["id"]]
         assert alerts(chen) == [mixed["id"], first["id"]]
         assert alerts(bystander) == [mixed["id"]]
-        for index, (left, right) in enumerate(((lin, bystander), (bystander, lin))):
-            request = {
-                "conversation": group,
-                "operation_id": f"same-name-{index}",
-                "content": [
-                    text("🙂 "), mention(left), text(" / "), mention(right), text(" / @小林")
-                ],
-            }
-            receipt = await call("send_group_mention", request)
-            assert receipt["content"] == [text("🙂 @小林 / @小林 / @小林")]
-            assert receipt["mention_spans"] == [span(0, 3, 6, left), span(0, 9, 12, right)]
-            assert await call("send_group_mention", request) == receipt
-            viewed = (await call("get_message", {"message_id": receipt["id"]}))["item"]
-            assert viewed["message"]["mention_spans"] == receipt["mention_spans"]
-        return first, mixed
+        for index in range(10):
+            await call(
+                "send_message",
+                {
+                    "conversation": group,
+                    "operation_id": f"history-{index}",
+                    "content": [text(f"群聊历史 {index + 1}")],
+                },
+            )
 
-
-def main():
-    with Live() as live:
-        group, accounts, auth = synthetic_group(live)
-        first, mixed = asyncio.run(send_from_mcp(live, group, accounts, auth))
         print(
             "PASS MCP stdio schema, ordered content, replay, migration and account alerts",
             flush=True,
         )
-        viewer = accounts[-1]
+        viewer = bystander
+        ready = live.root / "chat-open"
+        sent = live.root / "mcp-sent.json"
         fixture = live.root / "flutter.json"
         private_json(
             fixture,
@@ -255,9 +246,13 @@ def main():
                 "first": first["id"],
                 "mixed": mixed["id"],
                 "image": mixed["content"][1]["media_id"],
+                "ready": str(ready),
+                "sent": str(sent),
+                "screenshots": os.environ.get("BB_MENTION_SCREENSHOT_DIR"),
             },
         )
-        subprocess.run(
+        flutter = await asyncio.to_thread(
+            subprocess.Popen,
             [
                 "flutter",
                 "test",
@@ -273,10 +268,46 @@ def main():
                 "expanded",
             ],
             cwd=REPO / "client",
-            check=True,
-            timeout=300,
         )
-        print("PASS Flutter group history first open and reopen", flush=True)
+        try:
+            async with asyncio.timeout(300):
+                while not ready.exists():
+                    assert flutter.poll() is None, "Flutter exited before opening the test group"
+                    await asyncio.sleep(0.1)
+                ids = []
+                for index, (left, right) in enumerate(((lin, bystander), (bystander, lin))):
+                    request = {
+                        "conversation": group,
+                        "operation_id": f"same-name-{index}",
+                        "content": [
+                            text("🙂 "), mention(left), text(" / "),
+                            mention(right), text(" / @小林"),
+                        ],
+                    }
+                    receipt = await call("send_group_mention", request)
+                    assert receipt["content"] == [text("🙂 @小林 / @小林 / @小林")]
+                    assert receipt["mention_spans"] == [
+                        span(0, 3, 6, left), span(0, 9, 12, right)
+                    ]
+                    assert await call("send_group_mention", request) == receipt
+                    viewed = (await call("get_message", {"message_id": receipt["id"]}))["item"]
+                    assert viewed["message"]["mention_spans"] == receipt["mention_spans"]
+                    ids.append(receipt["id"])
+                pending = sent.with_suffix(".tmp")
+                private_json(pending, ids)
+                pending.replace(sent)
+                while flutter.poll() is None:
+                    await asyncio.sleep(0.1)
+                assert flutter.returncode == 0, f"Flutter exit code {flutter.returncode}"
+        finally:
+            await asyncio.to_thread(live.stop, flutter)
+        print("PASS Flutter manual and live MCP mention clicks before and after reopening", flush=True)
+
+
+def main():
+    with Live() as live:
+        group, accounts, auth = synthetic_group(live)
+        asyncio.run(send_from_mcp(live, group, accounts, auth))
 
 
 if __name__ == "__main__":

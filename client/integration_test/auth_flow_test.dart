@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+import 'dart:ui'
+    show
+        DisplayFeature,
+        DisplayFeatureState,
+        DisplayFeatureType,
+        ImageByteFormat;
 
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
@@ -33,11 +38,14 @@ import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:bb_client/ui/profile/profile_artwork.dart';
+import 'package:bb_client/ui/profile/profile_details.dart';
 import 'package:bb_client/ui/login_page.dart';
 import 'package:bb_client/ui/register_page.dart';
 import 'package:bb_client/ui/signed_in_view.dart';
+import 'package:bb_client/ui/widgets/profile_avatar.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
@@ -912,17 +920,202 @@ void main() {
 
   const mentionProbe = String.fromEnvironment('BB_GROUP_MENTION_PROBE');
   if (mentionProbe.isNotEmpty) {
+    final fixture = jsonDecode(
+      File(mentionProbe).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final origin = Uri.parse(fixture['origin'] as String);
+    final sameAccounts = (fixture['same_accounts'] as List).cast<String>();
+    final orders = [sameAccounts, sameAccounts.reversed.toList()];
+    final screenshotDir = fixture['screenshots'] as String?;
+    const sameNameText = '🙂 @小林 / @小林 / @小林';
+
+    ProfileService mentionProfiles(AuthSession session) => ProfileService(
+      api: ProfileApiClient(baseUri: origin),
+      auth: AuthService(
+        api: AuthApiClient(baseUri: origin),
+        session: session,
+        store: store,
+      ),
+    );
+
+    Finder mentionBubble(String id) => find.byWidgetPredicate(
+      (widget) => widget is MessageBubble && widget.message.id == id,
+      description: 'message bubble $id',
+    );
+    Finder transcript() => find.byKey(ChatPage.listKey);
+    ScrollController transcriptScroll(WidgetTester tester) =>
+        tester.widget<ListView>(transcript()).controller!;
+
+    Future<void> waitFor(
+      WidgetTester tester,
+      bool Function() ready,
+      String description,
+    ) async {
+      for (var i = 0; i < 100 && !ready(); i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(ready(), isTrue, reason: description);
+      await tester.pumpAndSettle();
+    }
+
+    Future<Finder> reveal(WidgetTester tester, String messageId) async {
+      final bubble = mentionBubble(messageId);
+      final scroll = transcriptScroll(tester);
+      if (bubble.evaluate().isEmpty) {
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
+      await tester.scrollUntilVisible(
+        bubble,
+        -160,
+        scrollable: find.byWidgetPredicate(
+          (widget) => widget is Scrollable && widget.controller == scroll,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(bubble, findsOneWidget);
+      return bubble;
+    }
+
+    Future<void> captureMentionView(GlobalKey boundary, String name) async {
+      if (screenshotDir == null) {
+        return;
+      }
+      final render =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await render.toImage();
+      try {
+        final png = (await image.toByteData(format: ImageByteFormat.png))!;
+        await File('$screenshotDir/$name.png')
+            .writeAsBytes(png.buffer.asUint8List());
+      } finally {
+        image.dispose();
+      }
+    }
+
+    Future<void> clickSameNameMentions(
+      WidgetTester tester,
+      String messageId,
+      List<String> accounts, {
+      GlobalKey? captureBoundary,
+      bool verifyGestures = false,
+    }) async {
+      final bubble = await reveal(tester, messageId);
+      final message = tester.widget<MessageBubble>(bubble).message;
+      final part = message.parts.single as TextPart;
+      expect(part.text, sameNameText);
+      expect(
+        part.mentions.map((span) => (span.start, span.end, span.account)),
+        [(3, 6, accounts.first), (9, 12, accounts.last)],
+      );
+      Finder capsule(int start) =>
+          find.byKey(MessageBubble.mentionKeyFor(message.identity, 0, start));
+      expect(capsule(part.text.lastIndexOf('@')), findsNothing);
+      final scroll = transcriptScroll(tester);
+      final double historyOffset = scroll.position.maxScrollExtent - 10;
+      if (scroll.offset > historyOffset) {
+        // Keep the recent message visible while exercising a return in history.
+        scroll.jumpTo(historyOffset);
+        await tester.pumpAndSettle();
+      }
+      final offset = scroll.offset;
+      expect(offset, lessThan(scroll.position.maxScrollExtent));
+      for (final (index, start) in [3, 9].indexed) {
+        final pill = capsule(start);
+        final avatar = find.descendant(
+          of: pill,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is ProfileAvatar && widget.bytes?.isNotEmpty == true,
+          ),
+        );
+        await waitFor(
+          tester,
+          () => avatar.evaluate().length == 1,
+          'mention avatar bytes',
+        );
+        expect(tester.getSize(avatar), const Size(16, 16));
+        expect(pill.hitTestable(), findsOneWidget);
+        final pillPosition = tester.getTopLeft(pill);
+        if (index == 0 && captureBoundary != null) {
+          await captureMentionView(captureBoundary, 'flutter-chat');
+        }
+        await tester.tap(pill);
+        await tester.pumpAndSettle();
+        final accountLabel = find.text('BB号 ${accounts[index]}');
+        await waitFor(
+          tester,
+          () => accountLabel.evaluate().length == 1,
+          'profile for ${accounts[index]}',
+        );
+        expect(find.byType(PersonProfilePanel), findsOneWidget);
+        if (index == 0 && captureBoundary != null) {
+          await captureMentionView(captureBoundary, 'flutter-profile');
+        }
+        await tester.tap(find.byType(CloseButton).hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.byType(PersonProfilePanel), findsNothing);
+        expect(scroll.offset, moreOrLessEquals(offset, epsilon: 0.5));
+        expect(tester.getTopLeft(pill), pillPosition);
+      }
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: bubble,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is RichText &&
+                widget.text.toPlainText().endsWith('/ @小林'),
+          ),
+        ),
+      );
+      final start = paragraph.text.toPlainText().lastIndexOf('@');
+      final plain = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + '@小林'.length),
+      );
+      expect(plain, isNotEmpty);
+      await tester.tapAt(paragraph.localToGlobal(plain.first.toRect().center));
+      await tester.pumpAndSettle();
+      expect(find.byType(PersonProfilePanel), findsNothing);
+      expect(scroll.offset, moreOrLessEquals(offset, epsilon: 0.5));
+
+      if (verifyGestures) {
+        final pill = capsule(3);
+        final compact = tester.view.physicalSize.width < 600;
+        if (compact) {
+          await tester.longPress(pill);
+        } else {
+          await tester.tapAt(
+            tester.getCenter(pill),
+            buttons: kSecondaryMouseButton,
+            kind: PointerDeviceKind.mouse,
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
+        expect(find.byType(PersonProfilePanel), findsNothing);
+        if (compact) {
+          await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
+          await tester.pumpAndSettle();
+          await tester.drag(pill, const Offset(-88, 0));
+          await tester.pumpAndSettle();
+          expect(find.byKey(ChatComposer.replyBarKey), findsOneWidget);
+          expect(find.byType(PersonProfilePanel), findsNothing);
+          await tester.tap(find.byKey(ChatComposer.replyCancelKey));
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        }
+        await tester.pumpAndSettle();
+      }
+    }
+
     testWidgets('DEA-527 real MCP group bubble', (tester) async {
-      final fixture =
-          jsonDecode(File(mentionProbe).readAsStringSync())
-              as Map<String, dynamic>;
       final auth = AuthSession()
         ..establish(
           token: fixture['token'] as String,
           user: AuthUser(account: fixture['viewer'] as String, username: '小林'),
         );
       final chat = ChatService(
-        api: ChatApiClient(baseUri: Uri.parse(fixture['origin'] as String)),
+        api: ChatApiClient(baseUri: origin),
         session: auth,
         ledger: ChatLedger.inMemory(),
         cacheRoot: directory,
@@ -934,29 +1127,37 @@ void main() {
           .whereType<GroupConversationItem>()
           .singleWhere((item) => item.conversation.id == fixture['group']);
 
-      tester.view.physicalSize = const Size(1080, 1100);
+      tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      Finder bubble(String field) => find.byWidgetPredicate(
-        (widget) => widget is MessageBubble && widget.message.id == fixture[field],
-      );
+      final profile = mentionProfiles(auth);
+      final camera = GlobalKey();
+      List<String> sameNameIds = [];
       for (int opening = 0; opening < 2; opening++) {
         await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(),
-            home: ChatPage(
-              group: group,
-              chat: chat,
-              shared: shared,
-              groups: chat.groups,
-              profile: FakeProfileGateway(),
+          RepaintBoundary(
+            key: camera,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(),
+              home: ChatPage(
+                group: group,
+                chat: chat,
+                shared: shared,
+                groups: chat.groups,
+                profile: profile,
+              ),
             ),
           ),
         );
-        await tester.pumpAndSettle();
-        final first = bubble('first');
+        await waitFor(
+          tester,
+          () => transcript().evaluate().isNotEmpty,
+          'group chat',
+        );
+        final first = await reveal(tester, fixture['first'] as String);
         expect(first, findsOneWidget);
         final firstMessage = tester.widget<MessageBubble>(first).message;
         expect(
@@ -968,7 +1169,7 @@ void main() {
           findsOneWidget,
         );
 
-        final mixed = bubble('mixed');
+        final mixed = mentionBubble(fixture['mixed'] as String);
         expect(mixed, findsOneWidget);
         final mixedMessage = tester.widget<MessageBubble>(mixed).message;
         expect((mixedMessage.parts.first as TextPart).text, '@小陈@小林 纯文本@小林');
@@ -978,7 +1179,9 @@ void main() {
         );
         final image = find.descendant(
           of: mixed,
-          matching: find.byKey(ValueKey<String>('chat-media-${fixture['image']}')),
+          matching: find.byKey(
+            ValueKey<String>('chat-media-${fixture['image']}'),
+          ),
         );
         final after = find.byKey(
           MessageBubble.mentionKeyFor(mixedMessage.identity, 2, 3),
@@ -995,9 +1198,56 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(mixed).dy));
-        expect(tester.getTopLeft(before).dy, lessThan(tester.getTopLeft(image).dy));
-        expect(tester.getTopLeft(image).dy, lessThan(tester.getTopLeft(after).dy));
+        expect(
+          tester.getTopLeft(first).dy,
+          lessThan(tester.getTopLeft(mixed).dy),
+        );
+        expect(
+          tester.getTopLeft(before).dy,
+          lessThan(tester.getTopLeft(image).dy),
+        );
+        expect(
+          tester.getTopLeft(image).dy,
+          lessThan(tester.getTopLeft(after).dy),
+        );
+        final imageOffset = transcriptScroll(tester).offset;
+        await tester.tap(image);
+        await tester.pumpAndSettle();
+        expect(find.byType(MediaViewer), findsOneWidget);
+        expect(find.byType(PersonProfilePanel), findsNothing);
+        await tester.tap(find.byKey(MediaViewer.closeKey));
+        await tester.pumpAndSettle();
+        expect(find.byType(MediaViewer), findsNothing);
+        expect(
+          transcriptScroll(tester).offset,
+          moreOrLessEquals(imageOffset, epsilon: 0.5),
+        );
+
+        if (opening == 0) {
+          File(fixture['ready'] as String).createSync();
+          final sent = File(fixture['sent'] as String);
+          await waitFor(
+            tester,
+            sent.existsSync,
+            'MCP send while the group is open',
+          );
+          sameNameIds = (jsonDecode(sent.readAsStringSync()) as List)
+              .cast<String>();
+          await waitFor(tester, () {
+            final scroll = transcriptScroll(tester);
+            scroll.jumpTo(scroll.position.maxScrollExtent);
+            return mentionBubble(sameNameIds.last).evaluate().isNotEmpty;
+          }, 'live MCP messages arrive in the transcript');
+        }
+        for (final (index, id) in sameNameIds.indexed) {
+          await clickSameNameMentions(
+            tester,
+            id,
+            orders[index],
+            captureBoundary: opening == 0 && index == 0 ? camera : null,
+            verifyGestures: opening == 0 && index == 0,
+          );
+        }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
@@ -1005,17 +1255,15 @@ void main() {
     });
 
     testWidgets('DEA-528 real manual group mention', (tester) async {
-      final fixture =
-          jsonDecode(File(mentionProbe).readAsStringSync())
-              as Map<String, dynamic>;
       final token = fixture['sender_token'] as String;
-      final origin = Uri.parse(fixture['origin'] as String);
       final conversation = ConversationRef.group(fixture['group'] as String);
-      final sameAccounts = (fixture['same_accounts'] as List).cast<String>();
       final auth = AuthSession()
         ..establish(
           token: token,
-          user: AuthUser(account: fixture['sender'] as String, username: 'Sender'),
+          user: AuthUser(
+            account: fixture['sender'] as String,
+            username: 'Sender',
+          ),
         );
       final chat = ChatService(
         api: ChatApiClient(baseUri: origin),
@@ -1025,33 +1273,41 @@ void main() {
         webSocketHints: false,
       );
       addTearDown(chat.dispose);
-      tester.view.physicalSize = const Size(1080, 1100);
+      tester.view.physicalSize = const Size(900, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final sent = <ChatMessage>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Column(
-              children: [
-                const Spacer(),
-                ChatComposer(
-                  chat: chat,
-                  peerAccount: '',
-                  conversation: conversation,
-                  shared: chat.sharedConversations,
-                  groups: chat.groups,
-                  profile: FakeProfileGateway(),
-                  onSent: (messages, _) => sent.addAll(messages),
-                ),
-              ],
+      final shared = chat.sharedConversations;
+      final group = (await shared.listSharedConversations()).items
+          .whereType<GroupConversationItem>()
+          .singleWhere((item) => item.conversation == conversation);
+      final profile = mentionProfiles(auth);
+      List<ChatMessage> displayed = [];
+      Future<void> openChat() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: ChatPage(
+              group: group,
+              chat: chat,
+              shared: shared,
+              groups: chat.groups,
+              profile: profile,
+              onMessagesChanged: (messages) => displayed = messages,
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await waitFor(
+          tester,
+          () => transcript().evaluate().isNotEmpty,
+          'group chat',
+        );
+      }
+
+      await openChat();
+      final known = displayed.map((message) => message.id).toSet();
+      final sent = <String>[];
       final input = find.byKey(ChatComposer.inputKey);
       final editable = tester.state<EditableTextState>(
         find.descendant(of: input, matching: find.byType(EditableText)),
@@ -1069,46 +1325,48 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      void verify(ChatMessage message, List<String> accounts) {
-        final part = message.parts.single as TextPart;
-        expect(part.text, '🙂 @小林 / @小林 / @小林');
-        expect(
-          part.mentions.map((span) => (span.start, span.end, span.account)),
-          [(3, 6, accounts.first), (9, 12, accounts.last)],
+      Future<void> pick(String account) async {
+        final row = find.byKey(MentionMemberPickerOverlay.rowKey(account));
+        await waitFor(
+          tester,
+          () => row.hitTestable().evaluate().length == 1,
+          'mention picker row',
         );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
       }
 
-      final orders = [sameAccounts, sameAccounts.reversed.toList()];
       for (final (index, order) in orders.indexed) {
         await tester.tap(input);
         await append('  🙂 @小林');
-        await tester.tap(
-          find.byKey(MentionMemberPickerOverlay.rowKey(order.first)),
-        );
-        await tester.pumpAndSettle();
+        await pick(order.first);
         await append('/ @小林');
-        await tester.tap(
-          find.byKey(MentionMemberPickerOverlay.rowKey(order.last)),
-        );
-        await tester.pumpAndSettle();
+        await pick(order.last);
         await append('/ @小林');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.tap(find.byKey(ChatComposer.sendKey));
-        await tester.pumpAndSettle();
-        expect(sent, hasLength(index + 1));
-        verify(sent.last, order);
+        await waitFor(
+          tester,
+          () => displayed.any((message) => !known.contains(message.id)),
+          'manual send committed in the transcript',
+        );
+        final id = displayed
+            .singleWhere((message) => !known.contains(message.id))
+            .id;
+        known.add(id);
+        sent.add(id);
+        await clickSameNameMentions(
+          tester,
+          id,
+          order,
+          verifyGestures: index == 0,
+        );
       }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
-      final history = await ChatApiClient(baseUri: origin).conversationHistory(
-        token: token,
-        conversation: conversation,
-      );
-      for (final (index, message) in sent.indexed) {
-        verify(
-          history.items.singleWhere((item) => item.id == message.id),
-          orders[index],
-        );
+      await openChat();
+      for (final (index, id) in sent.indexed) {
+        await clickSameNameMentions(tester, id, orders[index]);
       }
       expect(tester.takeException(), isNull);
     });
