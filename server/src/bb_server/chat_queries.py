@@ -219,7 +219,8 @@ def directory_rows(db, account, after, limit, now, *, conversation_id=None):
         identity = conversation_id
     return db.execute(
         f"""SELECT a.account,a.username,a.avatar_version,{_ACCOUNT_ONLINE} AS online
-        FROM users a WHERE {scope} AND a.account>? ORDER BY a.account LIMIT ?""",
+        FROM users a WHERE a.deleted_at IS NULL AND {scope} AND a.account>?
+        ORDER BY a.account LIMIT ?""",
         (now, identity, after, limit + 1),
     ).fetchall()
 

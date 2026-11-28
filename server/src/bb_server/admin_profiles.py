@@ -17,9 +17,15 @@ from bb_auth_contract.admin import (
 )
 from bb_auth_contract.chat import Account
 from bb_auth_contract.conversation import GroupNumber
+from bb_auth_contract.deletion import (
+    ConfirmAccountDeletion,
+    ConfirmGroupDissolution,
+    require_confirmation,
+)
 from fastapi import Query, Request, Response
 
-from . import avatars, groups
+from . import avatars, chat_media_gc, chat_store, groups
+from .account_deletion import delete_account
 from .storage import connection
 
 USERS = PREFIX + "/users"
@@ -35,7 +41,7 @@ GROUP_SELECT = """SELECT g.group_number, g.name, g.status, g.avatar_version,
      WHERE m.conversation_id=g.conversation_id AND m.sender IS NOT NULL) AS last_spoke_at
     FROM chat_groups g
     JOIN chat_conversations c ON c.id=g.conversation_id
-    JOIN users u ON u.account=g.owner"""
+    JOIN users u ON u.account=g.creator"""
 
 
 def require_row(row, message):
@@ -91,7 +97,8 @@ class AdminProfiles:
     def users(self, query):
         with connection(self.path, existing=True) as db:
             rows = db.execute(
-                USER_SELECT + " WHERE u.account>? ORDER BY u.account LIMIT ?",
+                USER_SELECT
+                + " WHERE u.deleted_at IS NULL AND u.account>? ORDER BY u.account LIMIT ?",
                 (query.after or "", query.limit + 1),
             ).fetchall()
             return page(rows, query.limit, "account", user_view)
@@ -136,7 +143,8 @@ class AdminProfiles:
         ):
             user = require_row(
                 db.execute(
-                    "SELECT avatar_path FROM users WHERE account=?", (account,)
+                    "SELECT avatar_path FROM users WHERE account=? AND deleted_at IS NULL",
+                    (account,),
                 ).fetchone(),
                 "用户不存在",
             )
@@ -183,7 +191,7 @@ class AdminProfiles:
         with connection(self.path, write=True, existing=True) as db:
             row = require_row(
                 db.execute(
-                    "SELECT avatar_path,avatar_version FROM users WHERE account=?",
+                    "SELECT avatar_path,avatar_version FROM users WHERE account=? AND deleted_at IS NULL",
                     (account,),
                 ).fetchone(),
                 "用户不存在",
@@ -200,6 +208,20 @@ class AdminProfiles:
                 "群不存在",
             )
             return avatars.avatar_bytes(row, self.group_avatars, group_number, "thumb")
+
+    def delete_user(self, account):
+        delete_account(self.path, self.avatar_directory, account, self.clock)
+
+    def dissolve_group(self, group_number):
+        with connection(self.path, write=True, existing=True) as db:
+            group = require_row(
+                db.execute(
+                    "SELECT * FROM chat_groups WHERE group_number=?", (group_number,)
+                ).fetchone(),
+                "群不存在",
+            )
+            if groups.dissolve(db, group, "管理员", chat_store.timestamp(self.clock)):
+                chat_media_gc.release(db)
 
 
 def register_profile_routes(app, identity, profiles):
@@ -255,6 +277,30 @@ def register_profile_routes(app, identity, profiles):
             request.state.admin_token, request.headers["x-csrf-token"]
         ):
             return profiles.edit_group(group_number, body, png)
+
+    @app.post(USERS + "/{account}/delete", status_code=204, responses=errors)
+    def delete_user(account: Account, body: ConfirmAccountDeletion, request: Request):
+        require_confirmation("confirm_account", body.confirm_account, account)
+        profiles = service()
+        with identity.profile_edit(
+            request.state.admin_token, request.headers["x-csrf-token"]
+        ):
+            profiles.delete_user(account)
+        return Response(status_code=204)
+
+    @app.post(GROUPS + "/{group_number}/dissolve", status_code=204, responses=errors)
+    def dissolve_group(
+        group_number: GroupNumber, body: ConfirmGroupDissolution, request: Request
+    ):
+        require_confirmation(
+            "confirm_group_number", body.confirm_group_number, group_number
+        )
+        profiles = service()
+        with identity.profile_edit(
+            request.state.admin_token, request.headers["x-csrf-token"]
+        ):
+            profiles.dissolve_group(group_number)
+        return Response(status_code=204)
 
     @app.get(
         USERS + "/{account}/avatar", response_class=Response, responses=image_response

@@ -61,6 +61,9 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
         db.execute("DROP TABLE chat_unread_alerts")
         db.execute("DROP INDEX messages_by_sender_time")
         db.execute("DROP INDEX messages_by_conversation_user_time")
+        db.execute("DROP INDEX chat_groups_active_owner")
+        db.execute("ALTER TABLE chat_groups DROP COLUMN creator")
+        db.execute("ALTER TABLE users DROP COLUMN deleted_at")
         db.execute("ALTER TABLE users DROP COLUMN registered_at")
         db.execute("PRAGMA user_version=11")
     with TestClient(create_app(path)) as reopened:

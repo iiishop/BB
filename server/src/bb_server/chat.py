@@ -83,8 +83,8 @@ MIMES = {
 }
 
 
-class AuthorizedGroupFile(FileResponse):
-    """Pin the file while the membership snapshot still protects its path."""
+class AuthorizedChatFile(FileResponse):
+    """Open the authorized file while the chat transaction protects its path."""
 
     def __init__(self, path, **kwargs):
         self.file = path.open("rb")
@@ -100,7 +100,7 @@ class AuthorizedGroupFile(FileResponse):
 
     async def __call__(self, scope, receive, send):
         # The ASGI server must stream the authorized handle rather than reopen
-        # the name after a concurrent dissolve has unlinked it.
+        # the name after a concurrent dissolution or deletion has unlinked it.
         extensions = dict(scope.get("extensions", {}))
         extensions.pop("http.response.pathsend", None)
         try:
@@ -136,6 +136,7 @@ def readable_media(db, mid, account, *, peer=None, group_id=None):
             or (peer and peer not in participants)
         ):
             fail(404, "not_found")
+        chat_store.direct_peer(db, account, direct_id(row["owner"], row["peer"]))
     else:
         if peer or (group_id and row["group_id"] != group_id):
             fail(404, "not_found")
@@ -738,17 +739,13 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
         variant: Annotated[MediaVariant, Query()] = "original",
         identity=identity_dep,
     ):
-        with connection(path) as db:
-            row = readable_media(db, media_id, identity["account"])
-        if row["group_id"] is None:
-            return download_file(row, request, variant, FileResponse)
         # The writer lock also serializes file lookup with GC on databases
         # opened in WAL mode. Release it as soon as the authorized file is open.
         with connection(path, write=True) as db:
             row = readable_media(db, media_id, identity["account"])
-            return download_file(row, request, variant, AuthorizedGroupFile)
+            return download_file(row, request, variant)
 
-    def download_file(row, request, variant, response_type):
+    def download_file(row, request, variant):
         if variant == "thumb":
             if row["kind"] != "image":
                 fail(415, "unsupported_media_type")
@@ -762,8 +759,10 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
             }
             if etag_matches(request.headers.get("if-none-match"), etag):
                 return Response(status_code=304, headers=headers)
-            return response_type(derivative, media_type=THUMB_MIME, headers=headers)
-        return response_type(
+            return AuthorizedChatFile(
+                derivative, media_type=THUMB_MIME, headers=headers
+            )
+        return AuthorizedChatFile(
             directory / row["id"],
             media_type=row["mime"],
             filename=row["filename"],

@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=15` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=16` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -79,6 +79,10 @@ BB_ADMIN_DATABASE_PATH=./local-admin/admin.db BB_ADMIN_PORT=9001 \
 本站资料接口使用与 `bb-server` 相同的 `BB_DATABASE_PATH` 和 `BB_AVATAR_DIRECTORY`。先启动业务服务，以应用业务库迁移。省略头像目录时仍可启动已有管理功能，资料接口返回 `503 profiles_unconfigured`。用户、群组、活跃群成员分别通过 `GET /admin/api/users`、`GET /admin/api/groups`、`GET /admin/api/groups/{group_number}/members` 按号码升序分页，请将上一页的 `next_cursor` 传给 `after`。最后发言以仍保留的用户消息为准，系统消息不计。注册时间从库版本 15 开始记录，旧账号返回 `null`。
 
 调用 `PATCH /admin/api/users/{account}` 或 `PATCH /admin/api/groups/{group_number}` 可保存昵称或群名及头像。头像使用 `{base64, mime_type}`，原图最多 5 MiB，也可用 `reset_avatar: true` 恢复默认头像。返回的 `avatar_url` 在管理 origin 提供缩略图。群名编辑沿用现有群重命名系统事件，已解散群保留查询且拒绝编辑。字段和错误响应见 `server/contract/admin-openapi.json`。
+
+管理员在二次确认后调用 `POST /admin/api/users/{account}/delete`（`confirm_account`）或 `POST /admin/api/groups/{group_number}/dissolve`（`confirm_group_number`）。确认号码须匹配路径。成功及同一目标重试返回 204，未知目标返回 404，确认号码不符返回 422 `confirmation_mismatch`。
+
+普通用户凭当前 Bearer 会话调用 `POST /me/account/delete`（`confirm_account` 为本人号码）自行注销。账号注销撤销所有会话，清除双方私聊会话和消息，媒体由持久化清理队列回收，并保留仍存在的群内历史发言及作者引用。成功后原会话重试返回 401。群主顺延给本次入群最早的有效成员，创建者独立保留。转让向接任者与其他有效群成员发送结果通知，原待处理申请随管理权移交。只剩该群主时复用解散流程。主动移除群也沿用解散流程，撤销群访问并清除群历史。
 
 运行模式、全部共享状态写入入口、Cloudflare 权限、Arch/Windows 固定操作助手与验证边界见 `docs/contracts/dea469-public-v1.md`。普通用户运行 BB，助手单独经本机系统授权。没有专用云端授权时可使用只读检测和开发替身测试；不能把替身、下载校验或 Windows 请求验证当成真实安装/云端验收。
 

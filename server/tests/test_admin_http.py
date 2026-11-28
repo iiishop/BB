@@ -194,10 +194,10 @@ def test_real_cli_initialization_restart_and_tunnel_target(tmp_path):
             assert new_password.encode() not in path.read_bytes()
 
 
-def register_http_user(api):
+def register_http_user(api, username="Same Tester"):
     password = "Abc123"
     registered = api.post(
-        "/auth/register", json={"username": "Same Tester", "password": password}
+        "/auth/register", json={"username": username, "password": password}
     )
     assert registered.status_code == 201, registered.text
     account = registered.json()["account"]
