@@ -39,7 +39,9 @@ import 'package:bb_client/ui/notifications/notification_center.dart';
 import 'package:bb_client/ui/profile/avatar_picker.dart';
 import 'package:bb_client/ui/profile/group_profile_panel.dart';
 import 'package:bb_client/ui/widgets/profile_avatar.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
@@ -91,6 +93,7 @@ class _UiSocialServer {
   bool paginatedPendingInvalidated = false;
   bool notificationEventPending = false;
   bool notificationEventArrived = false;
+  bool directMessageEventPending = false;
   String notificationEventType = 'notification.available';
   int notificationEventId = 0;
   Completer<void>? holdNoticeRefresh;
@@ -344,6 +347,18 @@ class _UiSocialServer {
           'type': notificationEventType,
           'occurred_at': '2026-11-27T11:13:00Z',
           'notification_id': 'notice-event-added-1',
+        });
+      } else if (directMessageEventPending) {
+        directMessageEventPending = false;
+        nextEventId = ++notificationEventId;
+        events.add(<String, dynamic>{
+          'version': 1,
+          'event_id': nextEventId,
+          'type': 'message.available',
+          'occurred_at': '2026-11-27T11:13:00Z',
+          'message_id': 'ordinary-dm',
+          'peer_account': '10000002',
+          'position': 1,
         });
       } else if (accessRevokedEventPending) {
         accessRevokedEventPending = false;
@@ -914,7 +929,8 @@ void main() {
           child: child!,
         ),
         home: HomeView(
-          user: const AuthUser(account: '10000001', username: 'Alice'),
+          key: ValueKey(session.authGeneration),
+          user: session.user!,
           profile: profile,
           auth: FakeAuthGateway(),
           heartbeat: heartbeat,
@@ -930,9 +946,22 @@ void main() {
     await _settle(tester);
   }
 
-  testWidgets('notice badge follows account totals across the compact tabs', (
-    WidgetTester tester,
-  ) async {
+  Future<void> checkSharedPendingBadge(WidgetTester tester) async {
+    const channel = MethodChannel('bb/desktop_badge');
+    final desktopCounts = <int>[];
+    final bool hasDesktopBadge =
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      expect(call.method, 'setCount');
+      desktopCounts.add(call.arguments as int);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    void expectDesktop(List<int> counts) =>
+        expect(desktopCounts, hasDesktopBadge ? counts : isEmpty);
+
     final Finder nav = find.byKey(HomeView.navNotificationsKey);
     final Finder badge = find.byKey(HomeBottomNavBar.pendingBadgeKey);
     final Finder label = find.descendant(of: nav, matching: find.text('通知'));
@@ -950,7 +979,7 @@ void main() {
     Future<void> changeTotal(
       int total,
       String eventType,
-      String visible,
+      String? visible,
     ) async {
       server.pendingCount = total;
       server.notificationEventType = eventType;
@@ -958,10 +987,14 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await _waitFor(
         tester,
-        () => badgeText(visible).evaluate().isNotEmpty,
-        reason: 'the badge to show $visible',
+        () => visible == null
+            ? badge.evaluate().isEmpty
+            : badgeText(visible).evaluate().isNotEmpty,
+        reason: 'the badge after setting pending total to $total',
       );
-      expectInline(visible);
+      if (visible != null) {
+        expectInline(visible);
+      }
     }
 
     server.pendingCount =
@@ -971,7 +1004,13 @@ void main() {
       {'filter': 'pending', 'limit': 1},
     ]);
     expect(badge, findsNothing);
+    expectDesktop([0, 0]);
+    await changeTotal(1, 'notification.available', '1');
+    expectDesktop([0, 0, 1]);
+    await changeTotal(99, 'notification.available', '99');
+    expectDesktop([0, 0, 1, 99]);
     await changeTotal(100, 'notification.available', '99+');
+    expectDesktop([0, 0, 1, 99, 100]);
     await tester.tap(find.byKey(HomeView.navSpaceKey));
     await _settle(tester);
     expect(find.text('BB空间暂不可用'), findsOneWidget);
@@ -987,6 +1026,19 @@ void main() {
     expect(find.text('BB空间暂不可用'), findsOneWidget);
 
     await changeTotal(1, 'notification.changed', '1');
+    expectDesktop([0, 0, 1, 99, 100, 99, 1]);
+    final int requestsBeforeMessage = server.pendingCountRequests.length;
+    server.directMessageEventPending = true;
+    await tester.pump(const Duration(seconds: 3));
+    await _waitFor(
+      tester,
+      () => !server.directMessageEventPending && transport.inFlight == 0,
+      reason: 'replay of an ordinary direct message',
+    );
+    expect(server.pendingCountRequests, hasLength(requestsBeforeMessage));
+    expectInline('1');
+    expectDesktop([0, 0, 1, 99, 100, 99, 1]);
+
     await tester.tap(nav);
     await _settle(tester);
     expectInline('1');
@@ -1000,6 +1052,7 @@ void main() {
     await _settle(tester);
     expect(server.inviteNoticeRead, isTrue);
     expectInline('1');
+    expectDesktop([0, 0, 1, 99, 100, 99, 1]);
     await tester.tap(find.byKey(HomeView.navChatKey));
     await _settle(tester);
     expectInline('1');
@@ -1018,10 +1071,39 @@ void main() {
     );
     expect(server.executeActions, ['notice-invite-1:accept']);
     expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
+    expectDesktop([0, 0, 1, 99, 100, 99, 1, 0]);
+
+    server.inviteNoticeAccepted = false;
+    await changeTotal(1, 'notification.available', '1');
+    await changeTotal(0, 'notification.changed', null);
+    expectDesktop([0, 0, 1, 99, 100, 99, 1, 0, 1, 0]);
+
+    await changeTotal(100, 'notification.available', '99+');
+    desktopCounts.clear();
+    session.establish(
+      token: 'tok-bob',
+      user: const AuthUser(account: '10000002', username: 'Bob'),
+    );
+    server.pendingCount = 1;
+    await pumpHome(tester, size: const Size(320, 844));
+    expectInline('1');
+    expectDesktop([0, 0, 1]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 35));
-  });
+    expectDesktop([0, 0, 1, 0]);
+  }
+
+  testWidgets(
+    'notice label and desktop badge share the pending total',
+    checkSharedPendingBadge,
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.android,
+    }),
+  );
 
   testWidgets(
     'A1/A4/A5/A6/A10: create solo group from Home, send message with sender attribution, edit profile, navigate member->DM',

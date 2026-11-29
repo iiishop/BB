@@ -4,7 +4,10 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException;
 
 import '../app.dart';
 import '../models/auth_models.dart';
@@ -163,6 +166,7 @@ class _HomeViewState extends State<HomeView>
   String? _selectedConversationId;
   final ValueNotifier<int> _groupsRefresh = ValueNotifier<int>(0);
   final ValueNotifier<int> _noticesRefresh = ValueNotifier<int>(0);
+  static const MethodChannel _desktopBadge = MethodChannel('bb/desktop_badge');
   PendingNoticeCount? _pendingNoticeCount;
   Timer? _groupEventsTimer;
   WebSocket? _groupEventsSocket;
@@ -241,6 +245,7 @@ class _HomeViewState extends State<HomeView>
     _groupsRefresh.dispose();
     _noticesRefresh.dispose();
     _pendingNoticeCount?.dispose();
+    unawaited(_setDesktopBadge(0));
     _foldController.dispose();
     super.dispose();
   }
@@ -253,9 +258,27 @@ class _HomeViewState extends State<HomeView>
 
   void _startPendingNoticeCount() {
     _pendingNoticeCount?.dispose();
+    unawaited(_setDesktopBadge(0));
     final GroupService? groups = widget.groups;
     _pendingNoticeCount = groups == null ? null : PendingNoticeCount(groups);
+    _pendingNoticeCount?.addListener(() {
+      unawaited(_setDesktopBadge(_pendingNoticeCount?.value ?? 0));
+    });
     _refreshPendingNoticeCount();
+  }
+
+  Future<void> _setDesktopBadge(int count) async {
+    if (defaultTargetPlatform != TargetPlatform.windows &&
+        defaultTargetPlatform != TargetPlatform.macOS) {
+      return;
+    }
+    try {
+      await _desktopBadge.invokeMethod<void>('setCount', count);
+    } on MissingPluginException {
+      // The in-app count also works without a registered desktop runner.
+    } on PlatformException catch (error) {
+      debugPrint('Desktop notification badge update failed: ${error.code}');
+    }
   }
 
   void _refreshPendingNoticeCount() =>

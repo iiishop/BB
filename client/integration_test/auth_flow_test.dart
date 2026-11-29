@@ -68,6 +68,38 @@ import 'application_chat_probe.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  const MethodChannel badge = MethodChannel('bb/desktop_badge');
+  testWidgets('DEA-548 Linux has no application icon badge channel', (
+    WidgetTester tester,
+  ) async {
+    await expectLater(
+      badge.invokeMethod<void>('setCount', 1),
+      throwsA(isA<MissingPluginException>()),
+    );
+  }, skip: !Platform.isLinux);
+  testWidgets(
+    'DEA-548 desktop runner accepts pending counts and clears at zero',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      addTearDown(() => badge.invokeMethod<void>('setCount', 0));
+      for (final int count in <int>[1, 12, 100, 1 << 32, 0]) {
+        await badge.invokeMethod<void>('setCount', count);
+      }
+      for (final Object invalid in <Object>[-1, 1.0, true, '1']) {
+        await expectLater(
+          badge.invokeMethod<void>('setCount', invalid),
+          throwsA(
+            isA<PlatformException>().having(
+              (PlatformException error) => error.code,
+              'code',
+              'invalid_count',
+            ),
+          ),
+        );
+      }
+    },
+    skip: !Platform.isWindows && !Platform.isMacOS,
+  );
   testWidgets(
     'DEA-546 unified group rows, history and readonly composer',
     runApplicationChatProbe,
