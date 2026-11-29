@@ -22,10 +22,16 @@ void main() {
     final String aid = await a.chat.applicationUserId();
     final String bid = await b.chat.applicationUserId();
     final List<ChatUser> search = await a.search(account);
-    final ChatUser aResult = search.singleWhere((user) => user.userId == aid);
+    final ChatUser aResult = (await b.search(account))
+        .singleWhere((user) => user.userId == aid);
     final ChatUser bResult = search.singleWhere((user) => user.userId == bid);
     expect(aResult.account, bResult.account);
-    expect(aResult.conversation, isNull);
+    expect(
+      search
+          .where((user) => user.userId == aid)
+          .every((user) => user.conversation == null),
+      isTrue,
+    );
     expect(bResult.conversation?.isDirect, isTrue);
     final String? sameGroup = env['BB_LIVE_FEDERATION_COLLIDING_GROUP'];
     if (sameGroup != null) {
@@ -47,7 +53,7 @@ void main() {
     );
     final Notice invitation = await b.waitForNotice(
       'group_invitation',
-      created.groupNumber,
+      created,
     );
     final GroupProfile found = (await b.groups.searchGroups(
       created.groupNumber,

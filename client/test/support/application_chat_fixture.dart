@@ -133,7 +133,7 @@ class ApplicationChatFixture extends HttpTransport {
     'sender_username': mine ? 'Viewer' : '林麦',
     if (id == appDirect) 'target_account': appSelfAccount,
     if (id == appDirect) 'target_user_id': mine ? appOtherUser : appSelfId,
-    'conversation': reference(id),
+    if (id != appDirect) 'conversation': reference(id),
     'content': [
       {'type': 'text', 'text': text ?? '今晚七点见'},
     ],
@@ -317,7 +317,7 @@ class ApplicationChatFixture extends HttpTransport {
       noticeApproved = true;
       return _json(notice);
     }
-    if (method == 'POST' && path == '/chat/alerts/summary') {
+    if (method == 'POST' && path == '/chat/app/alerts/summary') {
       return _json({'items': [], 'next_cursor': null});
     }
     if (method == 'GET' && path.startsWith('/operations/')) {

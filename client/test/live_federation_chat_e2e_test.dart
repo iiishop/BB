@@ -57,6 +57,16 @@ void main() {
           : null,
     );
     expect(response.replyTo?.messageId, received.id);
+    final MessageContextRecord? quote = await a.shared.loadMessageContext(
+      conversation: bOnA.conversation!,
+      peerUserId: bid,
+      messageId: response.id,
+    );
+    expect(
+      quote?.items.map((item) => item.id),
+      containsAll([direct.id, response.id]),
+    );
+
     expect(
       (await a.conversations()).map((item) => item.conversation),
       contains(bOnA.conversation),
@@ -70,10 +80,7 @@ void main() {
       created.groupNumber,
     )).single;
     await a.groups.applyToGroup(conversation: found.conversation);
-    final Notice notice = await b.waitForNotice(
-      'group_application',
-      created.groupNumber,
-    );
+    final Notice notice = await b.waitForNotice('group_application', created);
     final NoticeAction approve = notice.actions.firstWhere(
       (action) => action.available,
     );
@@ -105,6 +112,15 @@ void main() {
         MentionSendPart(bOnA.account, userId: bid),
       ],
     );
+    final alerts = await b.shared.listConversationAlerts(
+      conversation: created.conversation,
+    );
+    expect(alerts.items.map((alert) => alert.messageId), contains(sent.id));
+    final updated = await b.shared.markConversationAlertsSeen(
+      conversation: created.conversation,
+      messageIds: [sent.id],
+    );
+    expect(updated.unreadMentionCount, 0);
     final ChatMessage reply = await b.chat.api.sendConversationMessage(
       token: b.token,
       conversation: created.conversation,

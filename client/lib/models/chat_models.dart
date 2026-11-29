@@ -679,7 +679,7 @@ class ChatMessage {
   bool isAttachmentKind(AttachmentKind kind) =>
       this.kind == ChatMessageKind.attachment && attachment?.kind == kind;
 
-  factory ChatMessage.fromJson(Object? json) {
+  factory ChatMessage.fromJson(Object? json, {ConversationRef? scope}) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('message must be an object');
     }
@@ -706,6 +706,13 @@ class ChatMessage {
     final DateTime timestamp = parsedTime.toUtc();
 
     final String? bodyFormat = parseBodyFormat(json, kind);
+    final Object? rawConversation = json['conversation'];
+    final ConversationRef? conversation = rawConversation == null
+        ? scope
+        : ConversationRef.fromJson(rawConversation);
+    if (scope != null && conversation != scope) {
+      throw const FormatException('message outside requested conversation');
+    }
 
     if (kind == ChatMessageKind.system) {
       if (json['mention_spans'] != null) {
@@ -717,9 +724,9 @@ class ChatMessage {
       if (json['reply_to'] != null) {
         throw const FormatException('system message cannot carry reply_to');
       }
-      final ConversationRef conversation = ConversationRef.fromJson(
-        json['conversation'],
-      );
+      if (conversation == null) {
+        throw const FormatException('system message missing conversation');
+      }
       final SystemMessageEvent system = SystemMessageEvent.fromJson(
         json['system'],
       );
@@ -739,10 +746,6 @@ class ChatMessage {
     }
 
     final Object? sender = json['sender_account'];
-    final Object? rawConversation = json['conversation'];
-    final ConversationRef? conversation = rawConversation == null
-        ? null
-        : ConversationRef.fromJson(rawConversation);
     final Object? senderUsername = json['sender_username'];
     final Object? target = json['target_account'];
     if (sender is! String) {
@@ -947,7 +950,7 @@ class MessagePage {
   final bool hasMore;
   final SendCapability? sendCapability;
 
-  factory MessagePage.fromJson(Object? json) {
+  factory MessagePage.fromJson(Object? json, {ConversationRef? scope}) {
     if (json is! Map<String, dynamic> ||
         json['items'] is! List ||
         json['next_position'] is! int ||
@@ -956,7 +959,9 @@ class MessagePage {
     }
     return MessagePage(
       items: List<ChatMessage>.unmodifiable(
-        (json['items'] as List).map(ChatMessage.fromJson),
+        (json['items'] as List).map(
+          (item) => ChatMessage.fromJson(item, scope: scope),
+        ),
       ),
       nextPosition: json['next_position'] as int,
       hasMore: json['has_more'] as bool,

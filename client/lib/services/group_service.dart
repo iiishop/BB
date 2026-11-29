@@ -546,7 +546,9 @@ class GroupService {
       conversation: conversation,
     );
     _ensureCurrent(identity);
-    await access?.revoke(identity.account, conversation.id);
+    if (!api.application) {
+      await access?.revoke(identity.account, conversation.id);
+    }
     _ensureCurrent(identity);
     if (profile.revision != null) {
       return _emitGroupUpdate(profile, ticket: ++_profileTicket);
@@ -1852,6 +1854,7 @@ class SharedConversationService {
   Future<MessageContextRecord?> loadMessageContext({
     required ConversationRef conversation,
     required String messageId,
+    String? peerUserId,
     int beforeLimit = 25,
     int afterLimit = 25,
     AuthIdentity? captured,
@@ -1878,12 +1881,26 @@ class SharedConversationService {
       if (record == null) {
         return null;
       }
-      final bool matches = conversation.isGroup
-          ? record.conversation == conversation
-          : (record.conversation == conversation ||
-                (record.conversation == null &&
-                    record.peerAccount ==
-                        conversation.directPeerFor(identity.account)));
+      final bool matches;
+      if (record.conversation != null || conversation.isGroup) {
+        matches = record.conversation == conversation;
+      } else if (api.application) {
+        final String? self = await durableChat?.applicationUserId();
+        matches =
+            self != null &&
+            peerUserId != null &&
+            record.items.isNotEmpty &&
+            record.items.every(
+              (message) =>
+                  (message.senderId == self &&
+                      message.targetUserId == peerUserId) ||
+                  (message.senderId == peerUserId &&
+                      message.targetUserId == self),
+            );
+      } else {
+        matches =
+            record.peerAccount == conversation.directPeerFor(identity.account);
+      }
       if (!matches) {
         throw upstreamMalformed;
       }
@@ -1979,7 +1996,8 @@ class SharedConversationService {
       _metadataCache[key] = metadata;
       return metadata;
     } on AuthFailure catch (failure) {
-      if (conversation.isGroup &&
+      if (!api.application &&
+          conversation.isGroup &&
           (failure.status == 403 || failure.status == 404)) {
         await access.revoke(identity.account, conversation.id);
       }
@@ -2030,7 +2048,8 @@ class SharedConversationService {
       store[key] = media.bytes;
       return media.bytes;
     } on AuthFailure catch (failure) {
-      if (conversation.isGroup &&
+      if (!api.application &&
+          conversation.isGroup &&
           (failure.status == 403 || failure.status == 404)) {
         await access.revoke(identity.account, conversation.id);
       }

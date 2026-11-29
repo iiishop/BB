@@ -159,17 +159,27 @@ void main() {
           .whereType<GroupConversationItem>();
       final direct = (await client.conversations())
           .whereType<DirectConversationItem>();
+      final String? groupAddress = fixture['group_address'] as String?;
+      final String? directAddress = fixture['direct_address'] as String?;
       final String? groupNumber = fixture['group_number'] as String?;
       final String? peerAccount = fixture['peer_account'] as String?;
       final ConversationRef group =
-          (groupNumber == null
+          (groupAddress != null
+                  ? groups.singleWhere(
+                      (item) => item.conversation.id == groupAddress,
+                    )
+                  : groupNumber == null
                   ? groups.single
                   : groups.singleWhere(
                       (item) => item.groupNumber == groupNumber,
                     ))
               .conversation;
       final ConversationRef peer =
-          (peerAccount == null
+          (directAddress != null
+                  ? direct.singleWhere(
+                      (item) => item.conversation.id == directAddress,
+                    )
+                  : peerAccount == null
                   ? direct.single
                   : direct.singleWhere(
                       (item) => item.peerAccount == peerAccount,

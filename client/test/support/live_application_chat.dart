@@ -124,14 +124,15 @@ class LiveApplicationChat {
     }
   }
 
-  Future<Notice> waitForNotice(String type, String groupNumber) async {
+  Future<Notice> waitForNotice(String type, GroupProfile group) async {
     return waitFor(() async {
       final page = await groups.listNotices(limit: 100);
       for (final Notice notice in page.items) {
         if (notice.type == type &&
             notice.isPending &&
-            (notice.link?.id == groupNumber ||
-                notice.text.contains(groupNumber))) {
+            (notice.link?.id == group.groupNumber ||
+                notice.link?.conversation == group.conversation ||
+                notice.text.contains(group.name))) {
           return notice;
         }
       }
@@ -161,8 +162,10 @@ Future<Map<String, dynamic>> control(
   final HttpClient client = HttpClient();
   try {
     final HttpClientRequest request = await client.postUrl(url);
+    final List<int> encoded = utf8.encode(jsonEncode(body));
     request.headers.contentType = ContentType.json;
-    request.write(jsonEncode(body));
+    request.contentLength = encoded.length;
+    request.add(encoded);
     final HttpClientResponse response = await request.close();
     final String raw = await utf8.decoder.bind(response).join();
     if (response.statusCode >= 300) {
