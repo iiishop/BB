@@ -78,7 +78,7 @@ void main() {
     );
   }, skip: !Platform.isLinux);
   testWidgets(
-    'DEA-548 desktop runner accepts unread counts and clears at zero',
+    'DEA-548 desktop runner accepts pending counts and clears at zero',
     (WidgetTester tester) async {
       await tester.pumpWidget(const SizedBox.shrink());
       addTearDown(() => badge.invokeMethod<void>('setCount', 0));

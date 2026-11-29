@@ -42,13 +42,12 @@ bool FlutterWindow::OnCreate() {
       return;
     }
     const auto* arguments = call.arguments();
-    const auto* small = arguments ? std::get_if<int32_t>(arguments) : nullptr;
-    const auto* large = arguments ? std::get_if<int64_t>(arguments) : nullptr;
-    if ((!small && !large) || (small ? *small : *large) < 0) {
+    const auto count = arguments ? arguments->TryGetLongValue() : std::nullopt;
+    if (!count || *count < 0) {
       result->Error("invalid_count", "Expected a non-negative integer.");
       return;
     }
-    badge_count_ = small ? *small : *large;
+    badge_count_ = *count;
     if (taskbar_button_ready_ &&
         FAILED(ApplyTaskbarBadge(GetHandle(), badge_count_))) {
       result->Error("badge_failed", "Could not update the taskbar overlay.");

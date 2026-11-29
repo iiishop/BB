@@ -95,7 +95,8 @@ HRESULT ApplyTaskbarBadge(HWND window, int64_t count) {
       const std::wstring total = std::to_wstring(count);
       HICON icon = CreateBadgeIcon(count > 99 ? L"99+" : total);
       if (icon) {
-        const std::wstring description = L"\u672A\u8BFB\uFF1A" + total;
+        const std::wstring description =
+            L"\u5F85\u5904\u7406\u901A\u77E5\uFF1A" + total;
         status = taskbar->SetOverlayIcon(window, icon, description.c_str());
         // Explorer copies the icon during SetOverlayIcon.
         DestroyIcon(icon);
