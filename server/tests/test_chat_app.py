@@ -42,7 +42,10 @@ def app_nodes(tmp_path):
             bindings[0]["identity"]["instance_id"]
             != bindings[1]["identity"]["instance_id"]
         )
-        yield nodes, api, admins, bindings, routes, drops, business
+        try:
+            yield nodes, api, admins, bindings, routes, drops, business
+        finally:
+            routes.clear()
 
 
 def _request(api, auth, path, body=None, *, status=200, **kwargs):
@@ -448,7 +451,7 @@ def test_application_invite_mentions_and_membership_revocation(tmp_path):
 
 
 def test_application_direct_reply_media_and_account_deletion(tmp_path):
-    with app_nodes(tmp_path) as (_, api, _, _, routes, _, _):
+    with app_nodes(tmp_path) as ((_, b), api, _, _, routes, _, _):
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
         peer = next(
@@ -486,12 +489,22 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
         assert bp.get(source, headers=bh).content == raw
         assert ap.get(source, headers=a2).status_code == 404
 
+        draft = _upload(
+            bp, bh, ref, b"unsent draft", "draft.bin", "application/octet-stream"
+        )
         suspended = routes.pop(DOMAINS[1])
         assert ap.get(source, headers=ah).content == raw
         deleted = bp.post(
             "/me/account/delete", headers=bh, json={"confirm_account": ACCOUNT}
         )
         assert deleted.status_code == 204, deleted.text
+        with connection(b.database) as db:
+            assert (
+                db.execute(
+                    "SELECT 1 FROM chat_app_dm_uploads WHERE id=?", (draft["media_id"],)
+                ).fetchone()
+                is None
+            )
         assert _list(ap, ah)[0]["conversation"] == ref
         routes[DOMAINS[1]] = suspended
         _until(

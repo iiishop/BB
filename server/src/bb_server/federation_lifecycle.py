@@ -39,6 +39,10 @@ def _retire_user(db, instance, user, now):
         key,
     )
     _forget_target(db, "direct", *key)
+    db.execute(
+        "DELETE FROM chat_app_peer_uploads WHERE user_instance=? AND user_id=? AND message_id IS NULL",
+        key,
+    )
     memberships = db.execute(
         """UPDATE federation_group_members SET active=0,revision=revision+1
            WHERE user_instance=? AND user_id=? AND active=1 RETURNING group_id,username""",
