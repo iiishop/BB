@@ -116,10 +116,11 @@ test('DEA-541/542 admin UI: real A/B/C federation pairing, 4-word SAS, 2B rebind
     await expect(pageC.getByText('503 instance_unavailable')).toBeVisible();
     await pageC.screenshot({ path: '.evidence/federation/01-node-c-unavailable.png', fullPage: true });
 
-    // 2. Node A & Node B login and navigate to 跨服互联 (after Home, 配置)
+    // 2. Node A & Node B login and navigate to 跨服互联
     await loginAndRotatePassword(pageA, endpoints.a_admin, 'Synthetic-NodeA-E2E-123!');
-    await expect(pageA.locator('nav .nav__link')).toHaveCount(3);
-    await expect(pageA.locator('nav .nav__link').nth(2)).toHaveText('跨服互联');
+    await expect(pageA.locator('nav .nav__link')).toHaveText([
+      'Home', '配置', '用户与群组', '跨服互联',
+    ]);
     await pageA.getByRole('link', { name: '跨服互联', exact: true }).click();
     await expect(pageA.getByRole('heading', { name: '跨服互联' })).toBeVisible();
     await expect(pageA.getByText('尚未绑定公网域名')).toBeVisible();
