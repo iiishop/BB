@@ -521,17 +521,17 @@ def test_failed_update_recovers_config_sessions_and_received_data(
         cookie = admin.cookies.get(COOKIE)
         if failure == "migration":
             source = remote / "server/src/bb_server/storage.py"
+            code = source.read_text()
+            version = f"SCHEMA_VERSION = {SCHEMA_VERSION}"
+            migration_list_end = "        ]:\n"
+            assert code.count(version) == code.count(migration_list_end) == 1
             source.write_text(
-                source.read_text()
-                .replace(
-                    f"SCHEMA_VERSION = {SCHEMA_VERSION}",
-                    f"SCHEMA_VERSION = {SCHEMA_VERSION + 1}",
-                    1,
-                )
-                .replace(
-                    "        ]:\n            if version >= number:",
+                code.replace(
+                    version, f"SCHEMA_VERSION = {SCHEMA_VERSION + 1}", 1
+                ).replace(
+                    migration_list_end,
                     f'            ({SCHEMA_VERSION + 1}, "isolated_failure.sql"),\n'
-                    "        ]:\n            if version >= number:",
+                    + migration_list_end,
                     1,
                 )
             )
