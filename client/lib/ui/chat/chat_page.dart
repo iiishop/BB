@@ -2459,6 +2459,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _saveAs(Attachment attachment) async {
+    if (_saveService.usesAndroidAttachmentStorage) {
+      await _saveAndroidAttachment(attachment, chooseLocation: true);
+      return;
+    }
     try {
       final String? path = await MediaActions.pickSaveLocation(
         attachment.filename,
@@ -2482,6 +2486,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _download(Attachment attachment) async {
+    if (_saveService.usesAndroidAttachmentStorage) {
+      await _saveAndroidAttachment(attachment, chooseLocation: false);
+      return;
+    }
     if (_busyMedia.contains(attachment.mediaId)) {
       return;
     }
@@ -2504,6 +2512,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _snack(failure.message);
     } catch (_) {
       _snack('下载失败');
+    } finally {
+      _setBusy(attachment.mediaId, false);
+    }
+  }
+
+  Future<void> _saveAndroidAttachment(
+    Attachment attachment, {
+    required bool chooseLocation,
+  }) async {
+    if (_busyMedia.contains(attachment.mediaId)) {
+      return;
+    }
+    _setBusy(attachment.mediaId, true);
+    try {
+      final MediaSaveResult result = await _saveService.saveAndroidAttachment(
+        attachment,
+        chooseLocation: chooseLocation,
+      );
+      if (result.status == MediaSaveStatus.cancelled) {
+        return;
+      }
+      final Uri? uri = result.contentUri;
+      _snack(
+        result.message,
+        action: uri == null
+            ? null
+            : SnackBarAction(
+                label: '打开',
+                onPressed: () async {
+                  final String? message = await _saveService
+                      .openAndroidAttachment(uri, attachment.mimeType);
+                  if (message != null) {
+                    _snack(message);
+                  }
+                },
+              ),
+      );
     } finally {
       _setBusy(attachment.mediaId, false);
     }
@@ -2832,12 +2877,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     });
   }
 
-  void _snack(String message) {
+  void _snack(String message, {SnackBarAction? action}) {
     if (!mounted) {
       return;
     }
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   /// Last confirmed presence from the shared directory, else the snapshot the

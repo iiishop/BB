@@ -3,9 +3,7 @@
          release build needs INTERNET too; the Flutter template only declares it
          for debug/profile, which silently breaks installed release APKs. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Saving a chat image/video into the system gallery (DEA-471). Android
-         10+ writes through MediaStore without a storage permission; 9 and
-         below still need the legacy write grant, requested at runtime. -->
+    <!-- Android 9 and older require a runtime grant to write to public storage. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
@@ -54,6 +52,15 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
+        </provider>
+        <provider
+            android:name=".AttachmentFileProvider"
+            android:authorities="${applicationId}.attachments"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/attachment_paths" />
         </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
