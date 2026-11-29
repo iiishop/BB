@@ -7,6 +7,14 @@
     <title>BB 管理</title>
   </head>
   <body>
+    <svg width="0" height="0" class="theme-defs" aria-hidden="true">
+      <defs>
+        <filter id="bb-admin-ink" x="-8%" y="-12%" width="116%" height="124%">
+          <feTurbulence type="fractalNoise" baseFrequency=".047" numOctaves="2" seed="7" />
+          <feDisplacementMap in="SourceGraphic" scale="1.25" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </defs>
+    </svg>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -27,6 +27,13 @@ npm run test:e2e:profiles  # 真实 bb-admin、bb-server 和隔离资料库，�
 `npm run verify` 依次执行 typecheck、test、build。CI 由 Forge 从仓库根接线；
 本目录不修改共享 CI。
 
+## Corner Cafe 样式
+
+共享控件使用 `src/style.css` 中的暖纸、墨线与语义色，配合 `index.html` 中只作用于
+装饰描边的 SVG 滤镜。桌面外壳使用深色导航栏与暖纸顶栏；已有表单、状态胶囊、
+凭据弹窗和计划确认复用这些样式；
+不加载外部字体或演示资源，不改变原有路由和操作契约。
+
 ## 数据与安全约定
 
 - 管理会话是 `HttpOnly` Cookie；CSRF 只保存在内存，刷新时重新 `GET /admin/api/session`。

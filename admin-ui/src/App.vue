@@ -4,11 +4,17 @@ import { useRoute } from 'vue-router';
 import AppSidebar from './components/AppSidebar.vue';
 import { useAdminState } from './stores/context';
 
-const { authenticated, restoring } = useAdminState();
+const { authenticated, restoring, session } = useAdminState();
 const route = useRoute();
 
 // Forced password change is a closed gate: no sidebar or other navigation.
-const bare = computed(() => !authenticated.value || route.name === 'change-password');
+const authRoute = computed(() => route.name === 'login' || route.name === 'change-password');
+const bare = computed(() => !authenticated.value || authRoute.value);
+const section = computed(() => {
+  if (route.name === 'home') return { area: '管理概览 / Overview', label: 'Home' };
+  if (route.name === 'config') return { area: '管理设置 / Settings', label: '配置' };
+  return null;
+});
 </script>
 
 <template>
@@ -22,11 +28,21 @@ const bare = computed(() => !authenticated.value || route.name === 'change-passw
     </div>
   </div>
   <div v-else-if="bare" class="auth-frame">
-    <RouterView />
+    <RouterView v-if="authRoute" />
   </div>
   <div v-else class="shell" :class="{ 'shell--profiles': route.name === 'profiles' }">
     <AppSidebar />
     <main class="main">
+      <header v-if="section" class="workspace-top">
+        <div class="workspace-top__section">
+          <span class="eyebrow">{{ section.area }}</span>
+          <strong>{{ section.label }}</strong>
+        </div>
+        <div class="workspace-top__identity">
+          <span class="chip">仅本机</span>
+          <strong>{{ session?.username }}</strong>
+        </div>
+      </header>
       <RouterView />
     </main>
   </div>

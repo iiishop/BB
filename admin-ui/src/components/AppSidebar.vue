@@ -39,8 +39,8 @@ async function signOut() {
 
     <div class="sidebar__footer">
       <div class="sidebar__identity">
-        <strong>{{ session?.username ?? 'admin' }}</strong>
         <span>本机管理员</span>
+        <strong>{{ session?.username ?? 'admin' }}</strong>
       </div>
       <button type="button" class="btn btn--quiet" :disabled="busy === 'logout'" @click="signOut">
         {{ busy === 'logout' ? '正在退出…' : '退出登录' }}
