@@ -1,7 +1,7 @@
 name: bb_client
 description: "BB social platform — Flutter client (desktop + Android)."
 publish_to: 'none'
-version: 0.4.4+32
+version: 4.4.4+33
 environment:
   sdk: ^3.13.7
 
