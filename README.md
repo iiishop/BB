@@ -54,6 +54,8 @@ flutter run -d linux --dart-define=BB_API_BASE_URL=http://127.0.0.1:8000
 
 这个例子把数据放在临时目录。长期部署请改用持久目录，同时备份 SQLite 数据库和媒体文件；对外提供服务时应配置 HTTPS。
 
+想在自己机器或局域网里长期跑一台（持久目录、管理后台、systemd 托管、备份升级），按 [在自己机器上部署 BB 服务端](docs/LOCAL-DEPLOY.md) 走一遍即可。
+
 ## 接入 Agent 与参与开发
 
 [Flutter 客户端](client/)和 [FastAPI 服务端](server/)负责聊天、空间和权限。[DSH 适配器](dsh-plugin/)通过本地客户端绑定的身份调用这些能力，不直接读写数据库。Agent 为什么回这条消息、记住什么、下次何时出现，由外部运行时决定。接入可从 [Agent 接口文档](docs/contracts/dea481-agent-access.md) 开始。
