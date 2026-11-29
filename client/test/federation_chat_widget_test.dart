@@ -83,6 +83,7 @@ class _Stage3MockServer {
   bool confirmPendingOnList = false;
   bool groupHistoryUnavailable = false;
   int? missingCachedGroupPosition;
+  final List<int> cachedForwardCursors = <int>[];
   bool requireCachedHistoryReverification = false;
   bool mediaUnavailable = false;
   bool corruptNextMediaChunk = false;
@@ -498,6 +499,10 @@ class _Stage3MockServer {
       }
       final int? after = body?['after_position'] as int?;
       final int? before = body?['before_position'] as int?;
+      final int limit = body?['limit'] as int? ?? 20;
+      if (before == null) {
+        cachedForwardCursors.add(after ?? 0);
+      }
       final int minPos = (after != null && after > groupVisibleAfter)
           ? after
           : groupVisibleAfter;
@@ -509,18 +514,25 @@ class _Stage3MockServer {
                 (before == null || (m['position'] as int) < before),
           )
           .toList();
-      final int cursor = visible.isNotEmpty
-          ? visible.last['position'] as int
-          : minPos;
+      final int start = before == null || visible.length <= limit
+          ? 0
+          : visible.length - limit;
+      final List<Map<String, dynamic>> page = visible
+          .skip(start)
+          .take(limit)
+          .toList();
+      final int cursor = page.isEmpty
+          ? before ?? minPos
+          : (before == null ? page.last : page.first)['position'] as int;
       await _json(request, 200, <String, dynamic>{
         'grant': <String, dynamic>{
           'active': groupActive,
           'revision': groupGrantRevision,
           'visible_after': groupVisibleAfter,
         },
-        'items': visible,
+        'items': page,
         'next_position': cursor,
-        'has_more': false,
+        'has_more': visible.length > limit,
       });
       return;
     }
@@ -1297,6 +1309,91 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    for (final (String mode, int count) in <(String, int)>[
+      ('offline', 501),
+      ('unpaired', 501),
+      ('unpaired', 500),
+    ]) {
+      testWidgets('Stage 4 reads all $count cached group messages when $mode', (
+        WidgetTester tester,
+      ) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        server.groupSendAccess = mode;
+        server.groupHistoryUnavailable = true;
+        server.groupMessages
+          ..clear()
+          ..addAll(<Map<String, dynamic>>[
+            for (int position = 1; position <= count + 1; position += 1)
+              <String, dynamic>{
+                'id': 'gm-$position',
+                'position': position,
+                'created_at': '2026-11-28T21:00:00Z',
+                'author': _remotePeer.toJson(),
+                'kind': 'text',
+                'text': 'cached-$position',
+                'mentions': <Object>[],
+              },
+          ]);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: FederatedGroupChatPage(
+              groups: groups,
+              group: const FederatedGroupRef(
+                instanceId: _peerBInstanceId,
+                groupId: _remoteGroupId,
+              ),
+              name: '缓存群聊',
+              localInstanceId: _localInstanceId,
+            ),
+          ),
+        );
+        final Finder refresh = find.byKey(FederatedGroupChatPage.refreshKey);
+        for (
+          int wait = 0;
+          wait < 30 && tester.widget<IconButton>(refresh).onPressed == null;
+          wait += 1
+        ) {
+          await _settle(tester, rounds: 6);
+        }
+        expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+        expect(find.text('cached-1'), findsNothing);
+        expect(find.text('cached-2'), findsOneWidget);
+        expect(server.cachedForwardCursors, hasLength(25));
+        expect(
+          tester
+              .widget<TextField>(find.byKey(FederatedGroupChatPage.inputKey))
+              .enabled,
+          mode != 'unpaired',
+        );
+
+        final Finder scrollable = find
+            .descendant(
+              of: find.byKey(FederatedGroupChatPage.listKey),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final Finder last = find.text('cached-${count + 1}');
+        for (int drag = 0; drag < 160 && last.evaluate().isEmpty; drag += 1) {
+          await tester.drag(scrollable, const Offset(0, -600));
+          await tester.pump(const Duration(milliseconds: 30));
+          final ScrollPosition position = tester
+              .state<ScrollableState>(scrollable)
+              .position;
+          if (position.extentAfter <= position.viewportDimension) {
+            await _settle(tester, rounds: 3);
+          }
+        }
+        expect(last, findsOneWidget);
+        expect(
+          server.cachedForwardCursors.where((cursor) => cursor == 501),
+          hasLength(count > 500 ? 1 : 0),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 8);
+      });
+    }
 
     testWidgets(
       'Stage 4 cold-start recovers /groups/sessions + /cached-history (409 re-pair) and unpair greys out DM/Group composers while preserving confirmed history',

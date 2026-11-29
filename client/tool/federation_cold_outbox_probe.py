@@ -1,4 +1,4 @@
-"""Run cold-start cancellation and group catch-up on isolated loopback A/B/C.
+"""Run cancellation, group catch-up and cached history on isolated loopback A/B/C.
 
 Run from the repository root:
 uv run --project server --locked python client/tool/federation_cold_outbox_probe.py
@@ -25,7 +25,7 @@ from test_federation_recovery import _until, recovery_nodes
 def main():
     with (
         TemporaryDirectory(prefix="bb-cold-outbox-") as tmp,
-        recovery_nodes(Path(tmp)) as (nodes, _, apis, _, bindings, routes, _, _),
+        recovery_nodes(Path(tmp)) as (nodes, _, apis, admins, bindings, routes, _, _),
     ):
         _, b, _ = nodes
         ap, bp, cp = apis
@@ -63,6 +63,28 @@ def main():
         decoy_group = make_group("30000002", "decoy")
         gap_group = make_group("30000003", "gap-initial")
         assert _send(bp, bh, gap_group, "gap-last-read")["position"] == 2
+        tail_group = {
+            "instance_id": bid,
+            "group_id": _group(b, bp, bh, "30000004", "cached-tail"),
+        }
+        _send(bp, bh, tail_group, "cache-before-join")
+        _enroll(bp, bh, ap, ah, tail_group)
+        for number in range(1, 502):
+            assert (
+                _send(bp, bh, tail_group, f"cache-tail-{number}")["position"]
+                == number + 1
+            )
+        for cursor in range(1, 502, 20):
+            _history(ap, ah, tail_group, after_position=cursor, limit=20)
+        assert (
+            _call(
+                ap,
+                "/groups/cached-history",
+                {"group": tail_group, "after_position": 501},
+                ah,
+            )["items"][0]["text"]
+            == "cache-tail-501"
+        )
         _enroll(bp, bh, ap, other, group)
         _enroll(bp, bh, cp, ch, group)
         _send(bp, bh, group, "old-group-other-account")
@@ -114,6 +136,10 @@ def main():
 
         actions = {
             "/offline": go_offline,
+            "/online": lambda: routes.update({DOMAINS[1]: b.port}),
+            "/unpair": lambda: nodes[0].write(
+                admins[0], "/peers/unpair", {"instance_id": bid}
+            ),
             "/restore-with-group-gap": restore_with_group_gap,
             "/restore-direct": lambda: restore_and_check(
                 "direct",
@@ -140,6 +166,7 @@ def main():
                 "control_url": url,
                 "local_instance_id": aid,
                 "gap_group": gap_group,
+                "tail_group": tail_group,
                 "direct": direct,
                 "group": {
                     "primary": group_key,
@@ -156,7 +183,7 @@ def main():
                     "expanded",
                     "test/live_federation_recovery_media_e2e_test.dart",
                     "--name",
-                    "live A-B-C (cold outbox|group catch-up)",
+                    "live A-B-C (cold outbox|group catch-up|cached tail)",
                 ],
                 cwd=ROOT / "client",
                 env={

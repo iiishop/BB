@@ -861,6 +861,96 @@ void main() {
     skip: coldOutboxFixture == null,
   );
 
+  for (final bool unpaired in <bool>[false, true]) {
+    testWidgets(
+      'live A-B-C cached tail: ${unpaired ? 'unpaired' : 'offline'}',
+      (WidgetTester tester) async {
+        final Map<String, dynamic> fixture =
+            jsonDecode(coldOutboxFixture!) as Map<String, dynamic>;
+        final Uri control = Uri.parse(fixture['control_url'] as String);
+        final _LiveClientHarness device = (await tester.runAsync(
+          () => _LiveClientHarness.login(
+            baseUri: Uri.parse(fixture['a_url'] as String),
+            account: fixture['account'] as String,
+            password: fixture['password'] as String,
+          ),
+        ))!;
+        addTearDown(device.dispose);
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.runAsync(
+          () => _ctrlPost(control, unpaired ? '/unpair' : '/offline'),
+        );
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: FederatedGroupChatPage(
+                groups: device.groups,
+                group: FederatedGroupRef.fromJson(fixture['tail_group']),
+                name: '缓存分页回归群',
+                localInstanceId: fixture['local_instance_id'] as String,
+              ),
+            ),
+          );
+          final Finder refresh = find.byKey(FederatedGroupChatPage.refreshKey);
+          for (
+            int wait = 0;
+            wait < 30 && tester.widget<IconButton>(refresh).onPressed == null;
+            wait += 1
+          ) {
+            await _settle(tester, rounds: 6);
+          }
+          expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+          expect(find.text('cache-tail-1'), findsOneWidget);
+          expect(find.text('cache-before-join'), findsNothing);
+          expect(
+            find.byKey(
+              unpaired
+                  ? FederatedGroupChatPage.unpairedBannerKey
+                  : FederatedGroupChatPage.offlineBannerKey,
+            ),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<TextField>(find.byKey(FederatedGroupChatPage.inputKey))
+                .enabled,
+            !unpaired,
+          );
+
+          final Finder scrollable = find
+              .descendant(
+                of: find.byKey(FederatedGroupChatPage.listKey),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          final Finder last = find.text('cache-tail-501');
+          for (int drag = 0; drag < 160 && last.evaluate().isEmpty; drag += 1) {
+            await tester.drag(scrollable, const Offset(0, -600));
+            await tester.pump(const Duration(milliseconds: 30));
+            final ScrollPosition position = tester
+                .state<ScrollableState>(scrollable)
+                .position;
+            if (position.extentAfter <= position.viewportDimension) {
+              await _settle(tester, rounds: 3);
+            }
+          }
+          expect(last, findsOneWidget);
+          expect(find.text('加载更多缓存消息'), findsNothing);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _settle(tester, rounds: 8);
+          if (!unpaired) {
+            await tester.runAsync(() => _ctrlPost(control, '/online'));
+          }
+        }
+      },
+      skip: coldOutboxFixture == null,
+    );
+  }
+
   final String? lifecycleFixture =
       Platform.environment['BB_LIVE_LIFECYCLE_FIXTURE_JSON'];
   testWidgets('live A-B-C lifecycle: reopen after remote deletion', (

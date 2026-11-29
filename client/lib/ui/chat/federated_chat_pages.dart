@@ -1006,6 +1006,7 @@ class FederatedGroupChatPage extends StatefulWidget {
 
 class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   final TextEditingController _inputController = TextEditingController();
+  final ScrollController _historyScroll = ScrollController();
   final List<FederatedGroupMessage> _messages = <FederatedGroupMessage>[];
   final List<_PendingGroupSend> _pendingFailed = <_PendingGroupSend>[];
   final Map<String, FederatedTrackedOutboxEntry> _queuedById =
@@ -1019,6 +1020,9 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   FederatedSendAccess _sendAccess = FederatedSendAccess.available;
 
   int _historyThrough = 0;
+  int? _nextCachedAfter;
+  bool _readingCache = false;
+  bool _cachePageFailed = false;
   bool _canLoadOlder = false;
   bool _loading = true;
   bool _loadingOlder = false;
@@ -1031,6 +1035,13 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   Timer? _pollTimer;
 
   bool get _canQueue => !_revoked && _sendAccess.allowsInput;
+
+  bool get _browsingCache =>
+      _isRemoteGroupHost &&
+      (_hostOffline || _sendAccess == FederatedSendAccess.unpaired);
+
+  bool get _canLoadMoreCached =>
+      !_revoked && _browsingCache && _nextCachedAfter != null;
 
   String? get _effectiveLocalInstanceId =>
       widget.localInstanceId ??
@@ -1073,6 +1084,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   @override
   void initState() {
     super.initState();
+    _historyScroll.addListener(_loadMoreCachedOnScroll);
     _restoreLocalDrafts();
     unawaited(_initialLoad());
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -1085,6 +1097,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _historyScroll.dispose();
     _inputController.dispose();
     super.dispose();
   }
@@ -1161,13 +1174,32 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     }
   }
 
-  Future<void> _loadCachedHistorySafe() async {
-    if (!_isRemoteGroupHost) {
+  void _loadMoreCachedOnScroll() {
+    if (!_canLoadMoreCached ||
+        _loading ||
+        _readingCache ||
+        _cachePageFailed ||
+        !_historyScroll.hasClients) {
       return;
     }
+    final ScrollPosition position = _historyScroll.position;
+    if (position.extentAfter <= position.viewportDimension) {
+      unawaited(_loadCachedHistorySafe(more: true));
+    }
+  }
+
+  Future<void> _loadCachedHistorySafe({bool more = false}) async {
+    if (!_isRemoteGroupHost || _readingCache || (more && !_canLoadMoreCached)) {
+      return;
+    }
+    _readingCache = true;
+    if (more) {
+      setState(() => _cachePageFailed = false);
+    }
     try {
-      int? cursor;
-      for (int p = 0; p < 25; p += 1) {
+      int? cursor = more ? _nextCachedAfter : null;
+      final int pageCount = more ? 1 : 25;
+      for (int p = 0; p < pageCount; p += 1) {
         final FederatedGroupHistoryPage page = await widget.groups
             .fetchFederatedCachedGroupHistory(
               group: widget.group,
@@ -1181,23 +1213,53 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
           _markRevoked();
           return;
         }
+        final FederatedGroupGrant? previousGrant = _grant;
+        if (previousGrant != null &&
+            page.grant.revision < previousGrant.revision) {
+          return;
+        }
+        final bool grantChanged =
+            previousGrant != null &&
+            (page.grant.revision != previousGrant.revision ||
+                page.grant.visibleAfter != previousGrant.visibleAfter);
         _applyGrantAndItems(page, forwardFrom: cursor ?? 0, cached: true);
-        cursor = page.nextPosition;
-        if (!page.hasMore || page.items.isEmpty) {
+        if (grantChanged &&
+            cursor != null &&
+            cursor > page.grant.visibleAfter) {
+          cursor = page.grant.visibleAfter;
+        } else {
+          cursor = page.hasMore && page.nextPosition > (cursor ?? 0)
+              ? page.nextPosition
+              : null;
+        }
+        _nextCachedAfter = cursor;
+        _cachePageFailed = false;
+        if (cursor == null) {
           break;
         }
       }
     } on AuthFailure catch (failure) {
+      if (!mounted || _revoked) {
+        return;
+      }
+      _cachePageFailed = more;
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
+      } else if (more && failure.status == 404) {
+        _markRevoked();
       } else if (failure.status == 409 &&
           failure.code == 'membership_verification_required') {
-        if (mounted && _sendAccess != FederatedSendAccess.unpaired) {
+        if (_sendAccess != FederatedSendAccess.unpaired) {
           setState(() => _sendAccess = FederatedSendAccess.checking);
         }
       }
     } catch (_) {
-      // Cached history optional before live check.
+      _cachePageFailed = more;
+    } finally {
+      _readingCache = false;
+      if (more && mounted && !_revoked) {
+        setState(() {});
+      }
     }
   }
 
@@ -1479,7 +1541,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     }
     setState(() => _loadingOlder = true);
     try {
-      final FederatedGroupHistoryPage page = _hostOffline && _isRemoteGroupHost
+      final FederatedGroupHistoryPage page = _browsingCache
           ? await widget.groups.fetchFederatedCachedGroupHistory(
               group: widget.group,
               beforePosition: earliest,
@@ -1554,6 +1616,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
           previousGrant.revision != page.grant.revision ||
           previousGrant.visibleAfter != page.grant.visibleAfter) {
         _historyThrough = page.grant.visibleAfter;
+        _nextCachedAfter = null;
         if (previousGrant != null) {
           _messages.clear();
           _replyTarget = null;
@@ -1606,6 +1669,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     setState(() {
       _revoked = true;
       _historyThrough = 0;
+      _nextCachedAfter = null;
       _loading = false;
       _loadingOlder = false;
       _messages.clear();
@@ -2111,6 +2175,12 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     final List<FederatedTrackedOutboxEntry> queuedList = _queuedById.values
         .toList();
     final bool canCompose = !_revoked && _sendAccess.allowsInput;
+    final bool canLoadMoreCached = _canLoadMoreCached;
+    final int timelineCount =
+        (_canLoadOlder ? 1 : 0) +
+        _messages.length +
+        queuedList.length +
+        _pendingFailed.length;
     return Scaffold(
       backgroundColor: AppColors.paper,
       appBar: AppBar(
@@ -2175,7 +2245,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
             key: FederatedGroupChatPage.refreshKey,
             tooltip: '刷新群消息',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loading || _revoked
+            onPressed: _loading || _readingCache || _revoked
                 ? null
                 : () => unawaited(_initialLoad()),
           ),
@@ -2308,14 +2378,29 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                   )
                 : ListView.builder(
                     key: FederatedGroupChatPage.listKey,
+                    controller: _historyScroll,
                     padding: const EdgeInsets.all(AppSpacing.md),
-                    itemCount:
-                        (_canLoadOlder ? 1 : 0) +
-                        _messages.length +
-                        queuedList.length +
-                        _pendingFailed.length,
+                    itemCount: timelineCount + (canLoadMoreCached ? 1 : 0),
                     itemBuilder: (BuildContext context, int index) {
                       int cursor = index;
+                      if (index == timelineCount) {
+                        return Center(
+                          child: OutlinedButton(
+                            onPressed: _loading || _readingCache
+                                ? null
+                                : () => unawaited(
+                                    _loadCachedHistorySafe(more: true),
+                                  ),
+                            child: Text(
+                              _readingCache
+                                  ? '正在加载…'
+                                  : _cachePageFailed
+                                  ? '重试加载缓存消息'
+                                  : '加载更多缓存消息',
+                            ),
+                          ),
+                        );
+                      }
                       if (_canLoadOlder) {
                         if (cursor == 0) {
                           return Center(
