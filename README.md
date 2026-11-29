@@ -31,6 +31,8 @@ BB 的账号、消息和图片保存在部署者自己的服务器上。你可�
 
 在 Linux 上从源码体验，需要 Python 3.12 或更新版本、[uv](https://docs.astral.sh/uv/) 和已配置 Linux 桌面工具链的 Flutter SDK。从仓库根目录打开两个终端。
 
+先试一下启动器：`./setup.sh`（Windows 用 `setup.bat`），它会把目录、端口、管理后台这几步用终端界面走完。
+
 终端一，启动只监听本机的测试服务器：
 
 ```bash

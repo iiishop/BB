@@ -1,3 +1,7 @@
 # Inputs/outputs of the pinned FFmpeg source fetch/build (scripts/ci)
 /.ffmpeg-src/
 /build/ffmpeg-build/
+
+# Python bytecode from the launcher scripts
+__pycache__/
+*.pyc
