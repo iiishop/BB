@@ -132,9 +132,13 @@ def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
         local, home, remote = _joined(a, b, ap, bp, ah, bh)
         local_item = _send(ap, ah, local, "local")
         first = _send(bp, bh, home, "sent-at-home")
-        answer = _send(ap, ah, remote, "sent-away", reply_to_message_id=first["id"])
+        # The reply picker gets its target from this authenticated transcript.
+        (visible,) = _history(ap, ah, remote)["items"]
+        assert visible["id"] == first["id"]
+        answer = _send(ap, ah, remote, "sent-away", reply_to_message_id=visible["id"])
+        assert answer["reply_to"]["preview"] == "sent-at-home"
         assert (
-            _send(ap, ah, remote, "sent-away", reply_to_message_id=first["id"])
+            _send(ap, ah, remote, "sent-away", reply_to_message_id=visible["id"])
             == answer
         )
         home_history = _history(bp, bh, home)
