@@ -767,23 +767,27 @@ class _ChatComposerState extends State<ChatComposer> {
     _persistDraft();
   }
 
-  Future<void> _pasteFromClipboard() =>
-      InstallSafetyGate.instance.protect(_pasteFromClipboardPrepared);
+  Future<void> _pasteFromClipboard({bool textOnly = false}) => InstallSafetyGate
+      .instance
+      .protect(() => _pasteFromClipboardPrepared(textOnly: textOnly));
 
-  Future<void> _pasteFromClipboardPrepared() async {
+  Future<void> _pasteFromClipboardPrepared({required bool textOnly}) async {
     if (!widget.enabled || _pasting) {
       return;
     }
     _pasting = true;
     try {
-      final ClipboardPaste paste = await widget.clipboard.read();
-      if (!mounted) {
+      final ClipboardPaste paste = textOnly
+          ? const ClipboardPaste()
+          : await widget.clipboard.read();
+      if (!mounted || !widget.enabled) {
         return;
       }
       final List<String> problems = List<String>.of(paste.problems);
       if (paste.files.isEmpty) {
         if (problems.isEmpty) {
-          await _pasteText();
+          final String? problem = await _pasteText();
+          if (problem != null) problems.add(problem);
         }
       } else {
         for (final PickedMedia picked in paste.files) {
@@ -830,17 +834,39 @@ class _ChatComposerState extends State<ChatComposer> {
     return _addAttachment(picked);
   }
 
-  /// Plain text pastes through the editor, preserving the current selection.
-  Future<void> _pasteText() =>
-      InstallSafetyGate.instance.protect(_pasteTextPrepared);
-
-  Future<void> _pasteTextPrepared() async {
+  Future<String?> _pasteText() async {
     final ClipboardData? data = await Clipboard.getData(Clipboard.kTextPlain);
     final String? text = data?.text;
-    if (!mounted || text == null || text.isEmpty) {
-      return;
+    if (!mounted || !widget.enabled || text == null || text.isEmpty) {
+      return null;
+    }
+    final PickedMedia? attachment = attachmentForClipboardText(text);
+    if (attachment != null) {
+      return _addPasted(attachment);
     }
     _insertAtSelection(text);
+    return null;
+  }
+
+  Widget _buildPasteMenu(BuildContext context, EditableTextState editor) {
+    if (!_isDesktop) {
+      return MarkdownFocusEditor.defaultContextMenu(context, editor);
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editor.contextMenuAnchors,
+      buttonItems: [
+        for (final item in editor.contextMenuButtonItems)
+          if (item.type == ContextMenuButtonType.paste)
+            item.copyWith(
+              onPressed: () {
+                editor.hideToolbar();
+                unawaited(_pasteFromClipboard(textOnly: true));
+              },
+            )
+          else
+            item,
+      ],
+    );
   }
 
   void _insertAtSelection(String text) {
@@ -872,6 +898,14 @@ class _ChatComposerState extends State<ChatComposer> {
     final bool control = keyboard.isControlPressed;
     final bool alt = keyboard.isAltPressed;
     final bool meta = keyboard.isMetaPressed;
+    final bool shift = keyboard.isShiftPressed;
+    final bool platformTextPaste =
+        _isDesktop &&
+        !control &&
+        !alt &&
+        (Platform.isMacOS
+            ? key == LogicalKeyboardKey.keyV && meta && !shift
+            : key == LogicalKeyboardKey.insert && shift && !meta);
     if (event is KeyRepeatEvent) {
       if (_isDesktopMentionPickerOpen && !_controller.value.composing.isValid) {
         if (key == LogicalKeyboardKey.arrowDown) {
@@ -887,7 +921,8 @@ class _ChatComposerState extends State<ChatComposer> {
           !_expanded &&
           (key == LogicalKeyboardKey.enter ||
               key == LogicalKeyboardKey.numpadEnter);
-      final bool isPasteKey = key == LogicalKeyboardKey.keyV && control;
+      final bool isPasteKey =
+          (key == LogicalKeyboardKey.keyV && control) || platformTextPaste;
       return isSendKey || isPasteKey
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
@@ -931,12 +966,13 @@ class _ChatComposerState extends State<ChatComposer> {
       _clearReplyTarget();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.keyV &&
-        control &&
-        !alt &&
-        !meta &&
-        !keyboard.isShiftPressed) {
-      unawaited(_pasteFromClipboard());
+    if ((key == LogicalKeyboardKey.keyV &&
+            control &&
+            !alt &&
+            !meta &&
+            !shift) ||
+        platformTextPaste) {
+      unawaited(_pasteFromClipboard(textOnly: platformTextPaste));
       return KeyEventResult.handled;
     }
     if (_expanded &&
@@ -1716,6 +1752,7 @@ class _ChatComposerState extends State<ChatComposer> {
                               focusNode: _focus,
                               mentions: _mentionController.spans,
                               enabled: canEdit,
+                              contextMenuBuilder: _buildPasteMenu,
                             ),
                           ],
                         ),
@@ -1915,6 +1952,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                           compactHint: hint,
                                           fieldKey: ChatComposer.inputKey,
                                           mentions: _mentionController.spans,
+                                          contextMenuBuilder: _buildPasteMenu,
                                           enabled:
                                               widget.enabled &&
                                               !InstallSafetyGate
@@ -1927,6 +1965,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                               ? _controller
                                               : _disabledInput,
                                           focusNode: _focus,
+                                          contextMenuBuilder: _buildPasteMenu,
                                           enabled:
                                               widget.enabled &&
                                               !InstallSafetyGate

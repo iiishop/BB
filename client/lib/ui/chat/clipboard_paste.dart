@@ -8,6 +8,26 @@ import '../../models/chat_models.dart';
 import '../../services/media_source.dart';
 import 'media_actions.dart';
 
+// Bound both text shaping and the number of Markdown preview rows built by
+// one paste, while still allowing several paragraphs of inline editing.
+const int _maxInlinePasteBytes = 8 * 1024;
+const int _maxInlinePasteLines = 200;
+final RegExp _pasteLineBreak = RegExp(r'\r\n|\r|\n');
+
+PickedMedia? attachmentForClipboardText(String text) {
+  final Uint8List bytes = utf8.encode(text);
+  if (bytes.length <= _maxInlinePasteBytes &&
+      _pasteLineBreak.allMatches(text).take(_maxInlinePasteLines).length <
+          _maxInlinePasteLines) {
+    return null;
+  }
+  return PickedMedia(
+    bytes: bytes,
+    filename: 'message.txt',
+    mimeType: 'text/plain',
+  );
+}
+
 /// One clipboard probe result.
 ///
 /// [files] are ready-to-attach items in clipboard order. [problems] are
