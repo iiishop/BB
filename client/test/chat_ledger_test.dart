@@ -242,11 +242,19 @@ void main() {
     );
   });
 
-  test('sniffing and filename helpers reject traversal display names', () {
+  test('PDF sniffing requires the complete file signature', () {
+    final note = Uint8List.fromList(
+      utf8.encode('%PDF is the prefix discussed here.\n'),
+    );
+    expect(sniffMime(note, 'notes.md'), 'application/octet-stream');
+    expect(sniffMime(note, 'notes.pdf'), 'application/pdf');
     expect(
-      sniffMime(Uint8List.fromList(<int>[0x25, 0x50, 0x44, 0x46])),
+      sniffMime(Uint8List.fromList(utf8.encode('%PDF-1.4\n')), 'renamed'),
       'application/pdf',
     );
+  });
+
+  test('sniffing and filename helpers reject traversal display names', () {
     expect(
       sniffMime(
         Uint8List.fromList(<int>[0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]),

@@ -686,7 +686,7 @@ String sniffMime(Uint8List bytes, [String? filename]) {
   if (asciiAt(0, 'RIFF') && asciiAt(8, 'WEBP')) {
     return 'image/webp';
   }
-  if (asciiAt(0, '%PDF')) {
+  if (asciiAt(0, '%PDF-')) {
     return 'application/pdf';
   }
   if (asciiAt(4, 'ftyp')) {
