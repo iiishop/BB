@@ -319,6 +319,7 @@ bool _isIsoBmffContainer(Uint8List bytes) {
 }
 
 const int _ebmlSegmentId = 0x18538067;
+const int _ebmlDocTypeId = 0x4282;
 const int _ebmlTracksId = 0x1654AE6B;
 const int _ebmlTrackEntryId = 0xAE;
 const int _ebmlTrackTypeId = 0x83;
@@ -385,6 +386,26 @@ _EbmlElement? _readEbmlElement(Uint8List bytes, int offset, int limit) {
     dataEnd: dataEnd,
     knownSize: knownSize,
   );
+}
+
+bool? _isWebmDocType(Uint8List bytes) {
+  final _EbmlElement? header = _readEbmlElement(bytes, 0, bytes.length);
+  if (header == null || !header.knownSize) {
+    return null;
+  }
+  int cursor = header.dataStart;
+  while (cursor < header.dataEnd) {
+    final _EbmlElement? child = _readEbmlElement(bytes, cursor, header.dataEnd);
+    if (child == null || !child.knownSize) {
+      return null;
+    }
+    if (child.id == _ebmlDocTypeId) {
+      return child.dataEnd - child.dataStart == 4 &&
+          String.fromCharCodes(bytes, child.dataStart, child.dataEnd) == 'webm';
+    }
+    cursor = child.dataEnd;
+  }
+  return null;
 }
 
 bool? _ebmlHasVideoTrack(Uint8List bytes) {
@@ -682,8 +703,10 @@ String sniffMime(Uint8List bytes, [String? filename]) {
     }
     return 'video/mp4';
   }
-  if (startsWith(const <int>[0x1A, 0x45, 0xDF, 0xA3])) {
-    if (hasVideoTrackInContainer(bytes) == false) {
+  if (_isEbmlContainer(bytes)) {
+    // Matroska and WebM share the EBML signature.
+    if (_isWebmDocType(bytes) == false ||
+        hasVideoTrackInContainer(bytes) == false) {
       return 'application/octet-stream';
     }
     return 'video/webm';
@@ -731,7 +754,7 @@ AttachmentKind attachmentKindForMime(String mime) {
   if (mime.startsWith('image/')) {
     return AttachmentKind.image;
   }
-  if (mime.startsWith('video/')) {
+  if (mime == 'video/mp4' || mime == 'video/webm') {
     return AttachmentKind.video;
   }
   if (mime.startsWith('audio/')) {
