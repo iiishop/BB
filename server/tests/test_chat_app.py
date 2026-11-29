@@ -102,6 +102,7 @@ def _joined(a, b, ap, bp, ah, bh):
     _chat(ap, ah, "/groups/apply", {"conversation": remote})
     pending = _request(bp, bh, "/chat/notices/list", {"filter": "pending"})["items"]
     application = next(item for item in pending if item["type"] == "group_application")
+    assert "30000001" in application["text"]
     assert {action["id"] for action in application["actions"]} == {"approve", "reject"}
     settled = _request(
         bp,
@@ -205,8 +206,13 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
         assert hit["user_id"] != second["user_id"]
         assert other["next_cursor"] is None
         search = _chat(ap, ah, "/users/search", {"query": ACCOUNT})
-        peer = search["items"][0]
-        assert peer["user_id"] != me
+        assert (
+            next(item for item in search["items"] if item["user_id"] == me)[
+                "conversation"
+            ]
+            is None
+        )
+        peer = next(item for item in search["items"] if item["user_id"] != me)
         sent = _send(ap, ah, peer["conversation"], "same-account")
         assert sent["sender_account"] == sent["target_account"] == ACCOUNT
         assert sent["sender_id"] == me
@@ -443,7 +449,11 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
     with app_nodes(tmp_path) as (_, api, _, _, routes, _, _):
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
-        peer = _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"][0]
+        peer = next(
+            item
+            for item in _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"]
+            if item["conversation"] is not None
+        )
         ref = peer["conversation"]
         text = _send(
             ap,

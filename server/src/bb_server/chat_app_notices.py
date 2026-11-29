@@ -86,6 +86,10 @@ class AppNotices:
         local = viewer.user.instance_id
         for item in requests:
             id = group_address(local, item.group)
+            key = (item.group.instance_id, item.group.group_id, item.request_id)
+            with connection(self.path) as db:
+                if _notice_exists(db, viewer.account, key):
+                    continue
             self.directory.remember_group(local, item.group)
             kind = (
                 notices.INVITATION if item.kind == "invitation" else notices.APPLICATION
@@ -94,18 +98,20 @@ class AppNotices:
             subject = item.actor if kind == notices.INVITATION else item.user
             card = self.directory.user_card(local, subject)
             name = card.username if card else "一位用户"
+            try:
+                profile = self.directory.group_profile(viewer, item.group, refresh=True)
+            except ContractError:
+                profile = None
+            group_label = f"「{item.group_name}」"
+            if profile:
+                group_label += f"（群号：{profile['group_number']}）"
             text = (
-                f"{name}邀请你加入「{item.group_name}」"
+                f"{name}邀请你加入{group_label}"
                 if kind == notices.INVITATION
-                else f"{name}申请加入「{item.group_name}」"
+                else f"{name}申请加入{group_label}"
             )
             with connection(self.path, write=True) as db:
-                key = (item.group.instance_id, item.group.group_id, item.request_id)
-                if db.execute(
-                    """SELECT 1 FROM chat_app_enrollment m JOIN bb_notices n ON n.id=m.notice_id
-                       WHERE n.recipient=? AND (m.group_instance,m.group_id,m.request_id)=(?,?,?)""",
-                    (viewer.account, *key),
-                ).fetchone():
+                if _notice_exists(db, viewer.account, key):
                     continue
                 notice_id = notices.insert(
                     db,
@@ -199,3 +205,11 @@ class AppNotices:
                 viewer,
                 GroupRef(instance_id=row["group_instance"], group_id=row["group_id"]),
             )
+
+
+def _notice_exists(db, account, key):
+    return db.execute(
+        """SELECT 1 FROM chat_app_enrollment m JOIN bb_notices n ON n.id=m.notice_id
+           WHERE n.recipient=? AND (m.group_instance,m.group_id,m.request_id)=(?,?,?)""",
+        (account, *key),
+    ).fetchone()

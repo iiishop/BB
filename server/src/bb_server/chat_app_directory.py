@@ -193,7 +193,7 @@ class AppDirectory:
                     break
                 for card in page.items:
                     key = card.account + "_" + user_id(card.user)
-                    if key > after and card.user != viewer.user:
+                    if key > after:
                         hits[key] = card
                         accepted += 1
                 following = page.next_after_account
