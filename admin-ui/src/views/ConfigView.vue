@@ -5,12 +5,15 @@ import ConfirmPlanDialog from '../components/ConfirmPlanDialog.vue';
 import ServerUpdateCard from '../components/ServerUpdateCard.vue';
 import StatusCapsule from '../components/StatusCapsule.vue';
 import TokenPromptDialog from '../components/TokenPromptDialog.vue';
-import { CHECK_LABELS, CLASSIFICATION_LABELS } from '../lib/labels';
+import { CHECK_LABELS, CLASSIFICATION_LABELS, MANUAL_VERIFICATION_STATUS } from '../lib/labels';
 import { useAdminState } from '../stores/context';
 
 const state = useAdminState();
 const {
   config,
+  verification,
+  verificationLoading,
+  verificationError,
   draftDirty,
   taskVersionStale,
   task,
@@ -54,6 +57,14 @@ const canProbe = computed(
     busy.value === null,
 );
 const active = computed(() => config.value?.active ?? null);
+const verificationRunning = computed(() => busy.value === 'verification');
+const manualStatus = computed(() => {
+  if (verificationRunning.value) return { label: '正在检查…', tone: 'running' };
+  if (verification.value) return MANUAL_VERIFICATION_STATUS[verification.value.status];
+  if (verificationLoading.value) return { label: '正在读取检查结果…', tone: 'running' };
+  if (verificationError.value) return { label: '未取得检查结果', tone: 'unknown' };
+  return MANUAL_VERIFICATION_STATUS.not_checked;
+});
 
 const classifications: Record<Classification, string> = CLASSIFICATION_LABELS;
 
@@ -111,13 +122,13 @@ async function onAuthorize(managementToken: string) {
       <span class="eyebrow">公网接入</span>
       <h1 class="page-title">配置</h1>
       <p class="page-lede">
-        先保存专用子域名草稿，再运行只读探测。安装、创建 Tunnel 与 DNS 路由等有副作用的步骤只在确认具体计划后执行。
+        检查已保存的公网域名是否通过 HTTPS 指向当前 BB 实例。
       </p>
       <div class="actions">
         <button
           type="button"
           class="btn btn--quiet"
-          :disabled="configState === 'loading' || taskState === 'loading'"
+          :disabled="configState === 'loading' || taskState === 'loading' || verificationLoading"
           @click="state.refreshWorkspace()"
         >
           刷新当前状态
@@ -158,17 +169,17 @@ async function onAuthorize(managementToken: string) {
         <div class="stack">
           <h2 id="domain-card-title" class="card__title">域名草稿</h2>
           <span class="card__meta">
-            配置版本 v{{ config?.version ?? '—' }} · 草稿保存与已验证生效分开
+            配置版本 v{{ config?.version ?? '—' }}
           </span>
         </div>
         <span v-if="config" class="chip" :class="active ? 'chip--passed' : 'chip--unknown'">
-          {{ active ? '已生效' : '尚未生效' }}
+          {{ active ? '托管已生效' : '托管尚未生效' }}
         </span>
       </header>
 
       <div v-if="active" class="stack">
         <dl class="kv">
-          <dt>当前生效域名</dt>
+          <dt>托管生效域名</dt>
           <dd><code>{{ active.domain }}</code></dd>
           <dt>验证时间</dt>
           <dd>{{ formatTime(active.verified_at) }}</dd>
@@ -191,7 +202,7 @@ async function onAuthorize(managementToken: string) {
           :aria-invalid="false"
         />
         <span class="field__hint">
-          仅 ASCII 子域名，例如 <code>bb.example.com</code>。不要输入协议、端口、IP、通配符或真实域名；保存草稿不会改变已生效配置。
+          输入专用 ASCII 子域名，例如 <code>bb.example.com</code>。请省略协议、端口，避免使用 IP 或通配符。
         </span>
       </label>
 
@@ -222,23 +233,50 @@ async function onAuthorize(managementToken: string) {
         <span class="banner__body">
           <strong class="banner__title">域名草稿尚未保存</strong>
           <span class="banner__text">
-            探测、计划和执行仍使用已保存配置 v{{ config?.version ?? '—' }}（{{ config?.domain ?? '未保存域名' }}）。请先保存草稿或放弃修改，再继续。
+            请先保存草稿或放弃修改。公网检查与托管操作使用已保存配置 v{{ config?.version ?? '—' }}（{{ config?.domain ?? '未保存域名' }}）。
           </span>
         </span>
       </p>
 
-      <p v-if="!active && !stageBUnavailable" class="banner banner--warning" role="status">
-        <span class="banner__icon" aria-hidden="true">!</span>
-        <span class="banner__body">
-          草稿尚未验证生效。只有当前实例的挑战验证通过后，域名才会写入已生效配置。
-        </span>
-      </p>
+      <section v-if="config && !stageBUnavailable" class="capsule" aria-labelledby="manual-title">
+        <div class="capsule__status">
+          <span class="capsule__dot" :class="`capsule__dot--${manualStatus.tone}`" aria-hidden="true"></span>
+          <div class="capsule__text">
+            <div class="capsule__headline" aria-live="polite">
+              <span id="manual-title">手工域名检查</span>
+              <span class="chip" :class="`chip--${manualStatus.tone}`">{{ manualStatus.label }}</span>
+            </div>
+            <p class="capsule__message">
+              <template v-if="config.domain">已保存域名 <code>{{ config.domain }}</code> · </template>
+              <template v-else>请先保存域名 · </template>
+              无需 Cloudflare API Token
+            </p>
+            <p v-if="verification?.checked_at != null" class="capsule__message">
+              上次检查
+              <time :datetime="new Date(verification.checked_at * 1000).toISOString()">
+                {{ formatTime(verification.checked_at) }}
+              </time>
+            </p>
+            <p v-if="verificationError" class="capsule__message" role="alert">{{ verificationError }}</p>
+          </div>
+        </div>
+        <div class="capsule__action">
+          <button
+            type="button"
+            class="btn"
+            :disabled="!config.domain || draftDirty || busy !== null || verificationLoading"
+            @click="state.runManualVerification()"
+          >
+            检查公网入口
+          </button>
+        </div>
+      </section>
     </section>
 
     <section class="card" aria-labelledby="status-card-title" aria-live="polite">
       <header class="card__header">
         <div class="stack">
-          <h2 id="status-card-title" class="card__title">公网连通状态</h2>
+          <h2 id="status-card-title" class="card__title">Cloudflare 托管</h2>
           <span class="card__meta">
             安装、服务、连接、授权、路由与实例验证分别判断
             <template v-if="task"> · 任务 {{ formatSeq(task.seq) }}</template>

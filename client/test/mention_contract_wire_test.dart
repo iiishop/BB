@@ -196,9 +196,16 @@ void main() {
   );
 
   test('send retries preserve client_nonce + mentioned_accounts and detect conflicts', () async {
+    const structuredNonce = 'op-mention-ranges';
+    const sameText = '🙂 @小林 / @小林 / @小林';
+    const mentions = [
+      MessageMention(account: '10000002', start: 3, end: 6),
+      MessageMention(account: '10000003', start: 9, end: 12),
+    ];
     final List<Map<String, dynamic>> receivedMessages =
         <Map<String, dynamic>>[];
     int messageAttempts = 0;
+    int structuredAttempts = 0;
     final HttpServer server = await HttpServer.bind(
       InternetAddress.loopbackIPv4,
       0,
@@ -255,7 +262,11 @@ void main() {
         }
         messageAttempts += 1;
         receivedMessages.add(body);
-        if (messageAttempts == 1) {
+        final structured = body['client_nonce'] == structuredNonce;
+        if (structured) {
+          structuredAttempts += 1;
+        }
+        if (messageAttempts == 1 || (structured && structuredAttempts == 1)) {
           request.response
             ..statusCode = 500
             ..headers.contentType = ContentType.json
@@ -282,7 +293,14 @@ void main() {
               'conversation': <String, dynamic>{'type': 'group', 'id': _groupA},
               'created_at': '2026-11-28T15:01:00Z',
               'kind': 'body',
-              'content': body['content'],
+              'content': structured
+                  ? const [{'type': 'text', 'text': sameText}]
+                  : body['content'],
+              if (structured)
+                'mention_spans': [
+                  for (final mention in mentions)
+                    {'part_index': 0, ...mention.toJson()},
+                ],
               if (body['reply_to_message_id'] case final String quoted)
                 'reply_to': <String, dynamic>{
                   'message_id': quoted,
@@ -360,7 +378,8 @@ void main() {
       'bb_mention_cache_',
     );
     addTearDown(() => cacheDir.delete(recursive: true));
-    final ChatLedger ledger = ChatLedger.inMemory();
+    final ledgerPath = '${cacheDir.path}/operations.json';
+    final ChatLedger ledger = ChatLedger.atPath(ledgerPath);
     final ChatService chat = ChatService(
       api: api,
       session: session,
@@ -419,6 +438,63 @@ void main() {
     );
     expect(mixedRecord?.replyToMessageId, 'group-original');
     expect(mixedRecord?.mentionedAccounts, ['10000002']);
+
+    final conversation = ConversationRef.group(_groupA);
+    final rangeFailure = await durableShared.sendGroupBodyOutcome(
+      conversation: conversation,
+      content: const [OutgoingText(sameText, mentions: mentions)],
+      operationId: structuredNonce,
+    );
+    expect(rangeFailure.succeeded, isFalse);
+    final rangeRetry = await durableShared.sendGroupBodyOutcome(
+      conversation: conversation,
+      content: rangeFailure.part!,
+      operationId: rangeFailure.operationId,
+    );
+    expect(rangeRetry.succeeded, isTrue);
+    final requests = receivedMessages
+        .where((request) => request['client_nonce'] == structuredNonce)
+        .toList();
+    expect(requests, hasLength(2));
+    expect(requests.last, requests.first);
+    expect(requests.last['content'], [
+      {
+        'type': 'text',
+        'text': sameText,
+        'mentions': mentions.map((mention) => mention.toJson()).toList(),
+      },
+    ]);
+    expect(requests.last.containsKey('mentioned_accounts'), isFalse);
+    final reopened = await ChatLedger.atPath(ledgerPath).operation(
+      _alice.account,
+      structuredNonce,
+    );
+    expect(reopened?.parts, requests.last['content']);
+    expect(
+      (reopened!.message!.parts.single as TextPart)
+          .mentions
+          .map((mention) => mention.toJson()),
+      mentions.map((mention) => mention.toJson()),
+    );
+    await expectLater(
+      chat.sendBody(
+        targetAccount: _groupA,
+        content: const [
+          OutgoingText(
+            sameText,
+            mentions: [
+              MessageMention(account: '10000003', start: 3, end: 6),
+              MessageMention(account: '10000002', start: 9, end: 12),
+            ],
+          ),
+        ],
+        operationId: structuredNonce,
+      ),
+      throwsA(
+        isA<AuthFailure>().having((failure) => failure.code, 'code', 'conflict'),
+      ),
+    );
+    expect(structuredAttempts, 2);
 
     await expectLater(
       chat.sendBody(

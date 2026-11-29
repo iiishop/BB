@@ -1,5 +1,9 @@
 import json
 import socket
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -9,6 +13,9 @@ from fastapi.testclient import TestClient
 from bb_server.public_challenge import (
     CHALLENGE_PATH,
     InstanceVerifier,
+    LocalHTTP,
+    NetworkDeadline,
+    fetch,
     install_challenge_route,
     public_addresses,
 )
@@ -39,6 +46,12 @@ def answer(ip):
         "fc00::1",
         "fe80::1",
         "::ffff:127.0.0.1",
+        "::ffff:1.1.1.1",
+        "224.0.0.1",
+        "ff02::1",
+        "fec0::1",
+        "2002:7f00:1::",
+        "64:ff9b::7f00:1",
         "203.0.113.1",
     ],
 )
@@ -59,6 +72,7 @@ def test_mixed_public_private_dns_is_rejected():
     "failure",
     [
         None,
+        "local_wrong",
         "wrong_instance",
         "ordinary_200",
         "redirect",
@@ -72,31 +86,43 @@ def test_local_and_public_challenge_must_match_and_no_redirects(tmp_path, failur
     resolutions = []
 
     class Response:
-        status = 302 if failure == "redirect" else 200
+        length = None
+
+        def __init__(self, scenario):
+            self.scenario = scenario
+            self.status = 302 if scenario == "redirect" else 200
 
         def getheader(self, name, default=None):
             return (
-                "public, max-age=3600" if failure == "cache" else "no-store, max-age=0"
+                "public, max-age=3600"
+                if self.scenario == "cache"
+                else "no-store, max-age=0"
             )
 
         def read(self, limit):
             value = json.loads(next(tmp_path.glob("*.json")).read_text())
-            if failure == "wrong_instance":
+            if self.scenario in ("wrong_instance", "local_wrong"):
                 return b'{"proof":"other-instance"}'
-            if failure == "ordinary_200":
+            if self.scenario == "ordinary_200":
                 return b'{"status":"ok"}'
-            if failure == "oversized":
+            if self.scenario == "oversized":
                 return b"x" * 1025
             return json.dumps({"proof": value["proof"]}).encode()
 
+        def close(self):
+            pass
+
     class Connection:
+        def __init__(self, scenario):
+            self.scenario = scenario
+
         def request(self, method, path, headers):
             calls.append((method, path, headers))
 
         def getresponse(self):
-            if failure == "timeout":
+            if self.scenario == "timeout":
                 raise TimeoutError()
-            return Response()
+            return Response(self.scenario)
 
         def close(self):
             pass
@@ -107,22 +133,33 @@ def test_local_and_public_challenge_must_match_and_no_redirects(tmp_path, failur
 
     def public(domain, address):
         assert address == "1.1.1.1" and domain == "bb.example.com"
-        return Connection()
+        return Connection(failure)
 
     verifier = InstanceVerifier(
         tmp_path,
         8000,
         resolver=resolver,
         public_connection=public,
-        local_connection=lambda *a, **kw: Connection(),
+        local_connection=lambda *a, **kw: Connection(
+            failure if failure == "local_wrong" else None
+        ),
     )
     if failure:
-        with pytest.raises(PublicFailure):
+        with pytest.raises(PublicFailure) as managed_error:
             verifier.verify("bb.example.com")
+        assert managed_error.value.code == "instance_verification_failed"
+        with pytest.raises(PublicFailure) as manual_error:
+            verifier.verify("bb.example.com", distinguish_failures=True)
+        assert manual_error.value.code == (
+            "public_target_mismatch"
+            if failure in ("wrong_instance", "ordinary_200", "redirect", "cache")
+            else "instance_verification_failed"
+        )
     else:
         verifier.verify("bb.example.com")
         assert len(calls) == 2
-    assert resolutions == ["bb.example.com"]
+    assert resolutions == ["bb.example.com"] * (2 if failure else 1)
+    assert len(calls) == (4 if failure and failure != "local_wrong" else 2)
     assert not list(tmp_path.glob("*.json"))
     assert all(
         x[0] == "GET"
@@ -187,3 +224,76 @@ def test_tls_pinning_uses_numeric_address_and_original_hostname(monkeypatch):
     value.connect()
     assert ("connect", ("1.1.1.1", 443)) in events
     assert ("sni", "bb.example.com") in events
+
+
+def test_resolver_deadline_is_bounded_and_stops_before_connecting(
+    tmp_path, monkeypatch
+):
+    from bb_server import public_challenge
+
+    release = Event()
+    monkeypatch.setattr(public_challenge, "VERIFY_SECONDS", 0.15)
+
+    def slow_resolver(*args, **kwargs):
+        assert release.wait(timeout=3)
+        return answer("1.1.1.1")
+
+    def unexpected_connection(*args, **kwargs):
+        pytest.fail("connection attempted after DNS timed out")
+
+    verifier = InstanceVerifier(
+        tmp_path,
+        8000,
+        resolver=slow_resolver,
+        local_connection=unexpected_connection,
+        public_connection=unexpected_connection,
+    )
+    try:
+        start = time.monotonic()
+        with pytest.raises(PublicFailure) as error:
+            verifier.verify("bb.example.com", distinguish_failures=True)
+        assert error.value.code == "public_dns_unavailable"
+        assert time.monotonic() - start < 1.5
+        assert not list(tmp_path.iterdir())
+    finally:
+        release.set()
+
+
+def test_socket_deadline_interrupts_slow_drip_despite_each_byte_arriving_on_time():
+    stopped = Event()
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as executor:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(2)
+
+        def send():
+            peer, _ = listener.accept()
+            with peer, suppress(OSError):
+                peer.settimeout(2)
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    data = peer.recv(1024)
+                    if not data:
+                        return
+                    request += data
+                peer.sendall(b"HTTP/1.1 200 OK\r\nCache-Control: no-store\r\n")
+                for byte in (
+                    b"Connection: close\r\nContent-Length: 64\r\n\r\n" + b"x" * 64
+                ):
+                    if stopped.wait(0.04):
+                        return
+                    peer.sendall(bytes((byte,)))
+
+        result = executor.submit(send)
+        try:
+            with ExitStack() as cleanup:
+                start = time.monotonic()
+                connection = LocalHTTP(
+                    listener.getsockname()[1], NetworkDeadline(0.2), cleanup
+                )
+                with pytest.raises((ValueError, OSError)):
+                    fetch(connection, CHALLENGE_PATH + str(uuid4()))
+                assert time.monotonic() - start < 1.5
+        finally:
+            stopped.set()
+        result.result(timeout=3)

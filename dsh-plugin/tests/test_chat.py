@@ -1,5 +1,6 @@
 """Local client is a labeled transport double. This does NOT validate Flutter/Dart."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -7,9 +8,9 @@ import httpx
 import pytest
 from bb_auth_contract import ContractError
 from bb_auth_contract import chat_v2 as v2
-from guarded_fixture import IDENTITY, guarded_client
+from guarded_fixture import IDENTITY, OWNER, guarded_client
 
-from bb_dsh_plugin.guarded import INTERNAL, TOOL_MODELS
+from bb_dsh_plugin.guarded import INTERNAL, TOOL_MODELS, GuardedTransport
 from bb_dsh_plugin.guarded import invoke_guarded as invoke
 
 
@@ -17,6 +18,94 @@ def test_all_inputs_share_machine_contract():
     source = Path(__file__).parents[2] / "server/contract/chat-v2-cases.json"
     for name, payload in json.loads(source.read_text())["inputs"].items():
         assert v2.OPERATIONS[name][1].model_validate(payload)
+
+
+@pytest.mark.parametrize("tool", ["send_message", "send_reply", "send_group_mention"])
+async def test_markdown_send_passes_one_ordered_draft_to_owned_client(tool):
+    fixtures = json.loads(
+        (Path(__file__).parents[2] / "server/contract/chat-v2-cases.json").read_text()
+    )
+    arguments = dict(fixtures["inputs"][tool])
+    arguments.pop("expected_identity")
+    arguments.pop("mentioned_accounts", None)
+    arguments["content"] = [
+        {"type": "text", "text": "**Before** ![slow](https://example.invalid/slow.png)\n"},
+        {"type": "text", "text": "```mermaid\nflowchart LR\nA --> B\n```"},
+    ]
+    if tool == "send_group_mention":
+        arguments["content"].insert(1, {"type": "mention", "account": "10000002"})
+    path, model, _, status, _ = v2.OPERATIONS[tool]
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        assert request.extensions["timeout"]["read"] >= 155
+        payload = model.model_validate_json(request.content).model_dump(exclude_none=True)
+        assert payload == {
+            **arguments, "expected_identity": IDENTITY, "body_format": "markdown"
+        }
+        reply = {**fixtures["outputs"][tool]["result"], "body_format": "markdown"}
+        return httpx.Response(status, json=reply)
+
+    client = guarded_client("http://127.0.0.1:8123", transport=httpx.MockTransport(handler))
+    result = await invoke(client, tool, arguments)
+    assert not result.isError
+    assert result.structuredContent["body_format"] == "markdown"
+    assert calls == [path]
+
+
+async def test_markdown_send_awaits_a_single_local_response():
+    entered = asyncio.Event()
+    ready = asyncio.Event()
+    calls = []
+    slow = "![slow](https://images.invalid/slow.png)"
+    fallback = "[slow](https://images.invalid/slow.png)"
+    message = {
+        "id": "after-preparation",
+        "position": 1,
+        "created_at": "2026-11-28T12:00:00Z",
+        "kind": "body",
+        "body_format": "markdown",
+        "sender_account": IDENTITY["account"],
+        "target_account": "10000002",
+        "content": [{"type": "text", "text": fallback}],
+        "attachment": None,
+    }
+
+    async def local_sender(request):
+        assert request.headers[v2.OWNER_HEADER] == OWNER
+        calls.append(request.url.path)
+        parsed = v2.Send.model_validate_json(request.content)
+        assert parsed.content[0].text == slow
+        assert parsed.operation_id == "slow-markdown"
+        entered.set()
+        await ready.wait()
+        return httpx.Response(200, json={"identity": IDENTITY, "result": message})
+
+    client = GuardedTransport(
+        "http://127.0.0.1:8123",
+        OWNER,
+        IDENTITY,
+        transport=httpx.MockTransport(local_sender),
+    )
+    async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+        send = tasks.create_task(
+            invoke(
+                client, "send_message",
+                {
+                    "target_account": message["target_account"],
+                    "operation_id": "slow-markdown",
+                    "content": [{"type": "text", "text": slow}],
+                },
+            )
+        )
+        await entered.wait()
+        assert not send.done()
+        assert calls == ["/v2/chat/send_message"]
+        ready.set()
+    assert not send.result().isError
+    assert send.result().structuredContent == message
+    assert calls == ["/v2/chat/send_message"]
 
 
 @pytest.mark.asyncio

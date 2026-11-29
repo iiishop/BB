@@ -44,7 +44,7 @@ def read_cover(path: Path, account: str) -> Display:
                FROM users u
                LEFT JOIN account_covers a ON a.account=u.account
                LEFT JOIN profile_covers c ON c.id=a.cover_id
-               WHERE u.account=?""",
+               WHERE u.account=? AND u.deleted_at IS NULL""",
             (account,),
         ).fetchone()
     if row is None:
@@ -167,12 +167,24 @@ def replace_cover(path: Path, session_digest: str, raw: bytes, clock) -> CoverRe
                     (account, cover_id),
                 )
                 if old is not None and old["cover_id"] != cover_id:
-                    db.execute(
-                        """DELETE FROM profile_covers WHERE id=?
-                           AND NOT EXISTS (SELECT 1 FROM account_covers WHERE cover_id=?)""",
-                        (old["cover_id"], old["cover_id"]),
-                    )
+                    release_unreferenced(db, old["cover_id"])
                 return CoverResponse(
                     cover_url=READ_PATH.format(account=account), cover_version=version
                 )
         source = decode_source(raw)
+
+
+def release_unreferenced(db, cover_id):
+    db.execute(
+        """DELETE FROM profile_covers WHERE id=?
+        AND NOT EXISTS (SELECT 1 FROM account_covers WHERE cover_id=?)""",
+        (cover_id, cover_id),
+    )
+
+
+def remove_account_cover(db, account):
+    cover = db.execute(
+        "DELETE FROM account_covers WHERE account=? RETURNING cover_id", (account,)
+    ).fetchone()
+    if cover is not None:
+        release_unreferenced(db, cover["cover_id"])

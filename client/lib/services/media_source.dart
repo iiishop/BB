@@ -130,7 +130,10 @@ class MediaSourceResolver {
   /// Reused across calls so the TLS connection is not rebuilt per request.
   late final HttpTransport _http = HttpTransport(connectionTimeout: timeout);
 
-  Future<ResolvedMedia> resolve(MediaSource source) async {
+  Future<ResolvedMedia> resolve(
+    MediaSource source, {
+    bool markdownSnapshot = false,
+  }) async {
     if (!source.hasExactlyOne) {
       throw _badSource('来源必须且只能提供 path、url、base64 或 bytes 之一');
     }
@@ -167,7 +170,9 @@ class MediaSourceResolver {
           (uri.scheme != 'http' && uri.scheme != 'https')) {
         throw _badSource('只支持 http(s) URL');
       }
-      bytes = await _download(uri);
+      bytes = markdownSnapshot
+          ? await _downloadSnapshot(uri)
+          : await _download(uri);
       hintedName =
           source.filename ??
           (uri.pathSegments.isEmpty ? null : uri.pathSegments.last);
@@ -218,6 +223,39 @@ class MediaSourceResolver {
     } on TimeoutException {
       throw _badSource('来源地址请求超时');
     }
+  }
+
+  Future<Uint8List> _downloadSnapshot(Uri uri) async {
+    final clock = Stopwatch()..start();
+    for (int redirects = 0; redirects <= 5; redirects++) {
+      if ((uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        throw _badSource('只支持不含凭据的 http(s) 图片来源');
+      }
+      final remaining = timeout - clock.elapsed;
+      if (remaining <= Duration.zero) throw upstreamTimeout;
+      final response = await _http.send(
+        'GET',
+        uri,
+        service: 'markdown_image',
+        timeout: remaining,
+        maxBytes: maxBytes,
+        onProgress: (_, int? total) {
+          if (total != null && total > maxBytes) throw _tooLarge();
+        },
+      );
+      if (response.status >= 200 && response.status < 300) {
+        return response.bytes;
+      }
+      final location = response.headers[HttpHeaders.locationHeader];
+      if (location == null ||
+          !const {301, 302, 303, 307, 308}.contains(response.status)) {
+        throw _badSource('下载来源失败（HTTP ${response.status}）');
+      }
+      uri = uri.resolve(location);
+    }
+    throw _badSource('图片来源重定向次数过多');
   }
 
   static AuthFailure _badSource(String message) => AuthFailure(

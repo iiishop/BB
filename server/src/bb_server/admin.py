@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import re
 import secrets
 import sqlite3
 import time
@@ -26,11 +27,19 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
 from bb_server.admin_metrics import SAMPLE_INTERVAL_SECONDS, HomeMetricsSampler
+from bb_server.admin_profiles import (
+    GROUPS,
+    USERS,
+    AdminProfiles,
+    register_profile_routes,
+)
 from bb_server.admin_storage import AdminStore, unauthenticated
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
 from bb_server.update_routes import register_update_routes
+
+PROFILE_EDIT_PATH = re.compile(rf"(?:{USERS}|{GROUPS})/[1-9][0-9]{{7}}")
 
 
 def error_response(error):
@@ -123,13 +132,19 @@ class LocalManagementBoundary:
                 raise ContractError(415, "json_required", "管理请求必须为 JSON")
             # Bound actual streamed bytes as well as Content-Length, before JSON parsing.
             if unsafe:
+                body_limit = 16 * 1024
+                if scope["method"] == "PATCH" and PROFILE_EDIT_PATH.fullmatch(
+                    scope["path"]
+                ):
+                    # A 5 MiB image expands to about 6.67 MiB in base64.
+                    body_limit = 7 * 1024 * 1024
                 body = bytearray()
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
                     body.extend(message.get("body", b""))
-                    if len(body) > 16 * 1024:
+                    if len(body) > body_limit:
                         raise ContractError(413, "payload_too_large", "管理请求体过大")
                     if not message.get("more_body", False):
                         break
@@ -168,6 +183,7 @@ def create_admin_app(
     public_runtime=None,
     update_runtime=None,
     ui_directory=None,
+    business_profiles: AdminProfiles | None = None,
     business_database_path: Path | None = None,
 ):
     if not 1 <= port <= 65535:
@@ -212,7 +228,7 @@ def create_admin_app(
 
     app = FastAPI(
         title="BB Local Management",
-        version="1.2.0",
+        version="1.3.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -289,6 +305,12 @@ def create_admin_app(
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
     register_update_routes(app, store, update_runtime)
+    register_profile_routes(
+        app,
+        store,
+        business_profiles,
+        business_access=update_runtime.live_business if update_runtime else None,
+    )
     register_public_routes(
         app,
         store,

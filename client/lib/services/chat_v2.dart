@@ -104,6 +104,7 @@ class ChatV2Router {
       'limit',
     },
     '/v2/chat/send_message': <String>{
+      'body_format',
       'expected_identity',
       'target_account',
       'conversation',
@@ -111,12 +112,14 @@ class ChatV2Router {
       'content',
     },
     '/v2/chat/send_group_mention': <String>{
+      'body_format',
       'expected_identity',
       'conversation',
       'operation_id',
       'content',
     },
     '/v2/chat/send_reply': <String>{
+      'body_format',
       'expected_identity',
       'conversation',
       'reply_to_message_id',
@@ -668,7 +671,10 @@ class ChatV2Router {
       case '/v2/chat/send_message':
       case '/v2/chat/send_group_mention':
       case '/v2/chat/send_reply':
-        final SendOutcome outcome = await service.sendBody(
+        final send = args.values['body_format'] == 'markdown'
+            ? service.sendMarkdownBody
+            : service.sendBody;
+        final SendOutcome outcome = await send(
           targetAccount: args.values['target_account'] as String,
           content: args.content!,
           replyToMessageId: args.values['reply_to_message_id'] as String?,
@@ -1027,20 +1033,35 @@ class ChatV2Router {
         );
         args.values['limit'] = request.optionalInteger('limit', 1, 100);
       case '/v2/chat/send_message':
-        args.values['target_account'] = _chatTarget(request, args.expectedIdentity!.account, 'target_account');
+        final markdown = _markdownFormat(request, args);
+        args.values['target_account'] = _chatTarget(
+          request,
+          args.expectedIdentity!.account,
+          'target_account',
+        );
         args.values['operation_id'] = request.operationId('operation_id');
-        args.content = _content(request);
+        args.content = _content(
+          request,
+          markdown: markdown,
+          allowMentions: isGroupId(args.values['target_account'] as String),
+        );
       case '/v2/chat/send_group_mention':
+        final markdown = _markdownFormat(request, args);
         final group = request.object('conversation', {'type', 'id'});
         args.values['target_account'] =
             ConversationRef.fromJson(group, requireGroup: true).id;
         args.values['operation_id'] = request.operationId('operation_id');
-        final content = _content(request, allowMentions: true);
+        final content = _content(
+          request,
+          markdown: markdown,
+          allowMentions: true,
+        );
         if (!content.any((part) => part is OutgoingMention)) {
           throw _validation('content');
         }
         args.content = content;
       case '/v2/chat/send_reply':
+        final markdown = _markdownFormat(request, args);
         args.values['target_account'] = _conversationTarget(
           request,
           args.expectedIdentity!.account,
@@ -1050,7 +1071,11 @@ class ChatV2Router {
           messageIdPattern,
         );
         args.values['operation_id'] = request.operationId('operation_id');
-        args.content = _content(request);
+        args.content = _content(
+          request,
+          markdown: markdown,
+          allowMentions: isGroupId(args.values['target_account'] as String),
+        );
       case '/v2/chat/send_attachment':
         args.values['target_account'] = _chatTarget(request, args.expectedIdentity!.account, 'target_account');
         args.values['operation_id'] = request.operationId('operation_id');
@@ -1502,7 +1527,19 @@ class ChatV2Router {
     };
   }
 
-  List<OutgoingPart> _content(_Request request, {bool allowMentions = false}) {
+  bool _markdownFormat(_Request request, _Args args) {
+    final value = request.raw['body_format'];
+    if (value == null) return false;
+    if (value != 'markdown') throw _validation('body_format');
+    args.values['body_format'] = value;
+    return true;
+  }
+
+  List<OutgoingPart> _content(
+    _Request request, {
+    required bool markdown,
+    required bool allowMentions,
+  }) {
     final List<dynamic> raw = request.list('content', 1, 100);
     final List<OutgoingPart> parts = <OutgoingPart>[];
     for (final Object? entry in raw) {
@@ -1522,7 +1559,11 @@ class ChatV2Router {
         continue;
       }
       if (type == 'image') {
-        _expectKeys(entry, const <String>{'type', 'source'}, 'content');
+        _expectKeys(entry, <String>{
+          'type',
+          'source',
+          if (markdown) ...{'markdown_source', 'timeout_fallback'},
+        }, 'content');
         final Object? source = entry['source'];
         if (source is! Map<String, dynamic>) {
           throw _validation('content');
@@ -1533,7 +1574,22 @@ class ChatV2Router {
           'content',
         );
         _validateSource(source, 'content');
-        parts.add(OutgoingImage(MediaSource.fromJson(source)));
+        final markdownSource = entry.containsKey('markdown_source')
+            ? _textValue(entry['markdown_source'])
+            : null;
+        final timeoutFallback = entry.containsKey('timeout_fallback')
+            ? _textValue(entry['timeout_fallback'])
+            : null;
+        if (timeoutFallback != null && markdownSource == null) {
+          throw _validation('content');
+        }
+        parts.add(
+          OutgoingImage(
+            MediaSource.fromJson(source),
+            markdownSource: markdownSource,
+            timeoutFallback: timeoutFallback,
+          ),
+        );
         continue;
       }
       throw _validation('content');

@@ -319,6 +319,7 @@ class FakeChatService extends ChatService {
 
   @override
   Future<ComposedSendResult> sendComposed({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
@@ -559,6 +560,7 @@ class FakeChatService extends ChatService {
 
   @override
   Future<SendOutcome> sendBody({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> content,
     List<String> mentionedAccounts = const <String>[],

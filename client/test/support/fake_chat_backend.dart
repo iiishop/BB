@@ -41,6 +41,8 @@ class FakeChatBackend {
 
   /// One-shot injected failure for retry tests.
   int failNextSendStatus = 0;
+  bool timeOutNextUpload = false;
+  final List<Map<String, dynamic>> bodySendRequests = [];
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -377,13 +379,16 @@ class FakeChatBackend {
     sendRequests += 1;
     sendRequestAccounts.add(account);
     final Map<String, dynamic> body = await _json(request);
+    bodySendRequests.add(body);
     final Object? target = body['target_account'];
     final Object? nonce = body['client_nonce'];
     final Object? content = body['content'];
+    final Object? bodyFormat = body['body_format'];
     if (target is! String ||
         nonce is! String ||
         content is! List ||
         content.isEmpty ||
+        (bodyFormat != null && bodyFormat != "markdown") ||
         !_users.containsKey(target) ||
         target == account) {
       await _error(request, 422, 'validation_error');
@@ -398,6 +403,7 @@ class FakeChatBackend {
     final String digest = jsonEncode(<String, dynamic>{
       'target': target,
       'content': content,
+      'body_format': ?bodyFormat,
     });
     final String opKey = '$account\u0001$nonce';
     final _FakeOperation? prior = _operations[opKey];
@@ -413,6 +419,7 @@ class FakeChatBackend {
       sender: account,
       target: target,
       kind: 'body',
+      bodyFormat: bodyFormat as String?,
       content: content.cast<Map<String, dynamic>>(),
     );
     _operations[opKey] = _FakeOperation(
@@ -482,6 +489,7 @@ class FakeChatBackend {
     List<Map<String, dynamic>> content = const <Map<String, dynamic>>[],
     Map<String, dynamic>? attachment,
     int? explicitPosition,
+    String? bodyFormat,
   }) {
     final List<_FakeMessage> pair = _pair(sender, target);
     final _FakeMessage message = _FakeMessage(
@@ -492,6 +500,7 @@ class FakeChatBackend {
       createdAt: DateTime.now().toUtc(),
       kind: kind,
       content: content,
+      bodyFormat: bodyFormat,
       attachment: attachment,
     );
     pair.add(message);
@@ -524,6 +533,7 @@ class FakeChatBackend {
       'target_account': message.target,
       'created_at': message.createdAt.toIso8601String(),
       'kind': message.kind,
+      'body_format': ?message.bodyFormat,
       'content': message.kind == 'body' ? message.content : null,
       'attachment': message.attachment,
     };
@@ -770,6 +780,11 @@ class FakeChatBackend {
       return;
     }
     final Uint8List body = await _readBytes(request);
+    if (timeOutNextUpload) {
+      timeOutNextUpload = false;
+      await _error(request, 504, 'upstream_timeout');
+      return;
+    }
     final _Multipart multipart = _parseMultipart(body, boundary);
     final String? target = multipart.fields['target_account'];
     final _MultipartPart? file = multipart.file;
@@ -1061,6 +1076,7 @@ class _FakeMessage {
     required this.kind,
     required this.content,
     this.attachment,
+    this.bodyFormat,
   });
 
   final String id;
@@ -1069,6 +1085,7 @@ class _FakeMessage {
   final String target;
   final DateTime createdAt;
   final String kind;
+  final String? bodyFormat;
   final List<Map<String, dynamic>> content;
   final Map<String, dynamic>? attachment;
 }

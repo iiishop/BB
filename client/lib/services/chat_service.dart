@@ -22,45 +22,10 @@ import 'group_api_client.dart';
 import 'group_service.dart';
 import 'media_source.dart';
 import 'media_stream_proxy.dart';
+import 'markdown_media.dart';
+import 'outgoing_part.dart';
 
-/// One ordered body draft segment supplied by the UI or the local API.
-sealed class OutgoingPart {
-  const OutgoingPart();
-
-  BodySendPart toWirePart(String? mediaId);
-}
-
-class OutgoingText extends OutgoingPart {
-  const OutgoingText(this.text);
-
-  final String text;
-
-  @override
-  MessagePart toWirePart(String? mediaId) => TextPart(text);
-}
-
-class OutgoingMention extends OutgoingPart {
-  const OutgoingMention(this.account);
-
-  final String account;
-
-  @override
-  MentionSendPart toWirePart(String? mediaId) => MentionSendPart(account);
-}
-
-class OutgoingImage extends OutgoingPart {
-  const OutgoingImage(this.source);
-
-  final MediaSource source;
-
-  @override
-  MessagePart toWirePart(String? mediaId) {
-    if (mediaId == null || mediaId.isEmpty) {
-      throw StateError('image part has no resolved media id');
-    }
-    return ImagePart(mediaId);
-  }
-}
+export 'outgoing_part.dart';
 
 /// One independent attachment item.
 class OutgoingAttachment {
@@ -178,7 +143,11 @@ class ChatService {
 
   final _groupAccess = ConversationAccessController();
   late final SharedConversationService sharedConversations = SharedConversationService(
-    api: api, session: session, access: _groupAccess, resolver: _resolver,
+    api: api,
+    session: session,
+    access: _groupAccess,
+    resolver: _resolver,
+    durableChat: this,
   );
   late final GroupService groups = GroupService(
     api: GroupApiClient(baseUri: api.baseUri, timeout: api.timeout, transport: api.transport),
@@ -1572,6 +1541,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationId,
+    bool markdown = false,
     ExpectedIdentity? expectedIdentity,
   }) => InstallSafetyGate.instance.protect(
     () => _sendBody(
@@ -1580,8 +1550,26 @@ class ChatService {
       mentionedAccounts: mentionedAccounts,
       replyToMessageId: replyToMessageId,
       operationId: operationId,
+      markdown: markdown,
       expectedIdentity: expectedIdentity,
     ),
+  );
+
+  Future<SendOutcome> sendMarkdownBody({
+    required String targetAccount,
+    required List<OutgoingPart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
+    String? operationId,
+    ExpectedIdentity? expectedIdentity,
+  }) => sendBody(
+    targetAccount: targetAccount,
+    content: content,
+    mentionedAccounts: mentionedAccounts,
+    replyToMessageId: replyToMessageId,
+    operationId: operationId,
+    expectedIdentity: expectedIdentity,
+    markdown: true,
   );
 
   Future<SendOutcome> _sendBody({
@@ -1591,14 +1579,28 @@ class ChatService {
     String? replyToMessageId,
     String? operationId,
     ExpectedIdentity? expectedIdentity,
+    bool markdown = false,
   }) async {
     final bool isGroup = isGroupId(targetAccount);
     validateMentionAccounts(mentionedAccounts, isGroup: isGroup);
-    final mentions = content.whereType<OutgoingMention>();
+    if (markdown &&
+        (mentionedAccounts.isNotEmpty ||
+            content
+                .whereType<OutgoingText>()
+                .any((part) => part.mentions.isNotEmpty))) {
+      throw _validation('Markdown 正文必须使用行内提及');
+    }
+    final mentions = <String>[
+      for (final part in content)
+        if (part is OutgoingMention)
+          part.account
+        else if (part is OutgoingText)
+          for (final mention in part.mentions) mention.account,
+    ];
     if (mentions.isNotEmpty &&
         (!isGroup ||
             mentionedAccounts.isNotEmpty ||
-            mentions.any((part) => !isValidAccount(part.account)))) {
+            mentions.any((account) => !isValidAccount(account)))) {
       throw _validation('行内提及需要群聊和有效账号，不能同时传入提及账号列表');
     }
     final List<String> frozenMentions = List<String>.unmodifiable(
@@ -1630,11 +1632,15 @@ class ChatService {
     if (cleaned.isEmpty) {
       throw _validation('正文不能为空');
     }
+    if (markdown) {
+      _validateMarkdownDraft(cleaned);
+    }
     final String sourceDigest = _digestOfBody(
       targetAccount,
       cleaned,
       mentionedAccounts: frozenMentions,
       replyToMessageId: replyToMessageId,
+      markdown: markdown,
     );
     ChatOperationRecord? record = await ledger.operation(account, opId);
     final String? owner = await ledger.accountForOperation(opId);
@@ -1671,6 +1677,62 @@ class ChatService {
       }
       // Other failures are safe to retry with the same nonce: the server
       // either committed the identical request or rejected it.
+    }
+    if (markdown) {
+      record = await ledger.prepareMarkdownOperation(
+        account,
+        record ??
+            ChatOperationRecord(
+              operationId: opId,
+              kind: 'message',
+              targetAccount: targetAccount,
+              state: 'prepared',
+              sourceDigest: sourceDigest,
+              parts: _storedParts(cleaned, const []),
+              mentionedAccounts: frozenMentions,
+              replyToMessageId: replyToMessageId,
+              createdAt: _clock(),
+              updatedAt: _clock(),
+              expectedIdentity: currentIdentity,
+            ),
+      );
+      if (record.expectedIdentity?.matches(currentIdentity) != true) {
+        throw staleIdentity;
+      }
+      if (record.state == 'failed' && record.errorStatus == 409) {
+        throw _storedFailure(record);
+      }
+      if (record.preparedBody == null && record.state != 'succeeded') {
+        final wireBody = await _prepareMarkdownBody(
+          captured,
+          targetAccount,
+          cleaned,
+        );
+        _expectCurrentIdentity(expectedIdentity, context.binding, captured);
+        record = await ledger.prepareMarkdownOperation(
+          account,
+          record.copyWith(preparedBody: wireBody, updatedAt: _clock()),
+        );
+      }
+      final prepared = record;
+      await requireSameGroupMembership(captured, member);
+      if (prepared.state == 'succeeded' && prepared.message != null) {
+        return SendOutcome(
+          operationId: opId,
+          message: prepared.message,
+          part: cleaned,
+          mentionedAccounts: frozenMentions,
+        );
+      }
+      final outcome = await _sendOrCommitted(
+        captured,
+        prepared,
+        () => _submitBody(captured, account, prepared, cleaned, const []),
+        parts: cleaned,
+        mentionedAccounts: frozenMentions,
+      );
+      await requireSameGroupMembership(captured, member);
+      return outcome;
     }
     final List<Map<String, dynamic>> storedParts =
         record?.parts ?? const <Map<String, dynamic>>[];
@@ -1753,6 +1815,65 @@ class ChatService {
     return outcome;
   }
 
+  void _validateMarkdownDraft(List<OutgoingPart> parts) {
+    bool tooLong(String? text) => text != null && text.runes.length > 20000;
+    if (parts.length > 100 ||
+        parts.any(
+          (part) => switch (part) {
+            OutgoingText(:final text) => tooLong(text),
+            OutgoingImage(:final markdownSource, :final timeoutFallback) =>
+              tooLong(markdownSource) ||
+                  tooLong(timeoutFallback) ||
+                  markdownSource?.isEmpty == true ||
+                  timeoutFallback?.isEmpty == true ||
+                  (timeoutFallback != null && markdownSource == null),
+            OutgoingMention() => false,
+          },
+        )) {
+      throw _validation('Markdown 正文或图片源码无效');
+    }
+  }
+
+  Future<List<BodySendPart>> _prepareMarkdownBody(
+    AuthIdentity captured,
+    String targetAccount,
+    List<OutgoingPart> content,
+  ) async {
+    final parts = await expandMarkdownMedia(
+      content,
+      diagramTimeout: _resolver.timeout,
+    );
+    _validateMarkdownDraft(parts);
+    final wireParts = <BodySendPart>[];
+    for (final part in parts) {
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      if (part is! OutgoingImage) {
+        wireParts.add(part.toWirePart(null));
+        continue;
+      }
+      try {
+        final media = await _resolver.resolve(
+          part.source,
+          markdownSnapshot: part.markdownSource != null,
+        );
+        if (!session.isCurrent(captured)) throw staleIdentity;
+        final uploaded = await _uploadChatMedia(
+          token: captured.token,
+          targetAccount: targetAccount,
+          bytes: media.bytes,
+          filename: media.filename,
+          mimeType: _imageMime(media.mimeType),
+        );
+        wireParts.add(part.toWirePart(uploaded.mediaId));
+      } on AuthFailure catch (failure) {
+        final fallback = part.timeoutFallback;
+        if (failure.code != upstreamTimeout.code || fallback == null) rethrow;
+        wireParts.add(TextPart(fallback));
+      }
+    }
+    return wireParts;
+  }
+
   Future<Attachment> _uploadChatMedia({
     required String token,
     required String targetAccount,
@@ -1809,10 +1930,20 @@ class ChatService {
     required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    required bool markdown,
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
-        final message = isGroupId(targetAccount)
+        final message = markdown
+            ? await api.sendMarkdownMessage(
+                token: captured.token,
+                targetAccount: targetAccount,
+                clientNonce: clientNonce,
+                content: content,
+                mentionedAccounts: mentionedAccounts,
+                replyToMessageId: replyToMessageId,
+              )
+            : isGroupId(targetAccount)
             ? await api.sendConversationMessage(
                 token: captured.token,
                 conversation: ConversationRef.group(targetAccount),
@@ -1935,12 +2066,14 @@ class ChatService {
     List<OutgoingPart> content,
     List<String> mediaIds,
   ) async {
-    final List<BodySendPart> parts = <BodySendPart>[
-      for (int i = 0; i < content.length; i++)
-        content[i] is OutgoingImage
-            ? ImagePart(mediaIds[_imagePos(content, i)])
-            : content[i].toWirePart(null),
-    ];
+    final List<BodySendPart> parts =
+        record.preparedBody ??
+        <BodySendPart>[
+          for (int i = 0; i < content.length; i++)
+            content[i] is OutgoingImage
+                ? ImagePart(mediaIds[_imagePos(content, i)])
+                : content[i].toWirePart(null),
+        ];
     if (!session.isCurrent(captured)) {
       throw staleIdentity;
     }
@@ -1965,12 +2098,18 @@ class ChatService {
         );
       }
     }
+    if (record.preparedBody != null && record.state != 'uncertain') {
+      // Recovery must query the operation even if the process exits mid-POST.
+      await _markUncertain(account, record);
+      if (!session.isCurrent(captured)) throw staleIdentity;
+    }
     try {
       final ChatMessage message = await _sendMessageWithStorageRetry(
         captured: captured,
         targetAccount: record.targetAccount,
         clientNonce: record.operationId,
         content: parts,
+        markdown: record.preparedBody != null,
         mentionedAccounts: record.mentionedAccounts,
         replyToMessageId: record.replyToMessageId,
       );
@@ -2020,6 +2159,7 @@ class ChatService {
             targetAccount: record.targetAccount,
             clientNonce: record.operationId,
             content: parts,
+            markdown: record.preparedBody != null,
             mentionedAccounts: record.mentionedAccounts,
             replyToMessageId: record.replyToMessageId,
           );
@@ -2364,6 +2504,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
   }) => InstallSafetyGate.instance.protect(
     () => _sendComposed(
       targetAccount: targetAccount,
@@ -2372,6 +2513,7 @@ class ChatService {
       mentionedAccounts: mentionedAccounts,
       replyToMessageId: replyToMessageId,
       operationSeed: operationSeed,
+      markdown: markdown,
     ),
   );
 
@@ -2382,6 +2524,7 @@ class ChatService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
   }) async {
     validateMentionAccounts(
       mentionedAccounts,
@@ -2417,6 +2560,7 @@ class ChatService {
             mentionedAccounts: frozenMentions,
             replyToMessageId: replyToMessageId,
             operationId: '$seed-b',
+            markdown: markdown,
           );
         } on AuthFailure catch (failure) {
           bodyOutcome = SendOutcome(
@@ -3230,6 +3374,8 @@ class ChatService {
         parts.add(<String, dynamic>{
           'type': 'image',
           'source': part.source.toJson(),
+          'markdown_source': ?part.markdownSource,
+          'timeout_fallback': ?part.timeoutFallback,
           if (imageIndex < mediaIds.length && mediaIds[imageIndex].isNotEmpty)
             'media_id': mediaIds[imageIndex],
         });
@@ -3308,6 +3454,7 @@ class ChatService {
     List<OutgoingPart> content, {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    required bool markdown,
   }) {
     final canonical = _storedParts(content, const <String>[]);
     return sha256Hex(
@@ -3316,6 +3463,7 @@ class ChatService {
           'kind': 'message',
           'target': targetAccount,
           'content': canonical,
+          if (markdown) 'body_format': 'markdown',
           if (mentionedAccounts.isNotEmpty)
             'mentioned_accounts': mentionedAccounts,
           'reply_to_message_id': ?replyToMessageId,

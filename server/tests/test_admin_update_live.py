@@ -5,8 +5,10 @@ import sqlite3
 import subprocess
 import tarfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
@@ -17,7 +19,9 @@ from test_admin_http import free_port
 from test_chat import send
 
 from bb_server.admin import create_admin_app
+from bb_server.admin_profiles import AdminProfiles
 from bb_server.storage import SCHEMA_VERSION
+from bb_server.update_data import BusinessData
 from bb_server.update_process import BusinessProcess
 from bb_server.update_runtime import UpdateRuntime
 from bb_server.update_source import MainSource
@@ -93,7 +97,14 @@ def open_admin(installation):
     remote, root, admin_db, settings, base = installation
     source = MainSource(root, remote=remote.as_uri())
     runtime = UpdateRuntime(admin_db, root, settings, base, source=source)
-    app = create_admin_app(admin_db, port=9001, update_runtime=runtime)
+    profiles = AdminProfiles(
+        Path(settings["BB_DATABASE_PATH"]),
+        Path(settings["BB_AVATAR_DIRECTORY"]),
+        time.time,
+    )
+    app = create_admin_app(
+        admin_db, port=9001, update_runtime=runtime, business_profiles=profiles
+    )
     return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 50000))
 
 
@@ -258,6 +269,104 @@ def read_after_release(api, recorded, accepted):
     assert len(accepted) == 1
     response = api.get("/operations/after-release", headers=recorded[0][1])
     assert response.status_code == 200 and response.json()["message"] == accepted[0]
+
+
+def test_profile_edit_drains_before_snapshot_and_survives_rollback(
+    installation, monkeypatch
+):
+    remote, _, _, _, base = installation
+    prepared, editing, snapshotted = Event(), Event(), Event()
+    cutover, finish_edit, start_candidate = Event(), Event(), Event()
+    prepare, edit, snapshot = (
+        MainSource.prepare,
+        AdminProfiles.edit_user,
+        BusinessData.snapshot,
+    )
+
+    def pause_after_prepare(source, sha):
+        checkout = prepare(source, sha)
+        prepared.set()
+        assert cutover.wait(20)
+        return checkout
+
+    def pause_edit(profiles, *args):
+        editing.set()
+        assert finish_edit.wait(20)
+        return edit(profiles, *args)
+
+    def pause_after_snapshot(data, directory):
+        snapshot(data, directory)
+        snapshotted.set()
+        assert start_candidate.wait(20)
+
+    with open_admin(installation) as admin, business_client(installation) as business:
+        headers = login(admin)
+        status(admin, lambda s, _: s["running_sha"] == base, installation)
+        recorded = record(business)
+        alice = recorded[0]
+        users_path = PREFIX + "/users"
+        edit_path = f"{users_path}/{alice[0]}"
+        source = remote / "server/src/bb_server/app.py"
+        code = source.read_text()
+        startup = "        cleanup_sessions(path, clock())"
+        assert startup in code
+        source.write_text(
+            code.replace(
+                startup, "        raise RuntimeError('Synthetic startup failure')", 1
+            )
+        )
+        target = commit(remote, "Synthetic startup fault")
+        monkeypatch.setattr(MainSource, "prepare", pause_after_prepare)
+        monkeypatch.setattr(AdminProfiles, "edit_user", pause_edit)
+        monkeypatch.setattr(BusinessData, "snapshot", pause_after_snapshot)
+        plan = check(admin, headers)["plan"]
+        assert plan["target_sha"] == target
+        confirm(admin, headers, plan)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                assert prepared.wait(30)
+                saved = pool.submit(
+                    admin.patch,
+                    edit_path,
+                    headers=headers,
+                    json={"username": "Before cutover"},
+                )
+                assert editing.wait(10)
+                cutover.set()
+                deadline = time.monotonic() + 10
+                while (listing := admin.get(users_path)).status_code == 200:
+                    assert time.monotonic() < deadline, "Profile access was not drained"
+                    time.sleep(0.04)
+                assert listing.status_code == 503
+                assert listing.json()["error"]["code"] == "business_unavailable"
+                assert not snapshotted.is_set()
+                finish_edit.set()
+                assert (
+                    saved.result(timeout=10).raise_for_status().json()["username"]
+                    == "Before cutover"
+                )
+                assert snapshotted.wait(10)
+                rejected = admin.patch(
+                    edit_path, headers=headers, json={"username": "During cutover"}
+                )
+                assert rejected.status_code == 503
+                assert rejected.json()["error"]["code"] == "business_unavailable"
+            finally:
+                finish_edit.set()
+                cutover.set()
+                start_candidate.set()
+
+        assert terminal(admin, installation)["task"]["state"] == "rolled_back"
+        profiles = admin.get(users_path).raise_for_status().json()["items"]
+        assert (
+            next(user for user in profiles if user["account"] == alice[0])["username"]
+            == "Before cutover"
+        )
+        profile = business.get(
+            f"/users/{alice[0]}/profile", headers=alice[1]
+        ).raise_for_status()
+        assert profile.json()["username"] == "Before cutover"
+        readback(business, recorded)
 
 
 @pytest.mark.parametrize(

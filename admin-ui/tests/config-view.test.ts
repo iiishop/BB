@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import ConfigView from '../src/views/ConfigView.vue';
 import { createAdminState } from '../src/stores/admin-state';
 import { ADMIN_STATE } from '../src/stores/context';
-import type { ActionPlan, AdminTask, PublicConfig } from '../src/api/types';
-import { FakeApi, makePlan, makeTask } from './helpers/fake-api';
+import type { ActionPlan, AdminTask, ManualVerification, PublicConfig } from '../src/api/types';
+import { CONFIG, FakeApi, makePlan, makeTask } from './helpers/fake-api';
 import { deferred, setup } from './helpers/state';
 
 describe('ConfigView unsaved domain boundary', () => {
@@ -41,12 +41,81 @@ describe('ConfigView unsaved domain boundary', () => {
     await flushPromises();
 
     expect(api.calls.createPlan).toHaveLength(0);
+    const manualCheck = wrapper.get('section[aria-labelledby="manual-title"] button');
+    expect(manualCheck.attributes('disabled')).toBeDefined();
+    await manualCheck.trigger('click');
+    expect(api.runManualVerification).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('域名草稿尚未保存');
     expect(wrapper.text()).toContain('已保存');
     wrapper.unmount();
   });
 });
 
+describe('ConfigView manual verification', () => {
+  const reachable: ManualVerification = {
+    config_version: CONFIG.version,
+    domain: CONFIG.domain,
+    status: 'reachable',
+    checked_at: 1_800_000_000,
+  };
+
+  it('keeps a completed check when an earlier refresh returns its unchecked snapshot', async () => {
+    const { api, state } = setup();
+    await state.restoreSession();
+    const wrapper = mount(ConfigView, { global: { provide: { [ADMIN_STATE]: state } } });
+    try {
+      await flushPromises();
+      const manual = wrapper.get('section[aria-labelledby="manual-title"]');
+      const pending = deferred<ManualVerification>();
+      api.runManualVerification.mockReturnValueOnce(pending.promise);
+      await manual.get('button').trigger('click');
+      expect(manual.text()).toContain('正在检查');
+      expect(manual.get('button').attributes('disabled')).toBeDefined();
+
+      const refreshRead = deferred<ManualVerification>();
+      api.getManualVerification.mockReturnValueOnce(refreshRead.promise);
+      const refresh = state.refreshWorkspace();
+      await flushPromises();
+      pending.resolve(reachable);
+      await flushPromises();
+      refreshRead.resolve({ ...reachable, status: 'not_checked', checked_at: null });
+      await refresh;
+      await flushPromises();
+
+      expect(manual.text()).toContain('已确认当前 BB 实例');
+      expect(manual.get('time').attributes('datetime')).toBe('2027-01-15T08:00:00.000Z');
+      expect(api.runManualVerification).toHaveBeenCalledExactlyOnceWith(CONFIG.version);
+      expect(api.calls.startProbe).toHaveLength(0);
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['version', 'session'])('discards an earlier check after a %s change', async (change) => {
+    const { api, state } = setup();
+    await state.restoreSession();
+    await state.loadConfig();
+    const pending = deferred<ManualVerification>();
+    api.runManualVerification.mockReturnValueOnce(pending.promise);
+    const check = state.runManualVerification();
+
+    if (change === 'session') {
+      await state.logout();
+      await state.login('admin', 'test-password');
+    } else {
+      api.configResult = async () => ({ ...CONFIG, version: CONFIG.version + 1, domain: 'new.example.com' });
+    }
+    await state.loadConfig();
+    pending.resolve(reachable);
+    await check;
+
+    expect(state.verification.value).toMatchObject({
+      config_version: state.config.value?.version,
+      domain: state.config.value?.domain,
+      status: 'not_checked',
+      checked_at: null,
+    });
+    expect(state.busy.value).toBeNull();
+  });
+});
 
 describe('ConfigView specific timing reachability', () => {
   it.each([false, true])('confirms a save already observed by refresh (new active: %s)', async (promoteActive) => {

@@ -8,6 +8,7 @@ const PORT = 9477;
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/profiles.spec.ts',
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,

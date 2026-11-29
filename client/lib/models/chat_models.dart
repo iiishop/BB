@@ -184,6 +184,21 @@ class MentionSendPart extends BodySendPart {
   };
 }
 
+/// Editor selections indexed within one original text part.
+class MentionedTextSendPart extends BodySendPart {
+  const MentionedTextSendPart(this.text, this.mentions);
+
+  final String text;
+  final List<MessageMention> mentions;
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'type': 'text',
+    'text': text,
+    'mentions': mentions.map((mention) => mention.toJson()).toList(),
+  };
+}
+
 /// One ordered body segment. STEP-3 keeps text and image positions intact.
 sealed class MessagePart extends BodySendPart {
   const MessagePart();
@@ -199,9 +214,20 @@ sealed class MessagePart extends BodySendPart {
       'text' =>
         json['text'] is String ? TextPart(json['text'] as String) : null,
       'image' =>
-        json['media_id'] is String
-            ? ImagePart(json['media_id'] as String)
+        json['media_id'] is String &&
+                (json['markdown_source'] == null ||
+                    json['markdown_source'] is String)
+            ? ImagePart(
+                json['media_id'] as String,
+                markdownSource: json['markdown_source'] as String?,
+              )
             : null,
+      'mention' => switch ((json['account'], json['text'])) {
+        (final String account, final String text)
+            when isValidAccount(account) && text.startsWith('@') =>
+          MentionPart(account, text),
+        _ => null,
+      },
       _ => null,
     };
   }
@@ -210,10 +236,31 @@ sealed class MessagePart extends BodySendPart {
       parts.map((MessagePart part) => part.digestKey).join('\u0001');
 }
 
+/// A bound account and its visible range in a [TextPart], in Dart string units.
+///
+class MessageMention {
+  const MessageMention({
+    required this.account,
+    required this.start,
+    required this.end,
+  });
+
+  final String account;
+  final int start;
+  final int end;
+
+  Map<String, dynamic> toJson() => {
+    'account': account,
+    'start': start,
+    'end': end,
+  };
+}
+
 class TextPart extends MessagePart {
-  const TextPart(this.text);
+  const TextPart(this.text, {this.mentions = const <MessageMention>[]});
 
   final String text;
+  final List<MessageMention> mentions;
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -225,19 +272,39 @@ class TextPart extends MessagePart {
   String get digestKey => 'text:$text';
 }
 
+class MentionPart extends TextPart {
+  const MentionPart(this.account, super.text);
+
+  final String account;
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'type': 'mention',
+    'account': account,
+    'text': text,
+  };
+
+  @override
+  String get digestKey => 'mention:$account:$text';
+}
+
 class ImagePart extends MessagePart {
-  const ImagePart(this.mediaId);
+  const ImagePart(this.mediaId, {this.markdownSource});
 
   final String mediaId;
+  final String? markdownSource;
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
     'type': 'image',
     'media_id': mediaId,
+    'markdown_source': ?markdownSource,
   };
 
   @override
-  String get digestKey => 'image:$mediaId';
+  String get digestKey => markdownSource == null
+      ? 'image:$mediaId'
+      : 'image:$mediaId:$markdownSource';
 }
 
 /// Metadata for an independent attachment message.
@@ -374,10 +441,85 @@ parseMessageContentAndAttachment(
   if (kind == ChatMessageKind.attachment && attachment == null) {
     throw const FormatException('attachment message without attachment');
   }
-  return (
-    parts: List<MessagePart>.unmodifiable(parts),
-    attachment: attachment,
-  );
+  final spans = json['mention_spans'];
+  if (spans != null) {
+    if (kind != ChatMessageKind.body) {
+      throw const FormatException('mentions require a body message');
+    }
+    _bindMessageMentions(parts, spans);
+  }
+  return (parts: List<MessagePart>.unmodifiable(parts), attachment: attachment);
+}
+
+String? parseBodyFormat(Map<String, dynamic> json, ChatMessageKind kind) {
+  final Object? value = json['body_format'];
+  if (value != null && (value != 'markdown' || kind != ChatMessageKind.body)) {
+    throw const FormatException('invalid body format');
+  }
+  return value as String?;
+}
+
+void _bindMessageMentions(List<MessagePart> parts, Object raw) {
+  if (raw is! List || raw.isEmpty) {
+    throw const FormatException('invalid message mention spans');
+  }
+  final byPart = <int, List<MessageMention>>{};
+  int previousPart = -1;
+  int previousEnd = 0;
+  for (final Object? span in raw) {
+    if (span is! Map<String, dynamic>) {
+      throw const FormatException('invalid message mention span');
+    }
+    final Object? index = span['part_index'];
+    final Object? start = span['start'];
+    final Object? end = span['end'];
+    final Object? account = span['account'];
+    if (index is! int ||
+        index < 0 ||
+        index < previousPart ||
+        index >= parts.length ||
+        start is! int ||
+        start < 0 ||
+        end is! int ||
+        end <= start ||
+        (index == previousPart && start < previousEnd) ||
+        account is! String ||
+        !isValidAccount(account)) {
+      throw const FormatException('invalid message mention span');
+    }
+    final MessagePart part = parts[index];
+    if (part is! TextPart ||
+        part is MentionPart ||
+        end > part.text.length ||
+        part.text.codeUnitAt(start) != 0x40 ||
+        (end < part.text.length &&
+            (part.text.codeUnitAt(end) & 0xFC00) == 0xDC00)) {
+      throw const FormatException('invalid message mention text range');
+    }
+    byPart
+        .putIfAbsent(index, () => <MessageMention>[])
+        .add(MessageMention(account: account, start: start, end: end));
+    previousPart = index;
+    previousEnd = end;
+  }
+  for (final entry in byPart.entries) {
+    final TextPart part = parts[entry.key] as TextPart;
+    parts[entry.key] = TextPart(
+      part.text,
+      mentions: List<MessageMention>.unmodifiable(entry.value),
+    );
+  }
+}
+
+/// The message wire stores selections next to the original ordered content.
+Map<String, dynamic> messageMentionFields(List<MessagePart> parts) {
+  final spans = <Map<String, dynamic>>[
+    for (final (index, part) in parts.indexed)
+      if (part is TextPart)
+        for (final mention in part.mentions)
+          <String, dynamic>{'part_index': index, ...mention.toJson()},
+  ];
+  return <String, dynamic>{if (spans.isNotEmpty) 'mention_spans': spans};
 }
 
 /// A committed server message (direct, group, or system entry).
@@ -390,6 +532,7 @@ class ChatMessage {
     required this.createdAt,
     required this.kind,
     this.parts = const <MessagePart>[],
+    this.bodyFormat,
     this.attachment,
     this.replyTo,
     this.operationId,
@@ -406,6 +549,7 @@ class ChatMessage {
   final DateTime createdAt;
   final ChatMessageKind kind;
   final List<MessagePart> parts;
+  final String? bodyFormat;
   final Attachment? attachment;
   final ReplyQuote? replyTo;
 
@@ -479,6 +623,7 @@ class ChatMessage {
       createdAt: createdAt,
       kind: kind,
       parts: parts,
+      bodyFormat: bodyFormat,
       attachment: attachment,
       replyTo: replyTo,
       operationId: value,
@@ -520,7 +665,12 @@ class ChatMessage {
     }
     final DateTime timestamp = parsedTime.toUtc();
 
+    final String? bodyFormat = parseBodyFormat(json, kind);
+
     if (kind == ChatMessageKind.system) {
+      if (json['mention_spans'] != null) {
+        throw const FormatException('system message cannot carry mentions');
+      }
       if (operationId != null) {
         throw const FormatException('system message cannot carry operation_id');
       }
@@ -564,6 +714,8 @@ class ChatMessage {
       }
     } else if (target is! String) {
       throw const FormatException('message missing target_account');
+    } else if (json['mention_spans'] != null) {
+      throw const FormatException('direct message cannot carry mentions');
     }
 
     final ({List<MessagePart> parts, Attachment? attachment}) body =
@@ -579,6 +731,7 @@ class ChatMessage {
       createdAt: timestamp,
       kind: kind,
       parts: body.parts,
+      bodyFormat: bodyFormat,
       attachment: body.attachment,
       replyTo: replyTo,
       operationId: operationId as String?,
@@ -1542,6 +1695,8 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
       'sender_username': message.senderUsername ?? '',
       'conversation': message.conversation!.toJson(),
       'kind': message.kind.wire,
+      'body_format': ?message.bodyFormat,
+      ...messageMentionFields(message.parts),
       if (message.kind == ChatMessageKind.body)
         'content': message.parts
             .map((MessagePart part) => part.toJson())
@@ -1557,6 +1712,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
     'target_account': message.targetAccount,
     'created_at': message.createdAt.toIso8601String(),
     'kind': message.kind.wire,
+    'body_format': ?message.bodyFormat,
     if (message.kind == ChatMessageKind.body)
       'content': message.parts
           .map((MessagePart part) => part.toJson())

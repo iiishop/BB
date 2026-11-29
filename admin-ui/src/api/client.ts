@@ -1,12 +1,18 @@
 import type {
   ActionPlan,
+  AdminAvatarEdit,
+  AdminGroup,
+  AdminGroupMember,
+  AdminProfilePage,
   AdminSession,
   AdminTask,
+  AdminUser,
   ApiErrorBody,
   CurrentTask,
   CurrentUpdate,
   ErrorField,
   HomeMetrics,
+  ManualVerification,
   PublicConfig,
   UpdateCheck,
   UpdatePlan,
@@ -41,7 +47,7 @@ export class AdminApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH';
   body?: unknown;
   signal?: AbortSignal;
   csrf?: string | null;
@@ -89,6 +95,8 @@ export interface AdminApi {
   getHomeMetrics(signal: AbortSignal): Promise<HomeMetrics>;
   getPublicConfig(): Promise<PublicConfig>;
   savePublicConfig(expectedVersion: number, domain: string): Promise<PublicConfig>;
+  getManualVerification(): Promise<ManualVerification>;
+  runManualVerification(expectedVersion: number): Promise<ManualVerification>;
   startProbe(
     expectedVersion: number,
     idempotencyKey: string,
@@ -105,6 +113,14 @@ export interface AdminApi {
 }
 
 const BASE = '/admin/api';
+
+type ProfileQuery = { after?: string | null; limit: number; signal?: AbortSignal };
+
+function profilePagePath(path: string, { after, limit }: ProfileQuery) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (after) params.set('after', after);
+  return `${path}?${params}`;
+}
 
 async function parseError(response: Response): Promise<AdminApiError> {
   let code = `http_${response.status}`;
@@ -127,7 +143,7 @@ async function parseError(response: Response): Promise<AdminApiError> {
  * Client for the local management origin. The bearer is an HttpOnly cookie and
  * the CSRF token stays in memory; nothing is written to web storage.
  */
-export function createAdminApi(getCsrf: () => string | null): AdminApi {
+export function createAdminApi(getCsrf: () => string | null) {
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? 'GET';
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -149,7 +165,7 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
     return (await response.json()) as T;
   }
 
-  return {
+  const admin: AdminApi = {
     login: (username, password) =>
       request<AdminSession>('/login', { method: 'POST', body: { username, password } }),
     session: () => request<AdminSession>('/session'),
@@ -169,6 +185,13 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
       request<PublicConfig>('/public-config', {
         method: 'PUT',
         body: { expected_version: expectedVersion, domain },
+        csrf: getCsrf(),
+      }),
+    getManualVerification: () => request<ManualVerification>('/public-config/verification'),
+    runManualVerification: (expectedVersion) =>
+      request<ManualVerification>('/public-config/verification', {
+        method: 'POST',
+        body: { expected_version: expectedVersion },
         csrf: getCsrf(),
       }),
     startProbe: (expectedVersion, idempotencyKey, managementToken) =>
@@ -239,5 +262,33 @@ export function createAdminApi(getCsrf: () => string | null): AdminApi {
         source.close();
       };
     },
+  };
+
+  return {
+    ...admin,
+    listUsers: (query: ProfileQuery) =>
+      request<AdminProfilePage<AdminUser>>(profilePagePath('/users', query), query),
+    listGroups: (query: ProfileQuery) =>
+      request<AdminProfilePage<AdminGroup>>(profilePagePath('/groups', query), query),
+    listGroupMembers: (number: string, query: ProfileQuery) =>
+      request<AdminProfilePage<AdminGroupMember>>(
+        profilePagePath(`/groups/${encodeURIComponent(number)}/members`, query), query,
+      ),
+    editUser: (number: string, body: AdminAvatarEdit & { username?: string }) =>
+      request<AdminUser>(`/users/${encodeURIComponent(number)}`, {
+        method: 'PATCH', body, csrf: getCsrf(),
+      }),
+    editGroup: (number: string, body: AdminAvatarEdit & { name?: string }) =>
+      request<AdminGroup>(`/groups/${encodeURIComponent(number)}`, {
+        method: 'PATCH', body, csrf: getCsrf(),
+      }),
+    deleteUser: (number: string) =>
+      request<void>(`/users/${encodeURIComponent(number)}/delete`, {
+        method: 'POST', body: { confirm_account: number }, csrf: getCsrf(),
+      }),
+    dissolveGroup: (number: string) =>
+      request<void>(`/groups/${encodeURIComponent(number)}/dissolve`, {
+        method: 'POST', body: { confirm_group_number: number }, csrf: getCsrf(),
+      }),
   };
 }

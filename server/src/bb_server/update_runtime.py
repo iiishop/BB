@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from itertools import combinations
 from pathlib import Path
 from uuid import uuid4
@@ -86,6 +86,9 @@ class UpdateRuntime:
         self.initial_sha = initial_sha
         self.plan = None
         self.child = None
+        self.business_access = threading.Condition()
+        self.business_requests = 0
+        self.business_draining = False
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop = threading.Event()
@@ -125,6 +128,22 @@ class UpdateRuntime:
     def running_sha(self):
         child = self.child
         return child.sha if child and child.running else None
+
+    @contextmanager
+    def live_business(self):
+        with self.business_access:
+            if self.business_draining or self.running_sha() is None:
+                raise ContractError(
+                    503, "business_unavailable", "业务服务正在重启或尚未恢复"
+                )
+            self.business_requests += 1
+        try:
+            yield
+        finally:
+            with self.business_access:
+                self.business_requests -= 1
+                if self.business_requests == 0:
+                    self.business_access.notify_all()
 
     def current(self):
         task = self.store.wire(self.store.current())
@@ -282,8 +301,17 @@ class UpdateRuntime:
 
     def _stop_child(self):
         if self.child:
-            self.child.close()
-            self.child = None
+            # The management profile routes can access the same DB and files.
+            # Drain those operations before stopping the child and taking its snapshot.
+            with self.business_access:
+                self.business_draining = True
+                self.business_access.wait_for(lambda: self.business_requests == 0)
+            try:
+                self.child.close()
+                self.child = None
+            finally:
+                with self.business_access:
+                    self.business_draining = False
 
     def _deploy(self, task):
         before, target = task["from_sha"], task["target_sha"]
