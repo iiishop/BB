@@ -1809,7 +1809,7 @@ class _AttachmentCard extends StatelessWidget {
           )
         else
           InkWell(
-            onTap: attachment.isPdf && !busy && onOpenMedia != null
+            onTap: attachment.opensExternally && !busy && onOpenMedia != null
                 ? () => onOpenMedia!(message, null)
                 : null,
             child: Row(

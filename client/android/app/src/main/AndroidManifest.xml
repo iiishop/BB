@@ -56,13 +56,13 @@
                 android:resource="@xml/update_paths" />
         </provider>
         <provider
-            android:name=".PdfAttachmentProvider"
-            android:authorities="${applicationId}.pdf_attachments"
+            android:name=".ChatAttachmentProvider"
+            android:authorities="${applicationId}.chat_attachments"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/pdf_attachment_paths" />
+                android:resource="@xml/chat_attachment_paths" />
         </provider>
         <provider
             android:name=".AttachmentFileProvider"
@@ -79,7 +79,8 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
+    <!-- Attachment handlers must be visible to check whether a chooser has
+         targets. ProcessTextPlugin also queries text actions, see:
          https://developer.android.com/training/package-visibility and
          https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
 
@@ -87,7 +88,7 @@
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="content" android:mimeType="application/pdf" />
+            <data android:scheme="content" android:mimeType="*/*" />
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,7 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.ByteArrayOutputStream
 
-class PdfAttachmentProvider : FileProvider()
+class ChatAttachmentProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private val channelName = "bb/media_clipboard"
@@ -34,9 +35,9 @@ class MainActivity : FlutterActivity() {
             this,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UpdateInstaller.CHANNEL),
         ).also { it.attach() }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/pdf_attachment")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/chat_attachment")
             .setMethodCallHandler { call, result ->
-                if (call.method != "openPdf") {
+                if (call.method != "openAttachment") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -46,10 +47,10 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 try {
-                    openPdf(file)
+                    openAttachment(file, call.argument<String>("mimeType"))
                     result.success(null)
                 } catch (_: ActivityNotFoundException) {
-                    result.error("no_pdf_reader", null, null)
+                    result.error("no_attachment_handler", null, null)
                 } catch (_: Exception) {
                     result.error("open_failed", null, null)
                 }
@@ -89,10 +90,22 @@ class MainActivity : FlutterActivity() {
         ).also { it.attach() }
     }
 
-    private fun openPdf(file: File) {
-        val uri = FileProvider.getUriForFile(this, "$packageName.pdf_attachments", file)
+    private fun openAttachment(file: File, declaredMime: String?) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.chat_attachments", file)
+        val genericMime = "application/octet-stream"
+        val declared = declaredMime?.substringBefore(';')?.trim()?.lowercase()
+        // The server stores types outside its allowlist as octet-stream.
+        val extension = file.extension.lowercase()
+        val mime = if (declared.isNullOrEmpty() || declared == genericMime) {
+            when (extension) {
+                "md", "markdown" -> "text/markdown"
+                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: genericMime
+            }
+        } else {
+            declared
+        }
         val view = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/pdf")
+            setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         if (view.resolveActivity(packageManager) == null) {
