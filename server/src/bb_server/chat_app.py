@@ -29,6 +29,7 @@ from bb_auth_contract.chat_association import HEADER, VERSION
 from bb_auth_contract.chat_query import MessageId
 from bb_auth_contract.conversation import GroupConversationId
 from bb_auth_contract.federation_directory import FederatedGroupTarget
+from bb_auth_contract.group import PROFILE_REVISION_HEADER, PROFILE_REVISION_PATTERN
 from bb_auth_contract.media import MediaVariant
 from fastapi import Depends, File, Form, Header, Query, Request, Response, UploadFile
 
@@ -238,18 +239,37 @@ def install(app, current_session, no_query, directory, notices, native_media):
     def bind(name, request_model):
         handler = getattr(directory, name)
 
-        def endpoint(body: request_model, identity=auth):
-            return handler(identity["account"], body)
+        def endpoint(body: request_model, response: Response, identity=auth):
+            result = handler(identity["account"], body)
+            if name == "profile" and (revision := result.pop("profile_revision", None)):
+                response.headers[PROFILE_REVISION_HEADER] = revision
+            return result
 
         endpoint.__name__ = "app_" + name
         return endpoint
 
     for suffix, (name, request_model, response_model) in POST.items():
+        responses = errors
+        if name == "profile":
+            responses = {
+                **errors,
+                200: {
+                    "headers": {
+                        PROFILE_REVISION_HEADER: {
+                            "description": "Ordered profile snapshot revision when supplied by the profile authority.",
+                            "schema": {
+                                "type": "string",
+                                "pattern": PROFILE_REVISION_PATTERN,
+                            },
+                        }
+                    }
+                },
+            }
         app.add_api_route(
             PREFIX + suffix,
             bind(name, request_model),
             methods=["POST"],
             response_model=response_model,
             dependencies=[Depends(no_query)],
-            responses=errors,
+            responses=responses,
         )

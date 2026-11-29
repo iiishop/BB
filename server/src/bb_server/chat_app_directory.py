@@ -303,9 +303,11 @@ class AppDirectory:
     def profile(self, account, body):
         viewer = self.viewer(account)
         ref = self.resolve_group(viewer, body.conversation.id)
-        return self.group_profile(viewer, ref, refresh=True)
+        return self.group_profile(viewer, ref, refresh=True, include_revision=True)
 
-    def group_profile(self, viewer, ref, *, profile=None, refresh=False):
+    def group_profile(
+        self, viewer, ref, *, profile=None, refresh=False, include_revision=False
+    ):
         local = viewer.user.instance_id
         access = self.group_access(viewer, ref)
         if ref.instance_id == local:
@@ -313,7 +315,8 @@ class AppDirectory:
                 data = groups.profile(
                     db, groups.by_id(db, ref.group_id), viewer.account
                 )
-                data.pop("profile_revision")
+                if not include_revision:
+                    data.pop("profile_revision")
             return {**data, "send_capability": access.capability}
         with connection(self.path) as db:
             saved = db.execute(

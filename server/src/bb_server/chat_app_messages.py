@@ -1049,6 +1049,7 @@ class AppMessages:
                         "id": item["id"],
                         "sender_account": item["sender_account"],
                         "sender_username": item["sender_username"],
+                        "sender_id": item.get("sender_id"),
                         "preview_body": chat.preview(item),
                     }
                     if item

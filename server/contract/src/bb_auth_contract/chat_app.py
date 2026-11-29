@@ -119,8 +119,13 @@ class AppDirectoryUser(group.DirectoryUser, UserIdentity):
     conversation: AppConversationRef | None
 
 
+class AppContactPreview(chat.Preview):
+    sender_id: UserId | None = None
+
+
 class AppContact(chat.User, UserIdentity):
     conversation: AppConversationRef | None
+    last_message: AppContactPreview | None
 
 
 class CursorQuery(Wire):

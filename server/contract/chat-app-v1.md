@@ -35,9 +35,9 @@ JSON POST inputs and outputs use the existing group DTO field names unless speci
 | Method and path | Input | Output |
 | --- | --- | --- |
 | POST /chat/app/users/search | `query`, optional `cursor`, `limit` | `{items,next_cursor}` across the directory. Each item has DirectoryUser fields plus `user_id` and a direct `conversation` (null for the caller). |
-| GET /chat/app/users | Optional `cursor`, `limit` | Existing UserPage with the same extra user fields. Includes ordinary direct contacts with history. |
+| GET /chat/app/users | Optional `cursor`, `limit` | Existing UserPage with the same extra user fields. The latest message preview includes `sender_id`. |
 | POST /chat/app/groups/search | `group_number` | `{items:[GroupProfile,…]}`. Open a selected row using its conversation reference, even when the displayed number is shared. |
-| POST /chat/app/groups/profile | `conversation` | Existing GroupProfile plus `send_capability`. |
+| POST /chat/app/groups/profile | `conversation` | Existing GroupProfile plus `send_capability`. Includes `X-BB-Group-Profile-Revision` for the existing versioned group snapshot. |
 | POST /chat/app/groups/members | `conversation`, optional `cursor`, `limit`, `include_counts` | Existing GroupMemberPage with opaque `next_cursor` and `user_id` on each member. |
 | POST /chat/app/groups/invite | `conversation`, `user_ids` | Existing GroupRequests. |
 | POST /chat/app/groups/apply | `conversation` | Existing GroupRequests. |

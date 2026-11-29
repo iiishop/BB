@@ -16311,6 +16311,15 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "headers": {
+              "X-BB-Group-Profile-Revision": {
+                "description": "Ordered profile snapshot revision when supplied by the profile authority.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[1-9][0-9]*\\.[0-9]+$"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -17474,7 +17483,7 @@
           "last_message": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Preview"
+                "$ref": "#/components/schemas/AppContactPreview"
               },
               {
                 "type": "null"
@@ -17506,6 +17515,48 @@
           "conversation"
         ],
         "title": "AppContact"
+      },
+      "AppContactPreview": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "sender_account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "type": "string",
+            "title": "Sender Username"
+          },
+          "preview_body": {
+            "type": "string",
+            "title": "Preview Body"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "sender_account",
+          "sender_username",
+          "preview_body"
+        ],
+        "title": "AppContactPreview"
       },
       "AppConversationPage": {
         "properties": {

@@ -223,10 +223,12 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
             _history(ap, a2, peer["conversation"], status=404)["error"]["code"]
             == "not_found"
         )
-        assert any(
-            row["conversation"] == peer["conversation"]
+        contact = next(
+            row
             for row in _chat(ap, ah, "/users")["items"]
+            if row["conversation"] == peer["conversation"]
         )
+        assert contact["last_message"]["sender_id"] == me
 
 
 def _upload(api, auth, conversation, data, filename, mime):
@@ -530,6 +532,28 @@ def test_application_preserves_native_revocation(tmp_path):
                 "action_id": "accept",
             },
         )
+        previous = ap.post(
+            PREFIX + "/groups/profile", headers=ah, json={"conversation": ref}
+        )
+        assert previous.status_code == 200
+        assert previous.headers["X-BB-Group-Profile-Revision"]
+        _request(
+            ap,
+            ah,
+            "/chat/groups/update",
+            {"conversation": ref, "name": "改名后的本机群"},
+        )
+        current = ap.post(
+            PREFIX + "/groups/profile", headers=ah, json={"conversation": ref}
+        )
+        assert current.status_code == 200 and current.json()["name"] == "改名后的本机群"
+        before = tuple(
+            map(int, previous.headers["X-BB-Group-Profile-Revision"].split("."))
+        )
+        after = tuple(
+            map(int, current.headers["X-BB-Group-Profile-Revision"].split("."))
+        )
+        assert after > before
         first = _send(ap, a2, ref, "native-before-removal")
         assert first["id"] in [item["id"] for item in _history(ap, a2, ref)["items"]]
         _chat(
