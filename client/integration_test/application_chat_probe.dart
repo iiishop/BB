@@ -136,8 +136,12 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
   expect(retry, findsOneWidget);
   await tester.pump(const Duration(seconds: 5));
   await tester.pumpAndSettle();
+  await tester.tap(input);
+  await tester.pump();
+  expect(tester.widget<TextField>(input).focusNode?.hasFocus, isTrue);
   await tester.enterText(input, '下一条草稿');
   await tester.pumpAndSettle();
+  expect(tester.widget<TextField>(input).controller?.text, '下一条草稿');
   for (final Size size in [const Size(1100, 820), const Size(390, 780)]) {
     tester.view.physicalSize = size;
     await tester.pumpAndSettle();
