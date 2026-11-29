@@ -7,13 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Renders the DEA-479 update settings surface to PNG evidence.
+/// Renders the update settings surface to PNG evidence.
 ///
 /// Opt-in because it writes files:
 /// `QA_UPDATE_SCREENSHOT_DIR=.qa-artifacts/update-ui \
 ///  QA_CJK_FONT=/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc \
 ///  QA_ICON_FONT=$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf \
 ///  QA_MONO_FONT=/usr/share/fonts/noto/NotoSansMono-Regular.ttf \
+///  QA_UPDATE_RELEASE_NOTES_FILE=path/to/v0.4.4-release-body.md \
 ///  flutter test test/update_settings_screenshot_test.dart --update-goldens`
 ///
 /// These are widget-test renders on the Linux host, not Android/Windows device
@@ -70,6 +71,24 @@ void main() {
         'bb-0.1.0-android-arm64-v8a.apk\n'
         '```\n';
 
+    final String changelog = File(
+      Platform.environment['QA_UPDATE_RELEASE_NOTES_FILE'] ??
+          '../docs/RELEASE-NOTES.md',
+    ).readAsStringSync();
+    final String cumulativeNotes = changelog.substring(
+      changelog.indexOf(RegExp(r'^## BB 0\.4\.4\s*$', multiLine: true)),
+    );
+    const Size phone = Size(390, 844);
+    const Size wide = Size(1600, 900);
+    final UpdateUiState ready = UpdateUiState(
+      currentVersion: '0.4.3+32',
+      phase: UpdateUiPhase.ready,
+      latestVersion: '0.4.4',
+      releaseNotes: cumulativeNotes,
+      receivedBytes: 61027123,
+      totalBytes: 61027123,
+    );
+
     Future<void> pump(
       UpdateUiState state,
       Size size, {
@@ -84,27 +103,38 @@ void main() {
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      tester.view.padding = size == phone
+          ? const FakeViewPadding(top: 30, bottom: 26)
+          : const FakeViewPadding();
+      tester.view.viewPadding = tester.view.padding;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
       await tester.pumpWidget(
         MaterialApp(
+          key: ValueKey((state.phase, size)),
           theme: buildAppTheme(),
           builder: (BuildContext context, Widget? child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(size: size, textScaler: TextScaler.noScaling),
             child: child!,
           ),
-          home: UpdateSettingsPage(
-            state: state,
-            onCheck: onCheck,
-            onDownload: onDownload,
-            onInstall: onInstall,
-            onCancelDownload: onCancelDownload,
-            onRetry: onRetry,
-            onOpenInstallPermissionSettings: onOpenInstallPermissionSettings,
-            onResumeSystemInstaller: onResumeSystemInstaller,
-            onReviewPendingWork: onReviewPendingWork,
-          ),
+          initialRoute: '/update',
+          routes: <String, WidgetBuilder>{
+            '/': (_) => const SizedBox.shrink(),
+            '/update': (_) => UpdateSettingsPage(
+              state: state,
+              onCheck: onCheck,
+              onDownload: onDownload,
+              onInstall: onInstall,
+              onCancelDownload: onCancelDownload,
+              onRetry: onRetry,
+              onOpenInstallPermissionSettings: onOpenInstallPermissionSettings,
+              onResumeSystemInstaller: onResumeSystemInstaller,
+              onReviewPendingWork: onReviewPendingWork,
+            ),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -121,9 +151,6 @@ void main() {
       );
     }
 
-    const Size phone = Size(390, 844);
-    const Size wide = Size(1280, 800);
-
     await pump(
       const UpdateUiState(
         currentVersion: '0.0.1+2',
@@ -137,19 +164,19 @@ void main() {
     );
     await capture('update-available-phone.png');
 
-    await pump(
-      const UpdateUiState(
-        currentVersion: '0.0.1+2',
-        phase: UpdateUiPhase.ready,
-        latestVersion: '0.1.0+3',
-        releaseNotes: releaseNotes,
-        receivedBytes: 21 * 1024 * 1024,
-        totalBytes: 21 * 1024 * 1024,
-      ),
-      phone,
-      onInstall: () {},
-    );
-    await capture('update-ready-phone.png');
+    for (final (Size size, String suffix) in <(Size, String)>[
+      (phone, 'phone'),
+      (wide, 'wide'),
+    ]) {
+      await pump(ready, size, onInstall: () {});
+      expect(
+        find.byKey(UpdateSettingsPage.installButtonKey).hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.text('更早的更新（21）').hitTestable(), findsOneWidget);
+      expect(find.text('BB 0.4.3'), findsNothing);
+      await capture('update-ready-$suffix.png');
+    }
 
     await pump(
       const UpdateUiState(

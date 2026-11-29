@@ -18,12 +18,15 @@ class ReleaseNotesView extends StatelessWidget {
   const ReleaseNotesView({
     super.key,
     required this.body,
+    this.releaseVersion,
     this.emptyPlaceholder = '此版本未提供更新说明',
     this.onOpenLink,
   });
 
   /// Raw `release.body` exactly as GitHub returned it.
   final String body;
+
+  final String? releaseVersion;
 
   /// Shown when the release body is empty or whitespace only. The client must
   /// not invent notes for a release that has none.
@@ -34,26 +37,147 @@ class ReleaseNotesView extends StatelessWidget {
   final void Function(String url)? onOpenLink;
 
   static const String emptyKey = 'update-release-notes-empty';
+  static final RegExp _versionHeading = RegExp(
+    r'^\s*(#{1,6})\s+(?:BB\s+)?v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+[\w.-]+)?\s*$',
+  );
+  static final RegExp _codeFence = RegExp(r'^\s*```');
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
-    final String trimmed = body.trim();
-    if (trimmed.isEmpty) {
-      return Text(
-        emptyPlaceholder,
-        key: const ValueKey<String>(emptyKey),
-        style: text.bodySmall?.copyWith(
-          color: AppColors.inkMuted,
-          fontStyle: FontStyle.italic,
-        ),
-      );
+    final String? expectedVersion = releaseVersion
+        ?.replaceFirst(RegExp(r'^v'), '')
+        .split('+')
+        .first;
+    final List<String> lines = body.trim().split(RegExp(r'\r?\n'));
+    final RegExpMatch? heading = _versionHeading.firstMatch(lines.first);
+    final String? headingVersion = heading?.group(2);
+    final bool hasVersionHeading =
+        heading != null &&
+        (expectedVersion == null || headingVersion == expectedVersion);
+    final List<int> older = <int>[];
+    if (hasVersionHeading) {
+      // The release workflow publishes the cumulative changelog in order,
+      // with each version introduced by a heading at the same level.
+      bool inCode = false;
+      for (int i = 1; i < lines.length; i++) {
+        final String line = lines[i];
+        if (_codeFence.hasMatch(line)) {
+          inCode = !inCode;
+        } else if (!inCode &&
+            _versionHeading.firstMatch(line)?.group(1) == heading.group(1)) {
+          older.add(i);
+        }
+      }
     }
-    final List<Widget> blocks = _parseBlocks(context, trimmed);
+    final String current = lines
+        .sublist(hasVersionHeading ? 1 : 0, older.firstOrNull ?? lines.length)
+        .join('\n')
+        .trim();
+    final String? version =
+        expectedVersion ?? (hasVersionHeading ? headingVersion : null);
+    final String headingLabel = version == null ? '更新说明' : '$version 更新说明';
+    final ShapeBorder shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      side: const BorderSide(color: AppColors.border),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: blocks,
+      spacing: AppSpacing.sm,
+      children: <Widget>[
+        Material(
+          color: AppColors.surface,
+          shape: shape,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Semantics(
+                      header: true,
+                      child: Text(headingLabel, style: text.titleMedium),
+                    ),
+                    if (expectedVersion != null)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors.successSurface,
+                          border: Border.all(color: AppColors.successBorder),
+                          borderRadius: BorderRadius.circular(AppRadius.brand),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.xs,
+                          ),
+                          child: Text(
+                            '最新版本',
+                            style: text.labelSmall?.copyWith(
+                              color: AppColors.success,
+                              letterSpacing: 0,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                if (current.isEmpty)
+                  Text(
+                    emptyPlaceholder,
+                    key: const ValueKey<String>(emptyKey),
+                    style: text.bodySmall?.copyWith(
+                      fontStyle: FontStyle.italic,
+                    ),
+                  )
+                else ...<Widget>[
+                  Text('来自 Release 原始正文，未经过改写。', style: text.bodySmall),
+                  const SizedBox(height: AppSpacing.sm),
+                  ..._parseBlocks(context, current),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (older.isNotEmpty)
+          Material(
+            color: AppColors.surface,
+            shape: shape,
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+              shape: const Border(),
+              collapsedShape: const Border(),
+              title: Text('更早的更新（${older.length}）', style: text.titleMedium),
+              childrenPadding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              children: <Widget>[
+                Builder(
+                  builder: (BuildContext context) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (int i = 0; i < older.length; i++) ...<Widget>[
+                        if (i > 0) const Divider(color: AppColors.border),
+                        ..._parseBlocks(
+                          context,
+                          lines
+                              .sublist(older[i], older.elementAtOrNull(i + 1))
+                              .join('\n'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -89,14 +213,12 @@ class ReleaseNotesView extends StatelessWidget {
         continue;
       }
 
-      final RegExpMatch? fence = RegExp(r'^\s*```').firstMatch(trimmed);
-      if (fence != null) {
+      if (_codeFence.hasMatch(trimmed)) {
         flushParagraph();
         // A fence language is display metadata only; nothing loads it.
         final StringBuffer code = StringBuffer();
         index += 1;
-        while (index < lines.length &&
-            !RegExp(r'^\s*```').hasMatch(lines[index])) {
+        while (index < lines.length && !_codeFence.hasMatch(lines[index])) {
           if (code.isNotEmpty) {
             code.write('\n');
           }

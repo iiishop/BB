@@ -137,14 +137,23 @@ void main() {
   });
 
   testWidgets('下载与安装是两个显式动作，状态由契约快照映射', (WidgetTester tester) async {
-    final UpdateRelease release = fakeRelease(body: '## 更新内容\n- 自动检查\n');
+    final UpdateRelease release = fakeRelease(
+      body: <String>[
+        '## BB 0.1.0',
+        for (int i = 0; i < 70; i++) '- 自动检查更新，保留原始版本说明。第 $i 项',
+        '## BB 0.0.1',
+        '- 保留历史版本说明。',
+      ].join('\n'),
+    );
     controller.emit(snapshot(UpdatePhase.available, release: release));
     await pumpHost(tester);
 
     expect(find.text('发现新版本 0.1.0+3'), findsOneWidget);
     expect(find.text('下载更新'), findsOneWidget);
     expect(find.byKey(UpdateSettingsPage.installButtonKey), findsNothing);
-    await tester.tap(find.byKey(UpdateSettingsPage.downloadButtonKey));
+    final Finder download = find.byKey(UpdateSettingsPage.downloadButtonKey);
+    expect(download.hitTestable(), findsOneWidget);
+    await tester.tap(download);
     expect(controller.downloadCalls, 1);
 
     controller.emit(
@@ -168,7 +177,9 @@ void main() {
     );
     await tester.pump();
     expect(find.byKey(UpdateSettingsPage.readyKey), findsOneWidget);
-    await tester.tap(find.byKey(UpdateSettingsPage.installButtonKey));
+    final Finder install = find.byKey(UpdateSettingsPage.installButtonKey);
+    expect(install.hitTestable(), findsOneWidget);
+    await tester.tap(install);
     expect(controller.installCalls, 1);
   });
 
