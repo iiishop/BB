@@ -1,4 +1,5 @@
-"""Explicit local listener; no environment-controlled host or proxy trust."""
+"""Explicit listener: loopback only unless BB_ADMIN_LAN_HOSTS names private
+addresses. Proxied requests and any unlisted Host stay rejected either way."""
 
 import os
 import time
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import uvicorn
 
-from bb_server.admin import create_admin_app
+from bb_server.admin import create_admin_app, is_lan_address, parse_lan_hosts
 from bb_server.admin_profiles import AdminProfiles
 from bb_server.federation_store import FederationStore
 from bb_server.public_challenge import directory_for
@@ -26,6 +27,10 @@ def main(*, federation_https=None):
     database = Path(os.environ["BB_ADMIN_DATABASE_PATH"]).resolve()
     business_database = Path(os.environ["BB_DATABASE_PATH"]).resolve()
     port = int(os.environ["BB_ADMIN_PORT"])
+    lan_hosts = parse_lan_hosts(os.environ.get("BB_ADMIN_LAN_HOSTS"), port)
+    bind = os.environ.get("BB_ADMIN_BIND") or ("0.0.0.0" if lan_hosts else "127.0.0.1")
+    if bind != "0.0.0.0" and not is_lan_address(bind):
+        raise ValueError("BB_ADMIN_BIND must be 0.0.0.0 or a private address")
     business_port = int(os.environ["BB_PORT"])
     for business_file in (business_database, FederationStore(business_database).path):
         if database == business_file or (
@@ -63,8 +68,9 @@ def main(*, federation_https=None):
             federation_https=federation_https,
             update_runtime=UpdateRuntime.configured(database),
             business_profiles=profiles,
+            lan_hosts=lan_hosts,
         ),
-        host="127.0.0.1",
+        host=bind,
         port=port,
         proxy_headers=False,
         access_log=False,

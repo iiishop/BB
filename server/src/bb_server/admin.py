@@ -50,11 +50,80 @@ def error_response(error):
     return JSONResponse(error.body, status_code=error.status, headers=headers)
 
 
+LAN_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
+
+
+def is_lan_address(value):
+    """True for loopback plus the private ranges a home or office LAN uses."""
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address.is_loopback or any(address in network for network in LAN_NETWORKS)
+
+
+def parse_lan_hosts(raw, port):
+    """Parse BB_ADMIN_LAN_HOSTS ("192.168.0.104:9001,10.0.0.5:9001").
+
+    Empty means the historical loopback-only boundary. Every entry has to be a
+    literal loopback or private address on the admin port, so a typo can never
+    hand the management surface to a public address.
+    """
+    hosts = []
+    for entry in (part.strip() for part in (raw or "").split(",")):
+        if not entry:
+            continue
+        host, _, host_port = entry.rpartition(":")
+        if not host or not host_port.isdigit() or not is_lan_address(host):
+            raise ValueError(
+                f"BB_ADMIN_LAN_HOSTS entry must be a private host:port, got {entry!r}"
+            )
+        if int(host_port) != port:
+            raise ValueError(
+                f"BB_ADMIN_LAN_HOSTS port must match BB_ADMIN_PORT ({port}): {entry!r}"
+            )
+        hosts.append(f"{ipaddress.ip_address(host).compressed}:{port}")
+    return tuple(dict.fromkeys(hosts))
+
+
 class LocalManagementBoundary:
-    def __init__(self, app, store, port):
+    def __init__(self, app, store, port, lan_hosts=()):
         self.app, self.store = app, store
-        self.host = f"127.0.0.1:{port}"
-        self.origin = f"http://{self.host}"
+        self.port = port
+        self.loopback_host = f"127.0.0.1:{port}"
+        self.lan_enabled = bool(lan_hosts)
+        allowed = {self.loopback_host}
+        if self.lan_enabled:
+            allowed.update({f"localhost:{port}", *lan_hosts})
+        self.hosts = frozenset(allowed)
+
+    def _rejection(self):
+        if self.lan_enabled:
+            return ContractError(
+                403,
+                "local_management_only",
+                "管理入口仅允许本机与已启用的局域网地址直连",
+            )
+        return ContractError(403, "local_management_only", "管理入口仅允许本机直连")
+
+    def _peer_is_client(self, peer):
+        if not peer:
+            return False
+        try:
+            address = ipaddress.ip_address(peer[0])
+        except ValueError:
+            return False
+        if address.is_loopback:
+            return True
+        return self.lan_enabled and is_lan_address(address)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
@@ -80,20 +149,23 @@ class LocalManagementBoundary:
         try:
             headers = Headers(scope=scope)
             peer = scope.get("client")
-            try:
-                local = peer and ipaddress.ip_address(peer[0]).is_loopback
-            except ValueError:
-                local = False
             forwarded = any(
                 name.lower() == b"forwarded"
                 or name.lower().startswith((b"x-forwarded-", b"cf-"))
                 for name, _ in scope.get("headers", [])
             )
-            if not local or forwarded or headers.getlist("host") != [self.host]:
-                raise ContractError(
-                    403, "local_management_only", "管理入口仅允许本机直连"
-                )
-            if headers.get("origin") not in (None, self.origin) or headers.get(
+            host = headers.getlist("host")
+            if (
+                forwarded
+                or not self._peer_is_client(peer)
+                or len(host) != 1
+                or host[0] not in self.hosts
+            ):
+                raise self._rejection()
+            # Same-origin is decided against the host the browser actually used,
+            # so a LAN address works without widening what counts as local.
+            origin = f"http://{host[0]}"
+            if headers.get("origin") not in (None, origin) or headers.get(
                 "sec-fetch-site"
             ) not in (None, "same-origin", "none"):
                 raise ContractError(403, "origin_rejected", "不允许跨源管理请求")
@@ -123,7 +195,7 @@ class LocalManagementBoundary:
                         403, "password_change_required", "请先修改管理员初始密码"
                     )
             if unsafe and (
-                headers.get("origin") != self.origin or headers.get("x-bb-admin") != "1"
+                headers.get("origin") != origin or headers.get("x-bb-admin") != "1"
             ):
                 raise ContractError(403, "csrf_rejected", "管理请求校验失败")
             if (
@@ -189,6 +261,7 @@ def create_admin_app(
     federation_https=None,
     business_profiles: AdminProfiles | None = None,
     business_database_path: Path | None = None,
+    lan_hosts=(),
 ):
     if not 1 <= port <= 65535:
         raise ValueError("BB_ADMIN_PORT must be between 1 and 65535")
@@ -242,7 +315,9 @@ def create_admin_app(
             for code in (401, 403, 409, 413, 415, 422, 429, 501, 503)
         },
     )
-    app.add_middleware(LocalManagementBoundary, store=store, port=port)
+    app.add_middleware(
+        LocalManagementBoundary, store=store, port=port, lan_hosts=tuple(lan_hosts)
+    )
 
     @app.exception_handler(ContractError)
     async def contract_error(request, error):
