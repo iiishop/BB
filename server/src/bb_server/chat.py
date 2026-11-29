@@ -324,9 +324,9 @@ def markdown_preview(value):
 
 
 def validated_upload(file):
-    mime = file.content_type
+    mime = (file.content_type or "").partition(";")[0].strip().lower()
     if mime not in MIMES:
-        fail(415, "unsupported_media_type")
+        mime = "application/octet-stream"
     data = file.file.read(MAX_MEDIA + 1)
     if not data or len(data) > MAX_MEDIA:
         fail(413, "payload_too_large")

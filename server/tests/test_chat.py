@@ -158,15 +158,6 @@ def test_media_order_range_pair_acl_and_attachments(chat):
         ).status_code
         == 415
     )
-    assert (
-        api.post(
-            "/media",
-            headers=a[1],
-            data={"target_account": b[0]},
-            files={"file": ("bad.html", b"<script>", "text/html")},
-        ).status_code
-        == 415
-    )
     video = api.post(
         "/media",
         headers=a[1],
@@ -198,6 +189,78 @@ def test_media_order_range_pair_acl_and_attachments(chat):
         ).json()["items"][0]["attachment"]
         == pdf
     )
+
+
+@pytest.mark.parametrize("prefix", ["", "/chat/app"])
+@pytest.mark.parametrize(
+    ("filename", "mime"),
+    [
+        ("notes.md", "text/markdown; charset=UTF-8"),
+        ("page.html", "text/html"),
+        ("archive.zip", "application/zip"),
+        ("video.mkv", "video/x-matroska"),
+    ],
+)
+def test_unknown_mime_is_downloaded_as_an_attachment(chat, prefix, filename, mime):
+    api, _, (sender, recipient, stranger) = chat
+    data = b"# attachment\r\n\x00\xff\n"
+    uploaded = api.post(
+        prefix + "/media",
+        headers=sender[1],
+        data={"target_account": recipient[0]},
+        files={"file": (filename, data, mime)},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    media_id = uploaded.json()["media_id"]
+    assert uploaded.json() == {
+        "media_id": media_id,
+        "media_type": "other",
+        "filename": filename,
+        "mime_type": "application/octet-stream",
+        "byte_size": len(data),
+        "cover_media_id": None,
+    }
+    sent = api.post(
+        prefix + "/messages/attachments",
+        headers=sender[1],
+        json={
+            "target_account": recipient[0],
+            "client_nonce": "unknown-mime",
+            "media_id": media_id,
+        },
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["kind"] == "attachment"
+    assert sent.json()["attachment"] == uploaded.json()
+    route = f"{prefix}/media/{media_id}"
+    downloaded = api.get(route, headers=recipient[1])
+    assert downloaded.status_code == 200
+    assert downloaded.content == data
+    assert downloaded.headers["content-type"] == "application/octet-stream"
+    assert (
+        downloaded.headers["content-disposition"]
+        == f'attachment; filename="{filename}"'
+    )
+    assert downloaded.headers["x-content-type-options"] == "nosniff"
+    thumbnail = api.get(route, params={"variant": "thumb"}, headers=recipient[1])
+    assert thumbnail.status_code == 415
+    assert api.get(route, headers=stranger[1]).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "mime",
+    ["Image/PNG", "video/mp4; codecs=avc1", "video/webm", "Application/PDF"],
+)
+def test_known_mime_still_validates_file_content(chat, mime):
+    api, _, (sender, recipient, _) = chat
+    rejected = api.post(
+        "/media",
+        headers=sender[1],
+        data={"target_account": recipient[0]},
+        files={"file": ("wrong-bytes", b"invalid media", mime)},
+    )
+    assert rejected.status_code == 415, rejected.text
+    assert rejected.json()["error"]["code"] == "unsupported_media_type"
 
 
 def test_corrupt_image_is_a_safe_415_and_bounded_upload(chat):

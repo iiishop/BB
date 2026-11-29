@@ -180,16 +180,22 @@ void main() {
   );
 
   test('supported video MIME still requires a cover', () async {
-    for (final format in ['mp4', 'webm']) {
+    const videos = [
+      ('video/mp4', 'probe.mp4'),
+      ('video/webm', 'probe.webm'),
+      ('video/mp4; codecs=avc1', 'probe.mp4'),
+      ('Video/MP4', 'probe.mp4'),
+    ];
+    for (final (index, (mime, filename)) in videos.indexed) {
       final response = await _post(
         address,
         '/v2/chat/send_attachment',
         <String, dynamic>{
-          ...body('missing-cover-$format'),
+          ...body('missing-cover-$index'),
           'source': <String, dynamic>{
             ...source(),
-            'mime_type': 'video/$format',
-            'filename': 'probe.$format',
+            'mime_type': mime,
+            'filename': filename,
           },
         },
         owner: owner,
