@@ -12,10 +12,11 @@ The application uses its existing BB Bearer token. Chat locality is private to t
 | POST /chat/app/messages/attachments | Existing `SendAttachment` JSON with the returned `conversation`. | Existing message shape. |
 | GET /chat/app/messages/{message_id} | Message ID | Existing message shape. |
 | GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` | Existing message context shape. |
+| POST /chat/app/media | Same multipart fields as /media (`file`, `conversation_id` or `target_account`, optional `cover_media_id`). | Existing Media shape. |
 | GET /chat/app/media/{media_id} | Optional `variant` and Range, as on /media | Original or thumbnail bytes, with normal authenticated media handling. |
 | GET /chat/app/media/{media_id}/metadata | Media ID | Existing Media shape. |
 
-Upload stays at `POST /media`. For user-authored messages, `sender_id` identifies the sender, `sender_username` is available where resolved, and direct messages may additionally include `target_user_id`. Existing body, attachment, reply and system message DTOs remain valid. A system message imported as plain text uses `system.type = "text"` with the usual top-level `text`. The existing message association header applies to local operation IDs. Use the same client nonce when retrying an ambiguous send. The server owns peer transport and background catch-up. Refresh the normal conversation/history view to observe changes that arrive between app events.
+The app uploads through `POST /chat/app/media`. The original upload endpoint remains available to existing callers. For user-authored messages, `sender_id` identifies the sender, `sender_username` is available where resolved, and direct messages may additionally include `target_user_id`. Existing body, attachment, reply and system message DTOs remain valid. A system message imported as plain text uses `system.type = "text"` with the usual top-level `text`. The existing message association header applies to local operation IDs. Use the same client nonce when retrying an ambiguous send. The server owns peer transport and background catch-up. Refresh the normal conversation/history view to observe changes that arrive between app events.
 
 `send_capability` is always an object with these fields:
 
