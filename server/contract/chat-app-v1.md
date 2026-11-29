@@ -24,7 +24,11 @@ The app uploads through `POST /chat/app/media`. The original upload endpoint rem
 {"can_send":false,"reason":"unpaired","message":"当前连接已解除，暂时无法发送消息。"}
 ```
 
-When enabled, `reason` and `message` are null. Otherwise render `message` verbatim and disable the composer from `can_send`. Treat `reason` as an extensible string. Initial reason values are `unpaired`, `unreachable`, `not_member`, `checking` and `dissolved`. A rejected send uses HTTP 409 and `{"error":{"code":"send_unavailable","message":"…","fields":[]},"send_capability":{…}}`. A capability is a snapshot and the send route rechecks it. The existing local history and access-revoked event semantics still apply. History during a connection failure is limited to the last authorized local copy. A removed member can read a frozen copy of previously authorized messages and media already downloaded by the server. A new membership epoch or group dissolution discards the frozen copy.
+When enabled, `reason` and `message` are null. For a disabled composer, render the service-provided `message` verbatim and treat `reason` as extensible. An unpaired group, a lost membership, or a dissolved group uses the relevant access reason and rejects send with HTTP 409 and `{"error":{"code":"send_unavailable","message":"…","fields":[]},"send_capability":{…}}`.
+
+Temporary connection failures leave the capability enabled. An unsuccessful attempt caused by a temporarily unavailable upstream or a membership check still awaiting verification returns HTTP 503 with the ordinary application error envelope, `{"error":{"code":"upstream_unavailable","message":"…","fields":[]}}`. Use the normal failed-message retry with the original `client_nonce` and content. The application does not need to inspect the group's location or introduce another queue. The sending authority still checks the current pairing and membership before it commits.
+
+History during temporary connection failures uses the last authorized local copy. The existing local history and access-revoked event semantics still apply. A removed member can read a frozen copy of previously authorized messages and media already downloaded by the server. A new membership epoch or group dissolution discards the frozen copy.
 
 The app reads and updates mention and reply alerts through `POST /chat/app/alerts/summary`, `POST /chat/app/alerts/list`, and `POST /chat/app/alerts/mark_seen`. Requests and responses match the existing corresponding alert endpoints and accept all application conversation IDs.
 
