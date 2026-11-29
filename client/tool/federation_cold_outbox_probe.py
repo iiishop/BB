@@ -1,4 +1,4 @@
-"""Run the two cold-start cancellation regressions on isolated loopback A/B/C.
+"""Run cold-start cancellation and group catch-up on isolated loopback A/B/C.
 
 Run from the repository root:
 uv run --project server --locked python client/tool/federation_cold_outbox_probe.py
@@ -61,6 +61,8 @@ def main():
 
         group = make_group("30000001", "primary")
         decoy_group = make_group("30000002", "decoy")
+        gap_group = make_group("30000003", "gap-initial")
+        assert _send(bp, bh, gap_group, "gap-last-read")["position"] == 2
         _enroll(bp, bh, ap, other, group)
         _enroll(bp, bh, cp, ch, group)
         _send(bp, bh, group, "old-group-other-account")
@@ -93,8 +95,26 @@ def main():
             )
             assert f"cancel-after-reopen-{kind}" not in [row["text"] for row in rows]
 
+        def restore_with_group_gap():
+            assert _send(bp, bh, gap_group, "gap-during-offline")["position"] == 3
+            routes[DOMAINS[1]] = b.port
+            own = _until(
+                lambda: next(
+                    (
+                        row
+                        for row in _history(bp, bh, gap_group)["items"]
+                        if row["text"] == "gap-queued-send"
+                    ),
+                    None,
+                ),
+                lambda row: row is not None,
+            )
+            assert own["position"] == 4
+            assert _send(bp, bh, gap_group, "gap-after-reconnect")["position"] == 5
+
         actions = {
             "/offline": go_offline,
+            "/restore-with-group-gap": restore_with_group_gap,
             "/restore-direct": lambda: restore_and_check(
                 "direct",
                 "peer",
@@ -118,6 +138,8 @@ def main():
                 "other_account": SECOND,
                 "password": PASSWORD,
                 "control_url": url,
+                "local_instance_id": aid,
+                "gap_group": gap_group,
                 "direct": direct,
                 "group": {
                     "primary": group_key,
@@ -125,7 +147,7 @@ def main():
                     "other_account": group_key,
                 },
             }
-            return subprocess.run(
+            result = subprocess.run(
                 [
                     "flutter",
                     "test",
@@ -134,7 +156,7 @@ def main():
                     "expanded",
                     "test/live_federation_recovery_media_e2e_test.dart",
                     "--name",
-                    "live A-B-C cold outbox",
+                    "live A-B-C (cold outbox|group catch-up)",
                 ],
                 cwd=ROOT / "client",
                 env={
@@ -142,7 +164,9 @@ def main():
                     "BB_LIVE_COLD_OUTBOX_FIXTURE_JSON": json.dumps(fixture),
                 },
                 check=False,
-            ).returncode
+            )
+            routes.clear()
+            return result.returncode
 
 
 if __name__ == "__main__":

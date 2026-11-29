@@ -81,6 +81,8 @@ class _Stage3MockServer {
   String groupSendAccess = 'available';
   bool queueNextAsPending = false;
   bool confirmPendingOnList = false;
+  bool groupHistoryUnavailable = false;
+  int? missingCachedGroupPosition;
   bool requireCachedHistoryReverification = false;
   bool mediaUnavailable = false;
   bool corruptNextMediaChunk = false;
@@ -503,6 +505,7 @@ class _Stage3MockServer {
           .where(
             (m) =>
                 (m['position'] as int) > minPos &&
+                m['position'] != missingCachedGroupPosition &&
                 (before == null || (m['position'] as int) < before),
           )
           .toList();
@@ -648,6 +651,16 @@ class _Stage3MockServer {
       return;
     }
     if (path == '/chat/federation/groups/history') {
+      if (groupHistoryUnavailable) {
+        await _json(request, 502, <String, dynamic>{
+          'error': <String, dynamic>{
+            'code': 'peer_unavailable',
+            'message': '群主服暂时离线',
+            'fields': <dynamic>[],
+          },
+        });
+        return;
+      }
       if (!groupActive) {
         await _json(request, 404, <String, dynamic>{
           'error': <String, dynamic>{
@@ -1196,6 +1209,92 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
         await _settle(tester, rounds: 4);
+      },
+    );
+
+    testWidgets(
+      'Stage 4 group confirmation cannot skip catch-up or duplicate history',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        server.groupMessages.removeLast();
+
+        Future<void> openGroup() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: FederatedGroupChatPage(
+                groups: groups,
+                group: const FederatedGroupRef(
+                  instanceId: _peerBInstanceId,
+                  groupId: _remoteGroupId,
+                ),
+                name: '潮汐自习室',
+                localInstanceId: _localInstanceId,
+              ),
+            ),
+          );
+          await _settle(tester);
+        }
+
+        void hostSends(String text) {
+          server._confirmOutboxPayload('group', <String, dynamic>{
+            'text': text,
+          })['author'] = _remotePeer
+              .toJson();
+        }
+
+        Future<void> poll() async {
+          await tester.pump(const Duration(seconds: 3));
+          await _settle(tester);
+        }
+
+        final Finder preceding = find.text('离线期间的群消息');
+        final Finder sent = find.text('本机排队的群消息');
+        final Finder following = find.text('重连后的群消息');
+        void expectOrdered() {
+          for (final Finder message in <Finder>[preceding, sent, following]) {
+            expect(message, findsOneWidget);
+          }
+          expect(
+            tester.getTopLeft(preceding).dy,
+            lessThan(tester.getTopLeft(sent).dy),
+          );
+          expect(
+            tester.getTopLeft(sent).dy,
+            lessThan(tester.getTopLeft(following).dy),
+          );
+        }
+
+        await openGroup();
+        server.queueNextAsPending = true;
+        await tester.enterText(
+          find.byKey(FederatedGroupChatPage.inputKey),
+          '本机排队的群消息',
+        );
+        await tester.tap(find.byKey(FederatedGroupChatPage.sendButtonKey));
+        await _settle(tester);
+        expect(find.text('取消排队'), findsOneWidget);
+
+        hostSends('离线期间的群消息');
+        server.groupHistoryUnavailable = true;
+        server.confirmPendingOnList = true;
+        await poll();
+        expect(sent, findsOneWidget);
+        expect(find.text('取消排队'), findsNothing);
+        expect(preceding, findsNothing);
+
+        hostSends('重连后的群消息');
+        server.groupHistoryUnavailable = false;
+        await poll();
+        expectOrdered();
+        await poll();
+        expectOrdered();
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        server.missingCachedGroupPosition = 3;
+        await openGroup();
+        expectOrdered();
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
 

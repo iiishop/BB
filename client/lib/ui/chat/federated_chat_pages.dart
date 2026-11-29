@@ -1018,7 +1018,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   final List<FederatedGroupMember> _selectedMentions = <FederatedGroupMember>[];
   FederatedSendAccess _sendAccess = FederatedSendAccess.available;
 
-  int _lastFetchedPosition = 0;
+  int _historyThrough = 0;
   bool _canLoadOlder = false;
   bool _loading = true;
   bool _loadingOlder = false;
@@ -1174,14 +1174,14 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
               afterPosition: cursor,
               limit: 20,
             );
-        if (!mounted) {
+        if (!mounted || _revoked) {
           return;
         }
         if (!page.grant.active) {
           _markRevoked();
           return;
         }
-        _applyGrantAndItems(page, replaceOnGrantReset: cursor == null);
+        _applyGrantAndItems(page, forwardFrom: cursor ?? 0, cached: true);
         cursor = page.nextPosition;
         if (!page.hasMore || page.items.isEmpty) {
           break;
@@ -1309,9 +1309,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     try {
       await Future.wait(<Future<void>>[
         _refreshRoster(),
-        _loadForwardHistory(
-          afterPosition: _lastFetchedPosition > 0 ? _lastFetchedPosition : null,
-        ),
+        _loadForwardHistory(),
       ]);
       if (!mounted || _revoked) {
         return;
@@ -1407,26 +1405,28 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     });
   }
 
-  Future<void> _loadForwardHistory({int? afterPosition}) async {
-    int? cursor = afterPosition;
+  Future<void> _loadForwardHistory() async {
     for (int pageIndex = 0; pageIndex < 25; pageIndex += 1) {
+      final int from = _historyThrough;
       final FederatedGroupHistoryPage page = await widget.groups
           .fetchFederatedGroupHistory(
             group: widget.group,
-            afterPosition: cursor,
+            afterPosition: from > 0 ? from : null,
             limit: 20,
           );
-      if (!mounted) {
+      if (!mounted || _revoked) {
         return;
       }
       if (!page.grant.active) {
         _markRevoked();
         return;
       }
-      _applyGrantAndItems(page, replaceOnGrantReset: afterPosition == null);
-      cursor = page.nextPosition;
-      _lastFetchedPosition = page.nextPosition;
-      if (!page.hasMore || page.items.isEmpty) {
+      _applyGrantAndItems(page, forwardFrom: from);
+      if (_historyThrough < from) {
+        // The request started beyond the beginning of a new grant.
+        continue;
+      }
+      if (!page.hasMore || _historyThrough == from) {
         break;
       }
     }
@@ -1439,9 +1439,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       return;
     }
     try {
-      await _loadForwardHistory(
-        afterPosition: _lastFetchedPosition > 0 ? _lastFetchedPosition : null,
-      );
+      await _loadForwardHistory();
       await _refreshRoster();
       if (mounted && _hostOffline) {
         setState(() {
@@ -1492,7 +1490,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
               beforePosition: earliest,
               limit: 20,
             );
-      if (!mounted) {
+      if (!mounted || _revoked) {
         return;
       }
       if (!page.grant.active) {
@@ -1500,7 +1498,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
         return;
       }
       setState(() {
-        _applyGrantAndItems(page, replaceOnGrantReset: false);
+        _applyGrantAndItems(page);
         _canLoadOlder = page.hasMore;
         _loadingOlder = false;
       });
@@ -1539,29 +1537,32 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     _messages
       ..clear()
       ..addAll(sorted);
-    if (msg.position > _lastFetchedPosition) {
-      _lastFetchedPosition = msg.position;
-    }
   }
 
   void _applyGrantAndItems(
     FederatedGroupHistoryPage page, {
-    required bool replaceOnGrantReset,
+    int? forwardFrom,
+    bool cached = false,
   }) {
+    final FederatedGroupGrant? previousGrant = _grant;
+    if (previousGrant != null && page.grant.revision < previousGrant.revision) {
+      return;
+    }
     setState(() {
-      final FederatedGroupGrant? previousGrant = _grant;
       _grant = page.grant;
-      if (previousGrant != null &&
-          (previousGrant.revision != page.grant.revision ||
-              previousGrant.visibleAfter != page.grant.visibleAfter)) {
-        _messages.clear();
-        _replyTarget = null;
-      } else if (replaceOnGrantReset && _lastFetchedPosition == 0) {
-        _messages.clear();
+      if (previousGrant == null ||
+          previousGrant.revision != page.grant.revision ||
+          previousGrant.visibleAfter != page.grant.visibleAfter) {
+        _historyThrough = page.grant.visibleAfter;
+        if (previousGrant != null) {
+          _messages.clear();
+          _replyTarget = null;
+        }
       }
       final Map<String, FederatedGroupMessage> byId =
           <String, FederatedGroupMessage>{
-            for (final FederatedGroupMessage m in _messages) m.id: m,
+            for (final FederatedGroupMessage m in _messages)
+              if (m.position > page.grant.visibleAfter) m.id: m,
           };
       for (final FederatedGroupMessage item in page.items) {
         if (item.position > page.grant.visibleAfter) {
@@ -1579,8 +1580,20 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       _canLoadOlder =
           _messages.isNotEmpty &&
           _messages.first.position > page.grant.visibleAfter + 1;
-      if (page.nextPosition > _lastFetchedPosition) {
-        _lastFetchedPosition = page.nextPosition;
+      if (forwardFrom != null && forwardFrom <= _historyThrough) {
+        if (cached) {
+          // The local cache can contain isolated pages fetched out of order.
+          for (final FederatedGroupMessage item in page.items) {
+            if (item.position > _historyThrough + 1) {
+              break;
+            }
+            if (item.position == _historyThrough + 1) {
+              _historyThrough = item.position;
+            }
+          }
+        } else if (page.nextPosition > _historyThrough) {
+          _historyThrough = page.nextPosition;
+        }
       }
     });
   }
@@ -1592,6 +1605,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     );
     setState(() {
       _revoked = true;
+      _historyThrough = 0;
       _loading = false;
       _loadingOlder = false;
       _messages.clear();

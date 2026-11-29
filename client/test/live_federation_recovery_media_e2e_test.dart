@@ -776,6 +776,91 @@ void main() {
     }, skip: coldOutboxFixture == null);
   }
 
+  testWidgets(
+    'live A-B-C group catch-up: confirmation preserves earlier history',
+    (WidgetTester tester) async {
+      final Map<String, dynamic> fixture =
+          jsonDecode(coldOutboxFixture!) as Map<String, dynamic>;
+      final Uri control = Uri.parse(fixture['control_url'] as String);
+      final FederatedGroupRef group = FederatedGroupRef.fromJson(
+        fixture['gap_group'],
+      );
+      final _LiveClientHarness device = (await tester.runAsync(
+        () => _LiveClientHarness.login(
+          baseUri: Uri.parse(fixture['a_url'] as String),
+          account: fixture['account'] as String,
+          password: fixture['password'] as String,
+        ),
+      ))!;
+      addTearDown(device.dispose);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: FederatedGroupChatPage(
+            groups: device.groups,
+            group: group,
+            name: '补收回归群',
+            localInstanceId: fixture['local_instance_id'] as String,
+          ),
+        ),
+      );
+      await _settle(tester, rounds: 24);
+      expect(find.text('gap-last-read'), findsOneWidget);
+      await tester.runAsync(() => _ctrlPost(control, '/offline'));
+      await tester.enterText(
+        find.byKey(FederatedGroupChatPage.inputKey),
+        'gap-queued-send',
+      );
+      await tester.tap(find.byKey(FederatedGroupChatPage.sendButtonKey));
+      await _settle(tester, rounds: 24);
+      final Finder cancel = find.text('取消排队');
+      expect(cancel, findsOneWidget);
+      await tester.runAsync(() async {
+        await _ctrlPost(control, '/restore-with-group-gap');
+        for (int attempt = 0; attempt < 50; attempt += 1) {
+          final FederatedQueuePage queue = await device.groups
+              .listFederatedOutbox();
+          if (queue.items.any(
+            (job) =>
+                job.targetStableKey == group.stableKey &&
+                job.state == FederatedDeliveryState.confirmed,
+          )) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        fail('the local outbox did not record the host confirmation');
+      });
+      for (int refresh = 0; refresh < 3; refresh += 1) {
+        await tester.pump(const Duration(seconds: 4));
+        await _settle(tester, rounds: 24);
+      }
+      expect(cancel, findsNothing);
+      final Finder missed = find.text('gap-during-offline');
+      final Finder confirmed = find.text('gap-queued-send');
+      final Finder later = find.text('gap-after-reconnect');
+      expect(
+        missed,
+        findsOneWidget,
+        reason: 'the open chat must catch up on position 3',
+      );
+      expect(confirmed, findsOneWidget);
+      expect(later, findsOneWidget);
+      expect(
+        tester.getTopLeft(missed).dy,
+        lessThan(tester.getTopLeft(confirmed).dy),
+      );
+      expect(
+        tester.getTopLeft(confirmed).dy,
+        lessThan(tester.getTopLeft(later).dy),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    skip: coldOutboxFixture == null,
+  );
+
   final String? lifecycleFixture =
       Platform.environment['BB_LIVE_LIFECYCLE_FIXTURE_JSON'];
   testWidgets('live A-B-C lifecycle: reopen after remote deletion', (
