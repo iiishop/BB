@@ -942,7 +942,7 @@ void main() {
         await _capture(tester, 'phone-sheet-closed');
         editable.userUpdateTextEditingValue(
           const TextEditingValue(
-            text: '请 @',
+            text: '请 @继续',
             selection: TextSelection.collapsed(offset: 3),
           ),
           SelectionChangedCause.keyboard,
@@ -977,6 +977,11 @@ void main() {
           findsNothing,
         );
 
+        expect(editable.widget.focusNode.hasFocus, isFalse);
+        editable.widget.controller.selection = const TextSelection.collapsed(
+          offset: -1,
+        );
+
         await _capture(tester, 'dea517-phone-member-sheet');
         await tester.tap(
           find.byKey(const Key('mention-sheet-candidate-10000004')),
@@ -984,7 +989,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('mention-mobile-sheet')), findsNothing);
-        expect(editable.textEditingValue.text, '请 @张三 ');
+        expect(editable.textEditingValue.text, '请 @张三 继续');
+        expect(editable.textEditingValue.selection.baseOffset, 6);
         editable.userUpdateTextEditingValue(
           const TextEditingValue(
             text: '请 @张三 再 @',

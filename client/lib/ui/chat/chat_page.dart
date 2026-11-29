@@ -3439,6 +3439,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     userId: message.senderId,
                   )
                 : null,
+            prepareAvatarMention:
+                committed && _isGroup && _canSend && !_isMine(message)
+                ? () => _composerController.prepareAvatarMention(message)
+                : null,
             onMentionTap: committed && _isGroup && !_revoked
                 ? _openChatPersonProfile
                 : null,

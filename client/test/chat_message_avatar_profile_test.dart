@@ -9,9 +9,11 @@ import 'package:bb_client/models/profile_models.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_cache.dart';
 import 'package:bb_client/services/chat_api_client.dart';
+import 'package:bb_client/services/chat_service.dart' show SendOutcome;
 import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
+import 'package:bb_client/services/outgoing_part.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_header.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
@@ -128,6 +130,21 @@ class _FakeSharedConversationService extends SharedConversationService {
   }) : super(api: ChatApiClient(baseUri: Uri.parse('http://127.0.0.1:1')));
 
   final List<ChatMessage> messages;
+  List<OutgoingPart> sentBody = const [];
+
+  @override
+  Future<SendOutcome> sendGroupBodyOutcome({
+    required ConversationRef conversation,
+    required List<OutgoingPart> content,
+    required String operationId,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
+    bool markdown = false,
+    AuthIdentity? captured,
+  }) async {
+    sentBody = content;
+    return SendOutcome(operationId: operationId, part: content);
+  }
 
   @override
   Future<MessagePage> loadConversationHistory({
@@ -251,6 +268,21 @@ void main() {
       await tester.tap(find.byType(CloseButton));
       await tester.pumpAndSettle();
       expect(find.byType(PersonProfilePanel), findsNothing);
+
+      await tester.longPress(
+        find.byKey(MessageBubble.avatarKeyFor(msg.identity)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('BB号 ${_bob.account}'), findsOneWidget);
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(ChatComposer.inputKey))
+            .controller!
+            .text,
+        isEmpty,
+      );
 
       // 2) Tap direct-chat header avatar -> same peer profile surface.
       await tester.tap(find.byKey(ChatHeader.headerProfileKey));
@@ -411,6 +443,50 @@ void main() {
         await tester.tap(find.byType(CloseButton));
         await tester.pumpAndSettle();
         expect(scroll.offset, moreOrLessEquals(historyOffset, epsilon: 0.5));
+
+        final kind = viewport.width < 600
+            ? PointerDeviceKind.touch
+            : PointerDeviceKind.mouse;
+        final input = find.byKey(ChatComposer.inputKey);
+        await tester.tap(input, kind: kind);
+        final field = tester.widget<TextField>(input);
+        final editor = field.controller!;
+        editor.value = const TextEditingValue(
+          text: '前半后半',
+          selection: TextSelection.collapsed(offset: 2),
+        );
+        await tester.pump();
+        final TestGesture hold = await tester.startGesture(
+          tester.getCenter(secondAvatar),
+          kind: kind,
+        );
+        // An embedder or IME can clear the field's selection during the hold.
+        field.focusNode!.unfocus();
+        await tester.pump();
+        editor.selection = const TextSelection.collapsed(offset: -1);
+        await tester.pump(kLongPressTimeout * 3);
+        expect(editor.text, '前半@重名成员 后半');
+        expect(editor.selection.baseOffset, '前半@重名成员 '.length);
+        expect(field.focusNode!.hasFocus, isTrue);
+        await hold.up();
+        await tester.pumpAndSettle();
+        expect(editor.text, '前半@重名成员 后半');
+        expect(find.byType(PersonProfilePanel), findsNothing);
+
+        field.focusNode!.unfocus();
+        await tester.pump();
+        editor.selection = const TextSelection.collapsed(offset: -1);
+        await tester.longPress(firstAvatar, kind: kind);
+        await tester.pumpAndSettle();
+        expect(editor.text, '前半@重名成员 后半@重名成员 ');
+        await tester.tap(find.byKey(ChatComposer.sendKey));
+        await tester.pumpAndSettle();
+        expect(
+          shared.sentBody.whereType<OutgoingMention>().map(
+            (part) => part.account,
+          ),
+          [_carol.account, _bob.account],
+        );
 
         // Tap group header avatar -> still opens GroupProfilePanel, not PersonProfilePanel.
         await tester.tap(find.byKey(ChatHeader.headerProfileKey));

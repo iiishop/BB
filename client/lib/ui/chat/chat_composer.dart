@@ -56,6 +56,9 @@ class ChatComposerController {
     _state?._clearReplyTarget();
   }
 
+  VoidCallback? prepareAvatarMention(ChatMessage message) =>
+      _state?._prepareAvatarMention(message);
+
   void discardConversationDraft() {
     final _ChatComposerState? state = _state;
     if (state == null || !state.mounted) return;
@@ -228,6 +231,12 @@ class _ChatComposerState extends State<ChatComposer> {
 
   bool get _isGroup =>
       widget.conversation?.isGroup == true && widget.shared != null;
+
+  bool get _canInsertMention =>
+      mounted &&
+      _isGroup &&
+      widget.enabled &&
+      !InstallSafetyGate.instance.installing;
 
   bool get _useDesktopInlinePicker {
     if (!_isDesktop || !mounted) {
@@ -481,6 +490,7 @@ class _ChatComposerState extends State<ChatComposer> {
     if (_mobileSheetOpen || !mounted || !_isGroup) {
       return;
     }
+    final TextEditingValue pickerValue = _controller.value;
     _mobileSheetOpen = true;
     try {
       final GroupMember? picked = await showMentionMemberSheet(
@@ -496,7 +506,7 @@ class _ChatComposerState extends State<ChatComposer> {
         return;
       }
       if (picked != null) {
-        _selectMentionMember(picked);
+        _selectMentionMember(picked, pickerValue: pickerValue);
       } else {
         _mentionController.dismissPicker();
         _focus.requestFocus();
@@ -506,13 +516,66 @@ class _ChatComposerState extends State<ChatComposer> {
     }
   }
 
-  void _selectMentionMember(GroupMember member) {
+  void _selectMentionMember(
+    GroupMember member, {
+    TextEditingValue? pickerValue,
+  }) {
+    if (!_canInsertMention) return;
+    _applyMention(
+      (value) => _mentionController.selectMember(
+        member,
+        pickerValue?.text == value.text ? pickerValue! : value,
+      ),
+    );
+  }
+
+  VoidCallback? _prepareAvatarMention(ChatMessage message) {
+    if (!_canInsertMention || !isValidAccount(message.senderAccount)) {
+      return null;
+    }
+    final TextEditingValue beforeHold = _controller.value;
+    final ChatService chat = widget.chat;
+    final String? authGeneration = chat.session.authGeneration;
+    final ConversationRef? conversation = widget.conversation;
+    return () {
+      if (!_canInsertMention ||
+          widget.chat != chat ||
+          chat.session.authGeneration != authGeneration ||
+          widget.conversation != conversation) {
+        return;
+      }
+      final GroupMember? member = _mentionController.members
+          .where(
+            (member) =>
+                member.account == message.senderAccount &&
+                (message.senderId == null || member.userId == message.senderId),
+          )
+          .firstOrNull;
+      final String? senderName = member?.username ?? message.senderUsername;
+      _applyMention(
+        (value) => _mentionController.insertMember(
+          account: message.senderAccount,
+          username: senderName == null || senderName.isEmpty
+              ? message.senderAccount
+              : senderName,
+          userId: message.senderId ?? member?.userId,
+          value: beforeHold.text == value.text
+              ? value.copyWith(selection: beforeHold.selection)
+              : value,
+        ),
+      );
+    };
+  }
+
+  void _applyMention(TextEditingValue Function(TextEditingValue) insert) {
+    final TextEditingValue value = _controller.value;
+    // Pending IME text can be newer than the value tracked by the spans.
+    if (_lastControllerValue.text != value.text) {
+      _mentionController.handleTextValueChanged(_lastControllerValue, value);
+    }
     _applyingMentionSelection = true;
     try {
-      final TextEditingValue nextValue = _mentionController.selectMember(
-        member,
-        _controller.value,
-      );
+      final TextEditingValue nextValue = insert(value);
       _controller.value = nextValue;
       _lastControllerValue = nextValue;
     } finally {
@@ -1579,14 +1642,16 @@ class _ChatComposerState extends State<ChatComposer> {
             offset: const Offset(AppSpacing.md, -8),
             child: TapRegion(
               groupId: _mentionTapGroup,
-              child: MentionMemberPickerOverlay(
-                candidates: _mentionController.candidates,
-                totalGroupMemberCount: totalCount,
-                otherMemberCount: _mentionController.members.length,
-                query: _mentionController.activeQuery?.query ?? '',
-                highlightedIndex: _mentionController.highlightedIndex,
-                profile: widget.profile,
-                onSelect: _selectMentionMember,
+              child: TextFieldTapRegion(
+                child: MentionMemberPickerOverlay(
+                  candidates: _mentionController.candidates,
+                  totalGroupMemberCount: totalCount,
+                  otherMemberCount: _mentionController.members.length,
+                  query: _mentionController.activeQuery?.query ?? '',
+                  highlightedIndex: _mentionController.highlightedIndex,
+                  profile: widget.profile,
+                  onSelect: _selectMentionMember,
+                ),
               ),
             ),
           ),
@@ -1765,16 +1830,19 @@ class _ChatComposerState extends State<ChatComposer> {
                       left: 16,
                       right: 16,
                       child: Center(
-                        child: MentionMemberPickerOverlay(
-                          candidates: _mentionController.candidates,
-                          totalGroupMemberCount: _totalGroupMemberCount > 0
-                              ? _totalGroupMemberCount
-                              : _mentionController.members.length + 1,
-                          otherMemberCount: _mentionController.members.length,
-                          query: _mentionController.activeQuery?.query ?? '',
-                          highlightedIndex: _mentionController.highlightedIndex,
-                          profile: widget.profile,
-                          onSelect: _selectMentionMember,
+                        child: TextFieldTapRegion(
+                          child: MentionMemberPickerOverlay(
+                            candidates: _mentionController.candidates,
+                            totalGroupMemberCount: _totalGroupMemberCount > 0
+                                ? _totalGroupMemberCount
+                                : _mentionController.members.length + 1,
+                            otherMemberCount: _mentionController.members.length,
+                            query: _mentionController.activeQuery?.query ?? '',
+                            highlightedIndex:
+                                _mentionController.highlightedIndex,
+                            profile: widget.profile,
+                            onSelect: _selectMentionMember,
+                          ),
                         ),
                       ),
                     ),
