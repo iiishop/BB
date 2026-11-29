@@ -56,6 +56,7 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
     RepaintBoundary(
       key: frame,
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: buildAppTheme(),
         home: Builder(
           builder: (context) => Scaffold(
@@ -133,6 +134,10 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
   await tester.pumpAndSettle();
   final Finder retry = find.text('未发送 · 点按重试');
   expect(retry, findsOneWidget);
+  await tester.pump(const Duration(seconds: 5));
+  await tester.pumpAndSettle();
+  await tester.enterText(input, '下一条草稿');
+  await tester.pumpAndSettle();
   for (final Size size in [const Size(1100, 820), const Size(390, 780)]) {
     tester.view.physicalSize = size;
     await tester.pumpAndSettle();
@@ -145,6 +150,7 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(retry, findsNothing);
   expect(find.text(failedText), findsOneWidget);
+  expect(tester.widget<TextField>(input).controller?.text, '下一条草稿');
 
   tester.view.physicalSize = const Size(900, 720);
   await tester.pumpAndSettle();
