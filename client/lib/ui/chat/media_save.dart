@@ -1,9 +1,4 @@
-/// Platform-specific "save media" paths (DEA-471).
-///
-/// Android saves into the system gallery through MediaStore; iOS reserves the
-/// Photos channel but has no runner in this project; Linux/Windows keep the
-/// existing `getSaveLocation` file dialog. The two flows are deliberately
-/// separate: a gallery insert cannot be expressed as a filesystem path.
+/// Platform-specific storage for chat media and attachments.
 library;
 
 import 'dart:io';
@@ -77,10 +72,15 @@ class PlatformGallerySaver implements GallerySaver {
 enum MediaSaveStatus { saved, cancelled, failed }
 
 class MediaSaveResult {
-  const MediaSaveResult({required this.status, this.message = ''});
+  const MediaSaveResult({
+    required this.status,
+    this.message = '',
+    this.contentUri,
+  });
 
   final MediaSaveStatus status;
   final String message;
+  final Uri? contentUri;
 }
 
 typedef SaveLocationPicker = Future<String?> Function(String suggestedName);
@@ -105,13 +105,115 @@ class MediaSaveService {
     this.gallery = const PlatformGallerySaver(),
     SaveLocationPicker? pickSaveLocation,
     GalleryFileStager? stageGalleryFile,
+    bool? useAndroidAttachmentStorage,
   }) : _pickSaveLocation = pickSaveLocation ?? MediaActions.pickSaveLocation,
-       _stageGalleryFile = stageGalleryFile ?? _stageInSystemTemp;
+       _stageGalleryFile = stageGalleryFile ?? _stageInSystemTemp,
+       usesAndroidAttachmentStorage =
+           useAndroidAttachmentStorage ?? (!kIsWeb && Platform.isAndroid);
 
   final ChatService chat;
   final GallerySaver gallery;
+  final bool usesAndroidAttachmentStorage;
   final SaveLocationPicker _pickSaveLocation;
   final GalleryFileStager _stageGalleryFile;
+
+  Future<MediaSaveResult> saveAndroidAttachment(
+    Attachment attachment, {
+    required bool chooseLocation,
+  }) async {
+    try {
+      final String filename = sanitizeFilename(attachment.filename);
+      final MediaResponse media = await chat.fetchOriginalMedia(
+        attachment.mediaId,
+      );
+      final GalleryStagedFile staged = await _stageGalleryFile(
+        media.bytes,
+        filename,
+      );
+      try {
+        final Map<String, String>? saved = await PlatformGallerySaver.channel
+            .invokeMapMethod<String, String>(
+              chooseLocation ? 'saveAttachmentAs' : 'downloadAttachment',
+              <String, Object>{
+                'path': staged.path,
+                'filename': filename,
+                'mime_type': attachment.mimeType,
+                'kind': attachment.kind.wire,
+              },
+            );
+        if (chooseLocation && saved == null) {
+          return const MediaSaveResult(status: MediaSaveStatus.cancelled);
+        }
+        final String? location = saved?['location'];
+        final String? uri = saved?['uri'];
+        final Uri? contentUri = uri == null ? null : Uri.tryParse(uri);
+        if (location == null ||
+            location.isEmpty ||
+            (!chooseLocation && contentUri?.scheme != 'content')) {
+          throw PlatformException(code: 'save_failed');
+        }
+        return MediaSaveResult(
+          status: MediaSaveStatus.saved,
+          message: chooseLocation ? '已保存到所选位置：$location' : '已保存到 $location',
+          contentUri: chooseLocation ? null : contentUri,
+        );
+      } finally {
+        await staged.cleanup();
+      }
+    } on AuthFailure catch (failure) {
+      return MediaSaveResult(
+        status: MediaSaveStatus.failed,
+        message: failure.message,
+      );
+    } on PlatformException catch (error) {
+      return MediaSaveResult(
+        status: MediaSaveStatus.failed,
+        message: switch (error.code) {
+          'permission_denied' => '保存失败：没有目标位置的写入权限',
+          'file_missing' => '保存失败：下载文件已不存在',
+          'storage_full' => '保存失败：目标存储空间不足',
+          'path_not_writable' => '保存失败：无法写入目标位置',
+          'picker_unavailable' => '保存失败：系统保存选择器不可用',
+          'busy' => '有一个保存操作正在进行，请先完成或取消',
+          'save_failed' => '保存失败：系统未返回保存结果',
+          _ => '保存失败，请重试',
+        },
+      );
+    } on MissingPluginException {
+      return const MediaSaveResult(
+        status: MediaSaveStatus.failed,
+        message: '保存失败：系统保存功能不可用',
+      );
+    } on FileSystemException catch (error) {
+      return MediaSaveResult(
+        status: MediaSaveStatus.failed,
+        message: switch (error.osError?.errorCode) {
+          28 || 122 => '保存失败：本机存储空间不足，无法暂存附件',
+          1 || 13 => '保存失败：没有本机附件暂存权限',
+          _ => '保存失败：无法暂存附件',
+        },
+      );
+    } catch (_) {
+      return const MediaSaveResult(
+        status: MediaSaveStatus.failed,
+        message: '保存失败，请重试',
+      );
+    }
+  }
+
+  Future<String?> openAndroidAttachment(Uri uri, String mimeType) async {
+    try {
+      await PlatformGallerySaver.channel.invokeMethod<void>(
+        'openAttachment',
+        <String, String>{'uri': uri.toString(), 'mime_type': mimeType},
+      );
+      return null;
+    } on PlatformException catch (error) {
+      return error.code == 'no_viewer' ? '没有可打开此文件的应用' : '无法打开已保存的文件';
+    } on MissingPluginException {
+      return '无法打开已保存的文件';
+    }
+  }
 
   Future<MediaSaveResult> save(
     ChatMediaItem item, {
@@ -189,8 +291,7 @@ class MediaSaveService {
     }
   }
 
-  /// Default stager: a private temp file outside the media caches. Kept behind
-  /// a seam so widget tests never touch real disk I/O.
+  /// A private temp file outside the media caches.
   static Future<GalleryStagedFile> _stageInSystemTemp(
     Uint8List bytes,
     String filename,
@@ -202,27 +303,21 @@ class MediaSaveService {
       '${directory.path}${Platform.pathSeparator}'
       '${sanitizeFilename(filename)}',
     );
-    await staged.writeAsBytes(bytes, flush: true);
-    return GalleryStagedFile(
-      path: staged.path,
-      cleanup: () async {
-        try {
-          if (await staged.exists()) {
-            await staged.delete();
-          }
-        } on FileSystemException {
-          // The gallery already has its own copy; a stale temp file is
-          // harmless and the OS clears its own temp directory.
-        }
-        try {
-          if (await directory.exists()) {
-            await directory.delete(recursive: true);
-          }
-        } on FileSystemException {
-          // Best effort.
-        }
-      },
-    );
+    Future<void> cleanup() async {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Best effort in the system temp directory.
+      }
+    }
+
+    try {
+      await staged.writeAsBytes(bytes, flush: true);
+    } on FileSystemException {
+      await cleanup();
+      rethrow;
+    }
+    return GalleryStagedFile(path: staged.path, cleanup: cleanup);
   }
 
   Future<_ResolvedSaveMedia> _resolve(ChatMediaItem item) async {
@@ -253,6 +348,8 @@ class MediaSaveService {
       'cancelled' => '已取消保存',
       'unsupported' => '当前平台暂不支持保存到相册',
       'file_missing' => '保存失败：下载文件已不存在',
+      'storage_full' => '保存失败：目标存储空间不足',
+      'path_not_writable' => '保存失败：无法写入目标位置',
       _ => '保存失败，请重试',
     };
   }

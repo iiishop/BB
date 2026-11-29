@@ -7,10 +7,12 @@ import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
+import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
@@ -18,6 +20,10 @@ import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
 
 const AuthUser _self = AuthUser(account: '10000001', username: 'alice');
+const MethodChannel _storage = MethodChannel('bb/media_gallery');
+final TargetPlatformVariant _android = TargetPlatformVariant.only(
+  TargetPlatform.android,
+);
 final ChatUser _bob = ChatUser(
   account: '10000002',
   username: 'bob',
@@ -141,6 +147,218 @@ void main() {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
   }
+
+  Future<void> pumpAndroidAttachment(
+    WidgetTester tester,
+    Attachment attachment,
+    Future<Object?> Function(MethodCall) storage,
+  ) async {
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_storage, storage);
+    addTearDown(() => messenger.setMockMethodCallHandler(_storage, null));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    chat = FakeChatService(
+      self: _self,
+      users: <ChatUser>[_bob],
+      conversations: <String, List<ChatMessage>>{
+        _bob.account: <ChatMessage>[
+          _message(
+            position: 1,
+            sender: _bob.account,
+            target: _self.account,
+            at: DateTime.utc(2026, 11, 29),
+            kind: 'attachment',
+            attachment: attachment,
+          ),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(
+          peer: _bob,
+          chat: chat,
+          profile: profile,
+          saveService: MediaSaveService(
+            chat: chat,
+            useAndroidAttachmentStorage: true,
+            stageGalleryFile: (_, String filename) async => GalleryStagedFile(
+              path: '/staging/$filename',
+              cleanup: () async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  const Attachment pdf = Attachment(
+    mediaId: 'attachment',
+    kind: AttachmentKind.document,
+    filename: '合同.pdf',
+    mimeType: 'application/pdf',
+    byteSize: 1024,
+  );
+  for (final (Attachment attachment, String relativeDir)
+      in <(Attachment, String)>[
+        (pdf, 'Download'),
+        (
+          Attachment(
+            mediaId: 'attachment',
+            kind: AttachmentKind.document,
+            filename: '说明.txt',
+            mimeType: 'text/plain',
+            byteSize: 1024,
+          ),
+          'Download',
+        ),
+        (
+          Attachment(
+            mediaId: 'attachment',
+            kind: AttachmentKind.image,
+            filename: '照片.png',
+            mimeType: 'image/png',
+            byteSize: 1024,
+          ),
+          'Pictures',
+        ),
+        (
+          Attachment(
+            mediaId: 'attachment',
+            kind: AttachmentKind.video,
+            filename: '旅行.mp4',
+            mimeType: 'video/mp4',
+            byteSize: 1024,
+          ),
+          'Movies',
+        ),
+      ]) {
+    testWidgets('Android downloads and saves as ${attachment.filename}', (
+      WidgetTester tester,
+    ) async {
+      final String location =
+          '$relativeDir/BB/published-${attachment.filename}';
+      const String contentUri = 'content://media/external/file/123';
+      final List<MethodCall> calls = <MethodCall>[];
+      await pumpAndroidAttachment(tester, attachment, (MethodCall call) async {
+        calls.add(call);
+        return switch (call.method) {
+          'downloadAttachment' => <String, String>{
+            'location': location,
+            'uri': contentUri,
+          },
+          'openAttachment' => null,
+          'saveAttachmentAs' => <String, String>{
+            'location': 'chosen-${attachment.filename}',
+          },
+          _ => throw MissingPluginException(call.method),
+        };
+      });
+
+      Future<void> tapAction(String label) async {
+        if (attachment.kind == AttachmentKind.video) {
+          await tester.longPress(find.text(attachment.filename));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tapAction('下载');
+      expect(calls.map((MethodCall call) => call.method), <String>[
+        'downloadAttachment',
+      ]);
+      expect(calls.first.arguments, <String, Object>{
+        'path': '/staging/${attachment.filename}',
+        'filename': attachment.filename,
+        'mime_type': attachment.mimeType,
+        'kind': attachment.kind.wire,
+      });
+      expect(find.text('已保存到 $location'), findsOneWidget);
+      await tester.tap(find.text('打开').hitTestable());
+      await tester.pumpAndSettle();
+      expect(calls[1].method, 'openAttachment');
+      expect(calls[1].arguments, <String, String>{
+        'uri': contentUri,
+        'mime_type': attachment.mimeType,
+      });
+
+      await tapAction('另存为');
+      expect(calls[2].method, 'saveAttachmentAs');
+      expect(calls[2].arguments, calls.first.arguments);
+      expect(
+        find.text('已保存到所选位置：chosen-${attachment.filename}'),
+        findsOneWidget,
+      );
+      expect(chat.originalCalls, <String>[
+        attachment.mediaId,
+        attachment.mediaId,
+      ]);
+      expect(chat.savedPaths, isEmpty);
+    }, variant: _android);
+  }
+
+  for (final (String code, String message) in <(String, String)>[
+    ('permission_denied', '保存失败：没有目标位置的写入权限'),
+    ('storage_full', '保存失败：目标存储空间不足'),
+    ('path_not_writable', '保存失败：无法写入目标位置'),
+    ('file_missing', '保存失败：下载文件已不存在'),
+  ]) {
+    testWidgets('Android save as reports $code', (WidgetTester tester) async {
+      await pumpAndroidAttachment(tester, pdf, (MethodCall call) async {
+        expect(call.method, 'saveAttachmentAs');
+        throw PlatformException(code: code);
+      });
+      await tester.tap(find.text('另存为'));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+    }, variant: _android);
+  }
+
+  testWidgets('Android save as can be cancelled and reopened', (
+    WidgetTester tester,
+  ) async {
+    int calls = 0;
+    await pumpAndroidAttachment(tester, pdf, (MethodCall call) async {
+      expect(call.method, 'saveAttachmentAs');
+      calls += 1;
+      return calls == 1 ? null : <String, String>{'location': '合同.pdf'};
+    });
+    await tester.tap(find.text('另存为'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.text('另存为'));
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('已保存到所选位置：合同.pdf'), findsOneWidget);
+  }, variant: _android);
+
+  testWidgets('Android reports a missing PDF viewer after download', (
+    WidgetTester tester,
+  ) async {
+    await pumpAndroidAttachment(tester, pdf, (MethodCall call) async {
+      if (call.method == 'downloadAttachment') {
+        return <String, String>{
+          'location': 'Download/BB/合同.pdf',
+          'uri': 'content://media/external/file/123',
+        };
+      }
+      expect(call.method, 'openAttachment');
+      throw PlatformException(code: 'no_viewer');
+    });
+    await tester.tap(find.text('下载'));
+    await tester.pumpAndSettle();
+    expect(find.text('已保存到 Download/BB/合同.pdf'), findsOneWidget);
+    await tester.tap(find.text('打开').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('没有可打开此文件的应用'), findsOneWidget);
+  }, variant: _android);
 
   testWidgets('home lists all registered users, not just contacts', (
     WidgetTester tester,
