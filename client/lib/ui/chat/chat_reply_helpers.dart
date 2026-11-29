@@ -1,3 +1,6 @@
+import 'package:dart_markdown/dart_markdown.dart' as md;
+
+import '../../services/chat_markdown_syntax.dart';
 import '../../models/chat_models.dart';
 
 /// Display label for the original author in a reply quote or composer bar.
@@ -29,6 +32,9 @@ String messageQuotePreview(ChatMessage message) {
       return '[附件]';
     }
     return '${attachment.kind.previewLabel} ${attachment.filename}'.trim();
+  }
+  if (message.bodyFormat == 'markdown') {
+    return markdownMessageSummary(message.parts);
   }
   final List<String> segments = <String>[];
   bool hasImage = false;
@@ -79,6 +85,17 @@ String? copyableMessageBodyText(ChatMessage message) {
   if (message.isSystem || message.kind != ChatMessageKind.body) {
     return null;
   }
+  if (message.bodyFormat == 'markdown') {
+    final text = message.parts
+        .map(
+          (part) => switch (part) {
+            TextPart() => part.text,
+            ImagePart() => part.markdownSource ?? '',
+          },
+        )
+        .join();
+    return text.isEmpty ? null : text;
+  }
   final List<String> texts = <String>[
     for (final MessagePart part in message.parts)
       if (part is TextPart && part.text.isNotEmpty) part.text,
@@ -87,4 +104,43 @@ String? copyableMessageBodyText(ChatMessage message) {
     return null;
   }
   return texts.join('\n');
+}
+
+String markdownMessageSummary(Iterable<MessagePart> parts) {
+  final source = parts
+      .map(
+        (part) => switch (part) {
+          TextPart() => part.text,
+          ImagePart() =>
+            part.markdownSource == null ? '\n\n[图片]\n\n' : ' [图片] ',
+        },
+      )
+      .join();
+  String plain(md.Node node) {
+    if (node is! md.Element) return node.textContent;
+    return switch (node.type) {
+      'image' => node.attributes['description'] ?? '[图片]',
+      'inlineMath' || 'displayMath' => node.attributes['tex'] ?? '',
+      'linkReferenceDefinition' => '',
+      _ =>
+        node.children.isEmpty
+            ? node.attributes['text'] ?? node.textContent
+            : node.children
+                  .map(plain)
+                  .join(
+                    node.isBlock &&
+                            node.children.first is md.Element &&
+                            (node.children.first as md.Element).isBlock
+                        ? ' '
+                        : '',
+                  ),
+    };
+  }
+
+  return chatMarkdown()
+      .parse(source)
+      .map(plain)
+      .join(' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 }

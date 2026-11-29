@@ -336,18 +336,18 @@
       }
     },
     "send_reply": {
-      "conversation": {
-        "type": "direct",
-        "id": "dm:10000001:10000002"
-      },
-      "reply_to_message_id": "example-message",
-      "operation_id": "example-reply-1",
       "content": [
         {
           "type": "text",
           "text": "quoted reply"
         }
       ],
+      "conversation": {
+        "type": "direct",
+        "id": "dm:10000001:10000002"
+      },
+      "reply_to_message_id": "example-message",
+      "operation_id": "example-reply-1",
       "expected_identity": {
         "account": "10000001",
         "auth_generation": "generation-A-1",
@@ -356,8 +356,6 @@
       }
     },
     "send_message": {
-      "target_account": "10000002",
-      "operation_id": "example-send-1",
       "content": [
         {
           "type": "text",
@@ -378,6 +376,8 @@
           "text": "after"
         }
       ],
+      "target_account": "10000002",
+      "operation_id": "example-send-1",
       "expected_identity": {
         "account": "10000001",
         "auth_generation": "generation-A-1",
@@ -542,11 +542,6 @@
       }
     },
     "send_group_mention": {
-      "conversation": {
-        "type": "group",
-        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "operation_id": "example-group-mention",
       "content": [
         {
           "type": "text",
@@ -569,6 +564,11 @@
           "text": " 回一下"
         }
       ],
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "operation_id": "example-group-mention",
       "expected_identity": {
         "account": "10000001",
         "auth_generation": "generation-A-1",

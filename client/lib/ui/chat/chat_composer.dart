@@ -11,6 +11,7 @@ import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
 import '../../services/chat_service.dart';
+import '../../services/chat_markdown_syntax.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/install_safety_gate.dart';
@@ -22,6 +23,7 @@ import 'chat_reply_helpers.dart';
 import 'clipboard_paste.dart';
 import 'media_actions.dart';
 import 'mention_widgets.dart';
+import 'markdown_focus_editor.dart';
 import 'pending_send.dart';
 
 /// Lets the chat page retry one failed item from its bubble or coordinate the
@@ -89,6 +91,9 @@ class ChatComposer extends StatefulWidget {
     this.groups,
     this.profile,
     this.draftKey,
+    this.conversationName,
+    this.latestMessage,
+    this.coverTranscript,
   });
 
   final ChatService chat;
@@ -98,6 +103,9 @@ class ChatComposer extends StatefulWidget {
   final GroupService? groups;
   final ProfileGateway? profile;
   final String? draftKey;
+  final String? conversationName;
+  final ChatMessage? Function()? latestMessage;
+  final Future<void> Function(Future<void> Function())? coverTranscript;
 
   /// Successful messages plus the local bytes already held for body images,
   /// keyed by the committed media id.
@@ -126,6 +134,9 @@ class ChatComposer extends StatefulWidget {
   final VideoCoverExtractorFn coverExtractor;
 
   static const Key inputKey = Key('chat-composer-input');
+  static const expandKey = Key('chat-composer-expand');
+  static const collapseKey = Key('chat-composer-collapse');
+  static const contextKey = Key('chat-composer-context');
   static const Key sendKey = Key('chat-composer-send');
   static const Key imageKey = Key('chat-composer-image');
   static const Key fileKey = Key('chat-composer-file');
@@ -164,8 +175,26 @@ class _ChatComposerState extends State<ChatComposer> {
   List<SendOutcome> _failed = <SendOutcome>[];
   final List<PendingSend> _pending = <PendingSend>[];
   ReplyQuote? _replyTarget;
+  MaterialPageRoute<void>? _focusPage;
+  BuildContext? _focusPageContext;
+  final _focusPageRevision = ValueNotifier<int>(0);
+  bool _showContext = false;
+  BuildContext get _actionContext {
+    final focusContext = _focusPageContext;
+    return focusContext != null && focusContext.mounted
+        ? focusContext
+        : context;
+  }
+
+  bool get _expanded => _focusPage != null;
+
   bool _pasting = false;
   bool _hadText = false;
+  bool _compactPreview = false;
+
+  static final _richDraft = RegExp(r'\n\s*\n|[\x60*#_$~\[>|]');
+  bool _showsCompactPreview(String text) =>
+      text.contains('\n') && _richDraft.hasMatch(text);
   late final Object _draftSession;
   final Set<String> _ownedOperations = <String>{};
   TextEditingValue _lastControllerValue = TextEditingValue.empty;
@@ -184,7 +213,7 @@ class _ChatComposerState extends State<ChatComposer> {
     if (!_isDesktop || !mounted) {
       return false;
     }
-    return MediaQuery.sizeOf(context).width >= 600;
+    return MediaQuery.sizeOf(_actionContext).width >= 600;
   }
 
   bool get _isDesktopMentionPickerOpen =>
@@ -205,8 +234,14 @@ class _ChatComposerState extends State<ChatComposer> {
       _draftAccount,
     );
     if (stored != null) {
-      _controller.text = stored.text;
+      _controller.value = TextEditingValue(
+        text: stored.text,
+        selection:
+            stored.selection ??
+            TextSelection.collapsed(offset: stored.text.length),
+      );
       _hadText = _controller.text.trim().isNotEmpty;
+      _compactPreview = _showsCompactPreview(_controller.text);
       _parts.addAll(stored.parts);
       _attachments.addAll(stored.attachments);
       _replyTarget = stored.replyTarget;
@@ -253,6 +288,13 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
+    final page = _focusPage;
+    if (page != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (page.isActive) page.navigator?.removeRoute(page);
+      });
+    }
+    _focusPageRevision.dispose();
     _focus.onKeyEvent = null;
     widget.controller?._detach(this);
     InstallSafetyGate.instance.removeListener(_onSafetyGateChanged);
@@ -355,7 +397,7 @@ class _ChatComposerState extends State<ChatComposer> {
       unawaited(_loadGroupMembers());
     }
     _syncMentionOverlayAndSheet(opened: opened);
-    setState(() {});
+    _change(() {});
   }
 
   void _syncMentionOverlayAndSheet({required bool opened}) {
@@ -369,6 +411,7 @@ class _ChatComposerState extends State<ChatComposer> {
       return;
     }
     if (_useDesktopInlinePicker) {
+      if (_expanded) return;
       if (!_pickerOverlay.isShowing && Overlay.maybeOf(context) != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
@@ -406,7 +449,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _mobileSheetOpen = true;
     try {
       final GroupMember? picked = await showMentionMemberSheet(
-        context: context,
+        context: _actionContext,
         mentionController: _mentionController,
         totalGroupMemberCount: () => _totalGroupMemberCount > 0
             ? _totalGroupMemberCount
@@ -447,11 +490,18 @@ class _ChatComposerState extends State<ChatComposer> {
   void _persistDraft() {
     final TextEditingValue editor = _controller.value;
     final bool hasText = editor.text.trim().isNotEmpty;
-    if (mounted && hasText != _hadText) {
+    final preview = _showsCompactPreview(editor.text);
+    if (mounted && (hasText != _hadText || preview != _compactPreview)) {
       _hadText = hasText;
+      if (preview != _compactPreview && _focus.hasFocus && !_expanded) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_expanded) _focus.requestFocus();
+        });
+      }
+      _compactPreview = preview;
       // The send affordance follows "is there anything sendable" without a
       // separate text editing callback.
-      setState(() {});
+      _change(() {});
     }
     final stored = !mounted
         ? ChatDrafts.instance.read(_draftSession, _draftAccount)
@@ -461,6 +511,7 @@ class _ChatComposerState extends State<ChatComposer> {
       _draftAccount,
       ChatDraft(
         text: stored?.text ?? editor.text,
+        selection: stored?.selection ?? editor.selection,
         parts: stored?.parts ?? List<ChatDraftPart>.of(_parts),
         attachments:
             stored?.attachments ?? List<ChatDraftAttachment>.of(_attachments),
@@ -511,6 +562,7 @@ class _ChatComposerState extends State<ChatComposer> {
   void _change(VoidCallback action) {
     if (mounted) {
       setState(action);
+      if (_expanded) _focusPageRevision.value++;
     } else {
       action();
     }
@@ -529,7 +581,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   /// The round "+" menu: the same two entries the bar used to show.
   Future<void> _openAttachSheet() async {
-    final BuildContext context = this.context;
+    final BuildContext context = _actionContext;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -797,8 +849,9 @@ class _ChatComposerState extends State<ChatComposer> {
         }
       }
       final bool isSendKey =
-          key == LogicalKeyboardKey.enter ||
-          key == LogicalKeyboardKey.numpadEnter;
+          !_expanded &&
+          (key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter);
       final bool isPasteKey = key == LogicalKeyboardKey.keyV && control;
       return isSendKey || isPasteKey
           ? KeyEventResult.handled
@@ -831,6 +884,12 @@ class _ChatComposerState extends State<ChatComposer> {
       }
     }
     if (key == LogicalKeyboardKey.escape &&
+        _expanded &&
+        !_controller.value.composing.isValid) {
+      _collapseFocusPage();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape &&
         event is KeyDownEvent &&
         !_controller.value.composing.isValid &&
         _replyTarget != null) {
@@ -845,9 +904,27 @@ class _ChatComposerState extends State<ChatComposer> {
       unawaited(_pasteFromClipboard());
       return KeyEventResult.handled;
     }
+    if (_expanded &&
+        control &&
+        !alt &&
+        !meta &&
+        key == LogicalKeyboardKey.keyA) {
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+      return KeyEventResult.handled;
+    }
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
+    }
+    if (_expanded) {
+      if (_controller.value.composing.isValid || alt || meta) {
+        return KeyEventResult.ignored;
+      }
+      _insertAtSelection('\n');
+      return KeyEventResult.handled;
     }
     if (control && !alt && !meta) {
       _insertAtSelection('\n');
@@ -869,42 +946,72 @@ class _ChatComposerState extends State<ChatComposer> {
 
   bool get _usesSendShortcut => _isDesktop;
 
-  List<MentionSpan> _mentionSpansFor(TextEditingValue editor) {
-    // The picker waits for the IME to commit. Saving can happen mid-composition
-    // and must use spans that match the exact editor snapshot being saved.
-    return GroupMentionComposerController.reconcileSpans(
-      oldValue: _lastControllerValue,
-      newValue: editor,
-      spans: _mentionController.spans,
-    );
+  List<OutgoingPart> _orderedBody(List<ChatDraftPart> parts) {
+    final body = <OutgoingPart>[];
+    for (final draft in parts) {
+      final part = draft.part;
+      if (part is! OutgoingText || draft.mentionSpans.isEmpty) {
+        body.add(part);
+        continue;
+      }
+      final literal = markdownElements(chatMarkdown().parse(part.text))
+          .where(
+            (node) => const {
+              'codeSpan',
+              'indentedCodeBlock',
+              'fencedCodeBlock',
+              'inlineMath',
+              'displayMath',
+              'link',
+              'image',
+            }.contains(node.type),
+          )
+          .toList();
+      var start = 0;
+      for (final span in draft.mentionSpans) {
+        if (span.start < start || span.end > part.text.length) continue;
+        // The picker inserts a trailing space as ordinary source text.
+        final end = span.label.endsWith(' ') ? span.end - 1 : span.end;
+        if (end <= span.start) continue;
+        if (literal.any(
+          (node) =>
+              node.start.offset < end && span.start < node.end.offset,
+        )) {
+          continue;
+        }
+        if (span.start > start) {
+          body.add(OutgoingText(part.text.substring(start, span.start)));
+        }
+        body.add(
+          OutgoingMention(
+            span.account,
+            displayText: part.text.substring(span.start, end),
+          ),
+        );
+        start = end;
+      }
+      if (start < part.text.length) {
+        body.add(OutgoingText(part.text.substring(start)));
+      }
+    }
+    return body;
   }
 
+  List<MentionSpan> _mentionSpansFor(TextEditingValue editor) =>
+      GroupMentionComposerController.reconcileSpans(
+        oldValue: _lastControllerValue,
+        newValue: editor,
+        spans: _mentionController.spans,
+      );
+
   void _commitCurrentText() {
-    final TextEditingValue editor = _controller.value;
-    final String raw = editor.text;
-    final String text = raw.trim();
-    if (text.isNotEmpty) {
-      final int leadingTrim = raw.length - raw.trimLeft().length;
-      final mentions = <MessageMention>[];
-      if (_isGroup) {
-        for (final MentionSpan span in _mentionSpansFor(editor)) {
-          // The picker inserts one trailing space after the selected name.
-          // Keep that separator in the surrounding text, outside the binding.
-          final int start = span.start - leadingTrim;
-          final int end = span.end - 1 - leadingTrim;
-          if (start >= 0 && end > start && end <= text.length) {
-            mentions.add(
-              MessageMention(account: span.account, start: start, end: end),
-            );
-          }
-        }
-      }
+    final editor = _controller.value;
+    final text = editor.text;
+    if (text.trim().isNotEmpty) {
       _parts.add(
         ChatDraftPart(
-          OutgoingText(
-            text,
-            mentions: List<MessageMention>.unmodifiable(mentions),
-          ),
+          OutgoingText(text),
+          mentionSpans: _isGroup ? List.of(_mentionSpansFor(editor)) : const [],
         ),
       );
     }
@@ -921,7 +1028,7 @@ class _ChatComposerState extends State<ChatComposer> {
     if (_parts.isEmpty && _attachments.isEmpty) {
       return;
     }
-    final List<ChatDraftPart> parts = List<ChatDraftPart>.of(_parts);
+    final body = _orderedBody(_parts);
     final List<ChatDraftAttachment> attachments = List<ChatDraftAttachment>.of(
       _attachments,
     );
@@ -932,7 +1039,7 @@ class _ChatComposerState extends State<ChatComposer> {
     try {
       pending = _buildPending(
         seed,
-        parts,
+        body,
         attachments,
         replyTarget: replyTarget,
       );
@@ -951,17 +1058,17 @@ class _ChatComposerState extends State<ChatComposer> {
     // Retain retryable content in the same draft owner until confirmed.
     _persistDraft();
     _emitPending();
-    final List<OutgoingPart> body = <OutgoingPart>[
-      for (final ChatDraftPart part in parts) part.part,
-    ];
+    if (_expanded) _collapseFocusPage();
     final List<OutgoingAttachment> outgoingAttachments = <OutgoingAttachment>[
       for (final ChatDraftAttachment item in attachments) item.attachment,
     ];
+    ComposedSendResult? result;
     try {
-      final ComposedSendResult result = _isGroup
+      result = _isGroup
           ? await widget.shared!.sendGroupComposed(
               conversation: widget.conversation!,
               body: body,
+              markdown: true,
               attachments: outgoingAttachments,
               replyToMessageId: replyToMessageId,
               operationSeed: seed,
@@ -969,18 +1076,18 @@ class _ChatComposerState extends State<ChatComposer> {
           : await widget.chat.sendComposed(
               targetAccount: widget.peerAccount,
               body: body,
+              markdown: true,
               attachments: outgoingAttachments,
               replyToMessageId: replyToMessageId,
               operationSeed: seed,
             );
-      _applyResult(result);
     } on AuthFailure catch (failure) {
-      _markSeedFailed(seed, parts, attachments, failure);
+      _markSeedFailed(seed, body, attachments, failure);
       _snack(failure.message);
     } catch (_) {
       _markSeedFailed(
         seed,
-        parts,
+        body,
         attachments,
         const AuthFailure(
           status: 0,
@@ -990,6 +1097,7 @@ class _ChatComposerState extends State<ChatComposer> {
       );
       _snack('发送失败，请稍后重试');
     }
+    if (result != null) _applyResult(result);
   }
 
   void _applyResult(ComposedSendResult result) {
@@ -1035,19 +1143,13 @@ class _ChatComposerState extends State<ChatComposer> {
 
   void _markSeedFailed(
     String seed,
-    List<ChatDraftPart> parts,
+    List<OutgoingPart> body,
     List<ChatDraftAttachment> attachments,
     AuthFailure failure,
   ) {
     final List<SendOutcome> failed = <SendOutcome>[
-      if (parts.isNotEmpty)
-        SendOutcome(
-          operationId: '$seed-b',
-          failure: failure,
-          part: <OutgoingPart>[
-            for (final ChatDraftPart part in parts) part.part,
-          ],
-        ),
+      if (body.isNotEmpty)
+        SendOutcome(operationId: '$seed-b', failure: failure, part: body),
       for (int i = 0; i < attachments.length; i += 1)
         SendOutcome(
           operationId: '$seed-a$i',
@@ -1102,14 +1204,14 @@ class _ChatComposerState extends State<ChatComposer> {
             ? await widget.shared!.sendGroupBodyOutcome(
                 conversation: widget.conversation!,
                 content: outcome.part!,
-                mentionedAccounts: outcome.mentionedAccounts,
+                markdown: true,
                 replyToMessageId: replyToMessageId,
                 operationId: operationId,
               )
             : await widget.chat.sendBody(
                 targetAccount: widget.peerAccount,
                 content: outcome.part!,
-                mentionedAccounts: outcome.mentionedAccounts,
+                markdown: true,
                 replyToMessageId: replyToMessageId,
                 operationId: operationId,
               );
@@ -1254,7 +1356,7 @@ class _ChatComposerState extends State<ChatComposer> {
   /// composer already holds without pretending it was uploaded.
   List<PendingSend> _buildPending(
     String seed,
-    List<ChatDraftPart> parts,
+    List<OutgoingPart> parts,
     List<ChatDraftAttachment> attachments, {
     ReplyQuote? replyTarget,
   }) {
@@ -1264,13 +1366,17 @@ class _ChatComposerState extends State<ChatComposer> {
     final List<MessagePart> bodyParts = <MessagePart>[];
     final Map<String, Uint8List> imageBytes = <String, Uint8List>{};
     for (int index = 0; index < parts.length; index += 1) {
-      final OutgoingPart part = parts[index].part;
+      final OutgoingPart part = parts[index];
       if (part is OutgoingText) {
         bodyParts.add(TextPart(part.text));
+      } else if (part is OutgoingMention) {
+        bodyParts.add(
+          MentionPart(part.account, part.displayText ?? '@${part.account}'),
+        );
       } else if (part is OutgoingImage) {
         final String mediaId = 'pending:$seed:img$index';
         bodyParts.add(ImagePart(mediaId));
-        final Uint8List? bytes = parts[index].bytes ?? part.source.bytes;
+        final Uint8List? bytes = part.source.bytes;
         if (bytes != null && bytes.isNotEmpty) {
           imageBytes[mediaId] = bytes;
         }
@@ -1291,6 +1397,7 @@ class _ChatComposerState extends State<ChatComposer> {
             createdAt: now,
             kind: ChatMessageKind.body,
             parts: bodyParts,
+            bodyFormat: 'markdown',
             replyTo: replyTarget,
           ),
           state: SendFeedbackState.sending,
@@ -1409,9 +1516,249 @@ class _ChatComposerState extends State<ChatComposer> {
     );
   }
 
+  void _collapseFocusPage() {
+    final page = _focusPage;
+    if (page?.isCurrent == true) page!.navigator?.pop();
+  }
+
+  Future<void> _openFocusPage() async {
+    if (_expanded || !widget.enabled) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final hadFocus = _focus.hasFocus;
+    if (!_controller.selection.isValid) {
+      _controller.selection = TextSelection.collapsed(
+        offset: _controller.text.length,
+      );
+    }
+    _mentionController.dismissPicker();
+    _focus.unfocus();
+    _showContext = false;
+    final page = MaterialPageRoute<void>(
+      builder: (routeContext) => ListenableBuilder(
+        listenable: _focusPageRevision,
+        builder: (context, _) {
+          if (!mounted) return const SizedBox.shrink();
+          _focusPageContext = context;
+          return _buildFocusPage(context);
+        },
+      ),
+    );
+    setState(() => _focusPage = page);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && page.isCurrent) _focus.requestFocus();
+    });
+    Future<void> showPage() async {
+      await navigator.push(page);
+      _focusPageContext = null;
+      await page.completed;
+    }
+
+    try {
+      final cover = widget.coverTranscript;
+      await (cover == null ? showPage() : cover(showPage));
+    } finally {
+      if (mounted) {
+        setState(() => _focusPage = null);
+        if (hadFocus) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_expanded) _focus.requestFocus();
+          });
+        }
+      }
+    }
+  }
+
+  Widget _buildFocusPage(BuildContext context) {
+    final canEdit = widget.enabled && !InstallSafetyGate.instance.installing;
+    final hasDraft =
+        _controller.text.trim().isNotEmpty ||
+        _parts.isNotEmpty ||
+        _attachments.isNotEmpty;
+    final quote = _replyTarget;
+    final latest = _showContext ? widget.latestMessage?.call() : null;
+    final latestAuthor =
+        latest?.senderAccount == widget.chat.session.user?.account
+        ? '我'
+        : latest?.senderUsername ?? widget.conversationName ?? '';
+
+    return Scaffold(
+      backgroundColor: AppColors.paper,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        leading: IconButton(
+          key: ChatComposer.collapseKey,
+          tooltip: '返回会话',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _collapseFocusPage,
+        ),
+        title: Text(
+          '写给 ${widget.conversationName ?? widget.peerAccount}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8),
+            child: Chip(
+              label: Text('未发送', style: TextStyle(fontSize: 11)),
+              visualDensity: VisualDensity.compact,
+              backgroundColor: AppColors.warningSurface,
+              side: BorderSide(color: AppColors.warningBorder),
+            ),
+          ),
+          IconButton(
+            key: ChatComposer.contextKey,
+            tooltip: '查看上下文',
+            icon: Icon(
+              _showContext
+                  ? Icons.keyboard_arrow_up
+                  : Icons.keyboard_arrow_down,
+              size: 20,
+            ),
+            onPressed: () => _change(() => _showContext = !_showContext),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.manual,
+                    padding: const EdgeInsets.fromLTRB(15, 16, 15, 8),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_showContext)
+                              Card(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                color: AppColors.surface,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Text(
+                                    latest == null
+                                        ? '暂无最近消息'
+                                        : '$latestAuthor\n${messageQuotePreview(latest)}',
+                                    maxLines: 4,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            if (quote != null)
+                              _ReplyComposerBar(
+                                quote: quote,
+                                author: replyQuoteAuthorLabel(
+                                  quote,
+                                  widget.chat.selfAccount,
+                                ),
+                                onCancel: _clearReplyTarget,
+                              ),
+                            MarkdownFocusEditor(
+                              draft: _controller,
+                              focusNode: _focus,
+                              mentions: _mentionController.spans,
+                              enabled: canEdit,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_isDesktopMentionPickerOpen)
+                    Positioned(
+                      bottom: 4,
+                      left: 16,
+                      right: 16,
+                      child: Center(
+                        child: MentionMemberPickerOverlay(
+                          candidates: _mentionController.candidates,
+                          totalGroupMemberCount: _totalGroupMemberCount > 0
+                              ? _totalGroupMemberCount
+                              : _mentionController.members.length + 1,
+                          otherMemberCount: _mentionController.members.length,
+                          query: _mentionController.activeQuery?.query ?? '',
+                          highlightedIndex: _mentionController.highlightedIndex,
+                          profile: widget.profile,
+                          onSelect: _selectMentionMember,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              decoration: const BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_parts.isNotEmpty || _attachments.isNotEmpty)
+                        _draftStrip(),
+                      Row(
+                        children: [
+                          _CircleButton(
+                            key: ChatComposer.attachMenuKey,
+                            tooltip: '添加图片或文件',
+                            icon: Icons.add_rounded,
+                            iconColor: AppColors.accentDeep,
+                            background: AppColors.accentSoft,
+                            onTap: canEdit ? _openAttachSheet : null,
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Enter 换行',
+                              style: TextStyle(
+                                color: AppColors.inkMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 76,
+                            child: FilledButton(
+                              key: ChatComposer.sendKey,
+                              onPressed: canEdit && hasDraft ? _send : null,
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                shape: const StadiumBorder(),
+                              ),
+                              child: const Text('发送', maxLines: 1),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    const double inputMinHeight = 44;
+    if (_expanded) return const SizedBox(height: 54);
     // The send key is emphasised for any sendable content, including plain
     // text that still lives in the input. The staged strip, however, only
     // belongs to text/image parts and attachments; showing a duplicate text
@@ -1489,51 +1836,85 @@ class _ChatComposerState extends State<ChatComposer> {
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
-                            child: Container(
-                              // Same height as the round + and send buttons on
-                              // one line; it still grows with a multi-line
-                              // draft.
-                              constraints: const BoxConstraints(
-                                minHeight: inputMinHeight,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: AppColors.surface,
-                                // The corners stay clear of text and the
-                                // scrollbar as the field grows.
-                                borderRadius: BorderRadius.circular(
-                                  inputMinHeight / 2,
+                            child: Stack(
+                              children: [
+                                Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 44,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  padding: const EdgeInsets.only(
+                                    left: AppSpacing.md,
+                                    right: AppSpacing.md + 44,
+                                  ),
+                                  child: _compactPreview
+                                      ? MarkdownFocusEditor(
+                                          draft: _controller,
+                                          focusNode: _focus,
+                                          compact: true,
+                                          compactHint: hint,
+                                          fieldKey: ChatComposer.inputKey,
+                                          mentions: _mentionController.spans,
+                                          enabled:
+                                              widget.enabled &&
+                                              !InstallSafetyGate
+                                                  .instance
+                                                  .installing,
+                                        )
+                                      : TextField(
+                                          key: ChatComposer.inputKey,
+                                          controller: _controller,
+                                          focusNode: _focus,
+                                          enabled:
+                                              widget.enabled &&
+                                              !InstallSafetyGate
+                                                  .instance
+                                                  .installing,
+                                          minLines: 1,
+                                          maxLines: 5,
+                                          textInputAction:
+                                              TextInputAction.newline,
+                                          // The outer pill paints both fill and outline.
+                                          decoration: InputDecoration(
+                                            hintText: hint,
+                                            hintMaxLines: 1,
+                                            isDense: true,
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            disabledBorder: InputBorder.none,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: AppSpacing.xs,
+                                                ),
+                                          ),
+                                        ),
                                 ),
-                                border: Border.all(color: AppColors.border),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.md,
-                              ),
-                              child: TextField(
-                                key: ChatComposer.inputKey,
-                                controller: _controller,
-                                focusNode: _focus,
-                                enabled:
-                                    widget.enabled &&
-                                    !InstallSafetyGate.instance.installing,
-                                minLines: 1,
-                                maxLines: 5,
-                                textInputAction: TextInputAction.newline,
-                                // The outer pill paints the fill and outline.
-                                decoration: InputDecoration(
-                                  hintText: hint,
-                                  isDense: true,
-                                  filled: false,
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  disabledBorder: InputBorder.none,
-                                  // Preserve the inset Material 3 adds to filled fields.
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.xs,
+                                Positioned(
+                                  top: 0,
+                                  right: AppSpacing.sm,
+                                  width: 44,
+                                  height: 44,
+                                  child: IconButton(
+                                    key: ChatComposer.expandKey,
+                                    tooltip: '全屏编辑',
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(
+                                      Icons.open_in_full,
+                                      size: 17,
+                                    ),
+                                    onPressed: widget.enabled
+                                        ? _openFocusPage
+                                        : null,
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: AppSpacing.sm),

@@ -1,3 +1,4 @@
+import io
 import sqlite3
 
 import pytest
@@ -5,6 +6,7 @@ import test_chat
 from bb_auth_contract.chat_alerts import LIST_PATH, SEEN_PATH, SUMMARY_PATH
 from bb_auth_contract.mentions import DETAIL_PATH
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from bb_server.app import create_app
 from bb_server.chat_alerts import record_reply
@@ -205,7 +207,8 @@ def test_mention_send_and_unread_state_commit_together(chat, shape):
                         "mentions": [{"start": 0, "end": 11, "account": account}],
                     }
                     for account in accounts
-                ] or body["content"],
+                ]
+                or body["content"],
             }
         return api.post(
             "/messages",
@@ -317,14 +320,151 @@ def test_inline_mentions_keep_committed_display_when_member_is_renamed(chat):
     )
 
 
+def test_markdown_ordered_snapshots_mentions_and_source_survive_reopen(chat):
+    api, path, (owner, recipient, outsider) = chat
+    group = make_group(path, owner, "10000001", "Markdown", recipient)
+    history_url = f"/chat/conversations/{group}/messages"
+
+    legacy_body = {
+        "conversation": group_ref(group),
+        "client_nonce": "plain-history",
+        "content": [{"type": "text", "text": "# Literal *heading*"}],
+    }
+    legacy = api.post("/messages", json=legacy_body, headers=owner[1]).json()
+    assert "body_format" not in legacy
+
+    def image(color, source=None):
+        png = io.BytesIO()
+        Image.new("RGB", (4, 3), color).save(png, format="PNG")
+        upload = api.post(
+            "/media",
+            headers=owner[1],
+            data={"conversation_id": group},
+            files={"file": ("snapshot.png", png.getvalue(), "image/png")},
+        )
+        assert upload.status_code == 200, upload.text
+        part = {"type": "image", "media_id": upload.json()["media_id"]}
+        if source is not None:
+            part["markdown_source"] = source
+        return part, png.getvalue()
+
+    ordinary, ordinary_bytes = image("red")
+    external, external_bytes = image(
+        "blue", "![original](https://images.invalid/a.png)"
+    )
+    diagram_src = "```mermaid\nflowchart LR\nA --> B\n```"
+    diagram, diagram_bytes = image("green", diagram_src)
+    malformed = "\n```mermaid\nnot valid\n```\n"
+    fallback = "[slow](https://images.invalid/slow.png)"
+    mention = {"type": "mention", "account": recipient[0]}
+    parts = [
+        {"type": "text", "text": "# **Summary**\n"},
+        mention,
+        ordinary,
+        external,
+        {"type": "text", "text": fallback},
+        diagram,
+        {"type": "text", "text": malformed + "`@Carol`"},
+    ]
+    request = {
+        **legacy_body,
+        "client_nonce": "markdown-history",
+        "body_format": "markdown",
+        "content": parts,
+    }
+    assert api.get(history_url, headers=recipient[1]).json()["items"] == [legacy]
+    for part in (ordinary, external, diagram):
+        assert (
+            api.get("/media/" + part["media_id"], headers=recipient[1]).status_code
+            == 404
+        )
+    missing = [*parts, {"type": "image", "media_id": "not-uploaded"}]
+    assert (
+        api.post(
+            "/messages", json={**request, "content": missing}, headers=owner[1]
+        ).status_code
+        == 404
+    )
+    assert api.get(history_url, headers=recipient[1]).json()["items"] == [legacy]
+    assert api.get("/operations/markdown-history", headers=owner[1]).status_code == 404
+
+    submitted = api.post("/messages", json=request, headers=owner[1])
+    assert submitted.status_code == 200, submitted.text
+    sent = submitted.json()
+    expected = list(parts)
+    expected[1] = {**mention, "text": "@Bob"}
+    assert sent["content"] == expected
+    assert sent["body_format"] == "markdown"
+    assert (
+        api.post(
+            "/messages",
+            json={**request, "content": [parts[1], parts[0], *parts[2:]]},
+            headers=owner[1],
+        ).status_code
+        == 409
+    )
+    with connection(path, write=True) as db:
+        db.execute(
+            "UPDATE users SET username=? WHERE account=?", ("Renamed", recipient[0])
+        )
+    with TestClient(create_app(path)) as reopened:
+        assert reopened.get(history_url, headers=recipient[1]).json()["items"] == [
+            legacy,
+            sent,
+        ]
+        assert (
+            reopened.get("/operations/markdown-history", headers=owner[1]).json()[
+                "message"
+            ]
+            == sent
+        )
+        assert reopened.post("/messages", json=request, headers=owner[1]).json() == sent
+        assert (
+            reopened.get(f"/messages/{sent['id']}", headers=outsider[1]).status_code
+            == 404
+        )
+        details = reopened.post(
+            DETAIL_PATH, json={"conversation_id": group}, headers=recipient[1]
+        ).json()
+        assert len(details["items"]) == 1
+        assert details["items"][0]["body_format"] == "markdown"
+        assert details["items"][0]["content"] == expected
+        for part, data in (
+            (ordinary, ordinary_bytes),
+            (external, external_bytes),
+            (diagram, diagram_bytes),
+        ):
+            route = "/media/" + part["media_id"]
+            assert reopened.get(route, headers=recipient[1]).content == data
+            assert reopened.get(route, headers=outsider[1]).status_code == 404
+        reply = reopened.post(
+            "/messages",
+            json={
+                **legacy_body,
+                "client_nonce": "quote-markdown",
+                "reply_to_message_id": sent["id"],
+            },
+            headers=recipient[1],
+        ).json()
+        assert reply["reply_to"]["preview"].startswith("Summary @Bob [图片]")
+        assert reopened.get(history_url, headers=recipient[1]).json()["items"] == [
+            legacy,
+            sent,
+            reply,
+        ]
+
+
 @pytest.mark.parametrize("composer", [False, True], ids=["mcp", "composer"])
 def test_same_name_mentions_keep_each_utf16_range_on_every_read(chat, composer):
     api, path, (owner, first, second) = chat
     group = make_group(path, owner, "10000001", "Inline", first, second)
     for member in first, second:
-        assert api.patch(
-            "/me/profile", headers=member[1], json={"username": "Same"}
-        ).status_code == 200
+        assert (
+            api.patch(
+                "/me/profile", headers=member[1], json={"username": "Same"}
+            ).status_code
+            == 200
+        )
 
     def text(value):
         return {"type": "text", "text": value}
@@ -370,12 +510,17 @@ def test_same_name_mentions_keep_each_utf16_range_on_every_read(chat, composer):
 
     plain = send(api, "plain", [text("🙂 @Same / @Same / @Same")])
     assert "mention_spans" not in plain
-    assert api.patch(
-        "/me/profile", headers=first[1], json={"username": "Renamed"}
-    ).status_code == 200
+    assert (
+        api.patch(
+            "/me/profile", headers=first[1], json={"username": "Renamed"}
+        ).status_code
+        == 200
+    )
 
     with TestClient(create_app(path)) as restarted:
-        history = restarted.get(f"/chat/conversations/{group}/messages", headers=first[1])
+        history = restarted.get(
+            f"/chat/conversations/{group}/messages", headers=first[1]
+        )
         assert history.status_code == 200
         assert history.json()["items"] == [item[2] for item in sent] + [plain]
         detail = restarted.post(
@@ -388,7 +533,9 @@ def test_same_name_mentions_keep_each_utf16_range_on_every_read(chat, composer):
         for nonce, content, receipt in sent:
             assert send(restarted, nonce, content) == receipt
             operation = restarted.get(f"/operations/{nonce}", headers=owner[1])
-            assert operation.status_code == 200 and operation.json()["message"] == receipt
+            assert (
+                operation.status_code == 200 and operation.json()["message"] == receipt
+            )
             message_path = f"/messages/{receipt['id']}"
             message = restarted.get(message_path, headers=first[1])
             assert message.status_code == 200 and message.json() == receipt
@@ -406,11 +553,13 @@ def test_composer_rejects_invalid_utf16_mention_ranges(chat, start, end):
         json={
             "conversation": group_ref(group),
             "client_nonce": "invalid-range",
-            "content": [{
-                "type": "text",
-                "text": "🙂@A🙂🙂",
-                "mentions": [{"start": start, "end": end, "account": recipient[0]}],
-            }],
+            "content": [
+                {
+                    "type": "text",
+                    "text": "🙂@A🙂🙂",
+                    "mentions": [{"start": start, "end": end, "account": recipient[0]}],
+                }
+            ],
         },
     )
     assert response.status_code == 422

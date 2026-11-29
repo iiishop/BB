@@ -57,6 +57,7 @@ import '../test/support/fake_chat_backend.dart';
 import '../test/support/fake_chat_service.dart';
 import '../test/support/fake_profile_gateway.dart';
 import '../test/support/fake_space_gateway.dart';
+import 'chat_markdown_probe.dart';
 
 /// Linux desktop end-to-end coverage of STEP-1 against a real HTTP upstream.
 ///
@@ -66,6 +67,11 @@ import '../test/support/fake_space_gateway.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'DEA-531 real Markdown editor, history, viewer and drag arbitration',
+    runMarkdownProbe,
+    skip: markdownProbeUrl.isEmpty,
+  );
 
   late FakeAuthBackend backend;
   late Uri backendBaseUri;
@@ -1002,15 +1008,48 @@ void main() {
     }) async {
       final bubble = await reveal(tester, messageId);
       final message = tester.widget<MessageBubble>(bubble).message;
-      final part = message.parts.single as TextPart;
-      expect(part.text, sameNameText);
-      expect(
-        part.mentions.map((span) => (span.start, span.end, span.account)),
-        [(3, 6, accounts.first), (9, 12, accounts.last)],
-      );
-      Finder capsule(int start) =>
-          find.byKey(MessageBubble.mentionKeyFor(message.identity, 0, start));
-      expect(capsule(part.text.lastIndexOf('@')), findsNothing);
+      final List<Key> keys;
+      if (message.bodyFormat == 'markdown') {
+        expect(
+          message.parts
+              .whereType<TextPart>()
+              .map((part) => part.text)
+              .join()
+              .trimLeft(),
+          sameNameText,
+        );
+        expect(
+          message.parts.whereType<MentionPart>().map((part) => part.account),
+          accounts,
+        );
+        expect((message.parts.last as TextPart).mentions, isEmpty);
+        keys = [
+          for (final (index, part) in message.parts.indexed)
+            if (part is MentionPart)
+              MessageBubble.mentionKeyFor(message.identity, index, 0),
+        ];
+      } else {
+        final part = message.parts.single as TextPart;
+        expect(part.text, sameNameText);
+        expect(
+          part.mentions.map((span) => (span.start, span.end, span.account)),
+          [(3, 6, accounts.first), (9, 12, accounts.last)],
+        );
+        keys = [
+          for (final start in [3, 9])
+            MessageBubble.mentionKeyFor(message.identity, 0, start),
+        ];
+        expect(
+          find.byKey(
+            MessageBubble.mentionKeyFor(
+              message.identity,
+              0,
+              part.text.lastIndexOf('@'),
+            ),
+          ),
+          findsNothing,
+        );
+      }
       final scroll = transcriptScroll(tester);
       final double historyOffset = scroll.position.maxScrollExtent - 10;
       if (scroll.offset > historyOffset) {
@@ -1020,8 +1059,8 @@ void main() {
       }
       final offset = scroll.offset;
       expect(offset, lessThan(scroll.position.maxScrollExtent));
-      for (final (index, start) in [3, 9].indexed) {
-        final pill = capsule(start);
+      for (final (index, key) in keys.indexed) {
+        final pill = find.byKey(key);
         final avatar = find.descendant(
           of: pill,
           matching: find.byWidgetPredicate(
@@ -1079,7 +1118,7 @@ void main() {
       expect(scroll.offset, moreOrLessEquals(offset, epsilon: 0.5));
 
       if (verifyGestures) {
-        final pill = capsule(3);
+        final pill = find.byKey(keys.first);
         final compact = tester.view.physicalSize.width < 600;
         if (compact) {
           await tester.longPress(pill);

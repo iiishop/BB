@@ -25,6 +25,20 @@ def member_names(db, conversation_id, accounts):
     return {row["account"]: row["username"] for row in rows}
 
 
+def mention_label(account, names):
+    return "@" + " ".join(names[account].splitlines())
+
+
+def render_markdown(content, names):
+    """Freeze the visible display name at commit, preserving Markdown bindings."""
+    return [
+        {**part, "text": mention_label(part["account"], names)}
+        if part["type"] == "mention"
+        else part
+        for part in content
+    ]
+
+
 def expand_selections(content):
     """Map editor ranges to the same ordered segments as MCP input."""
     for part in content:
@@ -60,11 +74,7 @@ def render_inline(content, names):
             rendered.append(part)
             continue
         is_mention = part["type"] == "mention"
-        value = (
-            "@" + " ".join(names[part["account"]].splitlines())
-            if is_mention
-            else part["text"]
-        )
+        value = mention_label(part["account"], names) if is_mention else part["text"]
         end = offset + len(value.encode("utf-16-le")) // 2
         if is_mention:
             spans.append(
@@ -102,6 +112,8 @@ def details(path, account, body):
     for row in rows[: body.limit]:
         fields = dict(row)
         message = json.loads(fields.pop("payload"))
+        if "body_format" in message:
+            fields["body_format"] = message["body_format"]
         items.append(
             {
                 **fields,

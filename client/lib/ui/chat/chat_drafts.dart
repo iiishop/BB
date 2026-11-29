@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/chat_models.dart';
 import '../../services/chat_service.dart';
@@ -12,10 +13,12 @@ class ChatDraftPart {
   const ChatDraftPart(
     this.part, {
     this.bytes,
+    this.mentionSpans = const <MentionSpan>[],
   });
 
   final OutgoingPart part;
   final Uint8List? bytes;
+  final List<MentionSpan> mentionSpans;
 }
 
 /// One unsaved attachment (video / file) with the bytes already prepared.
@@ -41,6 +44,7 @@ class ChatDraftAttachment {
 class ChatDraft {
   const ChatDraft({
     this.text = '',
+    this.selection,
     this.parts = const <ChatDraftPart>[],
     this.attachments = const <ChatDraftAttachment>[],
     this.mentionSpans = const <MentionSpan>[],
@@ -52,6 +56,7 @@ class ChatDraft {
   final List<PendingSend> pending;
   final List<SendOutcome> failed;
   final String text;
+  final TextSelection? selection;
   final List<ChatDraftPart> parts;
   final List<ChatDraftAttachment> attachments;
   final List<MentionSpan> mentionSpans;

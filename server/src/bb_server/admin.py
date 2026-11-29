@@ -224,7 +224,7 @@ def create_admin_app(
 
     app = FastAPI(
         title="BB Local Management",
-        version="1.2.0",
+        version="1.3.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

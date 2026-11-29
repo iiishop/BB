@@ -11,6 +11,7 @@ import type {
   PeerQueueCounts,
   PeerSelector,
   HomeMetrics,
+  ManualVerification,
   PublicConfig,
   SignedInvitation,
 } from '../../src/api/types';
@@ -117,6 +118,7 @@ export function makeSignedInvitation(overrides: Partial<SignedInvitation> = {}):
 }
 
 export class FakeApi implements AdminApi {
+  private configSnapshot = CONFIG;
   sessionResult: () => Promise<AdminSession> = async () => SESSION;
   loginResult: () => Promise<AdminSession> = async () => SESSION;
   homeMetricsResult: () => Promise<HomeMetrics> = async () => HOME_METRICS;
@@ -211,13 +213,26 @@ export class FakeApi implements AdminApi {
 
   getPublicConfig = vi.fn(async () => {
     this.calls.getPublicConfig += 1;
-    return this.configResult();
+    this.configSnapshot = await this.configResult();
+    return this.configSnapshot;
   });
 
   savePublicConfig = vi.fn(async (expectedVersion: number, domain: string) => {
     this.calls.savePublicConfig.push([expectedVersion, domain]);
     return this.saveResult(expectedVersion, domain);
   });
+
+  getManualVerification = vi.fn(async (): Promise<ManualVerification> => {
+    const config = this.configSnapshot;
+    return { config_version: config.version, domain: config.domain, status: 'not_checked', checked_at: null };
+  });
+
+  runManualVerification = vi.fn(async (expectedVersion: number): Promise<ManualVerification> => ({
+    config_version: expectedVersion,
+    domain: this.configSnapshot.domain,
+    status: 'reachable',
+    checked_at: 1_800_000_000,
+  }));
 
   startProbe = vi.fn(async (version: number, key: string, token?: string) => {
     this.calls.startProbe.push([version, key, token]);

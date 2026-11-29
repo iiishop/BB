@@ -1614,7 +1614,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       byIdentity.putIfAbsent(message.identity, () => message);
       if (_isGroup) {
         for (final MessagePart part in message.parts) {
-          if (part is TextPart) {
+          if (part is MentionPart) {
+            newMentionAccounts.add(part.account);
+          } else if (part is TextPart) {
             newMentionAccounts.addAll(
               part.mentions.map((MessageMention mention) => mention.account),
             );
@@ -2952,6 +2954,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               groups: widget.groups,
               profile: widget.profile,
               draftKey: _scopeId,
+              conversationName: _displayName,
+              latestMessage: () => _messages.lastOrNull,
+              coverTranscript: _runCoveringRoute<void>,
               enabled: !_revoked,
               clipboard: widget.clipboard,
               coverExtractor: widget.coverExtractor,

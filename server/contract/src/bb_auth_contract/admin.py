@@ -203,6 +203,17 @@ class PublicConfig(AdminModel):
     active: ActiveConfig | None
 
 
+class ManualVerificationStart(AdminModel):
+    expected_version: int = Field(strict=True, ge=0)
+
+
+class ManualVerification(AdminModel):
+    config_version: int = Field(ge=0)
+    domain: str | None
+    status: Literal["not_checked", "reachable", "target_mismatch", "failed"]
+    checked_at: float | None = Field(description="Unix seconds at completion")
+
+
 class ProbeStart(AdminModel):
     expected_version: int = Field(strict=True, ge=0)
     idempotency_key: UUID

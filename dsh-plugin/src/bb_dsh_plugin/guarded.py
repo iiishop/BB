@@ -28,6 +28,10 @@ INTERNAL = {
     "events_wait",
 }
 GUARDED_OPERATIONS = v2.BUSINESS | v2.GROUP_BUSINESS
+BODY_SENDS = {"send_message", "send_reply", "send_group_mention"}
+# The local sender resolves media (20 s), uploads (120 s) and submits (15 s).
+# Allow the local sender to finish evaluating timeouts before we time out its reply.
+MARKDOWN_SEND_TIMEOUT = 165
 TOOL_MODELS = {
     name: create_model(
         "Tool_" + name,
@@ -127,9 +131,10 @@ class GuardedTransport:
             # Canonical nullable field: the local attachment parser requires an
             # explicit null when no cover was provided.
             body.setdefault("cover", None)
-        response = await self._post(
-            path, body, max(self.local.timeout, payload.get("timeout", 0) + 5)
-        )
+        timeout = max(self.local.timeout, payload.get("timeout", 0) + 5)
+        if operation in BODY_SENDS and body.get("body_format") == "markdown":
+            timeout = max(timeout, MARKDOWN_SEND_TIMEOUT)
+        response = await self._post(path, body, timeout)
         try:
             if response.status_code == status:
                 parsed = response_model.model_validate(response.json()).model_dump()
@@ -172,6 +177,8 @@ async def invoke_guarded(client, name, arguments):
                 payload = TOOL_MODELS[name].model_validate(arguments).model_dump(
                     exclude_none=True
                 )
+                if name in BODY_SENDS and "body_format" not in arguments:
+                    payload.setdefault("body_format", "markdown")
         except ValidationError as error:
             raise structural_error(error.errors(include_input=False)) from None
         body = await client.call(name, payload)

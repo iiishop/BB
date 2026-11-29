@@ -97,6 +97,28 @@ class ChatApiClient {
     replyToMessageId: replyToMessageId,
   );
 
+  Future<ChatMessage> sendMarkdownMessage({
+    required String token,
+    required String targetAccount,
+    required String clientNonce,
+    required List<BodySendPart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
+  }) => _sendMessageRequest(
+    token: token,
+    targetAccount: isValidGroupConversationId(targetAccount)
+        ? null
+        : targetAccount,
+    conversation: isValidGroupConversationId(targetAccount)
+        ? ConversationRef.group(targetAccount)
+        : null,
+    clientNonce: clientNonce,
+    content: content,
+    mentionedAccounts: mentionedAccounts,
+    replyToMessageId: replyToMessageId,
+    bodyFormat: 'markdown',
+  );
+
   Future<ChatMessage> _sendMessageRequest({
     required String token,
     String? targetAccount,
@@ -105,6 +127,7 @@ class ChatApiClient {
     required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    String? bodyFormat,
   }) async {
     if (content.isEmpty) {
       throw const AuthFailure(
@@ -136,6 +159,7 @@ class ChatApiClient {
         if (conversation != null) 'conversation': conversation.toJson(),
         'client_nonce': clientNonce,
         'reply_to_message_id': ?replyToMessageId,
+        'body_format': ?bodyFormat,
         'content': content.map((part) => part.toJson()).toList(),
         if (mentionedAccounts.isNotEmpty)
           'mentioned_accounts': mentionedAccounts,

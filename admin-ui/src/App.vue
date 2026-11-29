@@ -24,7 +24,10 @@ const bare = computed(() => !authenticated.value || route.name === 'change-passw
   <div v-else-if="bare" class="auth-frame">
     <RouterView />
   </div>
-  <div v-else class="shell" :class="{ 'shell--federation': route.name === 'federation' }">
+  <div v-else class="shell" :class="{
+    'shell--federation': route.name === 'federation',
+    'shell--profiles': route.name === 'profiles',
+  }">
     <AppSidebar />
     <main class="main">
       <RouterView />
