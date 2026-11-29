@@ -80,9 +80,9 @@ class PresenceDirectory extends ChangeNotifier {
     final int ticket = observation ?? beginObservation();
     bool changed = false;
     for (final ChatUser user in users) {
-      if (_accept(user.account, ticket) &&
-          _values[user.account] != user.presence) {
-        _values[user.account] = user.presence;
+      if (_accept(user.identityKey, ticket) &&
+          _values[user.identityKey] != user.presence) {
+        _values[user.identityKey] = user.presence;
         changed = true;
       }
     }

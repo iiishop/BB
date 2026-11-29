@@ -58,6 +58,7 @@ import '../test/support/fake_chat_service.dart';
 import '../test/support/fake_profile_gateway.dart';
 import '../test/support/fake_space_gateway.dart';
 import 'chat_markdown_probe.dart';
+import 'application_chat_probe.dart';
 
 /// Linux desktop end-to-end coverage of STEP-1 against a real HTTP upstream.
 ///
@@ -67,6 +68,10 @@ import 'chat_markdown_probe.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'DEA-546 unified group rows, history and readonly composer',
+    runApplicationChatProbe,
+  );
   testWidgets(
     'DEA-531 real Markdown editor, history, viewer and drag arbitration',
     runMarkdownProbe,

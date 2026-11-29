@@ -629,7 +629,9 @@ class _MentionMemberPickerOverlayState
                     itemBuilder: (BuildContext context, int index) {
                       final GroupMember member = widget.candidates[index];
                       return _MentionCandidateTile(
-                        key: MentionMemberPickerOverlay.rowKey(member.account),
+                        key: MentionMemberPickerOverlay.rowKey(
+                          member.identityKey,
+                        ),
                         member: member,
                         query: widget.query,
                         active: index == widget.highlightedIndex,
@@ -908,7 +910,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                           final GroupMember member = _filtered[index];
                           return _MentionCandidateTile(
                             key: Key(
-                              'mention-sheet-candidate-${member.account}',
+                              'mention-sheet-candidate-${member.identityKey}',
                             ),
                             member: member,
                             query: _searchController.text,

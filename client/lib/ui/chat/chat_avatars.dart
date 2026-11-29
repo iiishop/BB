@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../models/profile_models.dart';
+import '../../models/chat_models.dart';
 import '../../services/profile_service.dart';
 
 /// Avatar bytes for one open conversation, shared by the AppBar and every
@@ -57,15 +57,29 @@ class ChatAvatarController extends ChangeNotifier {
     }
   }
 
-  Future<void> _request(String account) async {
+  Future<void> ensureContact(ChatUser user) {
+    final ProfileGateway gateway = profile;
+    if (user.userId == null || gateway is! ProfileService) {
+      return ensureLoaded(user.account);
+    }
+    final String key = user.identityKey;
+    return _requests[key] ??= _request(
+      key,
+      load: () => gateway.loadDirectoryAvatar(user),
+    );
+  }
+
+  Future<void> _request(
+    String account, {
+    Future<Uint8List> Function()? load,
+  }) async {
     _loading[account] = true;
     _notify();
     try {
-      final AvatarImage image = await profile.loadAvatar(
-        account: account,
-        thumb: true,
-      );
-      _bytes[account] = image.bytes;
+      final Uint8List bytes = load == null
+          ? (await profile.loadAvatar(account: account, thumb: true)).bytes
+          : await load();
+      if (bytes.isNotEmpty) _bytes[account] = bytes;
       _failed.remove(account);
     } catch (_) {
       // Avatars are supplementary. The explicit ProfileAvatar placeholder is

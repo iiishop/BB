@@ -16,7 +16,6 @@ import 'services/chat_api_client.dart';
 import 'services/chat_ledger.dart';
 import 'services/chat_service.dart';
 import 'services/conversation_access.dart';
-import 'services/federated_media_cache.dart';
 import 'services/group_api_client.dart';
 import 'services/group_service.dart';
 import 'services/heartbeat_controller.dart';
@@ -242,7 +241,7 @@ class _AppServices {
     );
     final HeartbeatController heartbeat = HeartbeatController(auth: auth);
     final ChatService chat = ChatService(
-      api: ChatApiClient(baseUri: baseUri),
+      api: ChatApiClient(baseUri: baseUri, application: true),
       session: session,
       ledger: ChatLedger.atPath(await _chatLedgerPath(sessionFile)),
       cacheRoot: await _chatCacheDirectory(sessionFile),
@@ -255,13 +254,10 @@ class _AppServices {
       serverUri: baseUri,
     );
     final GroupService groups = GroupService(
-      api: GroupApiClient(baseUri: baseUri),
+      api: GroupApiClient(baseUri: baseUri, application: true),
       session: session,
       avatarCache: AvatarCache(
         directory: await _groupAvatarCacheDirectory(sessionFile),
-      ),
-      federatedMediaCache: FederatedMediaCache(
-        directory: await _federatedMediaCacheDirectory(sessionFile),
       ),
       access: access,
     );
@@ -382,11 +378,5 @@ Future<Directory> _avatarCacheDirectory(File sessionFile) async {
 Future<Directory> _groupAvatarCacheDirectory(File sessionFile) async {
   return Directory(
     '${sessionFile.parent.path}${Platform.pathSeparator}group-avatar-cache',
-  );
-}
-
-Future<Directory> _federatedMediaCacheDirectory(File sessionFile) async {
-  return Directory(
-    '${sessionFile.parent.path}${Platform.pathSeparator}federated-media-cache',
   );
 }

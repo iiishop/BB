@@ -56,6 +56,21 @@ class ChatComposerController {
     _state?._clearReplyTarget();
   }
 
+  void discardConversationDraft() {
+    final _ChatComposerState? state = _state;
+    if (state == null || !state.mounted) return;
+    state._change(() {
+      state._controller.clear();
+      state._parts.clear();
+      state._attachments.clear();
+      state._pending.clear();
+      state._failed.clear();
+      state._replyTarget = null;
+      state._mentionController.clear();
+    });
+    state._persistDraft();
+  }
+
   Future<void> retryFailed(String operationId) async {
     final _ChatComposerState? state = _state;
     if (state == null || !state.mounted) {
@@ -84,6 +99,8 @@ class ChatComposer extends StatefulWidget {
     this.onReplyTargetChanged,
     this.controller,
     this.enabled = true,
+    this.onSendFailure,
+    this.selfUserId,
     this.clipboard = const PlatformClipboardMediaReader(),
     this.coverExtractor = defaultVideoCoverExtractor,
     this.conversation,
@@ -127,6 +144,8 @@ class ChatComposer extends StatefulWidget {
 
   final ChatComposerController? controller;
   final bool enabled;
+  final ValueChanged<AuthFailure>? onSendFailure;
+  final String? selfUserId;
   final ClipboardMediaReader clipboard;
 
   /// Product default is the real ffmpeg/platform extractor; the seam lets
@@ -342,6 +361,9 @@ class _ChatComposerState extends State<ChatComposer> {
     String? afterAccount;
     int? totalCount;
     try {
+      final String? selfUserId = widget.chat.api.application
+          ? await widget.chat.applicationUserId()
+          : null;
       while (true) {
         final GroupMemberPage page = await groups.listGroupMembers(
           conversation: conv,
@@ -364,7 +386,10 @@ class _ChatComposerState extends State<ChatComposer> {
       }
       final List<GroupMember> others = <GroupMember>[
         for (final GroupMember m in allMembers)
-          if (m.account != selfAccount) m,
+          if (m.userId == null
+              ? m.account != selfAccount
+              : m.userId != selfUserId)
+            m,
       ];
       _totalGroupMemberCount = totalCount ?? allMembers.length;
       _membersLoaded = true;
@@ -985,6 +1010,7 @@ class _ChatComposerState extends State<ChatComposer> {
         body.add(
           OutgoingMention(
             span.account,
+            userId: span.userId,
             displayText: part.text.substring(span.start, end),
           ),
         );
@@ -1074,7 +1100,7 @@ class _ChatComposerState extends State<ChatComposer> {
               operationSeed: seed,
             )
           : await widget.chat.sendComposed(
-              targetAccount: widget.peerAccount,
+              targetAccount: widget.conversation?.id ?? widget.peerAccount,
               body: body,
               markdown: true,
               attachments: outgoingAttachments,
@@ -1082,6 +1108,7 @@ class _ChatComposerState extends State<ChatComposer> {
               operationSeed: seed,
             );
     } on AuthFailure catch (failure) {
+      if (mounted) widget.onSendFailure?.call(failure);
       _markSeedFailed(seed, body, attachments, failure);
       _snack(failure.message);
     } catch (_) {
@@ -1119,6 +1146,9 @@ class _ChatComposerState extends State<ChatComposer> {
           SentOperation(operationId: outcome.operationId, message: message),
         );
       } else {
+        if (mounted && outcome.failure != null) {
+          widget.onSendFailure?.call(outcome.failure!);
+        }
         failedIds.add(outcome.operationId);
         failed.add(outcome);
       }
@@ -1209,7 +1239,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 operationId: operationId,
               )
             : await widget.chat.sendBody(
-                targetAccount: widget.peerAccount,
+                targetAccount: widget.conversation?.id ?? widget.peerAccount,
                 content: outcome.part!,
                 markdown: true,
                 replyToMessageId: replyToMessageId,
@@ -1224,13 +1254,14 @@ class _ChatComposerState extends State<ChatComposer> {
                 operationId: operationId,
               )
             : await widget.chat.sendAttachment(
-                targetAccount: widget.peerAccount,
+                targetAccount: widget.conversation?.id ?? widget.peerAccount,
                 attachment: outcome.attachment!,
                 replyToMessageId: replyToMessageId,
                 operationId: operationId,
               );
       }
     } catch (error) {
+      if (mounted && error is AuthFailure) widget.onSendFailure?.call(error);
       _change(() {
         _failed.add(
           error is AuthFailure
@@ -1248,6 +1279,9 @@ class _ChatComposerState extends State<ChatComposer> {
       _emitPending();
       _snack(error is AuthFailure ? error.message : '重试失败，请稍后再试');
       return;
+    }
+    if (mounted && retried?.failure != null) {
+      widget.onSendFailure?.call(retried!.failure!);
     }
     if (retried == null) {
       _change(() {
@@ -1659,6 +1693,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                 author: replyQuoteAuthorLabel(
                                   quote,
                                   widget.chat.selfAccount,
+                                  selfUserId: widget.selfUserId,
                                 ),
                                 onCancel: _clearReplyTarget,
                               ),
@@ -1770,7 +1805,7 @@ class _ChatComposerState extends State<ChatComposer> {
     final bool hasStaged = _parts.isNotEmpty || _attachments.isNotEmpty;
     final ReplyQuote? replyTarget = _replyTarget;
     final String hint = replyTarget != null
-        ? '回复 ${replyQuoteAuthorLabel(replyTarget, widget.chat.selfAccount)}…'
+        ? '回复 ${replyQuoteAuthorLabel(replyTarget, widget.chat.selfAccount, selfUserId: widget.selfUserId)}…'
         : _isGroup
         ? (_usesSendShortcut ? '输入消息… Enter 发送 · 输入 @ 点名' : '输入消息… 输入 @ 点名')
         : (_usesSendShortcut ? '输入消息… Enter 发送' : '输入消息…');
@@ -1812,6 +1847,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           author: replyQuoteAuthorLabel(
                             replyTarget,
                             widget.chat.selfAccount,
+                            selfUserId: widget.selfUserId,
                           ),
                           onCancel: _clearReplyTarget,
                         ),
@@ -1844,7 +1880,10 @@ class _ChatComposerState extends State<ChatComposer> {
                                   ),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
-                                    color: AppColors.surface,
+                                    color: widget.enabled
+                                        ? AppColors.surface
+                                        : Theme.of(context).disabledColor
+                                              .withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(22),
                                     border: Border.all(color: AppColors.border),
                                   ),
