@@ -186,6 +186,27 @@ def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
         assert any(row["conversation"] == remote for row in _list(ap, ah))
 
 
+def test_application_rejects_nonce_reuse_between_home_group_write_paths(tmp_path):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, _, _, _):
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        imported = _send(ap, ah, remote, "imported")
+        first = _send(bp, bh, home, "mixed-first")
+        conflict = _send(
+            bp, bh, home, "mixed-first", reply_to_message_id=imported["id"], status=409
+        )
+        assert conflict["error"]["code"] == "conflict"
+
+        second = _send(bp, bh, home, "mixed-second", reply_to_message_id=imported["id"])
+        conflict = _send(bp, bh, home, "mixed-second", status=409)
+        assert conflict["error"]["code"] == "conflict"
+        assert [item["id"] for item in _history(bp, bh, home)["items"]] == [
+            imported["id"],
+            first["id"],
+            second["id"],
+        ]
+
+
 def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path):
     with app_nodes(tmp_path) as (_, api, _, _, _, _, _):
         ap, bp = api

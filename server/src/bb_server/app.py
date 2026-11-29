@@ -501,6 +501,7 @@ def create_app(
         avatars / "groups",
         current_session,
         clock,
+        lambda: federation.store.local()[1].instance_id,
     )
     chat_alerts.install(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
@@ -516,5 +517,7 @@ def create_app(
     federation_directory.install(app, directory, current_session, no_query)
     federation_chat.install(app, cross_chat, current_session, no_query)
     federation_recovery.install(app, recovery, current_session, no_query)
-    chat_app.install(app, current_session, no_query, app_directory, app_notices, native_media)
+    chat_app.install(
+        app, current_session, no_query, app_directory, app_notices, native_media
+    )
     return app

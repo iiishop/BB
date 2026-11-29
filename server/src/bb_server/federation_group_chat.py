@@ -381,6 +381,16 @@ class GroupChat:
                 if prior["position"] <= grant.visible_after:
                     fail(404, "not_found")
                 return FederatedGroupMessage.model_validate_json(prior["payload"])
+            if (
+                viewer.instance_id == local
+                and db.execute(
+                    """SELECT 1 FROM operations
+                   WHERE account=(SELECT account FROM users WHERE federation_id=?)
+                   AND operation_id=?""",
+                    (viewer.user_id, body.client_nonce),
+                ).fetchone()
+            ):
+                fail(409, "conflict")
 
             reply_position = None
             if body.reply_to is not None:

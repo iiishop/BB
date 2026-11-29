@@ -673,6 +673,7 @@ class AppMessages:
                         self._native_send_request(viewer, body, id, None),
                         self.clock,
                         association,
+                        local_id=viewer.user.instance_id,
                     ),
                 )
             except ContractError as error:
