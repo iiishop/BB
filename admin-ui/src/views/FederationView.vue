@@ -38,6 +38,7 @@ const {
   lastConfirmedPeer,
   rebindNotices,
   bindingEvents,
+  queueCountsByPeer,
   localMigration,
   keyConflict,
 } = federation;
@@ -239,6 +240,13 @@ function finishAcceptDialog() {
 
 async function submitRefreshPeer(domain: string, instanceId: string) {
   await federation.refreshPeer(domain, instanceId);
+}
+
+async function submitUnpairPeer(instanceId: string) {
+  const ok = await federation.unpairPeer(instanceId);
+  if (ok) {
+    activePartnerId.value = null;
+  }
 }
 
 function openMigrationDialog(migration: PeerMigrationNotice) {
@@ -836,6 +844,9 @@ onBeforeUnmount(() => {
                 <span class="fed-tag">
                   {{ peer.revision > 1 || migratedPeerIds.has(peer.identity.instance_id) ? '同钥换域' : '同钥 · 已验证' }}
                 </span>
+                <span class="fed-tag">
+                  队列 {{ queueCountsByPeer[peer.identity.instance_id] ?? 0 }}
+                </span>
                 <button
                   type="button"
                   class="fed-key fed-key--paper fed-key--sm"
@@ -924,9 +935,11 @@ onBeforeUnmount(() => {
     <FederationPartnerDialog
       v-if="activePartner"
       :peer="activePartner"
+      :queued-count="queueCountsByPeer[activePartner.identity.instance_id] ?? 0"
       :busy="busy"
       :error="error"
       @refresh="submitRefreshPeer"
+      @unpair="submitUnpairPeer"
       @copy="copyValue"
       @close="activePartnerId = null"
     />

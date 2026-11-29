@@ -12,13 +12,15 @@ export type FederationApi = Pick<
   AdminApi,
   | 'getFederationStatus'
   | 'getFederationEvents'
+  | 'getFederationQueueCounts'
   | 'bindFederationDomain'
   | 'inviteFederationPeer'
   | 'confirmFederationInvitation'
   | 'refreshFederationPeer'
+  | 'unpairFederationPeer'
 >;
 
-export type FederationBusyAction = 'load' | 'bind' | 'invite' | 'confirm' | 'refresh' | null;
+export type FederationBusyAction = 'load' | 'bind' | 'invite' | 'confirm' | 'refresh' | 'unpair' | null;
 
 export interface PeerMigrationNotice {
   instanceId: string;
@@ -91,6 +93,7 @@ export function createFederationState(
   const lastRefreshedPeer = ref<InstanceBinding | null>(null);
   const rebindNotices = ref<PeerMigrationNotice[]>([]);
   const bindingEvents = ref<FederationBindingEvent[]>([]);
+  const queueCountsByPeer = ref<Record<string, number>>({});
   const localMigration = ref<LocalMigrationNotice | null>(null);
   const keyConflict = ref<KeyConflictNotice | null>(null);
 
@@ -256,6 +259,7 @@ export function createFederationState(
     lastRefreshedPeer.value = null;
     rebindNotices.value = [];
     bindingEvents.value = [];
+    queueCountsByPeer.value = {};
     localMigration.value = null;
     keyConflict.value = null;
     knownPeers.clear();
@@ -332,11 +336,17 @@ export function createFederationState(
     try {
       const next = await api.getFederationStatus();
       const events = await fetchAllEvents();
+      const queueCounts = await api.getFederationQueueCounts();
       if (gen !== generation || request !== loadSerial || startedMutationEpoch !== mutationEpoch) {
         return null;
       }
       applyLoadedStatus(next);
       applyLoadedEvents(events, next.peers);
+      const nextCounts: Record<string, number> = {};
+      for (const item of queueCounts.peers) {
+        nextCounts[item.instance_id] = item.queued_count;
+      }
+      queueCountsByPeer.value = nextCounts;
       return next;
     } catch (cause) {
       if (gen !== generation) return null;
@@ -522,6 +532,37 @@ export function createFederationState(
     }
   }
 
+  async function unpairPeer(instanceId: string): Promise<boolean> {
+    if (busy.value !== null) return false;
+    const gen = generation;
+    const trimmedId = instanceId.trim();
+    clearFeedback();
+    const busyToken = beginBusy('unpair');
+    try {
+      await api.unpairFederationPeer(trimmedId);
+      if (gen !== generation) return false;
+      mutationEpoch += 1;
+      knownPeers.delete(trimmedId);
+      rebindNotices.value = rebindNotices.value.filter((item) => item.instanceId !== trimmedId);
+      const { [trimmedId]: _removedCount, ...restCounts } = queueCountsByPeer.value;
+      queueCountsByPeer.value = restCounts;
+      if (status.value) {
+        status.value = {
+          ...status.value,
+          peers: status.value.peers.filter((item) => item.identity.instance_id !== trimmedId),
+        };
+      }
+      notice.value = '已主动解除该伙伴实例互联并清理未确认跨服发送队列。';
+      return true;
+    } catch (cause) {
+      if (gen !== generation) return false;
+      recordError(cause, '解除跨服互联失败。');
+      return false;
+    } finally {
+      endBusy(busyToken);
+    }
+  }
+
   const identity = computed(() => status.value?.identity ?? null);
   const binding = computed(() => status.value?.binding ?? null);
   const peers = computed(() => status.value?.peers ?? []);
@@ -542,6 +583,7 @@ export function createFederationState(
     lastRefreshedPeer,
     rebindNotices,
     bindingEvents,
+    queueCountsByPeer,
     localMigration,
     keyConflict,
     identity,
@@ -555,6 +597,7 @@ export function createFederationState(
     invitePeer,
     confirmInvitation,
     refreshPeer,
+    unpairPeer,
     dismissRebindNotice,
     dismissLocalMigration,
     dismissConflict,

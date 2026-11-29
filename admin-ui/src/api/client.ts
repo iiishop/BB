@@ -11,6 +11,8 @@ import type {
   FederationStatus,
   InstanceBinding,
   PeerEndpoint,
+  PeerQueueCounts,
+  PeerSelector,
   PublicConfig,
   SignedInvitation,
 } from './types';
@@ -131,6 +133,7 @@ export interface AdminApi {
   subscribeTask(taskId: string, afterSeq: number, handlers: TaskStreamHandlers): () => void;
   getFederationStatus(): Promise<FederationStatus>;
   getFederationEvents(afterSequence?: number, limit?: number): Promise<FederationBindingEvents>;
+  getFederationQueueCounts(): Promise<PeerQueueCounts>;
   bindFederationDomain(expectedRevision: number, domain: string): Promise<InstanceBinding>;
   inviteFederationPeer(domain: string, instanceId: string): Promise<SignedInvitation>;
   confirmFederationInvitation(
@@ -138,6 +141,7 @@ export interface AdminApi {
     issuerDomain?: string | null,
   ): Promise<InstanceBinding>;
   refreshFederationPeer(domain: string, instanceId: string): Promise<InstanceBinding>;
+  unpairFederationPeer(instanceId: string): Promise<PeerSelector>;
 }
 
 const BASE = '/admin/api';
@@ -297,6 +301,13 @@ export function createAdminApi(
       request<InstanceBinding>('/federation/peers/refresh', {
         method: 'POST',
         body: buildPeerEndpointBody(domain, instanceId),
+        csrf: getCsrf(),
+      }),
+    getFederationQueueCounts: () => request<PeerQueueCounts>('/federation/queue-counts'),
+    unpairFederationPeer: (instanceId) =>
+      request<PeerSelector>('/federation/peers/unpair', {
+        method: 'POST',
+        body: { instance_id: instanceId },
         csrf: getCsrf(),
       }),
   };

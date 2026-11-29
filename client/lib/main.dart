@@ -16,6 +16,7 @@ import 'services/chat_api_client.dart';
 import 'services/chat_ledger.dart';
 import 'services/chat_service.dart';
 import 'services/conversation_access.dart';
+import 'services/federated_media_cache.dart';
 import 'services/group_api_client.dart';
 import 'services/group_service.dart';
 import 'services/heartbeat_controller.dart';
@@ -259,6 +260,9 @@ class _AppServices {
       avatarCache: AvatarCache(
         directory: await _groupAvatarCacheDirectory(sessionFile),
       ),
+      federatedMediaCache: FederatedMediaCache(
+        directory: await _federatedMediaCacheDirectory(sessionFile),
+      ),
       access: access,
     );
     final SharedConversationService shared = SharedConversationService(
@@ -378,5 +382,11 @@ Future<Directory> _avatarCacheDirectory(File sessionFile) async {
 Future<Directory> _groupAvatarCacheDirectory(File sessionFile) async {
   return Directory(
     '${sessionFile.parent.path}${Platform.pathSeparator}group-avatar-cache',
+  );
+}
+
+Future<Directory> _federatedMediaCacheDirectory(File sessionFile) async {
+  return Directory(
+    '${sessionFile.parent.path}${Platform.pathSeparator}federated-media-cache',
   );
 }

@@ -164,6 +164,11 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(sorted(Object.keys(schema('FederationBindingEvents').properties ?? {}))).toEqual(
       sorted(['items', 'next_after_sequence', 'has_more']),
     );
+    expect(sorted(Object.keys(schema('PeerSelector').properties ?? {}))).toEqual(['instance_id']);
+    expect(sorted(Object.keys(schema('PeerQueueCount').properties ?? {}))).toEqual(
+      sorted(['instance_id', 'queued_count']),
+    );
+    expect(sorted(Object.keys(schema('PeerQueueCounts').properties ?? {}))).toEqual(['peers']);
   });
 
   it('keeps federation required fields identical to the OpenAPI contract', () => {

@@ -8,6 +8,8 @@ import type {
   FederationBindingEvents,
   FederationStatus,
   InstanceBinding,
+  PeerQueueCounts,
+  PeerSelector,
   PublicConfig,
   SignedInvitation,
 } from '../../src/api/types';
@@ -136,6 +138,10 @@ export class FakeApi implements AdminApi {
         domain,
         revision: 2,
       });
+  federationQueueCountsResult: () => Promise<PeerQueueCounts> = async () => ({ peers: [] });
+  unpairFederationResult: (instanceId: string) => Promise<PeerSelector> = async (instanceId) => ({
+    instance_id: instanceId,
+  });
 
   calls = {
     login: [] as unknown[][],
@@ -156,6 +162,8 @@ export class FakeApi implements AdminApi {
     inviteFederationPeer: [] as unknown[][],
     confirmFederationInvitation: [] as unknown[][],
     refreshFederationPeer: [] as unknown[][],
+    getFederationQueueCounts: 0,
+    unpairFederationPeer: [] as unknown[][],
   };
 
   lastStream: { taskId: string; afterSeq: number; handlers: TaskStreamHandlers } | null = null;
@@ -252,5 +260,15 @@ export class FakeApi implements AdminApi {
   refreshFederationPeer = vi.fn(async (domain: string, instanceId: string) => {
     this.calls.refreshFederationPeer.push([domain, instanceId]);
     return this.refreshFederationResult(domain, instanceId);
+  });
+
+  getFederationQueueCounts = vi.fn(async () => {
+    this.calls.getFederationQueueCounts += 1;
+    return this.federationQueueCountsResult();
+  });
+
+  unpairFederationPeer = vi.fn(async (instanceId: string) => {
+    this.calls.unpairFederationPeer.push([instanceId]);
+    return this.unpairFederationResult(instanceId);
   });
 }
