@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,6 +13,7 @@ import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/client_identity.dart';
 import 'package:bb_client/services/local_auth_server.dart';
+import 'package:bb_client/services/media_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_chat_backend.dart';
@@ -102,6 +104,7 @@ void main() {
       session: session,
       ledger: ChatLedger.atPath(ledgerPath),
       cacheRoot: Directory('${root.path}/cache'),
+      resolver: MediaSourceResolver(timeout: const Duration(milliseconds: 400)),
       webSocketHints: false,
     );
     await startServer();
@@ -114,6 +117,130 @@ void main() {
     if (await root.exists()) {
       await root.delete(recursive: true);
     }
+  });
+
+  test(
+    'Markdown waits for snapshots, then commits ordered content once',
+    () async {
+      final (_, _, identity) = await enroll(ownerOne);
+      final images = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => images.close(force: true));
+      final slowRequest = Completer<void>();
+      final releaseImage = Completer<void>();
+      addTearDown(() => releaseImage.complete());
+      final png = File('test/fixtures/media/horizon.png').readAsBytesSync();
+      var fastRequests = 0;
+      images.listen((request) async {
+        if (request.uri.path == '/slow.png') {
+          slowRequest.complete();
+          await releaseImage.future;
+        } else {
+          fastRequests++;
+          request.response.headers.contentType = ContentType('image', 'png');
+          request.response.add(png);
+        }
+        try {
+          await request.response.close();
+        } on IOException {
+          // The sender closed its timed-out connection.
+        }
+      });
+      final base = 'http://127.0.0.1:${images.port}';
+      final source =
+          'before ![keep]($base/fast.png) between ![]($base/slow.png) after';
+      final body = <String, dynamic>{
+        'expected_identity': identity,
+        'operation_id': 'markdown-v2',
+        'target_account': _peer,
+        'body_format': 'markdown',
+        'content': [
+          {'type': 'text', 'text': source},
+          {
+            'type': 'image',
+            'source': {
+              'base64': base64Encode(png),
+              'filename': 'manual.png',
+              'mime_type': 'image/png',
+            },
+          },
+        ],
+      };
+      final pending = call('/v2/chat/send_message', body, owner: ownerOne);
+      await slowRequest.future.timeout(const Duration(seconds: 5));
+      expect(backend.sendRequests, 0);
+      final first = (await pending)['result'] as Map<String, dynamic>;
+      expect(first['body_format'], 'markdown');
+      final parts = List<Map<String, dynamic>>.from(first['content'] as List);
+      expect(parts.map((part) => part['type']), [
+        'text',
+        'image',
+        'text',
+        'text',
+        'text',
+        'image',
+      ]);
+      expect(parts.first['text'], 'before ');
+      expect(parts[1]['markdown_source'], '![keep]($base/fast.png)');
+      expect(parts[2]['text'], ' between ');
+      expect(parts[3]['text'], '[$base/slow.png]($base/slow.png)');
+      expect(parts[4]['text'], ' after');
+      expect(parts[5].containsKey('markdown_source'), isFalse);
+      expect(backend.sendRequests, 1);
+      expect(fastRequests, 1);
+
+      final reopened = ChatLedger.atPath(ledgerPath);
+      final stored = (await reopened.operation(_account, 'markdown-v2'))!;
+      expect(stored.preparedBody!.map((part) => part.toJson()), parts);
+      expect(messageToJson(stored.message!), first);
+      final replay = await call('/v2/chat/send_message', body, owner: ownerOne);
+      expect(replay['result'], first);
+      expect(backend.sendRequests, 1);
+      expect(fastRequests, 1);
+      await call(
+        '/v2/chat/send_message',
+        {...body}..remove('body_format'),
+        owner: ownerOne,
+        status: 409,
+      );
+    },
+  );
+
+  test('a send receipt timeout retries the exact upload fallback', () async {
+    final (_, _, identity) = await enroll(ownerOne);
+    final png = File('test/fixtures/media/horizon.png').readAsBytesSync();
+    const mermaid = '```mermaid\nflowchart LR\nA --> B\n```';
+    backend.timeOutNextUpload = true;
+    backend.failNextSendStatus = 504;
+    final response = await call(
+      '/v2/chat/send_message',
+      {
+        'expected_identity': identity,
+        'operation_id': 'markdown-receipt-timeout',
+        'target_account': _peer,
+        'body_format': 'markdown',
+        'content': [
+          {
+            'type': 'image',
+            'source': {
+              'base64': base64Encode(png),
+              'filename': 'prepared.png',
+              'mime_type': 'image/png',
+            },
+            'markdown_source': mermaid,
+            'timeout_fallback': mermaid,
+          },
+          {'type': 'text', 'text': 'after'},
+        ],
+      },
+      owner: ownerOne,
+    );
+    final first = backend.bodySendRequests.first;
+    expect(backend.bodySendRequests, [first, first]);
+    expect(first['content'], [
+      {'type': 'text', 'text': mermaid},
+      {'type': 'text', 'text': 'after'},
+    ]);
+    expect(response['result']['content'], first['content']);
   });
 
   test('negotiate and status keep the strict v2 envelope', () async {

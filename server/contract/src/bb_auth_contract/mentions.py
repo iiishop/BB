@@ -6,13 +6,13 @@ from pydantic import AfterValidator, Field, model_serializer
 
 from .chat import (
     Account,
-    Image,
+    FormattedBody,
     InlineMention,
-    LocalImage,
+    LocalBody,
+    LocalPart,
     MessageMentionSpans,
+    MessagePart,
     OperationId,
-    RenderedText,
-    Text,
 )
 from .chat_alerts import PositivePosition
 from .chat_query import MessageId
@@ -28,13 +28,13 @@ class MentionQuery(Wire):
     limit: int = Field(default=50, ge=1, le=100)
 
 
-class MentionMessage(Wire):
+class MentionMessage(FormattedBody):
     message_id: MessageId
     position: PositivePosition
     sender_account: Account
     sender_username: str
     created_at: str
-    content: list[Annotated[RenderedText | Image, Field(discriminator="type")]]
+    content: list[MessagePart]
     mention_spans: MessageMentionSpans | None = None
 
     @model_serializer(mode="wrap")
@@ -56,11 +56,11 @@ def require_inline_mention(parts):
     return parts
 
 
-class GroupMentionSend(Wire):
+class GroupMentionSend(LocalBody):
     conversation: GroupConversationRef
     operation_id: OperationId
     content: Annotated[
-        list[Annotated[Text | InlineMention | LocalImage, Field(discriminator="type")]],
+        list[LocalPart],
         Field(min_length=1, max_length=100),
         AfterValidator(require_inline_mention),
     ] = Field(

@@ -33,6 +33,30 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test(
+      'Mermaid snapshots draw the Chinese and English node labels',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('bb-mermaid-');
+        addTearDown(() => directory.delete(recursive: true));
+        final result = await Process.run(dartExecutable, [
+          'run',
+          'test/support/standalone_mermaid_probe.dart',
+          'render',
+          '${directory.path}/mixed.png',
+        ], workingDirectory: clientRoot);
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+        expect(
+          result.stdout,
+          contains('PASS Mermaid Chinese and English glyph masks'),
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test(
       'local login starts heartbeat and a 401 clears memory + disk credentials',
       () async {
         final FakeAuthBackend backend = await FakeAuthBackend.start();

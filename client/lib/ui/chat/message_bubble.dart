@@ -15,6 +15,7 @@ import '../../services/chat_service.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_avatars.dart';
 import 'chat_format.dart';
+import 'chat_markdown.dart';
 import 'chat_reply_helpers.dart';
 import 'pending_send.dart';
 
@@ -302,71 +303,72 @@ class MessageBubble extends StatelessWidget {
           ]
         : null;
 
-    final Widget bubble = ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      // Short lines hug their text; long ones stop at [maxWidth] and wrap.
-      child: IntrinsicWidth(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-          decoration: BoxDecoration(
-            color: fill,
-            borderRadius: BorderRadius.circular(18),
-            border: bubbleBorder,
-            boxShadow: highlightShadow,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (message.replyTo != null)
-                  _BubbleReplyQuote(
-                    quoteKey: MessageBubble.quoteKeyFor(message.identity),
-                    quote: message.replyTo!,
-                    mine: mine,
-                    selfAccount: selfAccount,
-                    onTap: interactive && onTapQuote != null
-                        ? () => onTapQuote!(message.replyTo!.messageId)
-                        : null,
-                  ),
-                if (message.kind == ChatMessageKind.attachment)
-                  _AttachmentCard(
-                    message: message,
-                    chat: chat,
-                    mine: mine,
-                    busy: busy,
-                    interactive: interactive,
-                    textColor: textColor,
-                    mutedColor: mutedColor,
-                    localMediaPreview: localMediaPreview,
-                    onSaveAs: interactive ? onSaveAs : null,
-                    onDownload: interactive ? onDownload : null,
-                    onOpenMedia: interactive ? onOpenMedia : null,
-                    originKeyFor: originKeyFor,
-                    mediaMaxWidth: mediaMaxWidth,
-                  )
-                else
-                  ..._bodyContent(context, textColor, interactive),
-                if (sending || failed) ...<Widget>[
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: _StatusSlot(
-                      message: message,
-                      mine: mine,
-                      sending: sending,
-                      failed: failed,
-                      unconfirmed: unconfirmed,
-                      mutedColor: mutedColor,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+    final markdown = message.bodyFormat == 'markdown';
+    final Widget content = Container(
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(18),
+        border: bubbleBorder,
+        boxShadow: highlightShadow,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (message.replyTo != null)
+              _BubbleReplyQuote(
+                quoteKey: MessageBubble.quoteKeyFor(message.identity),
+                quote: message.replyTo!,
+                mine: mine,
+                selfAccount: selfAccount,
+                onTap: interactive && onTapQuote != null
+                    ? () => onTapQuote!(message.replyTo!.messageId)
+                    : null,
+              ),
+            if (message.kind == ChatMessageKind.attachment)
+              _AttachmentCard(
+                message: message,
+                chat: chat,
+                mine: mine,
+                busy: busy,
+                interactive: interactive,
+                textColor: textColor,
+                mutedColor: mutedColor,
+                localMediaPreview: localMediaPreview,
+                onSaveAs: interactive ? onSaveAs : null,
+                onDownload: interactive ? onDownload : null,
+                onOpenMedia: interactive ? onOpenMedia : null,
+                originKeyFor: originKeyFor,
+                mediaMaxWidth: mediaMaxWidth,
+              )
+            else if (markdown)
+              _markdownBody(textColor, interactive)
+            else
+              ..._bodyContent(context, textColor, interactive),
+            if (sending || failed) ...<Widget>[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerRight,
+                child: _StatusSlot(
+                  message: message,
+                  mine: mine,
+                  sending: sending,
+                  failed: failed,
+                  unconfirmed: unconfirmed,
+                  mutedColor: mutedColor,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
+    );
+    final Widget bubble = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: markdown ? content : IntrinsicWidth(child: content),
     );
 
     // The group head carries a small tail on the sender's side.
@@ -643,6 +645,79 @@ class MessageBubble extends StatelessWidget {
     return compactViewport || touchPlatform;
   }
 
+  Widget _markdownBody(Color textColor, bool interactive) {
+    final objects = MarkdownObjects(
+      message.parts.whereType<TextPart>().map((part) => part.text).join(),
+    );
+    final text = StringBuffer();
+    final style = TextStyle(fontSize: 15.5, height: 1.45, color: textColor);
+    for (final (index, part) in message.parts.indexed) {
+      switch (part) {
+        case MentionPart():
+          final duplicateName = duplicateMentionNames[part.account];
+          text.write(
+            objects.add(
+              interactive && onMentionTap != null
+                  ? _MentionPill(
+                      key: mentionKeyFor(message.identity, index, 0),
+                      text: part.text,
+                      account: part.account,
+                      style: style,
+                      onTap: onMentionTap!,
+                      avatar:
+                          duplicateName != null &&
+                              part.text == '@$duplicateName'
+                          ? ProfileAvatar(
+                              bytes: avatars.bytesFor(part.account),
+                              size: 16,
+                              showBorder: false,
+                            )
+                          : null,
+                    )
+                  : Text(part.text, style: style),
+            ),
+          );
+        case TextPart():
+          text.write(part.text);
+        case ImagePart():
+          final placeholder = objects.add(
+            _inlinePhoto(part, index, interactive),
+          );
+          final source = part.markdownSource?.trimLeft();
+          final block =
+              source == null ||
+              source.startsWith('```') ||
+              source.startsWith('~~~');
+          text.write(block ? '\n\n$placeholder\n\n' : placeholder);
+      }
+    }
+    return ChatMarkdown(
+      nodes: objects.parse(text.toString()),
+      style: style,
+      objects: objects,
+    );
+  }
+
+  Widget _inlinePhoto(ImagePart part, int index, bool interactive) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+    child: GestureDetector(
+      key: ValueKey<String>('chat-media-${part.mediaId}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: interactive && onOpenMedia != null
+          ? () => onOpenMedia!(message, index)
+          : null,
+      child: RepaintBoundary(
+        key: originKeyFor?.call(message, index),
+        child: _BodyPhoto(
+          chat: chat,
+          mediaId: part.mediaId,
+          localBytes: localMediaPreview?.call(part.mediaId),
+          maxWidth: 220,
+        ),
+      ),
+    ),
+  );
+
   List<Widget> _bodyContent(
     BuildContext context,
     Color textColor,
@@ -680,29 +755,7 @@ class MessageBubble extends StatelessWidget {
           ),
         );
       } else if (part is ImagePart) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-            child: GestureDetector(
-              key: ValueKey<String>('chat-media-${part.mediaId}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onOpenMedia == null
-                  ? null
-                  : () => onOpenMedia!(message, index),
-              child: RepaintBoundary(
-                key: originKeyFor?.call(message, index),
-                // Inline photos inside a text bubble keep their own ratio too;
-                // the slot is reserved at 4:3 until the bytes report a size.
-                child: _BodyPhoto(
-                  chat: chat,
-                  mediaId: part.mediaId,
-                  localBytes: localMediaPreview?.call(part.mediaId),
-                  maxWidth: 220,
-                ),
-              ),
-            ),
-          ),
-        );
+        children.add(_inlinePhoto(part, index, interactive));
       }
     }
     return children;
@@ -998,6 +1051,10 @@ class _BubbleActionSurface extends StatefulWidget {
 
 class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     with SingleTickerProviderStateMixin {
+  final _markdownDrag = MarkdownDrag();
+  bool get _hasHorizontalDrag =>
+      widget.onReply != null || widget.message.bodyFormat == 'markdown';
+
   static const double _swipeCommitThreshold = 56.0;
   static const double _swipeVisualCap = 40.0;
 
@@ -1375,11 +1432,15 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (PointerDownEvent event) {
+          if ((event.buttons & kPrimaryButton) != 0) {
+            _markdownDrag.begin(event.position);
+          }
           if ((event.buttons & kSecondaryMouseButton) != 0) {
             _secondaryPointer = event.pointer;
             _secondaryDownPosition = event.position;
           }
         },
+        onPointerPanZoomStart: (event) => _markdownDrag.begin(event.position),
         onPointerUp: (PointerUpEvent event) {
           if (_secondaryPointer == event.pointer) {
             final Offset? downPos = _secondaryDownPosition;
@@ -1402,7 +1463,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
           onTap: widget.onTap,
           onLongPressStart: (LongPressStartDetails details) =>
               _onLongPressStart(context, details),
-          onHorizontalDragStart: widget.onReply == null
+          onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
                   _springController.stop();
@@ -1411,9 +1472,13 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                     _swiping = false;
                   });
                 },
-          onHorizontalDragUpdate: widget.onReply == null
+          onHorizontalDragUpdate: !_hasHorizontalDrag
               ? null
               : (DragUpdateDetails details) {
+                  if (_markdownDrag.move(details.delta.dx) ||
+                      widget.onReply == null) {
+                    return;
+                  }
                   setState(() {
                     _swipeDx = (_swipeDx + details.delta.dx).clamp(
                       -100.0,
@@ -1424,11 +1489,13 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                     }
                   });
                 },
-          onHorizontalDragEnd: widget.onReply == null
+          onHorizontalDragEnd: !_hasHorizontalDrag
               ? null
               : (_) {
                   final bool shouldReply =
-                      _swiping && _swipeDx <= -_swipeCommitThreshold;
+                      !_markdownDrag.claimed &&
+                      _swiping &&
+                      _swipeDx <= -_swipeCommitThreshold;
                   if (shouldReply) {
                     _resetSwipe(animate: false);
                     widget.onReply!.call();
@@ -1436,7 +1503,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                     _resetSwipe(animate: true);
                   }
                 },
-          onHorizontalDragCancel: widget.onReply == null
+          onHorizontalDragCancel: !_hasHorizontalDrag
               ? null
               : () => _resetSwipe(animate: true),
           child: Semantics(
@@ -1471,7 +1538,10 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                   ),
                 Transform.translate(
                   offset: Offset(visualOffset, 0),
-                  child: widget.child,
+                  child: MarkdownDragScope(
+                    drag: _markdownDrag,
+                    child: widget.child,
+                  ),
                 ),
               ],
             ),

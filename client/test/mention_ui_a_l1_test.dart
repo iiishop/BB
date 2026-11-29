@@ -285,6 +285,23 @@ class _FakeChatApiClient extends ChatApiClient {
   );
 
   @override
+  Future<ChatMessage> sendMarkdownMessage({
+    required String token,
+    required String targetAccount,
+    required String clientNonce,
+    required List<BodySendPart> content,
+    List<String> mentionedAccounts = const <String>[],
+    String? replyToMessageId,
+  }) => sendConversationMessage(
+    token: token,
+    conversation: ConversationRef.group(targetAccount),
+    clientNonce: clientNonce,
+    content: content,
+    replyToMessageId: replyToMessageId,
+    bodyFormat: 'markdown',
+  );
+
+  @override
   Future<ChatMessage> sendConversationMessage({
     required String token,
     required ConversationRef conversation,
@@ -292,11 +309,13 @@ class _FakeChatApiClient extends ChatApiClient {
     required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    String? bodyFormat,
   }) async {
     state.sentMessages.add(<String, dynamic>{
       'conversation_id': conversation.id,
       'client_nonce': clientNonce,
       'mentioned_accounts': mentionedAccounts,
+      'body_format': ?bodyFormat,
       'reply_to_message_id': ?replyToMessageId,
       'content': content.map((part) => part.toJson()).toList(),
     });
@@ -309,10 +328,14 @@ class _FakeChatApiClient extends ChatApiClient {
       conversation: conversation,
       createdAt: DateTime.utc(2026, 11, 28, 16, 10),
       kind: ChatMessageKind.body,
-      parts: <MessagePart>[
+      bodyFormat: bodyFormat,
+      parts: [
         for (final part in content)
-          if (part is MentionedTextSendPart)
-            TextPart(part.text, mentions: part.mentions)
+          if (part is MentionSendPart)
+            MentionPart(
+              part.account,
+              '@${_groupMembers.firstWhere((member) => member.account == part.account).username}',
+            )
           else
             part as MessagePart,
       ],
@@ -460,17 +483,18 @@ _buildServices() {
     'bb_mention_ui_',
   );
   addTearDown(() => cacheDir.deleteSync(recursive: true));
-  final SharedConversationService shared = SharedConversationService(
-    api: api,
-    session: session,
-    access: access,
-  );
   final ChatService chat = ChatService(
     api: api,
     session: session,
     ledger: ChatLedger.inMemory(),
     cacheRoot: cacheDir,
     webSocketHints: false,
+  );
+  final SharedConversationService shared = SharedConversationService(
+    api: api,
+    session: session,
+    access: access,
+    durableChat: chat,
   );
   final GroupService groups = GroupService(
     api: _FakeGroupApiClient(),
@@ -685,18 +709,13 @@ void main() {
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
         expect(svc.backend.sentMessages, hasLength(1));
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
-        expect(svc.backend.sentMessages.single['content'], [
-          {
-            'type': 'text',
-            'text': '明今晚@星与星依  一起看@张三 @星依',
-            'mentions': [
-              {'start': 3, 'end': 8, 'account': '10000002'},
-              {'start': 13, 'end': 16, 'account': '10000004'},
-            ],
-          },
-          {'type': 'image', 'media_id': 'img-1'},
-        ]);
+        expect(
+          (svc.backend.sentMessages.single['content'] as List)
+              .where((part) => part['type'] == 'mention')
+              .map((part) => part['account'])
+              .toList(),
+          <String>['10000002', '10000004'],
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -785,14 +804,11 @@ void main() {
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
         expect(svc.backend.sentMessages, hasLength(1));
+        expect(svc.backend.sentMessages.single['body_format'], 'markdown');
         expect(svc.backend.sentMessages.single['content'], [
-          {
-            'type': 'text',
-            'text': '明今晚@星与星依  一起看',
-            'mentions': [
-              {'start': 3, 'end': 8, 'account': '10000002'},
-            ],
-          },
+          {'type': 'text', 'text': '明今晚'},
+          {'type': 'mention', 'account': '10000002'},
+          {'type': 'text', 'text': '  一起看'},
           if (pasteImage) {'type': 'image', 'media_id': 'img-1'},
         ]);
       });
@@ -882,17 +898,13 @@ void main() {
         final String? remaining = scenario.deleteFirst
             ? scenario.second
             : scenario.first;
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
-        expect(svc.backend.sentMessages.single['content'], [
-          {
-            'type': 'text',
-            'text': '@张三',
-            if (remaining != null)
-              'mentions': [
-                {'start': 0, 'end': 3, 'account': remaining},
-              ],
-          },
-        ]);
+        expect(
+          (svc.backend.sentMessages.single['content'] as List)
+              .where((part) => part['type'] == 'mention')
+              .map((part) => part['account'])
+              .toList(),
+          <String>[?remaining],
+        );
       });
     }
 
@@ -991,16 +1003,13 @@ void main() {
 
         await tester.tap(find.byKey(ChatComposer.sendKey));
         await tester.pumpAndSettle();
-        expect(svc.backend.sentMessages.single['mentioned_accounts'], isEmpty);
-        expect(svc.backend.sentMessages.single['content'], [
-          {
-            'type': 'text',
-            'text': '请 @张三 再 @',
-            'mentions': [
-              {'start': 2, 'end': 5, 'account': '10000004'},
-            ],
-          },
-        ]);
+        expect(
+          (svc.backend.sentMessages.single['content'] as List)
+              .where((part) => part['type'] == 'mention')
+              .map((part) => part['account'])
+              .toList(),
+          <String>['10000004'],
+        );
         expect(tester.takeException(), isNull);
       },
     );

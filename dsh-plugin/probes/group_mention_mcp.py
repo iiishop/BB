@@ -119,7 +119,9 @@ async def send_from_mcp(live, group, accounts, auth):
             if tool.name == "send_group_mention"
         )
         schema = tool.inputSchema
-        assert set(schema["properties"]) == {"conversation", "operation_id", "content"}
+        assert set(schema["properties"]) == {
+            "conversation", "operation_id", "content", "body_format"
+        }
         assert set(
             schema["properties"]["content"]["items"]["discriminator"]["mapping"]
         ) == {"text", "mention", "image"}
@@ -137,6 +139,7 @@ async def send_from_mcp(live, group, accounts, auth):
         first_args = {
             "conversation": group,
             "operation_id": "inline-first",
+            "body_format": None,
             "content": [
                 text("请 "),
                 mention(lin),
@@ -176,6 +179,7 @@ async def send_from_mcp(live, group, accounts, auth):
             {
                 "conversation": group,
                 "operation_id": "inline-mixed",
+                "body_format": None,
                 "content": [
                     mention(chen),
                     mention(bystander),
@@ -208,6 +212,7 @@ async def send_from_mcp(live, group, accounts, auth):
             {
                 "conversation": group,
                 "operation_id": "plain-at",
+                "body_format": None,
                 "content": [text("纯文本 @小林 @小陈")],
             },
         )
@@ -284,14 +289,25 @@ async def send_from_mcp(live, group, accounts, auth):
                             mention(right), text(" / @小林"),
                         ],
                     }
+                    if index == 0:
+                        request["body_format"] = None
                     receipt = await call("send_group_mention", request)
-                    assert receipt["content"] == [text("🙂 @小林 / @小林 / @小林")]
-                    assert receipt["mention_spans"] == [
-                        span(0, 3, 6, left), span(0, 9, 12, right)
-                    ]
+                    if index == 0:
+                        assert receipt["content"] == [text("🙂 @小林 / @小林 / @小林")]
+                        assert receipt["mention_spans"] == [
+                            span(0, 3, 6, left), span(0, 9, 12, right)
+                        ]
+                    else:
+                        assert receipt["body_format"] == "markdown"
+                        assert receipt["content"] == [
+                            text("🙂 "), {**mention(left), "text": "@小林"}, text(" / "),
+                            {**mention(right), "text": "@小林"}, text(" / @小林"),
+                        ]
+                        assert "mention_spans" not in receipt
                     assert await call("send_group_mention", request) == receipt
                     viewed = (await call("get_message", {"message_id": receipt["id"]}))["item"]
-                    assert viewed["message"]["mention_spans"] == receipt["mention_spans"]
+                    assert viewed["message"]["content"] == receipt["content"]
+                    assert viewed["message"].get("mention_spans") == receipt.get("mention_spans")
                     ids.append(receipt["id"])
                 pending = sent.with_suffix(".tmp")
                 private_json(pending, ids)

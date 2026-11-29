@@ -1,15 +1,12 @@
 """DEA-519 reply queries and the owner-scoped operation arguments."""
 
-from typing import Annotated
-
 from pydantic import Field
 
 from .chat import (
     ChatMessage,
-    LocalImage,
+    LocalBody,
     MessageMentionSpans,
     OperationId,
-    Text,
     UserMessage,
 )
 from .chat_alerts import PositivePosition
@@ -54,10 +51,7 @@ class DirectReplyPage(Wire):
     next_cursor: PositivePosition | None
 
 
-class SendReply(Wire):
+class SendReply(LocalBody):
     conversation: ConversationRef
     reply_to_message_id: MessageId
     operation_id: OperationId
-    content: list[Annotated[Text | LocalImage, Field(discriminator="type")]] = Field(
-        min_length=1, max_length=100
-    )

@@ -193,13 +193,10 @@ def submit(path, account, body, clock, association=False):
         inline_accounts = {part["account"] for part in ordered if part["type"] == "mention"}
         if len(inline_accounts) > 100:
             fail(422, "validation_error")
-        mention_accounts = (
-            sorted(inline_accounts) if inline_accounts else request.get("mentioned_accounts", [])
-        )
         member_names = chat_mentions.member_names(
-            db, conversation_id, mention_accounts
+            db, conversation_id, sorted(inline_accounts) or request.get("mentioned_accounts", [])
         )
-        recipients = [recipient for recipient in mention_accounts if recipient != account]
+        recipients = [member for member in member_names if member != account]
         scope = {"peer": peer} if peer else {"group_id": conversation_id}
         created_at = chat_store.timestamp(clock)
         fields = {"sender_account": account, "content": None, "attachment": None}
@@ -226,10 +223,15 @@ def submit(path, account, body, clock, association=False):
         media_ids = []
         if isinstance(body, SendMessage):
             content = request["content"]
+            if body.body_format is not None:
+                fields["body_format"] = body.body_format
             if inline_accounts:
-                content, fields["mention_spans"] = chat_mentions.render_inline(
-                    ordered, member_names
-                )
+                if body.body_format == "markdown":
+                    content = chat_mentions.render_markdown(ordered, member_names)
+                else:
+                    content, fields["mention_spans"] = chat_mentions.render_inline(
+                        ordered, member_names
+                    )
             fields.update(kind="body", content=content)
             for part in content:
                 if part["type"] == "image":
@@ -271,9 +273,14 @@ def preview(message):
     if message["kind"] == "system":
         value = message["text"]
     elif message["kind"] == "body":
+        markdown = message.get("body_format") == "markdown"
+        image_label = " [图片] " if markdown else "[图片]"
         value = "".join(
-            p["text"] if p["type"] == "text" else "[图片]" for p in message["content"]
+            image_label if part["type"] == "image" else part["text"]
+            for part in message["content"]
         )
+        if markdown:
+            value = markdown_preview(value)
     else:
         media = message["attachment"]
         value = {"video": "[视频]", "audio": "[音频]"}.get(
@@ -281,6 +288,23 @@ def preview(message):
         ) + media["filename"]
     clusters = regex.findall(r"\X", value)
     return "".join(clusters[:20]) + ("…" if len(clusters) > 20 else "")
+
+
+def markdown_preview(value):
+    """Flatten visible labels for the length-limited list and reply preview."""
+    value = re.sub(r"(?m)^ {0,3}(?:`{3,}|~{3,})[^\n]*", "", value)
+    value = re.sub(
+        r"(?m)^ {0,3}(?:#{1,6}[ \t]+|>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)",
+        "",
+        value,
+    )
+    value = re.sub(r"!?\[([^\[\]\n]*)\]\([^()\n]*\)", r"\1", value)
+    for marker in ("`", "***", "___", "**", "__", "~~", "*", "_"):
+        escaped = re.escape(marker)
+        value = re.sub(
+            rf"{escaped}([^\n{marker[0]}]+){escaped}", r"\1", value
+        )
+    return " ".join(value.split())
 
 
 def install(app, path, directory, group_avatar_directory, current_session, clock):

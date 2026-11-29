@@ -86,6 +86,37 @@ void main() {
   });
   tearDown(() async => root.delete(recursive: true));
 
+  test(
+    'stale preparation and later writers keep the first frozen payload',
+    () async {
+      final original = plan();
+      const fixed = [TextPart('[original](https://example.org/snapshot.png)')];
+      const changed = [ImagePart('new-upload')];
+
+      await ledger.prepareMarkdownOperation(
+        account,
+        original.copyWith(preparedBody: fixed),
+      );
+      final competing = await ledger.prepareMarkdownOperation(
+        account,
+        original.copyWith(preparedBody: changed),
+      );
+      expect(competing.preparedBody!.map((part) => part.toJson()), [
+        fixed.single.toJson(),
+      ]);
+      await ledger.saveOperation(
+        account,
+        original.copyWith(state: 'uncertain'),
+      );
+      final reopened = await ChatLedger.atPath(path)
+          .operation(account, original.operationId);
+      expect(reopened!.state, 'uncertain');
+      expect(reopened.preparedBody!.map((part) => part.toJson()), [
+        fixed.single.toJson(),
+      ]);
+    },
+  );
+
   for (final state in ['prepared', 'uncertain', 'failed']) {
     test(
       'late $state cannot replace committed operation in memory or cold open',
