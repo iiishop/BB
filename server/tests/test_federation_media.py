@@ -5,13 +5,14 @@ import hashlib
 import io
 
 from bb_auth_contract.federation_media import CHUNK_BYTES
-from bb_server.storage import connection
 from PIL import Image
 from test_account_deletion_http import join
 from test_federation import DOMAINS
 from test_federation_chat import _decide, _history
 from test_federation_directory import ACCOUNT, SECOND, _call, _group, _login, _post
 from test_federation_recovery import _until, recovery_nodes
+
+from bb_server.storage import connection
 
 
 def _upload(api, auth, group, filename, contents, mime):

@@ -14,6 +14,11 @@ import httpx
 import pytest
 from bb_auth_contract.admin import COOKIE, PREFIX
 from bb_auth_contract.federation import ADMIN_PREFIX as FEDERATION
+from fastapi.testclient import TestClient
+from PIL import Image
+from test_admin_http import free_port
+from test_chat import send
+
 from bb_server.admin import create_admin_app
 from bb_server.admin_profiles import AdminProfiles
 from bb_server.storage import SCHEMA_VERSION
@@ -22,10 +27,6 @@ from bb_server.update_process import BusinessProcess
 from bb_server.update_runtime import UpdateRuntime
 from bb_server.update_source import MainSource
 from bb_server.update_store import UpdateStore
-from fastapi.testclient import TestClient
-from PIL import Image
-from test_admin_http import free_port
-from test_chat import send
 
 UPDATES = PREFIX + "/updates"
 ORIGIN = "http://127.0.0.1:9001"
