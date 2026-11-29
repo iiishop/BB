@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder, Uint8List;
+import 'dart:typed_data' show ByteData, BytesBuilder, Endian, Uint8List;
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
@@ -288,8 +288,7 @@ String sanitizeFilename(String raw) {
 /// The server accepts only real mp4/webm video and requires a cover frame, so an
 /// audio-only file in the same container must travel as a generic attachment
 /// instead of being blocked by cover extraction. Returns null when the track
-/// list is not readable (unknown container, corrupt or truncated file); callers
-/// then keep the previous magic-byte classification.
+/// list is not readable (unknown container, corrupt or truncated file).
 bool? hasVideoTrackInContainer(Uint8List bytes) {
   if (_isEbmlContainer(bytes)) {
     return _ebmlHasVideoTrack(bytes);
@@ -309,16 +308,23 @@ bool _isEbmlContainer(Uint8List bytes) {
 }
 
 bool _isIsoBmffContainer(Uint8List bytes) {
-  if (bytes.length < 8) {
+  if (bytes.length < 8 ||
+      bytes[4] != 0x66 ||
+      bytes[5] != 0x74 ||
+      bytes[6] != 0x79 ||
+      bytes[7] != 0x70) {
     return false;
   }
-  return bytes[4] == 0x66 &&
-      bytes[5] == 0x74 &&
-      bytes[6] == 0x79 &&
-      bytes[7] == 0x70;
+  final _IsoBox? box = _readIsoBox(bytes, 0, bytes.length);
+  if (box == null) {
+    return false;
+  }
+  final int payloadSize = box.dataEnd - box.dataStart;
+  return payloadSize >= 8 && payloadSize % 4 == 0;
 }
 
 const int _ebmlSegmentId = 0x18538067;
+const int _ebmlDocTypeId = 0x4282;
 const int _ebmlTracksId = 0x1654AE6B;
 const int _ebmlTrackEntryId = 0xAE;
 const int _ebmlTrackTypeId = 0x83;
@@ -385,6 +391,26 @@ _EbmlElement? _readEbmlElement(Uint8List bytes, int offset, int limit) {
     dataEnd: dataEnd,
     knownSize: knownSize,
   );
+}
+
+bool? _isWebmDocType(Uint8List bytes) {
+  final _EbmlElement? header = _readEbmlElement(bytes, 0, bytes.length);
+  if (header == null || !header.knownSize) {
+    return null;
+  }
+  int cursor = header.dataStart;
+  while (cursor < header.dataEnd) {
+    final _EbmlElement? child = _readEbmlElement(bytes, cursor, header.dataEnd);
+    if (child == null || !child.knownSize) {
+      return null;
+    }
+    if (child.id == _ebmlDocTypeId) {
+      return child.dataEnd - child.dataStart == 4 &&
+          String.fromCharCodes(bytes, child.dataStart, child.dataEnd) == 'webm';
+    }
+    cursor = child.dataEnd;
+  }
+  return null;
 }
 
 bool? _ebmlHasVideoTrack(Uint8List bytes) {
@@ -656,52 +682,69 @@ String sniffMime(Uint8List bytes, [String? filename]) {
     return true;
   }
 
+  bool hasRiffForm(String form) {
+    if (bytes.length < 20 || !asciiAt(0, 'RIFF') || !asciiAt(8, form)) {
+      return false;
+    }
+    final int size = ByteData.sublistView(bytes).getUint32(4, Endian.little);
+    // Streamed WAV can use an unknown RIFF size.
+    return (size >= 12 && size <= bytes.length - 8) ||
+        (form == 'WAVE' && size == 0xFFFFFFFF);
+  }
+
+  bool hasId3Tag() {
+    if (bytes.length < 10 ||
+        !asciiAt(0, 'ID3') ||
+        bytes[3] < 2 ||
+        bytes[3] > 4) {
+      return false;
+    }
+    int size = 0;
+    for (int i = 6; i < 10; i++) {
+      if (bytes[i] >= 0x80) {
+        return false;
+      }
+      size = (size << 7) | bytes[i];
+    }
+    return size <= bytes.length - 10;
+  }
+
   if (startsWith(const <int>[0x89, 0x50, 0x4E, 0x47])) {
     return 'image/png';
   }
   if (startsWith(const <int>[0xFF, 0xD8, 0xFF])) {
     return 'image/jpeg';
   }
-  if (asciiAt(0, 'RIFF') && asciiAt(8, 'WEBP')) {
+  if (hasRiffForm('WEBP')) {
     return 'image/webp';
   }
-  if (asciiAt(0, '%PDF')) {
+  if (asciiAt(0, '%PDF-')) {
     return 'application/pdf';
   }
-  if (asciiAt(4, 'ftyp')) {
+  if (_isIsoBmffContainer(bytes)) {
     // Audio-only ISO-BMFF brands (m4a/m4b/f4a) otherwise look like video/mp4;
     // the server only accepts real mp4/webm video and requires a cover frame,
     // so they are sent as the contract's generic "other" file type instead.
     if (asciiAt(8, 'M4A ') || asciiAt(8, 'M4B ') || asciiAt(8, 'F4A ')) {
       return 'application/octet-stream';
     }
-    // The brand alone cannot tell an audio-only mp4 from a video: check the
-    // actual track list before promising a cover frame exists.
-    if (hasVideoTrackInContainer(bytes) == false) {
-      return 'application/octet-stream';
-    }
-    return 'video/mp4';
+    return _isoBmffHasVideoTrack(bytes) == true
+        ? 'video/mp4'
+        : 'application/octet-stream';
   }
-  if (startsWith(const <int>[0x1A, 0x45, 0xDF, 0xA3])) {
-    if (hasVideoTrackInContainer(bytes) == false) {
-      return 'application/octet-stream';
-    }
-    return 'video/webm';
+  if (_isEbmlContainer(bytes)) {
+    // Matroska and WebM share the EBML signature.
+    return _isWebmDocType(bytes) == true && _ebmlHasVideoTrack(bytes) == true
+        ? 'video/webm'
+        : 'application/octet-stream';
   }
-  if (asciiAt(0, 'RIFF') && asciiAt(8, 'WAVE')) {
+  if (hasRiffForm('WAVE')) {
     return 'audio/wav';
   }
-  if (startsWith(const <int>[0x49, 0x44, 0x33]) ||
-      startsWith(const <int>[0xFF, 0xFB])) {
+  if (hasId3Tag() || startsWith(const <int>[0xFF, 0xFB])) {
     return 'audio/mpeg';
   }
   final String ext = (filename ?? '').toLowerCase();
-  if (ext.endsWith('.mp4')) {
-    return 'video/mp4';
-  }
-  if (ext.endsWith('.webm')) {
-    return 'video/webm';
-  }
   if (ext.endsWith('.mp3')) {
     return 'audio/mpeg';
   }
@@ -731,7 +774,7 @@ AttachmentKind attachmentKindForMime(String mime) {
   if (mime.startsWith('image/')) {
     return AttachmentKind.image;
   }
-  if (mime.startsWith('video/')) {
+  if (mime == 'video/mp4' || mime == 'video/webm') {
     return AttachmentKind.video;
   }
   if (mime.startsWith('audio/')) {

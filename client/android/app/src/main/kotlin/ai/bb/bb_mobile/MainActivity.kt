@@ -1,5 +1,6 @@
 package ai.bb.bb_mobile
 
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -7,10 +8,14 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.io.ByteArrayOutputStream
+
+class PdfAttachmentProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private val channelName = "bb/media_clipboard"
@@ -29,6 +34,26 @@ class MainActivity : FlutterActivity() {
             this,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UpdateInstaller.CHANNEL),
         ).also { it.attach() }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/pdf_attachment")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openPdf") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val file = call.argument<String>("path")?.let { File(it) }
+                if (file == null || !file.isFile) {
+                    result.error("file_missing", null, null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    openPdf(file)
+                    result.success(null)
+                } catch (_: ActivityNotFoundException) {
+                    result.error("no_pdf_reader", null, null)
+                } catch (_: Exception) {
+                    result.error("open_failed", null, null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 if (call.method != "readClipboardMedia") {
@@ -62,6 +87,21 @@ class MainActivity : FlutterActivity() {
             this,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MediaStorage.CHANNEL),
         ).also { it.attach() }
+    }
+
+    private fun openPdf(file: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.pdf_attachments", file)
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (view.resolveActivity(packageManager) == null) {
+            throw ActivityNotFoundException()
+        }
+        val chooser = Intent.createChooser(view, null).apply {
+            putExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, false)
+        }
+        startActivity(chooser)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

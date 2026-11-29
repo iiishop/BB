@@ -3,7 +3,9 @@
          release build needs INTERNET too; the Flutter template only declares it
          for debug/profile, which silently breaks installed release APKs. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Android 9 and older require a runtime grant to write to public storage. -->
+    <!-- Saving a chat image/video into the system gallery (DEA-471). Android
+         10+ writes through MediaStore without a storage permission; 9 and
+         below still need the legacy write grant, requested at runtime. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
@@ -54,6 +56,15 @@
                 android:resource="@xml/update_paths" />
         </provider>
         <provider
+            android:name=".PdfAttachmentProvider"
+            android:authorities="${applicationId}.pdf_attachments"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pdf_attachment_paths" />
+        </provider>
+        <provider
             android:name=".AttachmentFileProvider"
             android:authorities="${applicationId}.attachments"
             android:exported="false"
@@ -74,6 +85,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="application/pdf" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

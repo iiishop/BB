@@ -159,8 +159,54 @@ void main() {
   test('video containers stay video and have a real video track', () {
     expect(hasVideoTrackInContainer(videoBytes), isTrue);
     expect(sniffMime(videoBytes, 'clip.mp4'), 'video/mp4');
+    expect(sniffMime(videoBytes, 'renamed'), 'video/mp4');
     expect(hasVideoTrackInContainer(videoWebmBytes), isTrue);
     expect(sniffMime(videoWebmBytes, 'clip.webm'), 'video/webm');
+    expect(sniffMime(videoWebmBytes, 'renamed'), 'video/webm');
+  });
+
+  test('ordinary filenames use generic MIME unless the type is known', () {
+    final bytes = Uint8List.fromList('## Attachment only'.codeUnits);
+    for (final filename in [
+      'file.md',
+      'file.csv',
+      'file.json',
+      'file.zip',
+      'file.log',
+      'file',
+    ]) {
+      expect(sniffMime(bytes, filename), 'application/octet-stream');
+    }
+    expect(sniffMime(bytes, 'file.txt'), 'text/plain');
+  });
+
+  test('plain text mentioning a media signature stays a file', () {
+    for (final text in [
+      'The ftyp box identifies a container.\n',
+      'RIFF is WEBP in this document.\n',
+      'RIFF is WAVE in this document.\n',
+      'ID3 tags are discussed here.\n',
+    ]) {
+      final bytes = Uint8List.fromList(text.codeUnits);
+      expect(sniffMime(bytes, 'notes.md'), 'application/octet-stream');
+      expect(sniffMime(bytes, 'notes.txt'), 'text/plain');
+    }
+  });
+
+  test('a video suffix alone does not establish a video track', () {
+    final bytes = Uint8List.fromList('Ordinary file'.codeUnits);
+    expect(sniffMime(bytes, 'file.mp4'), 'application/octet-stream');
+    expect(sniffMime(bytes, 'file.webm'), 'application/octet-stream');
+  });
+
+  test('an EBML DocType other than WebM stays a generic file', () {
+    final bytes = Uint8List.fromList([
+      0x1A, 0x45, 0xDF, 0xA3, 0x8B, // EBML header and size
+      0x42, 0x82, 0x88, // DocType and size
+      ...'matroska'.codeUnits,
+    ]);
+    expect(sniffMime(bytes, 'file.mkv'), 'application/octet-stream');
+    expect(attachmentKindForMime('video/x-matroska'), AttachmentKind.other);
   });
 
   test('audio-only webm is a generic attachment, not a cover-less video', () {
@@ -179,12 +225,12 @@ void main() {
     );
   });
 
-  test('audio-only mp4 containers stay generic files, not video', () {
+  test('ISO file type boxes without tracks stay generic files', () {
     final Uint8List m4a = Uint8List.fromList(<int>[
       0,
       0,
       0,
-      0x18,
+      0x10,
       0x66,
       0x74,
       0x79,
@@ -203,7 +249,7 @@ void main() {
       0,
       0,
       0,
-      0x18,
+      0x10,
       0x66,
       0x74,
       0x79,
@@ -217,7 +263,7 @@ void main() {
       0,
       0,
     ]);
-    expect(sniffMime(mp4, 'clip.mp4'), 'video/mp4');
+    expect(sniffMime(mp4, 'clip.mp4'), 'application/octet-stream');
   });
 
   testWidgets('pasted image enters the ordered body draft', (

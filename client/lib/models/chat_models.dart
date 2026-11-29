@@ -339,6 +339,13 @@ class Attachment {
   final int byteSize;
   final String? coverMediaId;
 
+  bool get isPdf {
+    final String mime = mimeType.toLowerCase();
+    return mime == 'application/pdf' ||
+        (mime == 'application/octet-stream' &&
+            filename.toLowerCase().endsWith('.pdf'));
+  }
+
   factory Attachment.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('attachment must be an object');

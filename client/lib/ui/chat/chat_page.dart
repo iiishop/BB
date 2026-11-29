@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:video_player/video_player.dart';
 
 import '../../app.dart';
@@ -2668,6 +2669,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _openMedia(ChatMessage message, int? partIndex) async {
+    final Attachment? attachment = message.attachment;
+    if (partIndex == null && attachment != null && attachment.isPdf) {
+      await _openPdf(attachment);
+      return;
+    }
     final List<ChatMediaItem> items = _buildMediaItems();
     final int index = findConversationMediaIndex(
       items,
@@ -2702,6 +2708,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await _runCoveringRoute(
       () => Navigator.of(context).push<void>(_mediaRoute(viewer, captured)),
     );
+  }
+
+  Future<void> _openPdf(Attachment attachment) async {
+    final String mediaId = attachment.mediaId;
+    if (_busyMedia.contains(mediaId)) {
+      return;
+    }
+    final int pageEpoch = _pageEpoch;
+    _setBusy(mediaId, true);
+    try {
+      final bytes = (await widget.chat.fetchOriginalMedia(mediaId)).bytes;
+      if (mounted && pageEpoch == _pageEpoch) {
+        await MediaActions.openPdf(bytes);
+      }
+    } on AuthFailure catch (failure) {
+      _snack('无法打开 PDF。${failure.message}');
+    } on PlatformException catch (error) {
+      _snack(
+        error.code == 'no_pdf_reader'
+            ? '无法打开 PDF，请检查系统是否已安装 PDF 阅读器'
+            : '无法打开 PDF，请重试',
+      );
+    } catch (_) {
+      _snack('无法打开 PDF，请重试');
+    } finally {
+      _setBusy(mediaId, false);
+    }
   }
 
   /// Opens the existing viewer by expanding the tap target from its real list

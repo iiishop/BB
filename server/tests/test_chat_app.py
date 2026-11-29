@@ -1,9 +1,16 @@
 """Application HTTP across two independently started BB instances."""
 
 from contextlib import ExitStack, contextmanager
+from time import time
+from uuid import uuid4
 
+import pytest
 from argon2 import PasswordHasher
-from bb_auth_contract.federation_chat import PEER_PREFIX
+from bb_auth_contract.chat import Media
+from bb_auth_contract.federation_chat import PEER_PREFIX, DirectMessage
+from bb_auth_contract.federation_directory import UserRef
+from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
+from fastapi.testclient import TestClient
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import (
     ACCOUNT,
@@ -17,6 +24,11 @@ from test_federation_directory import (
 from test_federation_recovery import _until
 from test_profile_cover import encode, numbered_cover, upload
 
+from bb_server.app import create_app
+from bb_server.chat_app_direct_media import DirectAppMedia
+from bb_server.federation import Federation
+from bb_server.federation_direct_chat import DirectChat, conversation_id
+from bb_server.federation_lifecycle import _retire_user
 from bb_server.storage import connection
 
 PREFIX = "/chat/app"
@@ -766,6 +778,97 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
             "not_found",
             "federation_peer_deleted",
         )
+
+
+@pytest.mark.parametrize("route", ["/conversations", "/users"])
+def test_application_list_survives_peer_retirement_during_media_projection(
+    tmp_path, monkeypatch, route
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path)) as api:
+        accounts = [
+            _request(
+                api,
+                {},
+                "/auth/register",
+                {"username": name, "password": PASSWORD},
+                status=201,
+            )["account"]
+            for name in ("Viewer", "Local peer")
+        ]
+        auth = _login(api, accounts[0])
+        _request(
+            api,
+            auth,
+            "/messages",
+            {
+                "target_account": accounts[1],
+                "client_nonce": "unaffected",
+                "content": [{"type": "text", "text": "unaffected"}],
+            },
+        )
+        local = Federation(path, time).store.local()[1].instance_id
+        with connection(path) as db:
+            local_user = db.execute(
+                "SELECT federation_id FROM users WHERE account=?", (accounts[0],)
+            ).fetchone()[0]
+        viewer = UserRef(instance_id=local, user_id=local_user)
+        peer = UserRef(instance_id="a" * 64, user_id=uuid4().hex)
+        session = conversation_id(viewer, peer)
+        DirectChat(path, time).copy(
+            local,
+            DirectMessage(
+                id=uuid4().hex,
+                conversation_id=session,
+                position=1,
+                created_at="2026-01-01T00:00:00Z",
+                sender=peer,
+                recipient=viewer,
+                text="[文件]",
+                presentation=GroupPresentation(
+                    kind="attachment",
+                    segments=[
+                        FederationMediaSegment(
+                            media=Media(
+                                media_id=uuid4().hex,
+                                media_type="other",
+                                filename="remote.bin",
+                                mime_type="application/octet-stream",
+                                byte_size=32,
+                                cover_media_id=None,
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+        )
+        retired = {"id": "dm:" + session, "type": "direct"}
+        before = _chat(api, auth, route)["items"]
+        assert any(row["conversation"] == retired for row in before)
+        project = DirectAppMedia.project
+        projected = []
+
+        def retire_during_projection(self, owner, item, media):
+            projected.append(item.conversation_id)
+            with connection(path, write=True) as db:
+                _retire_user(db, peer.instance_id, peer.user_id, "2026-01-02T00:00:00Z")
+            return project(self, owner, item, media)
+
+        monkeypatch.setattr(DirectAppMedia, "project", retire_during_projection)
+        after = api.get(PREFIX + route, headers=auth)
+        assert projected == [session]
+        assert after.status_code == 200, after.text
+        assert after.json()["items"] == [
+            row for row in before if row["conversation"] != retired
+        ]
+        assert _history(api, auth, retired, status=404)["error"]["code"] in (
+            "not_found",
+            "federation_peer_deleted",
+        )
+        with connection(path) as db:
+            assert (
+                db.execute("SELECT count(*) FROM chat_app_dm_media").fetchone()[0] == 0
+            )
 
 
 def test_application_preserves_native_revocation(tmp_path):

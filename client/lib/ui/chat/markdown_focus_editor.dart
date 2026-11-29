@@ -78,6 +78,7 @@ class MarkdownFocusEditor extends StatefulWidget {
     this.compact = false,
     this.compactHint,
     this.fieldKey = inputKey,
+    this.contextMenuBuilder = defaultContextMenu,
   });
 
   final TextEditingController draft;
@@ -87,9 +88,15 @@ class MarkdownFocusEditor extends StatefulWidget {
   final bool compact;
   final String? compactHint;
   final Key fieldKey;
+  final EditableTextContextMenuBuilder contextMenuBuilder;
 
   static const inputKey = ValueKey('chat-markdown-source');
   static const previewKey = ValueKey('chat-markdown-preview');
+
+  static Widget defaultContextMenu(BuildContext _, EditableTextState editor) =>
+      SystemContextMenu.isSupportedByField(editor)
+      ? SystemContextMenu.editableText(editableTextState: editor)
+      : AdaptiveTextSelectionToolbar.editableText(editableTextState: editor);
 
   @override
   State<MarkdownFocusEditor> createState() => _MarkdownFocusEditorState();
@@ -400,6 +407,7 @@ class _MarkdownFocusEditorState extends State<MarkdownFocusEditor> {
                     controller: _edit,
                     focusNode: widget.focusNode,
                     enabled: widget.enabled,
+                    contextMenuBuilder: widget.contextMenuBuilder,
                     style: _style,
                     maxLines: null,
                     textInputAction: TextInputAction.newline,

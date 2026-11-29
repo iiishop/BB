@@ -20,6 +20,7 @@ from bb_auth_contract.federation_media import GroupPresentation
 
 from . import avatars, chat, chat_queries, chat_store
 from .chat import fail
+from .chat_app_direct_media import MissingDirectMessage
 from .chat_app_directory import AVAILABLE, SendDenied, disabled, retry_send
 from .chat_app_ids import group_address, projected_group_id, user_id
 from .federation_direct_chat import conversation_id
@@ -849,6 +850,15 @@ class AppMessages:
                 return {"items": items, "has_more": page["has_more"]}
             cursor = page["next_position"]
 
+    def _listed_direct_message(self, viewer, payload):
+        try:
+            return self.direct_message(
+                viewer, DirectMessage.model_validate_json(payload)
+            )
+        except MissingDirectMessage:
+            # Lifecycle sync can remove the session after the list query selects it.
+            return None
+
     def conversations(self, account, after, limit, association):
         viewer = self.directory.viewer(account)
         local = viewer.user.instance_id
@@ -915,9 +925,9 @@ class AppMessages:
                 )
                 card = self.directory.user_card(local, peer)
                 account_number = card.account if card else "10000000"
-                last = self.direct_message(
-                    viewer, DirectMessage.model_validate_json(row["payload"])
-                )
+                last = self._listed_direct_message(viewer, row["payload"])
+                if last is None:
+                    continue
                 result.append(
                     {
                         "conversation": {"id": address, "type": "direct"},
@@ -976,6 +986,7 @@ class AppMessages:
                 )
         self.directory.remember_people(people)
         more = len(merged) > limit or native["next_cursor"] is not None
+        # Advance past the scanned rows even when a retired chat was omitted.
         return {"items": result, "next_cursor": merged[limit - 1][0] if more else None}
 
     def contacts(self, account, cursor, limit):
@@ -1032,9 +1043,9 @@ class AppMessages:
                     "avatar_version": avatars.default_version(user_id(ref)),
                 }
             )
-            item = self.direct_message(
-                viewer, DirectMessage.model_validate_json(entry["payload"])
-            )
+            item = self._listed_direct_message(viewer, entry["payload"])
+            if item is None:
+                continue
             data.append((ref, display, item, "dm:" + entry["id"]))
         keyed = {}
         for ref, display, item, id in data:

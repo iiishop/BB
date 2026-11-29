@@ -8,6 +8,7 @@ import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/media_source.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/clipboard_paste.dart';
+import 'package:bb_client/ui/chat/markdown_focus_editor.dart';
 import 'package:bb_client/ui/chat/media_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -100,6 +101,18 @@ PickedMedia _media(
     mimeType: mime,
     path: path,
   );
+}
+
+void _setClipboardText(WidgetTester tester, String text) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.getData') return {'text': text};
+    if (call.method == 'Clipboard.hasStrings') return {'value': true};
+    return null;
+  });
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+  });
 }
 
 void main() {
@@ -256,7 +269,7 @@ void main() {
     );
   });
 
-  group('composer Ctrl+V', () {
+  group('composer clipboard paste', () {
     testWidgets(
       'pastes many arbitrary files, keeps the body and never auto-sends',
       (WidgetTester tester) async {
@@ -518,21 +531,9 @@ void main() {
         const ClipboardPaste(),
       );
       final FakeChatService chat = await _pumpComposer(tester, clipboard);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (MethodCall call) async {
-          if (call.method == 'Clipboard.getData') {
-            return <String, dynamic>{'text': '粘贴的文本'};
-          }
-          return null;
-        },
-      );
-      addTearDown(() {
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        );
-      });
+      final String text = '${'粘' * 341}A';
+      expect(utf8.encode(text), hasLength(1024));
+      _setClipboardText(tester, text);
       await tester.enterText(find.byKey(ChatComposer.inputKey), 'AB');
       final TextField field = tester.widget<TextField>(
         find.byKey(ChatComposer.inputKey),
@@ -543,15 +544,146 @@ void main() {
       await sendPasteShortcut(tester);
 
       expect(clipboard.calls, 1);
-      expect(field.controller!.text, 'A粘贴的文本B');
+      expect(field.controller!.text, 'A${text}B');
       expect(chat.sendCalls, 0);
       expect(
         tester
             .widget<TextField>(find.byKey(ChatComposer.inputKey))
             .controller!
             .text,
-        'A粘贴的文本B',
+        'A${text}B',
       );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    for (final (name, text, staged) in <(String, String, bool)>[
+      ('exactly 8 KiB UTF-8', '${'粘' * 2730}ab', false),
+      ('one UTF-8 byte over 8 KiB', '粘' * 2731, true),
+      ('exactly 200 CRLF lines', List.filled(200, 'a').join('\r\n'), false),
+      ('201 CRLF lines', List.filled(201, 'a').join('\r\n'), true),
+    ]) {
+      testWidgets('$name uses the correct paste path', (tester) async {
+        final chat = await _pumpComposer(
+          tester,
+          _FakePasteClipboard(const ClipboardPaste()),
+        );
+        _setClipboardText(tester, text);
+        await pasteFromClipboard(tester);
+
+        final field = tester.widget<TextField>(
+          find.byKey(ChatComposer.inputKey),
+        );
+        if (staged) {
+          expect(field.controller!.text, isEmpty);
+        } else {
+          expect(field.controller!.text, text);
+        }
+        expect(
+          find.text('message.txt'),
+          staged ? findsOneWidget : findsNothing,
+        );
+        expect(chat.sendCalls, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+    }
+
+    testWidgets(
+      '1 MiB paste sends only a normal attachment with original bytes',
+      (tester) async {
+        final chat = await _pumpComposer(
+          tester,
+          _FakePasteClipboard(const ClipboardPaste()),
+        );
+        final String text = '${'海🚀\r\n' * 116508}tail';
+        final bytes = utf8.encode(text);
+        expect(bytes, hasLength(1024 * 1024));
+        _setClipboardText(tester, text);
+
+        await pasteFromClipboard(tester);
+
+        final field = tester.widget<TextField>(
+          find.byKey(ChatComposer.inputKey),
+        );
+        expect(field.controller!.text, isEmpty);
+        expect(find.text('message.txt'), findsOneWidget);
+        expect(chat.sendCalls, 0);
+
+        await tester.tap(find.byKey(ChatComposer.sendKey));
+        await tester.pumpAndSettle();
+
+        expect(chat.sendCalls, 1);
+        expect(chat.lastSentBody, isEmpty);
+        final source = chat.lastSentAttachments.single.source;
+        expect(source.filename, 'message.txt');
+        expect(source.mimeType, 'text/plain');
+        expect(source.bytes, bytes);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    for (final expanded in [false, true]) {
+      testWidgets(
+        '${expanded ? 'fullscreen' : 'compact'} menu stages long text and preserves the selection',
+        (tester) async {
+          final clipboard = _FakePasteClipboard(const ClipboardPaste());
+          final chat = await _pumpComposer(tester, clipboard);
+          _setClipboardText(tester, 'x' * 8193);
+          if (expanded) {
+            await tester.tap(find.byKey(ChatComposer.expandKey));
+            await tester.pumpAndSettle();
+          }
+          final input = find.byKey(
+            expanded ? MarkdownFocusEditor.inputKey : ChatComposer.inputKey,
+          );
+          await tester.enterText(input, 'draft');
+          final editor = tester.state<EditableTextState>(
+            find.byType(EditableText),
+          );
+          const selection = TextSelection(baseOffset: 1, extentOffset: 4);
+          editor.widget.controller.selection = selection;
+          await tester.pumpAndSettle();
+          expect(editor.showToolbar(), isTrue);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Paste'));
+          await tester.pumpAndSettle();
+
+          expect(editor.widget.controller.text, 'draft');
+          expect(editor.widget.controller.selection, selection);
+          expect(find.text('message.txt'), findsOneWidget);
+          expect(clipboard.calls, 0);
+          expect(chat.sendCalls, 0);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        },
+      );
+    }
+
+    testWidgets('alternate desktop shortcut uses the same text limit', (
+      tester,
+    ) async {
+      final clipboard = _FakePasteClipboard(const ClipboardPaste());
+      final chat = await _pumpComposer(tester, clipboard);
+      _setClipboardText(tester, 'x' * 8193);
+      await tester.tap(find.byKey(ChatComposer.inputKey));
+      await tester.pump();
+
+      final modifier = Platform.isMacOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.shiftLeft;
+      final key = Platform.isMacOS
+          ? LogicalKeyboardKey.keyV
+          : LogicalKeyboardKey.insert;
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pumpAndSettle();
+
+      expect(find.text('message.txt'), findsOneWidget);
+      expect(clipboard.calls, 0);
+      expect(chat.sendCalls, 0);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });

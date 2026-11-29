@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/chat_models.dart';
 import '../../services/media_source.dart';
@@ -56,6 +58,8 @@ class MediaActions {
   static const MethodChannel _videoCoverChannel = MethodChannel(
     'bb/video_cover',
   );
+  static const MethodChannel _pdfChannel = MethodChannel('bb/pdf_attachment');
+  static const String _stagedPdfName = 'attachment.pdf';
 
   static Future<PickedMedia?> pick(MediaPickKind kind) async {
     final XTypeGroup? group = switch (kind) {
@@ -96,6 +100,59 @@ class MediaActions {
       confirmButtonText: '保存',
     );
     return location?.path;
+  }
+
+  static Future<void> openPdf(Uint8List bytes) async {
+    final Directory cache = await getApplicationCacheDirectory();
+    final String separator = Platform.pathSeparator;
+    final Directory root = await Directory('${cache.path}${separator}chat-pdf')
+        .create(recursive: true);
+    await _prunePdfCopies(root);
+    final Directory copy = await root.createTemp('pdf-');
+    final File file = File('${copy.path}$separator$_stagedPdfName');
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      if (Platform.isAndroid) {
+        await _pdfChannel.invokeMethod<void>('openPdf', {'path': file.path});
+      } else if (!await launchUrl(
+        file.uri,
+        mode: LaunchMode.externalApplication,
+      )) {
+        throw PlatformException(code: 'no_pdf_reader');
+      }
+    } catch (_) {
+      await _deletePdfCopy(copy);
+      rethrow;
+    }
+  }
+
+  static Future<void> _prunePdfCopies(Directory root) async {
+    // The reader can open the file after hand-off. Keep recent copies available
+    // and remove expired copies on the next PDF open.
+    final DateTime cutoff = DateTime.now().subtract(const Duration(days: 1));
+    final String separator = Platform.pathSeparator;
+    await for (final FileSystemEntity entity in root.list(followLinks: false)) {
+      if (entity is Directory &&
+          entity.path.startsWith('${root.path}${separator}pdf-')) {
+        final FileStat file = await File(
+          '${entity.path}$separator$_stagedPdfName',
+        ).stat();
+        final DateTime modified = file.type == FileSystemEntityType.notFound
+            ? (await entity.stat()).modified
+            : file.modified;
+        if (modified.isBefore(cutoff)) {
+          await _deletePdfCopy(entity);
+        }
+      }
+    }
+  }
+
+  static Future<void> _deletePdfCopy(Directory copy) async {
+    try {
+      await copy.delete(recursive: true);
+    } on FileSystemException {
+      // A reader can still hold the copy open. A later cleanup can retry.
+    }
   }
 
   /// Extracts a real video frame. A path is used directly; bytes-only sources
