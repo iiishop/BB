@@ -52,6 +52,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bb_server import (
     chat_alerts,
+    chat_app,
     chat_media_gc,
     chat_mentions,
     chat_replies,
@@ -70,6 +71,8 @@ from bb_server.avatars import (
     read_avatar,
     replace_avatar,
 )
+from bb_server.chat_app_directory import AppDirectory
+from bb_server.chat_app_notices import AppNotices
 from bb_server.covers import read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
@@ -181,7 +184,8 @@ def create_app(
             asyncio.create_task(announce_bindings()),
             asyncio.create_task(
                 recover_federation(
-                    (recovery.deliver_next, recovery.sync_next), "federation_recovery"
+                    (recovery.deliver_next, recovery.sync_next, app_notices.sync_next),
+                    "federation_recovery",
                 )
             ),
             asyncio.create_task(
@@ -490,7 +494,7 @@ def create_app(
 
     from .chat import install
 
-    install(
+    native_media = install(
         app,
         path,
         media_root,
@@ -502,16 +506,15 @@ def create_app(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
     )
     space.install(app, path, media_root / "space", current_session, clock)
-    groups.install(
-        app,
-        groups.Groups(path, media_root, avatars / "groups", clock),
-        current_session,
-        no_query,
-    )
     directory = federation_directory.Directory(federation, avatars / "groups")
-    federation_directory.install(app, directory, current_session, no_query)
     cross_chat = federation_chat.FederationChat(directory, media_root)
-    federation_chat.install(app, cross_chat, current_session, no_query)
     recovery = federation_recovery.Recovery(cross_chat)
+    native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
+    app_directory = AppDirectory(cross_chat, recovery, native_groups)
+    app_notices = AppNotices(app_directory)
+    groups.install(app, native_groups, current_session, no_query, app_notices)
+    federation_directory.install(app, directory, current_session, no_query)
+    federation_chat.install(app, cross_chat, current_session, no_query)
     federation_recovery.install(app, recovery, current_session, no_query)
+    chat_app.install(app, current_session, no_query, app_directory, app_notices, native_media)
     return app

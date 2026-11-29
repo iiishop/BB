@@ -3,6 +3,7 @@
 import hashlib
 from uuid import uuid4
 
+from bb_auth_contract.chat import Media
 from bb_auth_contract.federation import signing_bytes
 from bb_auth_contract.federation_chat import (
     DirectHistoryPage,
@@ -10,10 +11,13 @@ from bb_auth_contract.federation_chat import (
     DirectSession,
     DirectSessionPage,
 )
+from bb_auth_contract.federation_media import CHUNK_BYTES, MAX_BYTES
 
 from . import chat_store
-from .chat import fail
+from .chat import MIMES, fail
+from .chat_app_alerts import record_direct_alert
 from .federation import payload_digest
+from .federation_media import chunk_from_upload, media_ids
 from .federation_tombstones import require_local_user, require_remote_user
 from .storage import connection
 
@@ -61,6 +65,18 @@ class DirectChat:
                 return DirectMessage.model_validate_json(prior["payload"]), bool(
                     prior["confirmed"]
                 )
+            if (
+                body.reply_to
+                and not db.execute(
+                    """SELECT 1 FROM federation_direct_messages
+                   WHERE session_id=? AND id=? AND confirmed=1""",
+                    (sid, body.reply_to),
+                ).fetchone()
+            ):
+                fail(404, "not_found")
+            self._validate_presentation(body.presentation)
+            if outgoing:
+                self._check_uploads(db, home.user_id, sid, body.presentation)
             position = db.execute(
                 """UPDATE federation_direct_sessions SET last_position=last_position+1
                    WHERE id=? RETURNING last_position""",
@@ -74,6 +90,8 @@ class DirectChat:
                 sender=sender,
                 recipient=recipient,
                 text=body.text,
+                reply_to=body.reply_to,
+                presentation=body.presentation,
             )
             db.execute(
                 """INSERT INTO federation_direct_messages
@@ -91,6 +109,10 @@ class DirectChat:
                     generation,
                 ),
             )
+            if outgoing:
+                self._link_uploads(db, home.user_id, message)
+            else:
+                record_direct_alert(db, home, message)
             return message, not outgoing
 
     def copy(self, local, message):
@@ -111,6 +133,9 @@ class DirectChat:
                 if DirectMessage.model_validate_json(prior["payload"]) != message:
                     fail(409, "conflict")
                 return
+            self._validate_presentation(message.presentation)
+            if sender.instance_id == local:
+                self._check_uploads(db, home.user_id, sid, message.presentation)
             db.execute(
                 """INSERT INTO federation_direct_messages
                    (session_id,position,id,author_instance,confirmed,payload)
@@ -123,10 +148,109 @@ class DirectChat:
                     message.model_dump_json(),
                 ),
             )
+            if sender.instance_id == local:
+                self._link_uploads(db, home.user_id, message)
+            else:
+                record_direct_alert(db, home, message)
             db.execute(
                 "UPDATE federation_direct_sessions SET last_position=max(last_position,?) WHERE id=?",
                 (message.position, sid),
             )
+
+    @staticmethod
+    def _validate_presentation(presentation):
+        if presentation is None:
+            return
+        files = []
+        for part in presentation.segments:
+            if part.type == "text":
+                if not part.text or len(part.text) > 20_000 or part.mention:
+                    fail(422, "validation_error")
+                continue
+            media = part.media
+            ids = [
+                media.media_id,
+                *([media.cover_media_id] if media.cover_media_id else []),
+            ]
+            if (
+                any(
+                    len(id) != 32 or any(c not in "0123456789abcdef" for c in id)
+                    for id in ids
+                )
+                or not 0 < media.byte_size <= MAX_BYTES
+                or not 1 <= len(media.filename) <= 200
+                or MIMES.get(media.mime_type) != media.media_type
+                or (media.media_type == "video") != bool(media.cover_media_id)
+                or (presentation.kind == "text") != (media.media_type == "image")
+            ):
+                fail(422, "invalid_upload")
+            files.append(media)
+        if presentation.kind == "attachment" and (
+            len(presentation.segments) != 1 or not files
+        ):
+            fail(422, "validation_error")
+
+    @staticmethod
+    def _check_uploads(db, viewer_id, sid, presentation):
+        if presentation is None:
+            return
+        for part in presentation.segments:
+            if part.type != "media":
+                continue
+            row = db.execute(
+                """SELECT metadata FROM chat_app_dm_uploads
+                   WHERE viewer_id=? AND session_id=? AND id=? AND message_id IS NULL""",
+                (viewer_id, sid, part.media.media_id),
+            ).fetchone()
+            if row is None or Media.model_validate_json(row["metadata"]) != part.media:
+                fail(404, "not_found")
+            if cover_id := part.media.cover_media_id:
+                cover = db.execute(
+                    """SELECT metadata FROM chat_app_dm_uploads
+                       WHERE viewer_id=? AND session_id=? AND id=? AND message_id IS NULL""",
+                    (viewer_id, sid, cover_id),
+                ).fetchone()
+                if (
+                    cover is None
+                    or Media.model_validate_json(cover["metadata"]).media_type
+                    != "image"
+                ):
+                    fail(404, "not_found")
+
+    @staticmethod
+    def _link_uploads(db, viewer_id, message):
+        db.executemany(
+            """UPDATE chat_app_dm_uploads SET message_id=?
+               WHERE viewer_id=? AND session_id=? AND id=?""",
+            (
+                (message.id, viewer_id, message.conversation_id, mid)
+                for mid in media_ids(message.presentation)
+            ),
+        )
+
+    def media(self, local, body):
+        with connection(self.path) as db:
+            require_remote_user(db, body.viewer)
+            row = db.execute(
+                """SELECT u.metadata,substr(u.bytes,?,?) AS bytes,length(u.bytes) AS size
+                   FROM chat_app_dm_uploads u
+                   JOIN federation_direct_messages m ON m.id=u.message_id
+                   JOIN federation_direct_sessions s ON s.id=m.session_id
+                   WHERE u.id=? AND m.id=? AND s.id=? AND m.confirmed=1
+                   AND m.author_instance=? AND u.viewer_id=s.local_user_id
+                   AND (s.peer_instance,s.peer_user_id)=(?,?)""",
+                (
+                    body.offset + 1,
+                    CHUNK_BYTES,
+                    body.media_id,
+                    body.message_id,
+                    body.conversation_id,
+                    local,
+                    body.viewer.instance_id,
+                    body.viewer.user_id,
+                ),
+            ).fetchone()
+            return chunk_from_upload(row, body.offset)
 
     def confirm(self, message):
         with connection(self.path, write=True) as db:

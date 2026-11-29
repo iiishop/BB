@@ -308,6 +308,50 @@ def markdown_preview(value):
     return " ".join(value.split())
 
 
+def validated_upload(file):
+    mime = file.content_type
+    if mime not in MIMES:
+        fail(415, "unsupported_media_type")
+    data = file.file.read(MAX_MEDIA + 1)
+    if not data or len(data) > MAX_MEDIA:
+        fail(413, "payload_too_large")
+    kind = MIMES[mime]
+    if kind == "image":
+        try:
+            with PILImage.open(io.BytesIO(data)) as image:
+                if (
+                    image.width * image.height > 16_000_000
+                    or image.format not in ("PNG", "JPEG", "WEBP")
+                    or PILImage.MIME[image.format] != mime
+                ):
+                    fail(415, "unsupported_media_type")
+                image.verify()
+        except (
+            UnidentifiedImageError,
+            OSError,
+            SyntaxError,
+            ValueError,
+            PILImage.DecompressionBombError,
+        ):
+            fail(415, "unsupported_media_type")
+    if (
+        (mime == "application/pdf" and not data.startswith(b"%PDF-"))
+        or (mime == "video/mp4" and data[4:8] != b"ftyp")
+        or (mime == "video/webm" and not data.startswith(b"\x1aE\xdf\xa3"))
+    ):
+        fail(415, "unsupported_media_type")
+    # Display metadata only; storage paths never contain supplied names.
+    filename = (
+        re.sub(
+            r"[\x00-\x1f\x7f]",
+            "_",
+            (file.filename or "file").replace("\\", "/").split("/")[-1],
+        )[:200]
+        or "file"
+    )
+    return kind, mime, filename, data
+
+
 def install(app, path, directory, group_avatar_directory, current_session, clock):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
@@ -642,46 +686,7 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
     ):
         if (target_account is None) == (conversation_id is None):
             fail(422, "validation_error")
-        mime = file.content_type
-        if mime not in MIMES:
-            fail(415, "unsupported_media_type")
-        data = file.file.read(MAX_MEDIA + 1)
-        if not data or len(data) > MAX_MEDIA:
-            fail(413, "payload_too_large")
-        kind = MIMES[mime]
-        if kind == "image":
-            try:
-                with PILImage.open(io.BytesIO(data)) as image:
-                    if (
-                        image.width * image.height > 16_000_000
-                        or image.format not in ("PNG", "JPEG", "WEBP")
-                        or PILImage.MIME[image.format] != mime
-                    ):
-                        fail(415, "unsupported_media_type")
-                    image.verify()
-            except (
-                UnidentifiedImageError,
-                OSError,
-                SyntaxError,
-                ValueError,
-                PILImage.DecompressionBombError,
-            ):
-                fail(415, "unsupported_media_type")
-        if (
-            (mime == "application/pdf" and not data.startswith(b"%PDF-"))
-            or (mime == "video/mp4" and data[4:8] != b"ftyp")
-            or (mime == "video/webm" and not data.startswith(b"\x1aE\xdf\xa3"))
-        ):
-            fail(415, "unsupported_media_type")
-        # Display metadata only; storage paths never contain supplied names.
-        filename = (
-            re.sub(
-                r"[\x00-\x1f\x7f]",
-                "_",
-                (file.filename or "file").replace("\\", "/").split("/")[-1],
-            )[:200]
-            or "file"
-        )
+        kind, mime, filename, data = validated_upload(file)
         mid = uuid.uuid4().hex
         directory.mkdir(parents=True, exist_ok=True)
         with connection(path, write=True) as db:
@@ -796,3 +801,5 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    return upload, metadata, download

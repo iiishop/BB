@@ -1,0 +1,1061 @@
+"""Conversation, history and sending over the authoritative stores."""
+
+import itertools
+import json
+import re
+
+from bb_auth_contract import ContractError
+from bb_auth_contract import chat as native_contract
+from bb_auth_contract.chat_app import AppSendAttachment
+from bb_auth_contract.conversation import direct_id
+from bb_auth_contract.federation_chat import (
+    DirectMessage,
+    DirectSend,
+    FederatedGroupMessage,
+    GroupHistoryQuery,
+    GroupSend,
+)
+from bb_auth_contract.federation_directory import GroupRef, UserCard, UserRef
+from bb_auth_contract.federation_media import GroupPresentation
+
+from . import avatars, chat, chat_queries, chat_store
+from .chat import fail
+from .chat_app_directory import AVAILABLE, SendDenied, disabled
+from .chat_app_ids import group_address, projected_group_id, user_id
+from .federation_direct_chat import conversation_id
+from .federation_tombstones import require_remote_user
+from .storage import connection
+
+_REMOTE_DIRECT = re.compile(r"dm:[a-f0-9]{64}")
+_TRANSPORT_FAILURE = {502, 503, 504}
+_CACHE_ACCESS = {"unpaired", "unreachable"}
+_APP_HISTORY = """(SELECT * FROM federation_group_cache UNION ALL SELECT * FROM chat_app_group_archive)"""
+
+
+def is_projected_direct(id):
+    return bool(_REMOTE_DIRECT.fullmatch(id))
+
+
+class AppMessages:
+    def __init__(self, directory, media):
+        self.directory = directory
+        self.chat = directory.chat
+        self.recovery = directory.recovery
+        self.path = directory.path
+        self.clock = directory.clock
+        self.media = media
+
+    def direct_peer(self, viewer, id):
+        sid = id.removeprefix("dm:")
+        with connection(self.path) as db:
+            row = db.execute(
+                """SELECT peer_instance,peer_user_id FROM federation_direct_sessions
+                   WHERE id=? AND local_user_id=?""",
+                (sid, viewer.user.user_id),
+            ).fetchone()
+            if row:
+                peer = UserRef(
+                    instance_id=row["peer_instance"], user_id=row["peer_user_id"]
+                )
+                require_remote_user(db, peer)
+                return peer
+            cards = db.execute(
+                "SELECT instance_id,user_id FROM chat_app_people WHERE instance_id!=?",
+                (viewer.user.instance_id,),
+            ).fetchall()
+        # A search result may open a direct chat before its first message exists.
+        for row in cards:
+            peer = UserRef(**dict(row))
+            if conversation_id(viewer.user, peer) == sid:
+                with connection(self.path) as db:
+                    require_remote_user(db, peer)
+                return peer
+        fail(404, "not_found")
+
+    def direct_capability(self, peer):
+        return (
+            AVAILABLE
+            if self.recovery._generation(peer.instance_id)
+            else disabled("unpaired")
+        )
+
+    def native_message(self, viewer, item):
+        if item["kind"] == "system":
+            return item
+        with connection(self.path) as db:
+            rows = db.execute(
+                "SELECT account,username,federation_id FROM users WHERE account IN (?,?)",
+                (item["sender_account"], item.get("target_account")),
+            ).fetchall()
+        cards = {row["account"]: row for row in rows}
+        local = viewer.user.instance_id
+        if sender := cards.get(item["sender_account"]):
+            item["sender_id"] = user_id(
+                UserRef(instance_id=local, user_id=sender["federation_id"])
+            )
+            item.setdefault("sender_username", sender["username"])
+        if target := cards.get(item.get("target_account")):
+            item["target_user_id"] = user_id(
+                UserRef(instance_id=local, user_id=target["federation_id"])
+            )
+        return item
+
+    def display_author(self, viewer, ref):
+        if ref == viewer.user:
+            return viewer.account, viewer.username
+        local = viewer.user.instance_id
+        if card := self.directory.user_card(local, ref):
+            return card.account, card.username
+        # Early peer copies only contain the stable author reference. A deleted
+        # or currently unreachable author is displayed without an invented name.
+        return "10000000", "未知用户"
+
+    def direct_message(self, viewer, item):
+        account, name = self.display_author(viewer, item.sender)
+        recipient, _ = self.display_author(viewer, item.recipient)
+        presentation = item.presentation
+        out = {
+            "id": item.id,
+            "position": item.position,
+            "created_at": item.created_at,
+            "sender_account": account,
+            "sender_username": name,
+            "sender_id": user_id(item.sender),
+            "target_account": recipient,
+            "target_user_id": user_id(item.recipient),
+            **self._render_parts(
+                presentation.segments if presentation else (),
+                presentation.kind if presentation else "text",
+                item.text,
+                lambda media: self.media.direct.project(viewer, item, media),
+                viewer,
+            ),
+        }
+        if presentation and presentation.body_format:
+            out["body_format"] = presentation.body_format
+        if item.reply_to:
+            with connection(self.path) as db:
+                row = db.execute(
+                    """SELECT m.payload FROM federation_direct_messages m
+                       JOIN federation_direct_sessions s ON s.id=m.session_id
+                       WHERE m.session_id=? AND m.id=? AND m.confirmed=1 AND s.local_user_id=?""",
+                    (item.conversation_id, item.reply_to, viewer.user.user_id),
+                ).fetchone()
+            quote = DirectMessage.model_validate_json(row["payload"]) if row else None
+            author = quote.sender if quote else None
+            out["reply_to"] = self._render_quote(viewer, item.reply_to, quote, author)
+        return out
+
+    def group_message(self, viewer, ref, item, quote=None):
+        key = group_address(viewer.user.instance_id, ref)
+        out = {
+            "id": item.id,
+            "position": item.position,
+            "created_at": item.created_at,
+            "conversation": chat_store.group_ref(key),
+        }
+        if item.kind == "system":
+            return {
+                **out,
+                "kind": "system",
+                "system": {"type": "text"},
+                "text": item.text,
+            }
+        account, name = self.display_author(viewer, item.author)
+        out.update(
+            sender_account=account,
+            sender_username=name,
+            sender_id=user_id(item.author) if item.author else None,
+            **self._render_parts(
+                item.segments or (),
+                item.kind,
+                item.text,
+                lambda media: self.media.project(viewer, ref, item, media),
+                viewer,
+            ),
+        )
+        if item.body_format:
+            out["body_format"] = item.body_format
+        if item.reply_to:
+            out["reply_to"] = self._render_quote(
+                viewer,
+                item.reply_to,
+                quote,
+                quote.author if quote else None,
+            )
+        return out
+
+    def _render_parts(self, segments, kind, fallback, project, viewer):
+        contents, attachment = [], None
+        for segment in segments:
+            if segment.type == "text":
+                part = {"type": "text", "text": segment.text}
+                if segment.mention:
+                    card = self.directory.user_card(
+                        viewer.user.instance_id, segment.mention
+                    )
+                    if card:
+                        part.update(type="mention", account=card.account)
+                contents.append(part)
+            else:
+                media = project(segment.media)
+                if kind == "attachment":
+                    attachment = media
+                else:
+                    part = {"type": "image", "media_id": media["media_id"]}
+                    if segment.markdown_source:
+                        part["markdown_source"] = segment.markdown_source
+                    contents.append(part)
+        if not contents and attachment is None:
+            contents.append({"type": "text", "text": fallback or "[消息]"})
+        return {
+            "kind": "attachment" if attachment else "body",
+            "content": None if attachment else contents,
+            "attachment": attachment,
+        }
+
+    def _render_quote(self, viewer, id, quote, author):
+        account, username = (
+            self.display_author(viewer, author) if author else (None, None)
+        )
+        return {
+            "message_id": id,
+            "sender_account": account,
+            "sender_username": username,
+            "preview": quote.text[:160] if quote else "消息",
+        }
+
+    def _direct_history(self, viewer, sid, after, before, limit):
+        bound, direction = ("<", "DESC") if before is not None else (">", "ASC")
+        cursor = before if before is not None else after or 0
+        with connection(self.path) as db:
+            rows = db.execute(
+                f"""SELECT m.payload FROM federation_direct_messages m
+                    JOIN federation_direct_sessions s ON s.id=m.session_id
+                    WHERE s.id=? AND s.local_user_id=? AND m.confirmed=1
+                    AND position {bound} ? ORDER BY position {direction} LIMIT ?""",
+                (sid, viewer.user.user_id, cursor, limit + 1),
+            ).fetchall()
+        items = [
+            self.direct_message(viewer, DirectMessage.model_validate_json(row[0]))
+            for row in rows[:limit]
+        ]
+        if items:
+            cursor = items[-1]["position"]
+        if before is not None:
+            items.reverse()
+        return {"items": items, "next_position": cursor, "has_more": len(rows) > limit}
+
+    def _native_group_history(self, viewer, ref, after, before, limit, association):
+        bound, direction = ("<", "DESC") if before is not None else (">", "ASC")
+        cursor = before if before is not None else after or 0
+        with connection(self.path) as db:
+            membership = chat_store.active_membership(db, viewer.account, ref.group_id)
+            rows = db.execute(
+                f"""SELECT * FROM (
+                       SELECT position,payload,0 AS projected FROM messages WHERE conversation_id=?
+                       UNION ALL
+                       SELECT position,payload,1 FROM federation_group_messages
+                       WHERE group_id=? AND position>?
+                    ) WHERE position {bound} ? ORDER BY position {direction} LIMIT ?""",
+                (
+                    ref.group_id,
+                    ref.group_id,
+                    membership["history_through"],
+                    cursor,
+                    limit + 1,
+                ),
+            ).fetchall()
+            native = {
+                item["id"]: item
+                for item in (
+                    json.loads(row["payload"])
+                    for row in rows[:limit]
+                    if not row["projected"]
+                )
+            }
+            chat_queries.project_messages(
+                db, viewer.account, native.values(), association
+            )
+        items = []
+        for row in rows[:limit]:
+            if row["projected"]:
+                item = FederatedGroupMessage.model_validate_json(row["payload"])
+                quote = self._quote(viewer, ref, item)
+                items.append(self.group_message(viewer, ref, item, quote))
+            else:
+                item = native[json.loads(row["payload"])["id"]]
+                items.append(self.native_message(viewer, item))
+        if items:
+            cursor = items[-1]["position"]
+        if before is not None:
+            items.reverse()
+        return {"items": items, "next_position": cursor, "has_more": len(rows) > limit}
+
+    def _quote(self, viewer, ref, item):
+        if not item.reply_to:
+            return None
+        with connection(self.path) as db:
+            if ref.instance_id == viewer.user.instance_id:
+                row = db.execute(
+                    """SELECT payload FROM federation_group_messages
+                       WHERE group_id=? AND id=?""",
+                    (ref.group_id, item.reply_to),
+                ).fetchone()
+                projecting_native = row is None
+                if projecting_native:
+                    row = db.execute(
+                        """SELECT m.*,u.federation_id AS local_author FROM messages m
+                           LEFT JOIN users u ON u.account=m.sender
+                           WHERE m.conversation_id=? AND m.id=?""",
+                        (ref.group_id, item.reply_to),
+                    ).fetchone()
+            else:
+                projecting_native = False
+                row = db.execute(
+                    f"""SELECT payload FROM {_APP_HISTORY}
+                       WHERE viewer_id=? AND group_instance=? AND group_id=?
+                       AND json_extract(payload,'$.id')=?""",
+                    (viewer.user.user_id, ref.instance_id, ref.group_id, item.reply_to),
+                ).fetchone()
+            if row is None:
+                return None
+            if projecting_native:
+                from .federation_group_chat import _legacy_message
+
+                return _legacy_message(db, viewer.user.instance_id, row)
+            return FederatedGroupMessage.model_validate_json(row["payload"])
+
+    def history(
+        self, account, id, after=None, before=None, limit=50, association=False
+    ):
+        viewer = self.directory.viewer(account)
+        if after is not None and before is not None:
+            fail(422, "validation_error")
+        if is_projected_direct(id):
+            peer = self.direct_peer(viewer, id)
+            return {
+                **self._direct_history(viewer, id[3:], after, before, limit),
+                "send_capability": self.direct_capability(peer),
+            }
+        if id.startswith("dm:"):
+            result = chat_queries.history(
+                self.path, account, id, after, before, limit, association
+            )
+            result["items"] = [
+                self.native_message(viewer, item) for item in result["items"]
+            ]
+            return {**result, "send_capability": AVAILABLE}
+        ref = self.directory.resolve_group(viewer, id)
+        if ref.instance_id == viewer.user.instance_id:
+            page = self._native_group_history(
+                viewer, ref, after, before, limit, association
+            )
+            return {**page, "send_capability": AVAILABLE}
+
+        query = GroupHistoryQuery(
+            group=ref,
+            after_position=after,
+            before_position=before,
+            limit=min(limit, 20),
+        )
+        access = self.directory.group_access(viewer, ref)
+        reason = access.capability["reason"]
+        if reason == "dissolved":
+            fail(404, "not_found")
+        if (
+            access.grant is not None
+            and access.grant["revision"] > 0
+            and not access.grant["active"]
+        ):
+            return self._archived_group_page(viewer, ref, query, access.capability)
+        if reason not in _CACHE_ACCESS:
+            try:
+                data = self.chat.group_history(account, query)
+            except ContractError as error:
+                if error.status == 404:
+                    current = self.directory.group_access(viewer, ref)
+                    if (
+                        current.grant is not None
+                        and current.grant["revision"] > 0
+                        and not current.grant["active"]
+                    ):
+                        return self._archived_group_page(
+                            viewer, ref, query, current.capability
+                        )
+                if error.status not in _TRANSPORT_FAILURE and error.body["error"][
+                    "code"
+                ] not in ("peer_required", "pairing_changed"):
+                    raise
+                self.mark_unreachable(viewer, ref, access.grant)
+            else:
+                return self._remote_group_page(viewer, ref, data, AVAILABLE)
+
+        data = self.recovery.cached_history(account, query)
+        access = self.directory.group_access(viewer, ref)
+        return self._remote_group_page(viewer, ref, data, access.capability)
+
+    def _archived_group_page(self, viewer, ref, query, capability):
+        bound, direction = (
+            ("<", "DESC") if query.before_position is not None else (">", "ASC")
+        )
+        cursor = (
+            query.before_position
+            if query.before_position is not None
+            else query.after_position or 0
+        )
+        with connection(self.path) as db:
+            rows = db.execute(
+                f"""SELECT a.payload FROM chat_app_group_archive a
+                    JOIN federation_group_cache_grants g USING(viewer_id,group_instance,group_id)
+                    WHERE (a.viewer_id,a.group_instance,a.group_id)=(?,?,?)
+                    AND g.active=0 AND a.position {bound} ? ORDER BY a.position {direction} LIMIT ?""",
+                (
+                    viewer.user.user_id,
+                    ref.instance_id,
+                    ref.group_id,
+                    cursor,
+                    query.limit + 1,
+                ),
+            ).fetchall()
+        entries = [
+            FederatedGroupMessage.model_validate_json(row["payload"])
+            for row in rows[: query.limit]
+        ]
+        if entries:
+            cursor = entries[-1].position
+        if query.before_position is not None:
+            entries.reverse()
+        quotes = {entry.id: entry for entry in entries}
+        return {
+            "items": [
+                self.group_message(
+                    viewer,
+                    ref,
+                    entry,
+                    quotes.get(entry.reply_to) or self._quote(viewer, ref, entry),
+                )
+                for entry in entries
+            ],
+            "next_position": cursor,
+            "has_more": len(rows) > query.limit,
+            "send_capability": capability,
+        }
+
+    def _remote_group_page(self, viewer, ref, data, capability):
+        quotes = {item.id: item for item in data.items}
+        return {
+            "items": [
+                self.group_message(
+                    viewer,
+                    ref,
+                    item,
+                    quotes.get(item.reply_to) or self._quote(viewer, ref, item),
+                )
+                for item in data.items
+            ],
+            "next_position": data.next_position,
+            "has_more": data.has_more,
+            "send_capability": capability,
+        }
+
+    def mark_unreachable(self, viewer, ref, grant):
+        if grant is None:
+            return
+        with connection(self.path, write=True) as db:
+            db.execute(
+                """UPDATE federation_group_cache_grants SET reachable=0
+                   WHERE viewer_id=? AND group_instance=? AND group_id=?
+                   AND active=1 AND revision=? AND verified_generation IS ?
+                   AND retry_at=?""",
+                (
+                    viewer.user.user_id,
+                    ref.instance_id,
+                    ref.group_id,
+                    grant["revision"],
+                    grant["verified_generation"],
+                    grant["retry_at"],
+                ),
+            )
+
+    def _remote_draft(self, viewer, body, outgoing_media):
+        if isinstance(body, AppSendAttachment):
+            metadata = outgoing_media(body.media_id)
+            return (
+                "[附件]",
+                [],
+                GroupPresentation(
+                    kind="attachment", segments=[{"type": "media", "media": metadata}]
+                ),
+            )
+        segments = []
+        mentions = {}
+        for part in body.content:
+            if part.type == "image":
+                media = outgoing_media(part.media_id)
+                segments.append(
+                    {
+                        "type": "media",
+                        "media": media,
+                        "markdown_source": part.markdown_source,
+                    }
+                )
+                continue
+            if part.type == "mention":
+                card = self._mention_card(viewer, part.account, part.user_id)
+                mentions[user_id(card.user)] = card.user
+                segments.append(
+                    {"type": "text", "text": "@" + card.username, "mention": card.user}
+                )
+                continue
+            if not part.mentions:
+                segments.append({"type": "text", "text": part.text})
+                continue
+            text = part.text.encode("utf-16-le")
+            offset = 0
+            for mention in part.mentions:
+                card = self._mention_card(viewer, mention.account, mention.user_id)
+                mentions[user_id(card.user)] = card.user
+                start, end = mention.start * 2, mention.end * 2
+                if offset < start:
+                    segments.append(
+                        {"type": "text", "text": text[offset:start].decode("utf-16-le")}
+                    )
+                segments.append(
+                    {"type": "text", "text": "@" + card.username, "mention": card.user}
+                )
+                offset = end
+            if offset < len(text):
+                segments.append(
+                    {"type": "text", "text": text[offset:].decode("utf-16-le")}
+                )
+        for account in body.mentioned_accounts:
+            card = self._mention_card(viewer, account, None)
+            mentions[user_id(card.user)] = card.user
+        if len(segments) > 300 or len(mentions) > 100:
+            fail(422, "validation_error")
+        value = "".join(part.get("text", "[图片]") for part in segments)
+        presentation = (
+            GroupPresentation(body_format=body.body_format, segments=segments)
+            if body.body_format
+            or len(value) > 1600
+            or any(part["type"] == "media" or part.get("mention") for part in segments)
+            else None
+        )
+        return value[:1600], list(mentions.values()), presentation
+
+    def _mention_card(self, viewer, account, id):
+        if id:
+            return self.directory.selected_user(viewer, id)
+        return self.chat._viewer(viewer.user.instance_id, account)
+
+    def _native_send_request(self, viewer, body, id, peer):
+        model = (
+            native_contract.SendAttachment
+            if isinstance(body, AppSendAttachment)
+            else native_contract.SendMessage
+        )
+        payload = body.model_dump(exclude={"target_account", "conversation"})
+        for part in payload.get("content", []):
+            if target := part.pop("user_id", None):
+                part["account"] = self._mention_card(
+                    viewer, part["account"], target
+                ).account
+            for selection in part.get("mentions") or ():
+                if target := selection.pop("user_id", None):
+                    selection["account"] = self._mention_card(
+                        viewer, selection["account"], target
+                    ).account
+        return model.model_validate(
+            {
+                **payload,
+                **(
+                    {"target_account": peer}
+                    if peer
+                    else {"conversation": chat_store.group_ref(id)}
+                ),
+            }
+        )
+
+    def _needs_group_adapter(self, viewer, body, ref):
+        if ref.instance_id != viewer.user.instance_id:
+            return True
+        if not isinstance(body, AppSendAttachment):
+            for part in body.content:
+                targets = (
+                    (part,)
+                    if part.type == "mention"
+                    else getattr(part, "mentions", None) or ()
+                )
+                if any(
+                    selection.user_id
+                    and self._mention_card(
+                        viewer, selection.account, selection.user_id
+                    ).user.instance_id
+                    != viewer.user.instance_id
+                    for selection in targets
+                ):
+                    return True
+        with connection(self.path) as db:
+            return (
+                body.reply_to_message_id
+                and db.execute(
+                    "SELECT 1 FROM federation_group_messages WHERE group_id=? AND id=?",
+                    (ref.group_id, body.reply_to_message_id),
+                ).fetchone()
+                is not None
+            )
+
+    def send(self, account, body, association=False):
+        viewer = self.directory.viewer(account)
+        id = (
+            body.conversation.id
+            if body.conversation
+            else direct_id(account, body.target_account)
+        )
+        if is_projected_direct(id):
+            peer = self.direct_peer(viewer, id)
+            capability = self.direct_capability(peer)
+            if not capability["can_send"]:
+                raise SendDenied(capability)
+            text, _, presentation = self._remote_draft(
+                viewer,
+                body,
+                lambda mid: self.media.direct.outgoing(viewer, id[3:], mid),
+            )
+            try:
+                self.directory.user_card(viewer.user.instance_id, peer)
+                result = self.chat.direct_send(
+                    account,
+                    DirectSend(
+                        peer=peer,
+                        client_nonce=body.client_nonce,
+                        text=text,
+                        reply_to=body.reply_to_message_id,
+                        presentation=presentation,
+                    ),
+                )
+            except ContractError as error:
+                if error.status in _TRANSPORT_FAILURE:
+                    raise SendDenied(disabled("unreachable")) from None
+                if error.body["error"]["code"] in ("peer_required", "pairing_changed"):
+                    raise SendDenied(
+                        self.direct_capability(peer)
+                        if not self.recovery._generation(peer.instance_id)
+                        else disabled("checking")
+                    ) from None
+                raise
+            return self.direct_message(viewer, result.message)
+        if id.startswith("dm:"):
+            with connection(self.path) as db:
+                peer = chat_store.direct_peer(db, account, id)
+            return self.native_message(
+                viewer,
+                chat.submit(
+                    self.path,
+                    account,
+                    self._native_send_request(viewer, body, id, peer),
+                    self.clock,
+                    association,
+                ),
+            )
+        ref = self.directory.resolve_group(viewer, id)
+        access = self.directory.group_access(viewer, ref)
+        if not access.capability["can_send"]:
+            raise SendDenied(access.capability)
+        if not self._needs_group_adapter(viewer, body, ref):
+            try:
+                return self.native_message(
+                    viewer,
+                    chat.submit(
+                        self.path,
+                        account,
+                        self._native_send_request(viewer, body, id, None),
+                        self.clock,
+                        association,
+                    ),
+                )
+            except ContractError as error:
+                latest = self.directory.group_access(viewer, ref).capability
+                if error.status == 404 and not latest["can_send"]:
+                    raise SendDenied(latest) from None
+                raise
+
+        generation = self.recovery._generation(ref.instance_id)
+        try:
+            text, mentions, presentation = self._remote_draft(
+                viewer, body, lambda mid: self.media.outgoing(viewer, access, mid)
+            )
+            draft = GroupSend(
+                group=ref,
+                client_nonce=body.client_nonce,
+                text=text,
+                reply_to=body.reply_to_message_id,
+                mentions=mentions,
+                presentation=presentation,
+            )
+            item = self.chat.group_delivery(
+                account,
+                draft,
+                access.grant["revision"] if access.grant else None,
+                generation=access.grant["verified_generation"]
+                if access.grant
+                else None,
+            )
+        except ContractError as error:
+            code = error.body["error"]["code"]
+            if error.status in _TRANSPORT_FAILURE:
+                self.mark_unreachable(viewer, ref, access.grant)
+                raise SendDenied(disabled("unreachable")) from None
+            if code in ("peer_required", "pairing_changed"):
+                reason = (
+                    "unpaired"
+                    if self.recovery._generation(ref.instance_id) is None
+                    else "checking"
+                )
+                raise SendDenied(disabled(reason)) from None
+            if error.status == 404 or code == "group_grant_changed":
+                try:
+                    self.chat.group_history(
+                        account, GroupHistoryQuery(group=ref, limit=1)
+                    )
+                except ContractError:
+                    latest = self.directory.group_access(viewer, ref).capability
+                    if not latest["can_send"]:
+                        raise SendDenied(latest) from None
+            raise
+        if access.grant:
+            from bb_auth_contract.federation_chat import GroupGrant
+
+            self.chat.group.cache(
+                viewer.user,
+                ref,
+                GroupGrant(
+                    active=True,
+                    revision=access.grant["revision"],
+                    visible_after=access.grant["visible_after"],
+                ),
+                [item],
+                generation=generation,
+            )
+        return self.group_message(viewer, ref, item, self._quote(viewer, ref, item))
+
+    def locate(self, viewer, message_id):
+        with connection(self.path) as db:
+            row = db.execute(
+                "SELECT conversation_id, position FROM messages WHERE id=?",
+                (message_id,),
+            ).fetchone()
+            if row:
+                return row["conversation_id"], row["position"]
+            row = db.execute(
+                """SELECT m.session_id,m.position FROM federation_direct_messages m
+                   JOIN federation_direct_sessions s ON s.id=m.session_id
+                   WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?""",
+                (message_id, viewer.user.user_id),
+            ).fetchone()
+            if row:
+                return "dm:" + row["session_id"], row["position"]
+            row = db.execute(
+                "SELECT group_id,position FROM federation_group_messages WHERE id=?",
+                (message_id,),
+            ).fetchone()
+            if row:
+                return row["group_id"], row["position"]
+            row = db.execute(
+                f"""SELECT group_id,group_instance,position FROM {_APP_HISTORY}
+                   WHERE viewer_id=? AND json_extract(payload,'$.id')=?""",
+                (viewer.user.user_id, message_id),
+            ).fetchone()
+        if row:
+            ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
+            return group_address(viewer.user.instance_id, ref), row["position"]
+        fail(404, "not_found")
+
+    def _anchor(self, account, message_id, association):
+        viewer = self.directory.viewer(account)
+        id, position = self.locate(viewer, message_id)
+        page = self.history(
+            account, id, after=position - 1, limit=1, association=association
+        )
+        for item in page["items"]:
+            if item["id"] == message_id:
+                return id, item
+        fail(404, "not_found")
+
+    def message(self, account, message_id, association):
+        return self._anchor(account, message_id, association)[1]
+
+    def context(self, account, message_id, before_limit, after_limit, association):
+        id, anchor = self._anchor(account, message_id, association)
+        position = anchor["position"]
+        before = self._context_side(
+            account, id, position, before_limit, association, before=True
+        )
+        after = self._context_side(
+            account, id, position, after_limit, association, before=False
+        )
+        items = [*before["items"], anchor, *after["items"]]
+        missing = []
+        truncated = False
+        for first, second in itertools.pairwise(items):
+            left, right = first["position"] + 1, second["position"]
+            room = 100 - len(missing)
+            missing.extend(range(left, min(right, left + room)))
+            truncated |= right - left > room
+        if id.startswith("group:"):
+            target = {"conversation": chat_store.group_ref(id)}
+        elif is_projected_direct(id):
+            target = {
+                "peer_account": anchor["target_account"]
+                if anchor["sender_id"] == user_id(self.directory.viewer(account).user)
+                else anchor["sender_account"]
+            }
+        else:
+            with connection(self.path) as db:
+                target = {"peer_account": chat_store.direct_peer(db, account, id)}
+        return {
+            **target,
+            "anchor_message_id": message_id,
+            "range": {
+                "start_position": items[0]["position"],
+                "end_position": items[-1]["position"],
+            },
+            "before_has_more": before["has_more"],
+            "after_has_more": after["has_more"],
+            "missing_positions": missing,
+            "missing_truncated": truncated,
+            "reply_relations": "inline",
+            "items": items,
+        }
+
+    def _context_side(self, account, id, position, limit, association, *, before):
+        items = []
+        cursor = position
+        bound = "before" if before else "after"
+        while True:
+            page = self.history(
+                account,
+                id,
+                limit=max(1, limit - len(items)),
+                association=association,
+                **{bound: cursor},
+            )
+            if limit == 0:
+                return {"items": [], "has_more": bool(page["items"])}
+            if before:
+                items[:0] = page["items"]
+            else:
+                items.extend(page["items"])
+            if len(items) >= limit or not page["has_more"] or not page["items"]:
+                return {"items": items, "has_more": page["has_more"]}
+            cursor = page["next_position"]
+
+    def conversations(self, account, after, limit, association):
+        viewer = self.directory.viewer(account)
+        local = viewer.user.instance_id
+        native = chat_queries.conversations(
+            self.path, account, after, limit, association, shared=True
+        )
+        with connection(self.path) as db:
+            db.create_function(
+                "app_group_address",
+                2,
+                projected_group_id,
+                deterministic=True,
+            )
+            remote_groups = db.execute(
+                f"""SELECT g.*,app_group_address(g.group_instance,g.group_id) AS address,
+                   (SELECT max(c.position) FROM {_APP_HISTORY} c
+                    WHERE (c.viewer_id,c.group_instance,c.group_id)=(g.viewer_id,g.group_instance,g.group_id)) AS last
+                   FROM federation_group_cache_grants g
+                   WHERE viewer_id=? AND revision>0 AND address>?
+                   ORDER BY address LIMIT ?""",
+                (viewer.user.user_id, after, limit + 1),
+            ).fetchall()
+            remote_direct = db.execute(
+                """SELECT s.*,m.payload,'dm:'||s.id AS address
+                   FROM federation_direct_sessions s JOIN federation_direct_messages m
+                   ON m.session_id=s.id AND m.position=(
+                       SELECT max(position) FROM federation_direct_messages
+                       WHERE session_id=s.id AND confirmed=1)
+                   WHERE s.local_user_id=? AND address>? ORDER BY address LIMIT ?""",
+                (viewer.user.user_id, after, limit + 1),
+            ).fetchall()
+        merged = [
+            *((row["conversation"]["id"], "local", row) for row in native["items"]),
+            *((row["address"], "direct", row) for row in remote_direct),
+            *((row["address"], "group", row) for row in remote_groups),
+        ]
+        merged.sort(key=lambda item: item[0])
+        result = []
+        for address, kind, row in merged[:limit]:
+            if kind == "local":
+                if "peer_account" in row:
+                    card = self.chat._viewer(local, row["peer_account"])
+                    display = self.directory.display_card(card, local)
+                    row.update(
+                        last_message=self.native_message(viewer, row["last_message"]),
+                        peer_user_id=user_id(card.user),
+                        avatar_url=display["avatar_url"],
+                        avatar_version=display["avatar_version"],
+                    )
+                else:
+                    ref = GroupRef(instance_id=local, group_id=address)
+                    page = self._native_group_history(
+                        viewer, ref, None, row["latest_position"] + 1, 1, association
+                    )
+                    if page["items"]:
+                        row["last_message"] = page["items"][0]
+                        row["last_activity_at"] = row["last_message"]["created_at"]
+                result.append({**row, "send_capability": AVAILABLE})
+            elif kind == "direct":
+                peer = UserRef(
+                    instance_id=row["peer_instance"], user_id=row["peer_user_id"]
+                )
+                card = self.directory.user_card(local, peer)
+                account_number = card.account if card else "10000000"
+                last = self.direct_message(
+                    viewer, DirectMessage.model_validate_json(row["payload"])
+                )
+                result.append(
+                    {
+                        "conversation": {"id": address, "type": "direct"},
+                        "peer_account": account_number,
+                        "peer_user_id": user_id(peer),
+                        "display_name": card.username if card else "未知用户",
+                        "avatar_url": "",
+                        "avatar_version": avatars.default_version(account_number),
+                        "last_message": last,
+                        "last_activity_at": last["created_at"],
+                        "latest_position": last["position"],
+                        "send_capability": self.direct_capability(peer),
+                    }
+                )
+            else:
+                ref = GroupRef(
+                    instance_id=row["group_instance"], group_id=row["group_id"]
+                )
+                profile = self.directory.group_profile(viewer, ref)
+                last = None
+                if row["last"] and profile["send_capability"]["reason"] != "checking":
+                    with connection(self.path) as db:
+                        cached = db.execute(
+                            f"""SELECT payload FROM {_APP_HISTORY} WHERE
+                               (viewer_id,group_instance,group_id,position)=(?,?,?,?)""",
+                            (
+                                viewer.user.user_id,
+                                ref.instance_id,
+                                ref.group_id,
+                                row["last"],
+                            ),
+                        ).fetchone()
+                    if cached:
+                        item = FederatedGroupMessage.model_validate_json(
+                            cached["payload"]
+                        )
+                        last = self.group_message(
+                            viewer, ref, item, self._quote(viewer, ref, item)
+                        )
+                result.append(
+                    {
+                        "conversation": profile["conversation"],
+                        "display_name": profile["name"],
+                        "group_number": profile["group_number"],
+                        "avatar_url": profile["avatar_url"],
+                        "avatar_version": profile["avatar_version"],
+                        "last_message": last,
+                        "last_activity_at": last["created_at"]
+                        if last
+                        else "1970-01-01T00:00:00Z",
+                        "latest_position": row["last"] or row["visible_after"],
+                        "history_through": row["visible_after"],
+                        "membership_revision": row["revision"],
+                        "send_capability": profile["send_capability"],
+                    }
+                )
+        more = len(merged) > limit or native["next_cursor"] is not None
+        return {"items": result, "next_cursor": merged[limit - 1][0] if more else None}
+
+    def contacts(self, account, cursor, limit):
+        viewer = self.directory.viewer(account)
+        local = viewer.user.instance_id
+        if cursor and not re.fullmatch(r"[1-9][0-9]{7}_[a-f0-9]{64}", cursor):
+            fail(422, "invalid_cursor")
+        previous = int(cursor[:8]) - 1 if cursor else 0
+        with connection(self.path) as db:
+            rows = db.execute(
+                f"""SELECT a.*,{chat_queries._ACCOUNT_ONLINE} AS online
+                    FROM users a WHERE a.deleted_at IS NULL AND a.account!=? AND account>?
+                    ORDER BY account LIMIT ?""",
+                (self.clock(), account, str(previous) if cursor else "", limit + 2),
+            ).fetchall()
+            sessions = db.execute(
+                """SELECT s.*,m.payload FROM federation_direct_sessions s JOIN federation_direct_messages m
+                   ON m.session_id=s.id AND m.position=(
+                       SELECT max(position) FROM federation_direct_messages WHERE session_id=s.id AND confirmed=1)
+                   WHERE s.local_user_id=?""",
+                (viewer.user.user_id,),
+            ).fetchall()
+            native = [
+                (
+                    UserRef(instance_id=local, user_id=row["federation_id"]),
+                    chat_queries.user_card(row),
+                    chat_queries.latest_direct_message(db, account, row["account"]),
+                )
+                for row in rows
+            ]
+        data = []
+        remember = []
+        for ref, card, message in native:
+            remember.append(
+                UserCard(user=ref, account=card["account"], username=card["username"])
+            )
+            if message:
+                message = self.native_message(viewer, message)
+            data.append((ref, card, message, direct_id(account, card["account"])))
+        self.directory.remember_people(remember)
+        for entry in sessions:
+            ref = UserRef(
+                instance_id=entry["peer_instance"], user_id=entry["peer_user_id"]
+            )
+            card = self.directory.user_card(local, ref)
+            display = (
+                self.directory.display_card(card, local)
+                if card
+                else {
+                    "account": "10000000",
+                    "username": "未知用户",
+                    "presence": "offline",
+                    "avatar_url": "",
+                    "avatar_version": avatars.default_version(user_id(ref)),
+                }
+            )
+            item = self.direct_message(
+                viewer, DirectMessage.model_validate_json(entry["payload"])
+            )
+            data.append((ref, display, item, "dm:" + entry["id"]))
+        keyed = {}
+        for ref, display, item, id in data:
+            opaque = user_id(ref)
+            key = display["account"] + "_" + opaque
+            if not cursor or key > cursor:
+                keyed[key] = {
+                    **display,
+                    "user_id": opaque,
+                    "conversation": {"type": "direct", "id": id},
+                    "last_contact_at": item["created_at"] if item else None,
+                    "last_message": {
+                        "id": item["id"],
+                        "sender_account": item["sender_account"],
+                        "sender_username": item["sender_username"],
+                        "preview_body": chat.preview(item),
+                    }
+                    if item
+                    else None,
+                }
+        keys = sorted(keyed)
+        return {
+            "items": [keyed[key] for key in keys[:limit]],
+            "next_cursor": keys[limit - 1] if len(keys) > limit else None,
+        }

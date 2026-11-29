@@ -1,0 +1,255 @@
+"""Application-facing chat endpoints backed by local and peer chat services."""
+
+import base64
+from typing import Annotated
+
+from bb_auth_contract import ErrorResponse
+from bb_auth_contract.chat import Account, Media, OpaqueId
+from bb_auth_contract.chat_alerts import AlertCounts, AlertPage
+from bb_auth_contract.chat_app import (
+    APP_CONVERSATION_PATTERN,
+    POST,
+    PREFIX,
+    AppAlertQuery,
+    AppAlertSummaryPage,
+    AppAlertSummaryQuery,
+    AppConversationId,
+    AppConversationPage,
+    AppHistoryPage,
+    AppMarkAlertsSeen,
+    AppMessageContext,
+    AppSendAttachment,
+    AppSendMessage,
+    AppUserPage,
+    Message,
+    SendUnavailable,
+    UserIdentity,
+)
+from bb_auth_contract.chat_association import HEADER, VERSION
+from bb_auth_contract.chat_query import MessageId
+from bb_auth_contract.conversation import GroupConversationId
+from bb_auth_contract.federation_directory import FederatedGroupTarget
+from bb_auth_contract.media import MediaVariant
+from fastapi import Depends, File, Form, Header, Query, Request, Response, UploadFile
+
+from .chat_app_alerts import AppAlerts
+from .chat_app_directory import SendDenied
+from .chat_app_ids import user_id
+from .chat_app_media import AppMedia
+from .chat_app_messages import AppMessages, is_projected_direct
+
+
+def install(app, current_session, no_query, directory, notices, native_media):
+    media = AppMedia(directory, *native_media)
+    messages = AppMessages(directory, media)
+    alerts = AppAlerts(directory, messages)
+    auth = Depends(current_session)
+    errors = {
+        code: {"model": ErrorResponse} for code in (401, 403, 404, 409, 415, 422, 503)
+    }
+    send_errors = {**errors, 409: {"model": ErrorResponse | SendUnavailable}}
+
+    def association_format(
+        response: Response,
+        version: Annotated[str | None, Header(alias=HEADER)] = None,
+    ):
+        enabled = version == VERSION
+        if enabled:
+            response.headers[HEADER] = VERSION
+        return enabled
+
+    association = Depends(association_format)
+
+    @app.get(PREFIX + "/me", response_model=UserIdentity, responses=errors)
+    def me(identity=auth):
+        viewer = directory.viewer(identity["account"])
+        directory.remember_people([viewer])
+        return {"user_id": user_id(viewer.user)}
+
+    @app.get(
+        PREFIX + "/conversations", response_model=AppConversationPage, responses=errors
+    )
+    def conversations(
+        after_id: str = Query("", pattern=APP_CONVERSATION_PATTERN[:-1] + "?$"),
+        limit: int = Query(50, ge=1, le=100),
+        identity=auth,
+        associated=association,
+    ):
+        account = identity["account"]
+        notices.refresh_pending(account)
+        return messages.conversations(account, after_id, limit, associated)
+
+    @app.get(
+        PREFIX + "/conversations/{conversation_id}/messages",
+        response_model=AppHistoryPage,
+        responses=errors,
+    )
+    def history(
+        conversation_id: AppConversationId,
+        after_position: int | None = Query(None, ge=0, le=9007199254740991),
+        before_position: int | None = Query(None, ge=1, le=9007199254740991),
+        limit: int = Query(50, ge=1, le=100),
+        identity=auth,
+        associated=association,
+    ):
+        return messages.history(
+            identity["account"],
+            conversation_id,
+            after_position,
+            before_position,
+            limit,
+            associated,
+        )
+
+    @app.get(PREFIX + "/users", response_model=AppUserPage, responses=errors)
+    def contacts(
+        cursor: OpaqueId | None = None,
+        limit: int = Query(50, ge=1, le=100),
+        identity=auth,
+    ):
+        return messages.contacts(identity["account"], cursor, limit)
+
+    @app.post(PREFIX + "/messages", response_model=Message, responses=send_errors)
+    def send(body: AppSendMessage, identity=auth, associated=association):
+        return messages.send(identity["account"], body, associated)
+
+    @app.post(
+        PREFIX + "/messages/attachments", response_model=Message, responses=send_errors
+    )
+    def attach(body: AppSendAttachment, identity=auth, associated=association):
+        return messages.send(identity["account"], body, associated)
+
+    @app.get(
+        PREFIX + "/messages/{message_id}", response_model=Message, responses=errors
+    )
+    def message(message_id: MessageId, identity=auth, associated=association):
+        return messages.message(identity["account"], message_id, associated)
+
+    @app.get(
+        PREFIX + "/messages/{message_id}/context",
+        response_model=AppMessageContext,
+        responses=errors,
+    )
+    def context(
+        message_id: MessageId,
+        before_limit: int = Query(10, ge=0, le=49),
+        after_limit: int = Query(10, ge=0, le=49),
+        identity=auth,
+        associated=association,
+    ):
+        return messages.context(
+            identity["account"], message_id, before_limit, after_limit, associated
+        )
+
+    @app.post(
+        PREFIX + "/media",
+        response_model=Media,
+        responses={**send_errors, 413: {"model": ErrorResponse}},
+    )
+    def upload(
+        file: Annotated[UploadFile, File()],
+        target_account: Annotated[Account | None, Form()] = None,
+        conversation_id: Annotated[AppConversationId | None, Form()] = None,
+        cover_media_id: Annotated[OpaqueId | None, Form()] = None,
+        identity=auth,
+    ):
+        viewer = directory.viewer(identity["account"])
+        if (
+            conversation_id
+            and is_projected_direct(conversation_id)
+            and target_account is None
+        ):
+            peer = messages.direct_peer(viewer, conversation_id)
+            capability = messages.direct_capability(peer)
+            if not capability["can_send"]:
+                raise SendDenied(capability)
+            return media.direct.upload(
+                viewer, file, conversation_id[3:], cover_media_id
+            )
+        return media.upload(
+            viewer, file, conversation_id, target_account, cover_media_id
+        )
+
+    @app.get(
+        PREFIX + "/media/{media_id}/metadata", response_model=Media, responses=errors
+    )
+    def metadata(media_id: OpaqueId, response: Response, identity=auth):
+        return media.metadata(identity["account"], media_id, response)
+
+    @app.get(PREFIX + "/media/{media_id}", response_class=Response, responses=errors)
+    def download(
+        media_id: OpaqueId,
+        request: Request,
+        variant: MediaVariant = "original",
+        identity=auth,
+    ):
+        return media.download(identity["account"], media_id, request, variant)
+
+    @app.get(
+        PREFIX + "/groups/{conversation_id}/avatar",
+        response_class=Response,
+        responses=errors,
+    )
+    def avatar(conversation_id: GroupConversationId, request: Request, identity=auth):
+        viewer = directory.viewer(identity["account"])
+        ref = directory.resolve_group(viewer, conversation_id)
+        data = directory.remote.avatar(viewer.account, FederatedGroupTarget(group=ref))
+        etag = '"' + data.avatar_version + '"'
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, no-cache",
+            "Vary": "Authorization",
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(
+            base64.b64decode(data.base64, validate=True),
+            media_type=data.mime_type,
+            headers=headers,
+        )
+
+    @app.post(
+        PREFIX + "/alerts/summary",
+        response_model=AppAlertSummaryPage,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def alert_summary(body: AppAlertSummaryQuery, identity=auth):
+        return alerts.summary(identity["account"], body)
+
+    @app.post(
+        PREFIX + "/alerts/list",
+        response_model=AlertPage,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def list_alerts(body: AppAlertQuery, identity=auth):
+        return alerts.details(identity["account"], body)
+
+    @app.post(
+        PREFIX + "/alerts/mark_seen",
+        response_model=AlertCounts,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def mark_alerts_seen(body: AppMarkAlertsSeen, identity=auth):
+        return alerts.mark_seen(identity["account"], body)
+
+    def bind(name, request_model):
+        handler = getattr(directory, name)
+
+        def endpoint(body: request_model, identity=auth):
+            return handler(identity["account"], body)
+
+        endpoint.__name__ = "app_" + name
+        return endpoint
+
+    for suffix, (name, request_model, response_model) in POST.items():
+        app.add_api_route(
+            PREFIX + suffix,
+            bind(name, request_model),
+            methods=["POST"],
+            response_model=response_model,
+            dependencies=[Depends(no_query)],
+            responses=errors,
+        )

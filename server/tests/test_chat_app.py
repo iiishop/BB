@@ -1,0 +1,538 @@
+"""Application HTTP across two independently started BB instances."""
+
+from contextlib import ExitStack, contextmanager
+
+from argon2 import PasswordHasher
+from test_federation import DOMAINS, Node, ingress
+from test_federation_directory import ACCOUNT, PASSWORD, SECOND, _group, _login, _pair
+from test_federation_recovery import _until
+
+from bb_server.storage import connection
+
+PREFIX = "/chat/app"
+
+
+@contextmanager
+def app_nodes(tmp_path):
+    with ingress(tmp_path) as (port, ca, routes, drops), ExitStack() as stack:
+        a, b = [Node(tmp_path, label, port, ca) for label in ("a", "b")]
+        nodes = (a, b)
+        routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
+        business = [stack.enter_context(ExitStack()) for _ in nodes]
+        api = [
+            life.enter_context(node.business()) for life, node in zip(business, nodes)
+        ]
+        admins = [stack.enter_context(node.admin()) for node in nodes]
+        password_hash = PasswordHasher().hash(PASSWORD)
+        bindings = []
+        for node, admin, domain in zip(nodes, admins, DOMAINS):
+            node.login(admin, first=True)
+            with connection(node.database, write=True) as db:
+                db.executemany(
+                    "INSERT INTO users(account,username,password) VALUES (?,?,?)",
+                    [
+                        (ACCOUNT, "同号用户" + node.root.name, password_hash),
+                        (SECOND, "第二用户" + node.root.name, password_hash),
+                    ],
+                )
+            bindings.append(node.bind(admin, domain, 0))
+        _pair(a, admins[0], b, admins[1], bindings[1])
+        assert a.database != b.database
+        assert (
+            bindings[0]["identity"]["instance_id"]
+            != bindings[1]["identity"]["instance_id"]
+        )
+        yield nodes, api, admins, bindings, routes, drops, business
+
+
+def _request(api, auth, path, body=None, *, status=200, **kwargs):
+    response = (
+        api.get(path, headers=auth, **kwargs)
+        if body is None
+        else api.post(path, headers=auth, json=body, **kwargs)
+    )
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def _chat(api, auth, path, body=None, **kwargs):
+    return _request(api, auth, PREFIX + path, body, **kwargs)
+
+
+def _send(api, auth, conversation, nonce, *, status=200, **fields):
+    return _chat(
+        api,
+        auth,
+        "/messages",
+        {
+            "conversation": conversation,
+            "client_nonce": nonce,
+            "content": [{"type": "text", "text": nonce}],
+            **fields,
+        },
+        status=status,
+    )
+
+
+def _history(api, auth, conversation, *, status=200, **bounds):
+    return _chat(
+        api,
+        auth,
+        f"/conversations/{conversation['id']}/messages",
+        status=status,
+        params=bounds,
+    )
+
+
+def _list(api, auth):
+    return _chat(api, auth, "/conversations")["items"]
+
+
+def _joined(a, b, ap, bp, ah, bh):
+    local_id = _group(a, ap, ah, "30000001", "本地测试群")
+    hosted_id = _group(b, bp, bh, "30000001", "目标测试群")
+    matches = _chat(ap, ah, "/groups/search", {"group_number": "30000001"})["items"]
+    assert [group["group_number"] for group in matches] == ["30000001"] * 2
+    remote = next(
+        item["conversation"] for item in matches if item["name"] == "目标测试群"
+    )
+    home = {"type": "group", "id": hosted_id}
+    local = {"type": "group", "id": local_id}
+    assert remote not in (home, local)
+    _chat(ap, ah, "/groups/apply", {"conversation": remote})
+    pending = _request(bp, bh, "/chat/notices/list", {"filter": "pending"})["items"]
+    application = next(item for item in pending if item["type"] == "group_application")
+    assert {action["id"] for action in application["actions"]} == {"approve", "reject"}
+    settled = _request(
+        bp,
+        bh,
+        "/chat/notices/execute_action",
+        {
+            "notification_id": application["id"],
+            "action_id": "approve",
+        },
+    )
+    assert settled["state"] == "processed"
+    _until(
+        lambda: _list(ap, ah),
+        lambda items: remote in [i["conversation"] for i in items],
+    )
+    return local, home, remote
+
+
+def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
+    with app_nodes(tmp_path) as (nodes, api, admins, bindings, routes, _, _):
+        a, b = nodes
+        ap, bp = api
+        ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        local, home, remote = _joined(a, b, ap, bp, ah, bh)
+        local_item = _send(ap, ah, local, "local")
+        first = _send(bp, bh, home, "sent-at-home")
+        answer = _send(ap, ah, remote, "sent-away", reply_to_message_id=first["id"])
+        assert (
+            _send(ap, ah, remote, "sent-away", reply_to_message_id=first["id"])
+            == answer
+        )
+        home_history = _history(bp, bh, home)
+        assert [item["id"] for item in home_history["items"]] == [
+            first["id"],
+            answer["id"],
+        ]
+        before_loss = _history(ap, ah, remote)
+        assert before_loss["send_capability"]["can_send"]
+        assert before_loss["items"][-1]["reply_to"]["message_id"] == first["id"]
+        assert (
+            _chat(ap, ah, f"/messages/{answer['id']}/context")["items"][-1]["id"]
+            == answer["id"]
+        )
+        assert _history(ap, a2, remote, status=404)["error"]["code"] == "not_found"
+        assert _history(ap, ah, local)["items"][0]["id"] == local_item["id"]
+        items = {item["conversation"]["id"]: item for item in _list(ap, ah)}
+        assert set(items[remote["id"]]) == set(items[local["id"]])
+        assert items[remote["id"]]["last_message"]["id"] == answer["id"]
+
+        host_domain = DOMAINS[1]
+        host_port = routes.pop(host_domain)
+        page = _until(
+            lambda: _history(ap, ah, remote),
+            lambda result: result["send_capability"]["reason"] == "unreachable",
+        )
+        assert [item["id"] for item in page["items"]] == [first["id"], answer["id"]]
+        denied = _send(ap, ah, remote, "reject-offline", status=409)
+        assert denied["send_capability"] == page["send_capability"]
+        assert denied["error"]["code"] == "send_unavailable"
+        routes[host_domain] = host_port
+        _until(
+            lambda: _history(ap, ah, remote),
+            lambda result: result["send_capability"]["can_send"],
+        )
+
+        a.write(
+            admins[0],
+            "/peers/unpair",
+            {"instance_id": bindings[1]["identity"]["instance_id"]},
+        )
+        page = _history(ap, ah, remote)
+        assert page["send_capability"]["reason"] == "unpaired"
+        assert [item["id"] for item in page["items"]] == [first["id"], answer["id"]]
+        assert (
+            _send(ap, ah, remote, "reject-unpaired", status=409)["send_capability"]
+            == page["send_capability"]
+        )
+        assert any(row["conversation"] == remote for row in _list(ap, ah))
+
+
+def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path):
+    with app_nodes(tmp_path) as (_, api, _, _, _, _, _):
+        ap, bp = api
+        ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        me = _chat(ap, ah, "/me")["user_id"]
+        local = _chat(ap, a2, "/users/search", {"query": ACCOUNT, "limit": 1})
+        assert local["next_cursor"]
+        other = _chat(
+            ap,
+            a2,
+            "/users/search",
+            {
+                "query": ACCOUNT,
+                "limit": 1,
+                "cursor": local["next_cursor"],
+            },
+        )
+        hit, second = local["items"][0], other["items"][0]
+        assert hit.keys() == second.keys()
+        assert hit["account"] == second["account"] == ACCOUNT
+        assert hit["user_id"] != second["user_id"]
+        assert other["next_cursor"] is None
+        search = _chat(ap, ah, "/users/search", {"query": ACCOUNT})
+        peer = search["items"][0]
+        assert peer["user_id"] != me
+        sent = _send(ap, ah, peer["conversation"], "same-account")
+        assert sent["sender_account"] == sent["target_account"] == ACCOUNT
+        assert sent["sender_id"] == me
+        assert sent["target_user_id"] == peer["user_id"]
+        assert _history(bp, bh, peer["conversation"])["items"][0]["id"] == sent["id"]
+        assert _list(bp, bh)[0]["conversation"] == peer["conversation"]
+        assert (
+            _history(ap, a2, peer["conversation"], status=404)["error"]["code"]
+            == "not_found"
+        )
+        assert any(
+            row["conversation"] == peer["conversation"]
+            for row in _chat(ap, ah, "/users")["items"]
+        )
+
+
+def _upload(api, auth, conversation, data, filename, mime):
+    response = api.post(
+        PREFIX + "/media",
+        headers=auth,
+        data={"conversation_id": conversation["id"]},
+        files={"file": (filename, data, mime)},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_application_media_survives_restart_and_syncs_deletion(tmp_path):
+    from bb_auth_contract.federation_media import CHUNK_BYTES
+
+    with app_nodes(tmp_path) as (nodes, api, _, _, routes, _, life):
+        a, b = nodes
+        ap, bp = api
+        ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        remote_bytes = bytes(range(251)) * (CHUNK_BYTES // 251 + 31)
+        upload = _upload(
+            ap, ah, remote, remote_bytes, "from-a.bin", "application/octet-stream"
+        )
+        submitted = {
+            "conversation": remote,
+            "client_nonce": "remote-attachment",
+            "media_id": upload["media_id"],
+        }
+        item = _chat(ap, ah, "/messages/attachments", submitted)
+        assert _chat(ap, ah, "/messages/attachments", submitted)["id"] == item["id"]
+        received = _history(bp, bh, home)["items"][-1]
+        assert received["attachment"]["filename"] == "from-a.bin"
+        assert received["id"] == item["id"]
+        path = PREFIX + "/media/" + received["attachment"]["media_id"]
+        assert bp.get(path, headers=bh).content == remote_bytes
+        assert ap.get(path, headers=ah).content == remote_bytes
+        restricted = ap.get(path, headers=a2)
+        assert restricted.status_code == 404, restricted.text
+        ranged = ap.get(path, headers={**ah, "Range": "bytes=5-8"})
+        assert ranged.status_code == 206
+        assert ranged.content == remote_bytes[5:9]
+
+        new_at_home = _upload(
+            bp,
+            bh,
+            home,
+            b"after the peer disconnects",
+            "from-b.bin",
+            "application/octet-stream",
+        )
+        host_port = routes.pop(DOMAINS[1])
+        added = _chat(
+            bp,
+            bh,
+            "/messages/attachments",
+            {
+                "conversation": home,
+                "client_nonce": "home-attachment",
+                "media_id": new_at_home["media_id"],
+            },
+        )
+        life[0].close()
+        ap = life[0].enter_context(a.business())
+        cached = ap.get(path, headers=ah)
+        assert cached.status_code == 200 and cached.content == remote_bytes
+        assert [entry["id"] for entry in _history(ap, ah, remote)["items"]] == [
+            item["id"]
+        ]
+        routes[DOMAINS[1]] = host_port
+        # Establish server-side catch up before any live history request.
+        _until(
+            lambda: _list(ap, ah),
+            lambda rows: any(
+                row["last_message"] and row["last_message"]["id"] == added["id"]
+                for row in rows
+            ),
+        )
+        restored = _history(ap, ah, remote)
+        assert [entry["id"] for entry in restored["items"]] == [item["id"], added["id"]]
+        assert (
+            ap.get(
+                PREFIX + "/media/" + restored["items"][-1]["attachment"]["media_id"],
+                headers=ah,
+            ).content
+            == b"after the peer disconnects"
+        )
+
+        routes.pop(DOMAINS[1])
+        _chat(bp, bh, "/groups/dissolve", {"conversation": home})
+        assert any(row["conversation"] == remote for row in _list(ap, ah))
+        routes[DOMAINS[1]] = host_port
+        _until(
+            lambda: _list(ap, ah),
+            lambda rows: all(row["conversation"] != remote for row in rows),
+        )
+        assert _history(ap, ah, remote, status=404)["error"]["code"] == "not_found"
+        assert ap.get(path, headers=ah).status_code == 404
+
+
+def test_application_invite_mentions_and_membership_revocation(tmp_path):
+    with app_nodes(tmp_path) as (nodes, api, _, _, _, _, _):
+        a, b = nodes
+        ap, bp = api
+        ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        hit = next(
+            card
+            for card in _chat(bp, bh, "/users/search", {"query": SECOND})["items"]
+            if card["username"] == "第二用户a"
+        )
+        _chat(
+            bp,
+            bh,
+            "/groups/invite",
+            {"conversation": home, "user_ids": [hit["user_id"]]},
+        )
+        pending = _request(ap, a2, "/chat/notices/list", {"filter": "pending"})["items"]
+        invite = next(row for row in pending if row["type"] == "group_invitation")
+        accepted = _request(
+            ap,
+            a2,
+            "/chat/notices/execute_action",
+            {
+                "notification_id": invite["id"],
+                "action_id": "accept",
+            },
+        )
+        assert accepted["state"] == "processed"
+        assert accepted == _request(
+            ap,
+            a2,
+            "/chat/notices/execute_action",
+            {
+                "notification_id": invite["id"],
+                "action_id": "accept",
+            },
+        )
+        assert any(row["conversation"] == remote for row in _list(ap, a2))
+        membership = _chat(
+            ap, ah, "/groups/members", {"conversation": remote, "include_counts": True}
+        )
+        member = next(
+            item for item in membership["items"] if item["user_id"] == hit["user_id"]
+        )
+        assert membership["counts"]["total"] == 3
+        mention = _send(
+            ap,
+            ah,
+            remote,
+            "mention",
+            content=[
+                {"type": "text", "text": "你好 "},
+                {
+                    "type": "mention",
+                    "account": member["account"],
+                    "user_id": member["user_id"],
+                },
+            ],
+        )
+        assert _history(ap, a2, remote)["items"][-1]["id"] == mention["id"]
+        alert = _chat(ap, a2, "/alerts/list", {"conversation_id": remote["id"]})[
+            "items"
+        ][0]
+        assert alert == {
+            "message_id": mention["id"],
+            "position": mention["position"],
+            "mention": True,
+            "reply": False,
+        }
+        summary = _chat(ap, a2, "/alerts/summary", {})["items"][0]
+        assert (
+            summary["conversation_id"] == remote["id"]
+            and summary["unread_mention_count"] == 1
+        )
+        seen = _chat(
+            ap,
+            a2,
+            "/alerts/mark_seen",
+            {"conversation_id": remote["id"], "message_ids": [mention["id"]]},
+        )
+        assert seen["unread_mention_count"] == 0
+        _history(ap, a2, remote)
+        assert not _chat(ap, a2, "/alerts/list", {"conversation_id": remote["id"]})[
+            "items"
+        ]
+
+        assert mention["content"] == [
+            {"type": "text", "text": "你好 "},
+            {"type": "mention", "text": "@第二用户a", "account": member["account"]},
+        ]
+        _chat(
+            bp,
+            bh,
+            "/groups/remove_member",
+            {"conversation": home, "user_id": member["user_id"]},
+        )
+        _until(
+            lambda: _list(ap, a2),
+            lambda rows: any(
+                row["send_capability"]["reason"] == "not_member" for row in rows
+            ),
+        )
+        denied = _send(ap, a2, remote, "removed", status=409)
+        assert denied["send_capability"]["reason"] == "not_member"
+        after_removal = _send(bp, bh, home, "after-removal")
+        old_history = _history(ap, a2, remote)
+        assert old_history["send_capability"]["reason"] == "not_member"
+        assert [item["id"] for item in old_history["items"]] == [mention["id"]]
+        assert (
+            _chat(ap, a2, f"/messages/{after_removal['id']}", status=404)["error"][
+                "code"
+            ]
+            == "not_found"
+        )
+
+
+def test_application_direct_reply_media_and_account_deletion(tmp_path):
+    with app_nodes(tmp_path) as (_, api, _, _, routes, _, _):
+        ap, bp = api
+        ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        peer = _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"][0]
+        ref = peer["conversation"]
+        text = _send(
+            ap,
+            ah,
+            ref,
+            "direct-original",
+            body_format="markdown",
+            content=[
+                {"type": "text", "text": "**hello**"},
+            ],
+        )
+        raw = b"authorized bilateral file"
+        upload = _upload(bp, bh, ref, raw, "direct.bin", "application/octet-stream")
+        payload = {
+            "conversation": ref,
+            "client_nonce": "direct-attachment",
+            "reply_to_message_id": text["id"],
+            "media_id": upload["media_id"],
+        }
+        item = _chat(bp, bh, "/messages/attachments", payload)
+        assert _chat(bp, bh, "/messages/attachments", payload) == item
+        source = PREFIX + "/media/" + item["attachment"]["media_id"]
+        items = _history(ap, ah, ref)["items"]
+        assert items[0]["body_format"] == "markdown"
+        assert items[1]["reply_to"]["message_id"] == text["id"]
+        assert items[1]["attachment"]["media_id"] == item["attachment"]["media_id"]
+        assert ap.get(source, headers=ah).content == raw
+        assert bp.get(source, headers=bh).content == raw
+        assert ap.get(source, headers=a2).status_code == 404
+
+        suspended = routes.pop(DOMAINS[1])
+        assert ap.get(source, headers=ah).content == raw
+        deleted = bp.post(
+            "/me/account/delete", headers=bh, json={"confirm_account": ACCOUNT}
+        )
+        assert deleted.status_code == 204, deleted.text
+        assert _list(ap, ah)[0]["conversation"] == ref
+        routes[DOMAINS[1]] = suspended
+        _until(
+            lambda: _list(ap, ah),
+            lambda rows: all(row["conversation"] != ref for row in rows),
+        )
+        assert ap.get(source, headers=ah).status_code == 404
+        assert _history(ap, ah, ref, status=404)["error"]["code"] in (
+            "not_found",
+            "federation_peer_deleted",
+        )
+
+
+def test_application_preserves_native_revocation(tmp_path):
+    with app_nodes(tmp_path) as ((a, _), (ap, _), _, _, _, _, _):
+        ah, a2 = _login(ap, ACCOUNT), _login(ap, SECOND)
+        ref = {"type": "group", "id": _group(a, ap, ah, "30000010", "本机群")}
+        hit = next(
+            card
+            for card in _chat(ap, ah, "/users/search", {"query": SECOND})["items"]
+            if card["username"] == "第二用户a"
+        )
+        _chat(
+            ap,
+            ah,
+            "/groups/invite",
+            {"conversation": ref, "user_ids": [hit["user_id"]]},
+        )
+        notification = _request(ap, a2, "/chat/notices/list", {"filter": "pending"})[
+            "items"
+        ][0]
+        _request(
+            ap,
+            a2,
+            "/chat/notices/execute_action",
+            {
+                "notification_id": notification["id"],
+                "action_id": "accept",
+            },
+        )
+        first = _send(ap, a2, ref, "native-before-removal")
+        assert first["id"] in [item["id"] for item in _history(ap, a2, ref)["items"]]
+        _chat(
+            ap,
+            ah,
+            "/groups/remove_member",
+            {"conversation": ref, "user_id": hit["user_id"]},
+        )
+        assert _history(ap, a2, ref, status=404)["error"]["code"] == "not_found"
+        assert (
+            _send(ap, a2, ref, "native-after-removal", status=409)["send_capability"][
+                "reason"
+            ]
+            == "not_member"
+        )
+        assert all(row["conversation"] != ref for row in _list(ap, a2))

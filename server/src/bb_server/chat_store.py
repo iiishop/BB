@@ -141,6 +141,11 @@ def set_group_membership(db, conversation_id, account, active, occurred_at):
             "DELETE FROM chat_unread_alerts WHERE conversation_id=? AND account=?",
             (conversation_id, account),
         )
+        db.execute(
+            """DELETE FROM chat_app_alerts WHERE conversation_id=?
+               AND viewer_id=(SELECT federation_id FROM users WHERE account=?)""",
+            (conversation_id, account),
+        )
     db.execute(
         """INSERT INTO events(account,conversation_id,position,occurred_at,membership_revision,active)
         VALUES (?,?,?,?,?,?)""",

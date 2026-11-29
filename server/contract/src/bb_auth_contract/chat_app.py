@@ -1,0 +1,217 @@
+"""Authenticated application chat. Peer protocol types do not cross this boundary."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from . import chat, chat_alerts, chat_query, group
+from .chat_association import AssociatedGroupMessage, AssociatedMessage
+from .conversation import CONVERSATION_PATTERN
+from .wire import Wire
+
+PREFIX = "/chat/app"
+APP_CONVERSATION_PATTERN = CONVERSATION_PATTERN[:-2] + r"|dm:[a-f0-9]{64})$"
+AppConversationId = Annotated[str, Field(pattern=APP_CONVERSATION_PATTERN)]
+UserId = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class UserIdentity(Wire):
+    user_id: UserId
+
+
+class SendCapability(Wire):
+    can_send: bool
+    reason: str | None
+    message: str | None
+
+
+class AppConversationRef(Wire):
+    type: Literal["direct", "group"]
+    id: AppConversationId
+
+    @model_validator(mode="after")
+    def canonical(self):
+        if (self.type == "group") != self.id.startswith("group:"):
+            raise ValueError("conversation type must match its id")
+        if self.id.count(":") == 2 and self.id.split(":")[1] >= self.id.split(":")[2]:
+            raise ValueError("direct conversation requires sorted distinct accounts")
+        return self
+
+
+class AppAddress(chat.SendTarget):
+    conversation: AppConversationRef | None = None
+
+
+class AppMention(chat.InlineMention):
+    user_id: UserId | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class AppMentionRange(chat.MentionRange):
+    user_id: UserId | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class AppText(chat.ComposerText):
+    mentions: list[AppMentionRange] | None = Field(default=None, min_length=1)
+
+
+class AppSendMessage(AppAddress, chat.SendMessage):
+    content: list[
+        Annotated[AppText | chat.Image | AppMention, Field(discriminator="type")]
+    ] = Field(min_length=1, max_length=100)
+
+
+class AppSendAttachment(AppAddress, chat.SendAttachment):
+    pass
+
+
+class AppDirectMessage(AssociatedMessage):
+    sender_id: UserId | None = None
+    sender_username: str | None = None
+    target_user_id: UserId | None = None
+
+
+class AppGroupMessage(AssociatedGroupMessage):
+    sender_id: UserId | None = None
+
+
+class PlainSystem(Wire):
+    type: Literal["text"] = "text"
+
+
+class AppSystemMessage(chat.SystemMessage):
+    system: Annotated[
+        chat.MemberJoined | chat.GroupRenamed | PlainSystem, Field(discriminator="type")
+    ]
+
+
+Message = AppDirectMessage | AppGroupMessage | AppSystemMessage
+
+
+class AppHistoryPage(chat.MessagePage):
+    items: list[Message]
+    send_capability: SendCapability
+
+
+class AppMessageContext(chat_query.MessageContext):
+    items: list[Message]
+
+
+class AppGroupConversation(chat_query.GroupConversation):
+    last_message: Message | None
+    send_capability: SendCapability
+
+
+class AppDirectConversation(chat_query.DirectConversation):
+    conversation: AppConversationRef
+    last_message: AppDirectMessage
+    peer_user_id: UserId
+    avatar_url: str
+    avatar_version: str
+    send_capability: SendCapability
+
+
+class AppConversationPage(Wire):
+    items: list[AppDirectConversation | AppGroupConversation]
+    next_cursor: AppConversationId | None
+
+
+class AppDirectoryUser(group.DirectoryUser, UserIdentity):
+    conversation: AppConversationRef | None
+
+
+class AppContact(chat.User, UserIdentity):
+    conversation: AppConversationRef | None
+
+
+class CursorQuery(Wire):
+    cursor: chat.OpaqueId | None = None
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class AppUserSearch(CursorQuery):
+    query: Annotated[str, Field(min_length=1, max_length=24)]
+
+
+class AppDirectoryPage(Wire):
+    items: list[AppDirectoryUser]
+    next_cursor: chat.OpaqueId | None
+
+
+class AppUserPage(Wire):
+    items: list[AppContact]
+    next_cursor: chat.OpaqueId | None
+
+
+class AppGroupProfile(group.GroupProfile):
+    send_capability: SendCapability
+
+
+class AppGroupSearchResult(Wire):
+    items: list[AppGroupProfile]
+
+
+class AppGroupMembers(group.GroupTarget, CursorQuery):
+    include_counts: bool = False
+
+
+class AppGroupMember(group.GroupMember, UserIdentity):
+    pass
+
+
+class AppGroupMemberPage(Wire):
+    items: list[AppGroupMember]
+    next_cursor: chat.OpaqueId | None
+    counts: group.GroupMemberCounts | None = None
+
+
+class AppGroupInvite(group.GroupTarget):
+    user_ids: list[UserId] = Field(min_length=1, max_length=100)
+
+
+class AppGroupRemove(group.GroupTarget, UserIdentity):
+    pass
+
+
+class SendUnavailableDetail(Wire):
+    code: Literal["send_unavailable"]
+    message: str
+    fields: list = Field(max_length=0)
+
+
+class SendUnavailable(Wire):
+    error: SendUnavailableDetail
+    send_capability: SendCapability
+
+
+POST = {
+    "/users/search": ("search_users", AppUserSearch, AppDirectoryPage),
+    "/groups/search": ("search_groups", group.GroupNumberRequest, AppGroupSearchResult),
+    "/groups/profile": ("profile", group.GroupTarget, AppGroupProfile),
+    "/groups/members": ("members", AppGroupMembers, AppGroupMemberPage),
+    "/groups/invite": ("invite", AppGroupInvite, group.GroupRequests),
+    "/groups/apply": ("apply", group.GroupTarget, group.GroupRequests),
+    "/groups/remove_member": ("remove", AppGroupRemove, AppGroupProfile),
+    "/groups/leave": ("leave", group.GroupTarget, AppGroupProfile),
+    "/groups/dissolve": ("dissolve", group.GroupTarget, AppGroupProfile),
+}
+
+
+class AppAlertSummaryQuery(chat_alerts.AlertSummaryQuery):
+    after_conversation_id: AppConversationId | None = None
+
+
+class AppAlertSummary(chat_alerts.ClientAlertSummary):
+    conversation_id: AppConversationId
+
+
+class AppAlertSummaryPage(chat_alerts.ClientAlertSummaryPage):
+    items: list[AppAlertSummary]
+    next_cursor: AppConversationId | None
+
+
+class AppAlertQuery(chat_alerts.AlertQuery):
+    conversation_id: AppConversationId
+
+
+class AppMarkAlertsSeen(chat_alerts.MarkAlertsSeen):
+    conversation_id: AppConversationId

@@ -17,9 +17,11 @@ from bb_auth_contract.federation_lifecycle import GroupDissolution
 
 from . import chat_media_gc, chat_store, groups, notices
 from .chat import fail, media_view
+from .chat_app_alerts import record_copied_group_alert, record_home_group_alerts
+from .chat_app_ids import group_address
 from .federation import payload_digest
 from .federation_directory_store import group_request
-from .federation_media import read_chunk
+from .federation_media import read_chunk, stage_group_chunk, validate_presentation
 from .federation_tombstones import (
     require_local_user,
     require_remote_group,
@@ -165,7 +167,13 @@ def _legacy_segments(db, payload):
             # A native mention already carries the display text saved at send time.
             segments.append({"type": "text", "text": part["text"]})
         elif part["media_id"] in linked:
-            segments.append({"type": "media", "media": linked[part["media_id"]]})
+            segments.append(
+                {
+                    "type": "media",
+                    "media": linked[part["media_id"]],
+                    "markdown_source": part.get("markdown_source"),
+                }
+            )
         else:
             segments.append({"type": "text", "text": "[附件]"})
     return segments
@@ -194,6 +202,7 @@ def _legacy_message(db, local, row):
         kind="text" if kind == "body" else kind,
         text=text,
         reply_to=(payload.get("reply_to") or {}).get("message_id"),
+        body_format=payload.get("body_format"),
         segments=_legacy_segments(db, payload),
     )
 
@@ -353,7 +362,7 @@ class GroupChat:
                 chat_media_gc.release(db)
         return GroupDissolution(group=body.group)
 
-    def send(self, local, body, *, expected_revision=None):
+    def send(self, local, body, *, expected_revision=None, generation="local"):
         group_id, viewer = body.group.group_id, body.viewer
         key = (group_id, *_ref_key(viewer), body.client_nonce)
         digest = payload_digest("group-message", body)
@@ -380,13 +389,17 @@ class GroupChat:
                     fail(404, "not_found")
             for target in body.mentions:
                 _require_grant(db, local, group_id, target)
+            ids = validate_presentation(db, body, grant, generation)
+            presentation = body.presentation
             item = FederatedGroupMessage(
                 id=uuid4().hex,
                 position=chat_store.next_position(db, group_id),
                 created_at=chat_store.timestamp(self.clock),
                 author=viewer,
-                kind="text",
+                kind=presentation.kind if presentation else "text",
                 text=body.text,
+                body_format=presentation.body_format if presentation else None,
+                segments=presentation.segments if presentation else None,
                 reply_to=body.reply_to,
                 mentions=body.mentions,
             )
@@ -403,7 +416,20 @@ class GroupChat:
                     item.model_dump_json(),
                 ),
             )
+            db.executemany(
+                """UPDATE chat_app_peer_uploads SET message_id=?
+                   WHERE (group_id,user_instance,user_id,id)=(?,?,?,?)""",
+                ((item.id, group_id, *_ref_key(viewer), id) for id in ids),
+            )
+            record_home_group_alerts(db, local, body, item)
             return item
+
+    def media_stage(self, local, body, generation):
+        with connection(self.path, write=True) as db:
+            grant = _require_grant(db, local, body.group.group_id, body.viewer)
+            if grant.revision != body.membership_revision:
+                fail(409, "group_grant_changed")
+            return stage_group_chunk(db, body, generation, self.clock())
 
     def history(self, local, body):
         group_id = body.group.group_id
@@ -554,6 +580,30 @@ class GroupChat:
                 or not grant.active
             ):
                 db.execute(
+                    "DELETE FROM chat_app_alerts WHERE viewer_id=? AND conversation_id=?",
+                    (viewer.user_id, group_address(viewer.instance_id, group)),
+                )
+                if prior["active"] != grant.active:
+                    db.execute(
+                        "DELETE FROM chat_app_group_archive WHERE (viewer_id,group_instance,group_id)=(?,?,?)",
+                        scope,
+                    )
+                if prior["active"] and not grant.active:
+                    # The application may show exactly the viewer's previously
+                    # authenticated copy. The old live grant is still revoked below.
+                    db.execute(
+                        """INSERT INTO chat_app_group_archive
+                           SELECT * FROM federation_group_cache
+                           WHERE (viewer_id,group_instance,group_id)=(?,?,?)""",
+                        scope,
+                    )
+                    db.execute(
+                        """INSERT INTO chat_app_archive_media
+                           SELECT * FROM chat_app_group_media
+                           WHERE (viewer_id,group_instance,group_id)=(?,?,?)""",
+                        scope,
+                    )
+                db.execute(
                     "DELETE FROM federation_group_cache WHERE viewer_id=? AND group_instance=? AND group_id=?",
                     scope,
                 )
@@ -588,8 +638,13 @@ class GroupChat:
                     name,
                 ),
             )
-            db.executemany(
-                """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)
-                   ON CONFLICT(viewer_id,group_instance,group_id,position) DO NOTHING""",
-                ((*scope, item.position, item.model_dump_json()) for item in items),
-            )
+            inserted = []
+            for item in items:
+                if db.execute(
+                    """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)
+                       ON CONFLICT(viewer_id,group_instance,group_id,position) DO NOTHING""",
+                    (*scope, item.position, item.model_dump_json()),
+                ).rowcount:
+                    inserted.append(item)
+            for item in inserted:
+                record_copied_group_alert(db, viewer, group, item)

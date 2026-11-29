@@ -18,6 +18,10 @@ from .federation_media import (
     FederationGroupSegment,
     FederationMediaChunk,
     GroupMediaQuery,
+    GroupMediaStage,
+    GroupMediaStaged,
+    GroupPresentation,
+    PeerDirectMedia,
     PeerGroupMedia,
 )
 
@@ -57,7 +61,10 @@ class GroupSend(FederatedGroupTarget):
     client_nonce: OperationId
     text: ChatText
     reply_to: OpaqueId | None = None
-    mentions: list[UserRef] = Field(default_factory=list, max_length=12)
+    mentions: list[UserRef] = Field(default_factory=list, max_length=100)
+    presentation: GroupPresentation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def unique_mentions(self):
@@ -81,6 +88,9 @@ class FederatedGroupMessage(FederationModel):
     text: str
     reply_to: OpaqueId | None = None
     mentions: list[UserRef] = Field(default_factory=list)
+    body_format: Literal["markdown"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     segments: list[FederationGroupSegment] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -138,6 +148,12 @@ class DirectTarget(FederationModel):
 class DirectDraft(FederationModel):
     client_nonce: OperationId
     text: ChatText
+    reply_to: OpaqueId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    presentation: GroupPresentation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class DirectSend(DirectTarget, DirectDraft):
@@ -157,6 +173,12 @@ class DirectMessage(FederationModel):
     sender: UserRef
     recipient: UserRef
     text: ChatText
+    reply_to: OpaqueId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    presentation: GroupPresentation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class DirectResult(FederationModel):
@@ -212,8 +234,10 @@ PEER = {
     "group-members": (PeerGroupMembers, GroupRoster),
     "group-leave": (GroupViewer, GroupGrant),
     "group-media": (PeerGroupMedia, FederationMediaChunk),
+    "group-media-stage": (GroupMediaStage, GroupMediaStaged),
     "direct-send": (PeerDirectSend, DirectResult),
     "direct-replica": (DirectMessage, DirectResult),
+    "direct-media": (PeerDirectMedia, FederationMediaChunk),
 }
 
 CLIENT = {

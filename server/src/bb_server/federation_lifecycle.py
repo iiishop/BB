@@ -3,6 +3,7 @@
 import json
 
 from bb_auth_contract import ContractError
+from bb_auth_contract.federation_directory import GroupRef
 from bb_auth_contract.federation_lifecycle import (
     PAGE_SIZE,
     AccountDeleted,
@@ -13,6 +14,7 @@ from bb_auth_contract.federation_lifecycle import (
 )
 
 from . import chat_media_gc, chat_store, groups, notices
+from .chat_app_ids import group_address
 from .federation_store import wrong_identity
 from .storage import connection
 
@@ -27,6 +29,11 @@ def _forget_target(db, kind, instance, target):
 def _retire_user(db, instance, user, now):
     key = instance, user
     db.execute("INSERT OR IGNORE INTO federation_retired_users VALUES (?,?)", key)
+    db.execute(
+        """DELETE FROM chat_app_alerts WHERE conversation_id IN (
+           SELECT 'dm:'||id FROM federation_direct_sessions WHERE peer_instance=? AND peer_user_id=?)""",
+        key,
+    )
     db.execute(
         "DELETE FROM federation_direct_sessions WHERE peer_instance=? AND peer_user_id=?",
         key,
@@ -54,7 +61,7 @@ def _retire_user(db, instance, user, now):
         chat_media_gc.release(db)
 
 
-def _dissolve_remote(db, instance, group):
+def _dissolve_remote(db, local, instance, group):
     key = instance, group.group_id
     db.execute("INSERT OR IGNORE INTO federation_dissolved_groups VALUES (?,?)", key)
     db.execute(
@@ -62,6 +69,13 @@ def _dissolve_remote(db, instance, group):
         key,
     )
     _forget_target(db, "group", *key)
+    target = GroupRef(instance_id=instance, group_id=group.group_id)
+    db.execute(
+        "DELETE FROM chat_app_alerts WHERE conversation_id=?",
+        (group_address(local, target),),
+    )
+    db.execute("DELETE FROM chat_app_uploads WHERE (group_instance,group_id)=(?,?)", key)
+    db.execute("DELETE FROM chat_app_group_pending WHERE (group_instance,group_id)=(?,?)", key)
 
 
 def _inform(db, event, now):
@@ -130,6 +144,7 @@ class Lifecycle:
         if not positions:
             return
         now = chat_store.timestamp(self.federation.clock)
+        local = self.chat._local()
         with connection(self.path, write=True) as db:
             if self._cursor(db, instance) != after:
                 return
@@ -139,7 +154,7 @@ class Lifecycle:
                     _retire_user(db, instance, event.user_id, now)
                     continue
                 if isinstance(event, GroupDissolved):
-                    _dissolve_remote(db, instance, event)
+                    _dissolve_remote(db, local, instance, event)
                 elif db.execute(
                     "SELECT 1 FROM federation_dissolved_groups WHERE instance_id=? AND group_id=?",
                     (instance, event.group_id),
@@ -165,6 +180,9 @@ class Lifecycle:
         if self.due.get(instance, 0) > current:
             return
         self.due[instance] = current + 2
+        self.sync_from(instance)
+
+    def sync_from(self, instance):
         with connection(self.path) as db:
             after = self._cursor(db, instance)
         try:
@@ -176,4 +194,4 @@ class Lifecycle:
             return
         if page.has_more:
             # Move behind other already-due peers before fetching the next page.
-            self.due[instance] = current
+            self.due[instance] = self.federation.clock()

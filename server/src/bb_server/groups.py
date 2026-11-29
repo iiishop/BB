@@ -663,7 +663,7 @@ class Groups:
             return settle(db, account, body, chat_store.timestamp(self.clock))
 
 
-def install(app, service, current_session, no_query):
+def install(app, service, current_session, no_query, app_notices=None):
     auth = Depends(current_session)
     errors = {code: {"model": ErrorResponse} for code in (401, 403, 404, 409, 422, 503)}
 
@@ -671,7 +671,14 @@ def install(app, service, current_session, no_query):
         handler = getattr(service, name)
 
         def endpoint(body: request_model, response: Response, identity=auth):
-            result = handler(identity["account"], body)
+            account = identity["account"]
+            if app_notices is not None and name == "list_notices":
+                app_notices.discover(account)
+            if app_notices is not None and name == "execute_notice_action":
+                projected = app_notices.execute(account, body)
+                if projected is not None:
+                    return projected
+            result = handler(account, body)
             if has_profile:
                 response.headers[PROFILE_REVISION_HEADER] = result.pop(
                     "profile_revision"
