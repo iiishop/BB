@@ -35,6 +35,11 @@ def collect_chunks(fetch):
             return chunk.media.model_dump(), bytes(collected)
 
 
+class MissingDirectMessage(ContractError):
+    def __init__(self):
+        super().__init__(404, "not_found", "not_found")
+
+
 class DirectAppMedia:
     def __init__(self, directory):
         self.chat = directory.chat
@@ -57,7 +62,7 @@ class DirectAppMedia:
                    ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?""",
                 (item.id, viewer.user.user_id),
             ).fetchone():
-                fail(404, "not_found")
+                raise MissingDirectMessage()
             for id, source, metadata in (
                 (mid, media.media_id, json.dumps(result)),
                 (result["cover_media_id"], cover, None),
