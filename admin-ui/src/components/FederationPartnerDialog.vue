@@ -11,18 +11,21 @@ import type { FederationBusyAction } from '../stores/federation-state';
 
 const props = defineProps<{
   peer: InstanceBinding;
+  queuedCount?: number;
   busy: FederationBusyAction;
   error: string | null;
 }>();
 
 const emit = defineEmits<{
   refresh: [domain: string, instanceId: string];
+  unpair: [instanceId: string];
   copy: [value: string, label: string];
   close: [];
 }>();
 
 const refreshDomain = ref(props.peer.domain);
 const validationError = ref('');
+const confirmUnpair = ref(false);
 const panel = ref<HTMLElement | null>(null);
 let previousFocus: HTMLElement | null = null;
 
@@ -31,6 +34,7 @@ watch(
   (next) => {
     refreshDomain.value = next;
     validationError.value = '';
+    confirmUnpair.value = false;
   },
 );
 
@@ -112,6 +116,11 @@ onBeforeUnmount(() => {
               <span class="fed-mono fed-fact__val">{{ shortFingerprint(peer.identity.instance_id) }}</span>
               <span class="fed-tag">{{ peer.revision > 1 ? '同钥换域' : '同钥' }}</span>
             </div>
+            <div class="fed-fact">
+              <span class="fed-cap">当前代际待送队列</span>
+              <span class="fed-mono fed-fact__val">{{ queuedCount ?? 0 }} 条</span>
+              <span class="fed-tag">pending / sending / uncertain</span>
+            </div>
           </div>
 
           <div class="fed-dsec">
@@ -163,6 +172,44 @@ onBeforeUnmount(() => {
             <p class="fed-hint">
               当双方同时换域名导致自动通知暂不可达时，可在此输入对方新域名，仅在密钥一致时更新地址。
             </p>
+          </div>
+
+          <div class="fed-dsec fed-dsec--risk">
+            <span class="fed-cap">主动解除跨服互联</span>
+            <ul class="fed-rules">
+              <li>解除后本机立即停止业务互访，当前代际待送队列将标为取消。</li>
+              <li>双方已确认的私聊历史与此前保存的群历史缓存仍可本地回读。</li>
+              <li>日后若与同一密钥重新配对，必须重新发起定向邀请并核对 4 个词。</li>
+            </ul>
+            <div class="fed-actions">
+              <button
+                v-if="!confirmUnpair"
+                type="button"
+                class="fed-key fed-key--paper fed-key--sm"
+                :disabled="busy !== null"
+                @click="confirmUnpair = true"
+              >
+                解除互联
+              </button>
+              <template v-else>
+                <button
+                  type="button"
+                  class="fed-key fed-key--rust fed-key--sm"
+                  :disabled="busy !== null"
+                  @click="emit('unpair', peer.identity.instance_id)"
+                >
+                  {{ busy === 'unpair' ? '正在解除…' : '确认解除互联' }}
+                </button>
+                <button
+                  type="button"
+                  class="fed-key fed-key--paper fed-key--sm"
+                  :disabled="busy !== null"
+                  @click="confirmUnpair = false"
+                >
+                  取消
+                </button>
+              </template>
+            </div>
           </div>
 
           <div class="fed-dsec fed-dsec--risk">

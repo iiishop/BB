@@ -317,4 +317,31 @@ describe('federation pairing state', () => {
     expect(state.keyConflict.value).toBeNull();
     expect(state.bindingEvents.value).toHaveLength(2);
   });
+
+  it('loads real per-peer queue counts and unpairs peer cleanly', async () => {
+    const api = new FakeApi();
+    const peerA = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerA] });
+    api.federationQueueCountsResult = async () => ({
+      peers: [{ instance_id: peerA.identity.instance_id, queued_count: 3 }],
+    });
+
+    const state = createFederationState(api);
+    await state.loadStatus();
+
+    expect(state.queueCountsByPeer.value).toEqual({
+      [peerA.identity.instance_id]: 3,
+    });
+
+    const unpaired = await state.unpairPeer(peerA.identity.instance_id);
+    expect(unpaired).toBe(true);
+    expect(api.calls.unpairFederationPeer).toEqual([[peerA.identity.instance_id]]);
+    expect(state.peers.value).toEqual([]);
+    expect(state.queueCountsByPeer.value).toEqual({});
+    expect(state.notice.value).toContain('主动解除');
+  });
 });

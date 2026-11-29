@@ -276,6 +276,17 @@ test('DEA-541/542 admin UI: real A/B/C federation pairing, 4-word SAS, 2B rebind
     await freshPageB.screenshot({ path: '.evidence/federation/10-node-b-key-mismatch-dialog.png', fullPage: true });
     await conflictDialog.getByRole('button', { name: '关闭' }).click();
 
+    // 8. Stage 4 real queue counts & active unpair from Node B partner details
+    await expect(linkedPeers(freshPageB)).toContainText('队列 0');
+    await linkedPeers(freshPageB).getByRole('button', { name: '详情' }).click();
+    const unpairDialog = freshPageB.getByRole('dialog');
+    await expect(unpairDialog).toContainText('0 条');
+    await unpairDialog.getByRole('button', { name: '解除互联' }).click();
+    await unpairDialog.getByRole('button', { name: '确认解除互联' }).click();
+    await expect(freshPageB.getByRole('heading', { name: '已互联 · 0' })).toBeVisible();
+    await freshPageB.reload();
+    await expect(freshPageB.getByRole('heading', { name: '已互联 · 0' })).toBeVisible();
+
     expect(cspViolations, cspViolations.join('\n')).toEqual([]);
     expect(pageErrors, pageErrors.join('\n')).toEqual([]);
   } finally {

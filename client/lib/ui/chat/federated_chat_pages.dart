@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -22,7 +23,24 @@ class _PendingDirectSend {
   String errorMessage;
 }
 
-/// Active cross-server 1:1 DM view backed by `/chat/federation/direct/*`.
+class _QueuedDirectView {
+  _QueuedDirectView({
+    required this.outboxId,
+    required this.clientNonce,
+    required this.text,
+    required this.state,
+    this.errorCode,
+  });
+
+  final String outboxId;
+  final String clientNonce;
+  final String text;
+  FederatedDeliveryState state;
+  String? errorCode;
+}
+
+/// Active cross-server 1:1 DM view backed by `/chat/federation/direct/*`,
+/// `/outbox/*`, and `/peers/access`.
 class FederatedDirectChatPage extends StatefulWidget {
   const FederatedDirectChatPage({
     super.key,
@@ -44,6 +62,7 @@ class FederatedDirectChatPage extends StatefulWidget {
   static const Key listKey = Key('fed-direct-list');
   static const Key emptyKey = Key('fed-direct-empty');
   static const Key errorKey = Key('fed-direct-error');
+  static const Key unpairedBannerKey = Key('fed-direct-unpaired-banner');
   static const Key inputKey = Key('fed-direct-input');
   static const Key sendButtonKey = Key('fed-direct-send');
   static const Key loadOlderKey = Key('fed-direct-load-older');
@@ -58,11 +77,14 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   final TextEditingController _inputController = TextEditingController();
   final List<FederatedDirectMessage> _messages = <FederatedDirectMessage>[];
   final List<_PendingDirectSend> _pendingFailed = <_PendingDirectSend>[];
+  final Map<String, _QueuedDirectView> _queuedByNonce =
+      <String, _QueuedDirectView>{};
 
   int? _nextBeforePosition;
   bool _loading = true;
   bool _loadingOlder = false;
   bool _sending = false;
+  bool _paired = true;
   String? _error;
   Timer? _pollTimer;
 
@@ -85,8 +107,9 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   @override
   void initState() {
     super.initState();
+    _restoreLocalDrafts();
     unawaited(_loadLatest());
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted && !_loading && !_loadingOlder) {
         unawaited(_loadLatest(silent: true));
       }
@@ -100,6 +123,141 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     super.dispose();
   }
 
+  void _restoreLocalDrafts() {
+    final List<Map<String, dynamic>> saved = widget.groups
+        .outboxDraftsForTarget(
+          kind: 'direct',
+          targetStableKey: widget.peer.stableKey,
+        );
+    for (final Map<String, dynamic> d in saved) {
+      final String? id = d['id'] as String?;
+      final String? nonce = d['client_nonce'] as String?;
+      final String? text = d['text'] as String?;
+      if (id != null && nonce != null && text != null) {
+        _queuedByNonce[nonce] = _QueuedDirectView(
+          outboxId: id,
+          clientNonce: nonce,
+          text: text,
+          state: FederatedDeliveryState.pending,
+        );
+      }
+    }
+  }
+
+  Future<void> _refreshPeerAccessSafe() async {
+    try {
+      final FederatedPeerAccess access = await widget.groups
+          .fetchFederatedPeerAccess(widget.peer.instanceId);
+      if (!mounted) {
+        return;
+      }
+      if (!access.paired) {
+        _applyUnpaired();
+      } else if (!_paired) {
+        setState(() => _paired = true);
+      }
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      }
+    } catch (_) {
+      // Network transient failure leaves current paired status intact.
+    }
+  }
+
+  void _applyUnpaired() {
+    widget.groups.clearOutboxDraftsForTarget(
+      kind: 'direct',
+      targetStableKey: widget.peer.stableKey,
+    );
+    setState(() {
+      _paired = false;
+      _inputController.clear();
+      _pendingFailed.clear();
+      _queuedByNonce.clear();
+    });
+  }
+
+  Future<void> _syncOutboxSafe() async {
+    try {
+      int afterSeq = 0;
+      final Map<String, FederatedQueuedSend> seen =
+          <String, FederatedQueuedSend>{};
+      for (int p = 0; p < 15; p += 1) {
+        final FederatedQueuePage page = await widget.groups.listFederatedOutbox(
+          afterSequence: afterSeq,
+          limit: 20,
+        );
+        for (final FederatedQueuedSend item in page.items) {
+          seen[item.clientNonce] = item;
+        }
+        if (!page.hasMore || page.nextAfterSequence <= afterSeq) {
+          break;
+        }
+        afterSeq = page.nextAfterSequence;
+      }
+      if (!mounted) {
+        return;
+      }
+      bool addedConfirmed = false;
+      setState(() {
+        for (final FederatedQueuedSend job in seen.values) {
+          if (job.kind != 'direct') {
+            continue;
+          }
+          final _QueuedDirectView? tracked = _queuedByNonce[job.clientNonce];
+          if (job.state == FederatedDeliveryState.confirmed &&
+              job.resultDirectMessage != null) {
+            final FederatedDirectMessage msg = job.resultDirectMessage!;
+            if (msg.sender == widget.peer || msg.recipient == widget.peer) {
+              _mergeMessages(<FederatedDirectMessage>[
+                msg,
+              ], replaceWindow: false);
+              _queuedByNonce.remove(job.clientNonce);
+              _pendingFailed.removeWhere(
+                (p) => p.clientNonce == job.clientNonce,
+              );
+              widget.groups.removeOutboxDraft(job.clientNonce);
+              addedConfirmed = true;
+            }
+          } else if (job.state == FederatedDeliveryState.cancelled) {
+            _queuedByNonce.remove(job.clientNonce);
+            widget.groups.removeOutboxDraft(job.clientNonce);
+          } else if (job.state == FederatedDeliveryState.failed) {
+            if (tracked != null) {
+              _queuedByNonce.remove(job.clientNonce);
+              widget.groups.removeOutboxDraft(job.clientNonce);
+              if (_paired &&
+                  !_pendingFailed.any(
+                    (f) => f.clientNonce == job.clientNonce,
+                  )) {
+                _pendingFailed.add(
+                  _PendingDirectSend(
+                    clientNonce: job.clientNonce,
+                    text: tracked.text,
+                    errorMessage: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+                  ),
+                );
+              }
+            }
+          } else if (tracked != null) {
+            tracked.state = job.state;
+            tracked.errorCode = job.errorCode;
+          }
+        }
+      });
+      if (addedConfirmed) {
+        widget.onMessagesChanged?.call();
+      }
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      }
+    } catch (_) {
+      // Keep current outbox UI intact when offline.
+    }
+  }
+
   Future<void> _loadLatest({bool silent = false}) async {
     if (!silent) {
       setState(() {
@@ -107,6 +265,8 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         _error = null;
       });
     }
+    await _refreshPeerAccessSafe();
+    await _syncOutboxSafe();
     try {
       final FederatedDirectHistoryPage page = await widget.groups
           .fetchFederatedDirectHistory(peer: widget.peer, limit: 20);
@@ -129,7 +289,6 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       }
       if (failure.status == 404 && failure.code == 'not_found') {
         setState(() {
-          _messages.clear();
           _nextBeforePosition = null;
           _loading = false;
           _error = null;
@@ -223,8 +382,11 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   }
 
   Future<void> _sendNew() async {
+    if (!_paired || _sending) {
+      return;
+    }
     final String text = _inputController.text.trim();
-    if (text.isEmpty || _sending) {
+    if (text.isEmpty) {
       return;
     }
     if (text.length > maxFederatedChatTextLength) {
@@ -233,29 +395,66 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     }
     final String nonce = newOperationId('fdm');
     _inputController.clear();
-    await _dispatchSend(clientNonce: nonce, text: text);
+    await _dispatchEnqueue(clientNonce: nonce, text: text);
   }
 
   Future<void> _retryFailed(_PendingDirectSend failed) async {
-    if (_sending) {
+    if (!_paired || _sending) {
       return;
     }
-    await _dispatchSend(
+    await _dispatchEnqueue(
       clientNonce: failed.clientNonce,
       text: failed.text,
       existingPending: failed,
     );
   }
 
-  Future<void> _dispatchSend({
+  Future<void> _cancelQueued(_QueuedDirectView item) async {
+    try {
+      final FederatedQueuedSend res = await widget.groups.cancelFederatedOutbox(
+        item.outboxId,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (res.state == FederatedDeliveryState.cancelled) {
+          _queuedByNonce.remove(item.clientNonce);
+          widget.groups.removeOutboxDraft(item.clientNonce);
+        } else if (res.state == FederatedDeliveryState.confirmed &&
+            res.resultDirectMessage != null) {
+          _mergeMessages(<FederatedDirectMessage>[
+            res.resultDirectMessage!,
+          ], replaceWindow: false);
+          _queuedByNonce.remove(item.clientNonce);
+          widget.groups.removeOutboxDraft(item.clientNonce);
+        } else {
+          item.state = res.state;
+        }
+      });
+    } on AuthFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      } else {
+        _snack(failure.message);
+      }
+    } catch (_) {
+      _snack('取消排队失败，请重试');
+    }
+  }
+
+  Future<void> _dispatchEnqueue({
     required String clientNonce,
     required String text,
     _PendingDirectSend? existingPending,
   }) async {
     setState(() => _sending = true);
     try {
-      final FederatedDirectMessage delivered = await widget.groups
-          .sendFederatedDirectMessage(
+      final FederatedQueuedSend job = await widget.groups
+          .enqueueFederatedDirectOutbox(
             peer: widget.peer,
             clientNonce: clientNonce,
             text: text,
@@ -267,13 +466,29 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         if (existingPending != null) {
           _pendingFailed.remove(existingPending);
         }
-        _mergeMessages(<FederatedDirectMessage>[
-          delivered,
-        ], replaceWindow: false);
         _sending = false;
-        _error = null;
+        if (job.state == FederatedDeliveryState.confirmed &&
+            job.resultDirectMessage != null) {
+          _mergeMessages(<FederatedDirectMessage>[
+            job.resultDirectMessage!,
+          ], replaceWindow: false);
+          _queuedByNonce.remove(clientNonce);
+          widget.groups.removeOutboxDraft(clientNonce);
+          widget.onMessagesChanged?.call();
+        } else if (job.state == FederatedDeliveryState.cancelled) {
+          _queuedByNonce.remove(clientNonce);
+          widget.groups.removeOutboxDraft(clientNonce);
+        } else {
+          _queuedByNonce[clientNonce] = _QueuedDirectView(
+            outboxId: job.id,
+            clientNonce: clientNonce,
+            text: text,
+            state: job.state,
+            errorCode: job.errorCode,
+          );
+        }
       });
-      widget.onMessagesChanged?.call();
+      await _syncOutboxSafe();
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
@@ -281,6 +496,11 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       setState(() => _sending = false);
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
+        return;
+      }
+      if (failure.status == 403 || failure.code.contains('unpair')) {
+        _applyUnpaired();
+        _snack('双方已解除跨服互联，不可继续发送消息');
         return;
       }
       _recordPendingFailure(
@@ -334,8 +554,18 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _queuedLabel(FederatedDeliveryState state) => switch (state) {
+    FederatedDeliveryState.pending => '排队待发送',
+    FederatedDeliveryState.sending => '正在发送',
+    FederatedDeliveryState.uncertain => '结果待核对（不重复扣发）',
+    FederatedDeliveryState.confirmed => '已确认',
+    FederatedDeliveryState.cancelled => '已取消',
+    FederatedDeliveryState.failed => '发送失败',
+  };
+
   @override
   Widget build(BuildContext context) {
+    final List<_QueuedDirectView> queuedList = _queuedByNonce.values.toList();
     return Scaffold(
       backgroundColor: AppColors.paper,
       appBar: AppBar(
@@ -400,10 +630,28 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       ),
       body: Column(
         children: <Widget>[
+          if (!_paired)
+            Container(
+              key: FederatedDirectChatPage.unpairedBannerKey,
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              color: const Color(0xFFF3ECE4),
+              child: const Text(
+                '双方已解除跨服互联，仅保留已确认历史记录，不可继续发送消息。',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           Expanded(
-            child: _loading && _messages.isEmpty
+            child: _loading && _messages.isEmpty && queuedList.isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null && _messages.isEmpty
+                : _error != null && _messages.isEmpty && queuedList.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -421,12 +669,16 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                       ),
                     ),
                   )
-                : _messages.isEmpty && _pendingFailed.isEmpty
+                : _messages.isEmpty &&
+                      queuedList.isEmpty &&
+                      _pendingFailed.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       child: Text(
-                        '还没有跨服私聊消息，发送第一条消息后即可建立双方会话。',
+                        _paired
+                            ? '还没有跨服私聊消息，发送第一条消息后即可建立双方会话。'
+                            : '双方已解除跨服互联，当前无历史消息。',
                         key: FederatedDirectChatPage.emptyKey,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
@@ -442,6 +694,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                     itemCount:
                         (_nextBeforePosition != null ? 1 : 0) +
                         _messages.length +
+                        queuedList.length +
                         _pendingFailed.length,
                     itemBuilder: (BuildContext context, int index) {
                       int cursor = index;
@@ -510,8 +763,69 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                           ),
                         );
                       }
+                      cursor -= _messages.length;
+                      if (cursor < queuedList.length) {
+                        final _QueuedDirectView queued = queuedList[cursor];
+                        return Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            key: ValueKey<String>(
+                              'fed-dm-queued-${queued.outboxId}',
+                            ),
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF3EFE6),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  queued.text,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Flexible(
+                                      child: Text(
+                                        _queuedLabel(queued.state),
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: AppColors.inkMuted,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (queued.state ==
+                                        FederatedDeliveryState
+                                            .pending) ...<Widget>[
+                                      const SizedBox(width: 8),
+                                      TextButton(
+                                        key: ValueKey<String>(
+                                          'fed-dm-cancel-${queued.outboxId}',
+                                        ),
+                                        onPressed: () =>
+                                            unawaited(_cancelQueued(queued)),
+                                        child: const Text('取消排队'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
                       final _PendingDirectSend failed =
-                          _pendingFailed[cursor - _messages.length];
+                          _pendingFailed[cursor - queuedList.length];
                       return Align(
                         alignment: Alignment.centerRight,
                         child: Container(
@@ -554,7 +868,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                                     key: ValueKey<String>(
                                       'fed-dm-retry-${failed.clientNonce}',
                                     ),
-                                    onPressed: _sending
+                                    onPressed: _sending || !_paired
                                         ? null
                                         : () => unawaited(_retryFailed(failed)),
                                     child: const Text('重试发送'),
@@ -571,6 +885,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
           _DirectComposer(
             controller: _inputController,
             sending: _sending,
+            enabled: _paired,
             onSend: _sendNew,
           ),
         ],
@@ -583,11 +898,13 @@ class _DirectComposer extends StatelessWidget {
   const _DirectComposer({
     required this.controller,
     required this.sending,
+    required this.enabled,
     required this.onSend,
   });
 
   final TextEditingController controller;
   final bool sending;
+  final bool enabled;
   final VoidCallback onSend;
 
   @override
@@ -601,9 +918,9 @@ class _DirectComposer extends StatelessWidget {
           AppSpacing.md,
           AppSpacing.md,
         ),
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.border)),
+        decoration: BoxDecoration(
+          color: enabled ? AppColors.surface : const Color(0xFFF3EFE6),
+          border: const Border(top: BorderSide(color: AppColors.border)),
         ),
         child: Row(
           children: <Widget>[
@@ -611,12 +928,15 @@ class _DirectComposer extends StatelessWidget {
               child: TextField(
                 key: FederatedDirectChatPage.inputKey,
                 controller: controller,
+                enabled: enabled,
                 maxLines: 4,
                 minLines: 1,
                 textInputAction: TextInputAction.send,
-                onSubmitted: (_) => onSend(),
-                decoration: const InputDecoration(
-                  hintText: '输入跨服私聊消息（最多 1600 字）…',
+                onSubmitted: enabled ? (_) => onSend() : null,
+                decoration: InputDecoration(
+                  hintText: enabled
+                      ? '输入跨服私聊消息（最多 1600 字）…'
+                      : '已解除跨服互联，仅可查看已保存历史',
                 ),
               ),
             ),
@@ -624,7 +944,7 @@ class _DirectComposer extends StatelessWidget {
             FilledButton(
               key: FederatedDirectChatPage.sendButtonKey,
               style: FilledButton.styleFrom(minimumSize: const Size(76, 48)),
-              onPressed: sending ? null : onSend,
+              onPressed: !enabled || sending ? null : onSend,
               child: Text(sending ? '发送中' : '发送'),
             ),
           ],
@@ -650,7 +970,28 @@ class _PendingGroupSend {
   String errorMessage;
 }
 
-/// Active cross-server group chat view backed by `/chat/federation/groups/*`.
+class _QueuedGroupView {
+  _QueuedGroupView({
+    required this.outboxId,
+    required this.clientNonce,
+    required this.text,
+    this.replyTo,
+    required this.mentions,
+    required this.state,
+    this.errorCode,
+  });
+
+  final String outboxId;
+  final String clientNonce;
+  final String text;
+  final String? replyTo;
+  final List<FederatedUserRef> mentions;
+  FederatedDeliveryState state;
+  String? errorCode;
+}
+
+/// Active cross-server group chat view backed by `/chat/federation/groups/*`,
+/// `/outbox/*`, `/groups/sessions`, `/groups/cached-history`, and `/groups/media`.
 class FederatedGroupChatPage extends StatefulWidget {
   const FederatedGroupChatPage({
     super.key,
@@ -677,6 +1018,8 @@ class FederatedGroupChatPage extends StatefulWidget {
   static const Key emptyKey = Key('fed-group-empty');
   static const Key errorKey = Key('fed-group-error');
   static const Key revokedKey = Key('fed-group-revoked');
+  static const Key unpairedBannerKey = Key('fed-group-unpaired-banner');
+  static const Key offlineBannerKey = Key('fed-group-offline-banner');
   static const Key inputKey = Key('fed-group-input');
   static const Key sendButtonKey = Key('fed-group-send');
   static const Key mentionButtonKey = Key('fed-group-mention-button');
@@ -692,12 +1035,15 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   final TextEditingController _inputController = TextEditingController();
   final List<FederatedGroupMessage> _messages = <FederatedGroupMessage>[];
   final List<_PendingGroupSend> _pendingFailed = <_PendingGroupSend>[];
+  final Map<String, _QueuedGroupView> _queuedByNonce =
+      <String, _QueuedGroupView>{};
   final Map<String, FederatedGroupMember> _membersByKey =
       <String, FederatedGroupMember>{};
 
   FederatedGroupGrant? _grant;
   FederatedGroupMessage? _replyTarget;
   final List<FederatedGroupMember> _selectedMentions = <FederatedGroupMember>[];
+  FederatedSendAccess _sendAccess = FederatedSendAccess.available;
 
   int _lastFetchedPosition = 0;
   bool _canLoadOlder = false;
@@ -705,33 +1051,46 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   bool _loadingOlder = false;
   bool _sending = false;
   bool _revoked = false;
+  bool _hostOffline = false;
   bool _mutatingMembership = false;
   String? _error;
+  String? _resolvedLocalInstanceId;
   Timer? _pollTimer;
 
+  String? get _effectiveLocalInstanceId =>
+      widget.localInstanceId ??
+      _resolvedLocalInstanceId ??
+      widget.groups.cachedLocalInstanceId();
+
   String get _originLabel =>
-      widget.origin?.displayLabel(widget.localInstanceId ?? '') ??
-      (widget.group.instanceId == widget.localInstanceId
+      widget.origin?.displayLabel(_effectiveLocalInstanceId ?? '') ??
+      (widget.group.instanceId == _effectiveLocalInstanceId
           ? '本站群'
           : '实例 ${widget.group.instanceId.substring(0, 8)}…');
 
   bool get _isViewerOwner {
     final String? selfAccount = widget.groups.session.identity?.account;
+    final String? localId = _effectiveLocalInstanceId;
     if (selfAccount == null) {
+      return false;
+    }
+    if (localId != null && widget.group.instanceId != localId) {
       return false;
     }
     return _membersByKey.values.any(
       (FederatedGroupMember m) =>
           m.isOwner &&
           m.account == selfAccount &&
-          (widget.localInstanceId == null ||
-              m.user.instanceId == widget.group.instanceId),
+          (localId == null
+              ? m.user.instanceId == widget.group.instanceId
+              : m.user.instanceId == localId),
     );
   }
 
   bool get _isRemoteGroupHost {
-    if (widget.localInstanceId != null) {
-      return widget.group.instanceId != widget.localInstanceId;
+    final String? localId = _effectiveLocalInstanceId;
+    if (localId != null) {
+      return widget.group.instanceId != localId;
     }
     return !_isViewerOwner;
   }
@@ -739,8 +1098,9 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   @override
   void initState() {
     super.initState();
+    _restoreLocalDrafts();
     unawaited(_initialLoad());
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted && !_loading && !_revoked) {
         unawaited(_pollNewer());
       }
@@ -754,30 +1114,274 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     super.dispose();
   }
 
+  void _restoreLocalDrafts() {
+    final List<Map<String, dynamic>> saved = widget.groups
+        .outboxDraftsForTarget(
+          kind: 'group',
+          targetStableKey: widget.group.stableKey,
+        );
+    for (final Map<String, dynamic> d in saved) {
+      final String? id = d['id'] as String?;
+      final String? nonce = d['client_nonce'] as String?;
+      final String? text = d['text'] as String?;
+      if (id != null && nonce != null && text != null) {
+        _queuedByNonce[nonce] = _QueuedGroupView(
+          outboxId: id,
+          clientNonce: nonce,
+          text: text,
+          replyTo: d['reply_to'] as String?,
+          mentions:
+              (d['mentions'] as List<FederatedUserRef>?) ??
+              const <FederatedUserRef>[],
+          state: FederatedDeliveryState.pending,
+        );
+      }
+    }
+  }
+
+  void _applyUnpaired() {
+    widget.groups.clearOutboxDraftsForTarget(
+      kind: 'group',
+      targetStableKey: widget.group.stableKey,
+    );
+    setState(() {
+      _sendAccess = FederatedSendAccess.unpaired;
+      _inputController.clear();
+      _replyTarget = null;
+      _selectedMentions.clear();
+      _pendingFailed.clear();
+      _queuedByNonce.clear();
+    });
+  }
+
+  Future<void> _refreshRemoteSessionAccessSafe() async {
+    if (!_isRemoteGroupHost) {
+      return;
+    }
+    try {
+      FederatedGroupRef? cursor;
+      for (int i = 0; i < 20; i += 1) {
+        final FederatedRemoteGroupPage page = await widget.groups
+            .fetchFederatedRemoteGroupSessions(afterGroup: cursor, limit: 20);
+        for (final FederatedRemoteGroupSession item in page.items) {
+          if (item.group == widget.group) {
+            if (!mounted) {
+              return;
+            }
+            if (!item.grant.active ||
+                item.sendAccess == FederatedSendAccess.notMember) {
+              _markRevoked();
+              return;
+            }
+            if (item.sendAccess == FederatedSendAccess.unpaired) {
+              _applyUnpaired();
+              return;
+            }
+            setState(() {
+              _sendAccess = item.sendAccess;
+              if (item.sendAccess == FederatedSendAccess.offline) {
+                _hostOffline = true;
+              }
+            });
+            return;
+          }
+        }
+        if (page.nextAfterGroup == null || page.items.isEmpty) {
+          break;
+        }
+        cursor = page.nextAfterGroup;
+      }
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      }
+    } catch (_) {
+      // Optional metadata refresh failure falls back cleanly.
+    }
+  }
+
+  Future<void> _loadCachedHistorySafe() async {
+    if (!_isRemoteGroupHost) {
+      return;
+    }
+    try {
+      int? cursor;
+      for (int p = 0; p < 25; p += 1) {
+        final FederatedGroupHistoryPage page = await widget.groups
+            .fetchFederatedCachedGroupHistory(
+              group: widget.group,
+              afterPosition: cursor,
+              limit: 20,
+            );
+        if (!mounted) {
+          return;
+        }
+        if (!page.grant.active) {
+          _markRevoked();
+          return;
+        }
+        _applyGrantAndItems(page, replaceOnGrantReset: cursor == null);
+        cursor = page.nextPosition;
+        if (!page.hasMore || page.items.isEmpty) {
+          break;
+        }
+      }
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      } else if (failure.status == 409 &&
+          failure.code == 'membership_verification_required') {
+        if (mounted && _sendAccess != FederatedSendAccess.unpaired) {
+          setState(() => _sendAccess = FederatedSendAccess.checking);
+        }
+      }
+    } catch (_) {
+      // Cached history optional before live check.
+    }
+  }
+
+  Future<void> _syncOutboxSafe() async {
+    try {
+      int afterSeq = 0;
+      final Map<String, FederatedQueuedSend> seen =
+          <String, FederatedQueuedSend>{};
+      for (int p = 0; p < 15; p += 1) {
+        final FederatedQueuePage page = await widget.groups.listFederatedOutbox(
+          afterSequence: afterSeq,
+          limit: 20,
+        );
+        for (final FederatedQueuedSend item in page.items) {
+          seen[item.clientNonce] = item;
+        }
+        if (!page.hasMore || page.nextAfterSequence <= afterSeq) {
+          break;
+        }
+        afterSeq = page.nextAfterSequence;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        for (final FederatedQueuedSend job in seen.values) {
+          if (job.kind != 'group') {
+            continue;
+          }
+          final _QueuedGroupView? tracked = _queuedByNonce[job.clientNonce];
+          if (job.state == FederatedDeliveryState.confirmed &&
+              job.resultGroupMessage != null) {
+            final FederatedGroupMessage msg = job.resultGroupMessage!;
+            if (tracked != null) {
+              _upsertMessage(msg);
+              _queuedByNonce.remove(job.clientNonce);
+              _pendingFailed.removeWhere(
+                (p) => p.clientNonce == job.clientNonce,
+              );
+              widget.groups.removeOutboxDraft(job.clientNonce);
+            }
+          } else if (job.state == FederatedDeliveryState.cancelled) {
+            _queuedByNonce.remove(job.clientNonce);
+            widget.groups.removeOutboxDraft(job.clientNonce);
+          } else if (job.state == FederatedDeliveryState.failed) {
+            if (tracked != null) {
+              _queuedByNonce.remove(job.clientNonce);
+              widget.groups.removeOutboxDraft(job.clientNonce);
+              if (_sendAccess.allowsInput &&
+                  !_pendingFailed.any(
+                    (f) => f.clientNonce == job.clientNonce,
+                  )) {
+                _pendingFailed.add(
+                  _PendingGroupSend(
+                    clientNonce: job.clientNonce,
+                    text: tracked.text,
+                    replyTo: tracked.replyTo,
+                    mentions: tracked.mentions,
+                    errorMessage: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+                  ),
+                );
+              }
+            }
+          } else if (tracked != null) {
+            tracked.state = job.state;
+            tracked.errorCode = job.errorCode;
+          }
+        }
+      });
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      }
+    } catch (_) {
+      // Quiet sync error keeps current queued view intact.
+    }
+  }
+
+  Future<void> _resolveLocalInstanceSafe() async {
+    if (_effectiveLocalInstanceId != null) {
+      return;
+    }
+    try {
+      final String id = await widget.groups.resolveLocalInstanceId();
+      if (!mounted) {
+        return;
+      }
+      setState(() => _resolvedLocalInstanceId = id);
+    } on AuthFailure catch (failure) {
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      }
+    } catch (_) {
+      // Optional identity resolution failure keeps current fallback.
+    }
+  }
+
   Future<void> _initialLoad() async {
     setState(() {
       _loading = true;
       _error = null;
     });
+    await _resolveLocalInstanceSafe();
+    if (!mounted || _revoked) {
+      return;
+    }
+    await _refreshRemoteSessionAccessSafe();
+    if (!mounted || _revoked) {
+      return;
+    }
+    await _loadCachedHistorySafe();
+    if (!mounted || _revoked) {
+      return;
+    }
+    await _syncOutboxSafe();
+    if (_sendAccess == FederatedSendAccess.unpaired) {
+      setState(() => _loading = false);
+      return;
+    }
     try {
       await Future.wait(<Future<void>>[
         _refreshRoster(),
-        _loadForwardHistory(),
+        _loadForwardHistory(
+          afterPosition: _lastFetchedPosition > 0 ? _lastFetchedPosition : null,
+        ),
       ]);
-      if (!mounted) {
+      if (!mounted || _revoked) {
         return;
       }
-      if (!_revoked && (_grant?.active ?? true)) {
-        widget.groups.rememberFederatedGroup(
-          FederatedGroupBookmark(
-            group: widget.group,
-            name: widget.name,
-            groupNumber: widget.groupNumber,
-            origin: widget.origin,
-          ),
-        );
-      }
-      setState(() => _loading = false);
+      widget.groups.rememberFederatedGroup(
+        FederatedGroupBookmark(
+          group: widget.group,
+          name: widget.name,
+          groupNumber: widget.groupNumber,
+          origin: widget.origin,
+        ),
+      );
+      setState(() {
+        _loading = false;
+        _hostOffline = false;
+        if (_sendAccess == FederatedSendAccess.checking ||
+            _sendAccess == FederatedSendAccess.offline) {
+          _sendAccess = FederatedSendAccess.available;
+        }
+      });
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
@@ -790,6 +1394,18 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
         _markRevoked();
         return;
       }
+      if (failure.status == 502 ||
+          failure.status == 503 ||
+          _messages.isNotEmpty) {
+        setState(() {
+          _loading = false;
+          _hostOffline = true;
+          if (_sendAccess == FederatedSendAccess.available) {
+            _sendAccess = FederatedSendAccess.offline;
+          }
+        });
+        return;
+      }
       setState(() {
         _loading = false;
         _error = failure.message;
@@ -798,10 +1414,17 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _loading = false;
-        _error = '跨服群聊加载失败，请重试';
-      });
+      if (_messages.isNotEmpty || _sendAccess == FederatedSendAccess.offline) {
+        setState(() {
+          _loading = false;
+          _hostOffline = true;
+        });
+      } else {
+        setState(() {
+          _loading = false;
+          _error = '跨服群聊加载失败，请重试';
+        });
+      }
     }
   }
 
@@ -860,11 +1483,25 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   Future<void> _pollNewer() async {
+    await _refreshRemoteSessionAccessSafe();
+    await _syncOutboxSafe();
+    if (_revoked || _sendAccess == FederatedSendAccess.unpaired) {
+      return;
+    }
     try {
       await _loadForwardHistory(
         afterPosition: _lastFetchedPosition > 0 ? _lastFetchedPosition : null,
       );
       await _refreshRoster();
+      if (mounted && _hostOffline) {
+        setState(() {
+          _hostOffline = false;
+          if (_sendAccess == FederatedSendAccess.offline ||
+              _sendAccess == FederatedSendAccess.checking) {
+            _sendAccess = FederatedSendAccess.available;
+          }
+        });
+      }
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
@@ -873,9 +1510,13 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
         widget.onSessionExpired?.call();
       } else if (failure.status == 404) {
         _markRevoked();
+      } else if (failure.status == 502 || failure.status == 503) {
+        setState(() => _hostOffline = true);
       }
     } catch (_) {
-      // Quiet background poll errors keep current messages visible.
+      if (mounted) {
+        setState(() => _hostOffline = true);
+      }
     }
   }
 
@@ -890,12 +1531,17 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     }
     setState(() => _loadingOlder = true);
     try {
-      final FederatedGroupHistoryPage page = await widget.groups
-          .fetchFederatedGroupHistory(
-            group: widget.group,
-            beforePosition: earliest,
-            limit: 20,
-          );
+      final FederatedGroupHistoryPage page = _hostOffline && _isRemoteGroupHost
+          ? await widget.groups.fetchFederatedCachedGroupHistory(
+              group: widget.group,
+              beforePosition: earliest,
+              limit: 20,
+            )
+          : await widget.groups.fetchFederatedGroupHistory(
+              group: widget.group,
+              beforePosition: earliest,
+              limit: 20,
+            );
       if (!mounted) {
         return;
       }
@@ -926,6 +1572,25 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       }
       setState(() => _loadingOlder = false);
       _snack('加载更早群消息失败，请重试');
+    }
+  }
+
+  void _upsertMessage(FederatedGroupMessage msg) {
+    final Map<String, FederatedGroupMessage> byId =
+        <String, FederatedGroupMessage>{
+          for (final FederatedGroupMessage m in _messages) m.id: m,
+          msg.id: msg,
+        };
+    final List<FederatedGroupMessage> sorted = byId.values.toList()
+      ..sort(
+        (FederatedGroupMessage a, FederatedGroupMessage b) =>
+            a.position.compareTo(b.position),
+      );
+    _messages
+      ..clear()
+      ..addAll(sorted);
+    if (msg.position > _lastFetchedPosition) {
+      _lastFetchedPosition = msg.position;
     }
   }
 
@@ -971,12 +1636,18 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   void _markRevoked() {
+    widget.groups.clearOutboxDraftsForTarget(
+      kind: 'group',
+      targetStableKey: widget.group.stableKey,
+    );
     setState(() {
       _revoked = true;
       _loading = false;
       _loadingOlder = false;
       _messages.clear();
       _membersByKey.clear();
+      _queuedByNonce.clear();
+      _pendingFailed.clear();
       _replyTarget = null;
       _selectedMentions.clear();
       _error = null;
@@ -985,8 +1656,11 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   Future<void> _sendNew() async {
+    if (!_sendAccess.allowsInput || _sending || _revoked) {
+      return;
+    }
     final String text = _inputController.text.trim();
-    if (text.isEmpty || _sending || _revoked) {
+    if (text.isEmpty) {
       return;
     }
     if (text.length > maxFederatedChatTextLength) {
@@ -1003,7 +1677,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       _replyTarget = null;
       _selectedMentions.clear();
     });
-    await _dispatchSend(
+    await _dispatchEnqueue(
       clientNonce: nonce,
       text: text,
       replyTo: replyTo,
@@ -1012,10 +1686,10 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   Future<void> _retryFailed(_PendingGroupSend failed) async {
-    if (_sending || _revoked) {
+    if (!_sendAccess.allowsInput || _sending || _revoked) {
       return;
     }
-    await _dispatchSend(
+    await _dispatchEnqueue(
       clientNonce: failed.clientNonce,
       text: failed.text,
       replyTo: failed.replyTo,
@@ -1024,7 +1698,42 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     );
   }
 
-  Future<void> _dispatchSend({
+  Future<void> _cancelQueued(_QueuedGroupView item) async {
+    try {
+      final FederatedQueuedSend res = await widget.groups.cancelFederatedOutbox(
+        item.outboxId,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (res.state == FederatedDeliveryState.cancelled) {
+          _queuedByNonce.remove(item.clientNonce);
+          widget.groups.removeOutboxDraft(item.clientNonce);
+        } else if (res.state == FederatedDeliveryState.confirmed &&
+            res.resultGroupMessage != null) {
+          _upsertMessage(res.resultGroupMessage!);
+          _queuedByNonce.remove(item.clientNonce);
+          widget.groups.removeOutboxDraft(item.clientNonce);
+        } else {
+          item.state = res.state;
+        }
+      });
+    } on AuthFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+      } else {
+        _snack(failure.message);
+      }
+    } catch (_) {
+      _snack('取消排队失败，请重试');
+    }
+  }
+
+  Future<void> _dispatchEnqueue({
     required String clientNonce,
     required String text,
     String? replyTo,
@@ -1033,8 +1742,8 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }) async {
     setState(() => _sending = true);
     try {
-      final FederatedGroupMessage msg = await widget.groups
-          .sendFederatedGroupMessage(
+      final FederatedQueuedSend job = await widget.groups
+          .enqueueFederatedGroupOutbox(
             group: widget.group,
             clientNonce: clientNonce,
             text: text,
@@ -1048,24 +1757,28 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
         if (existingPending != null) {
           _pendingFailed.remove(existingPending);
         }
-        final Map<String, FederatedGroupMessage> byId =
-            <String, FederatedGroupMessage>{
-              for (final FederatedGroupMessage m in _messages) m.id: m,
-              msg.id: msg,
-            };
-        final List<FederatedGroupMessage> sorted = byId.values.toList()
-          ..sort(
-            (FederatedGroupMessage a, FederatedGroupMessage b) =>
-                a.position.compareTo(b.position),
-          );
-        _messages
-          ..clear()
-          ..addAll(sorted);
-        if (msg.position > _lastFetchedPosition) {
-          _lastFetchedPosition = msg.position;
-        }
         _sending = false;
+        if (job.state == FederatedDeliveryState.confirmed &&
+            job.resultGroupMessage != null) {
+          _upsertMessage(job.resultGroupMessage!);
+          _queuedByNonce.remove(clientNonce);
+          widget.groups.removeOutboxDraft(clientNonce);
+        } else if (job.state == FederatedDeliveryState.cancelled) {
+          _queuedByNonce.remove(clientNonce);
+          widget.groups.removeOutboxDraft(clientNonce);
+        } else {
+          _queuedByNonce[clientNonce] = _QueuedGroupView(
+            outboxId: job.id,
+            clientNonce: clientNonce,
+            text: text,
+            replyTo: replyTo,
+            mentions: mentions,
+            state: job.state,
+            errorCode: job.errorCode,
+          );
+        }
       });
+      await _syncOutboxSafe();
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
@@ -1077,6 +1790,11 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       }
       if (failure.status == 404) {
         await _pollNewer();
+        return;
+      }
+      if (failure.status == 403 || failure.code.contains('unpair')) {
+        _applyUnpaired();
+        _snack('双方已解除跨服互联，不可继续发送消息');
         return;
       }
       _recordPendingFailure(
@@ -1422,8 +2140,19 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _queuedLabel(FederatedDeliveryState state) => switch (state) {
+    FederatedDeliveryState.pending => '排队待发送',
+    FederatedDeliveryState.sending => '正在发送',
+    FederatedDeliveryState.uncertain => '结果待核对（不重复扣发）',
+    FederatedDeliveryState.confirmed => '已确认',
+    FederatedDeliveryState.cancelled => '已取消',
+    FederatedDeliveryState.failed => '发送失败',
+  };
+
   @override
   Widget build(BuildContext context) {
+    final List<_QueuedGroupView> queuedList = _queuedByNonce.values.toList();
+    final bool canCompose = !_revoked && _sendAccess.allowsInput;
     return Scaffold(
       backgroundColor: AppColors.paper,
       appBar: AppBar(
@@ -1496,6 +2225,61 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       ),
       body: Column(
         children: <Widget>[
+          if (_sendAccess == FederatedSendAccess.unpaired && !_revoked)
+            Container(
+              key: FederatedGroupChatPage.unpairedBannerKey,
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              color: const Color(0xFFF3ECE4),
+              child: const Text(
+                '与群主服已解除跨服互联，仅保留此前获准缓存的历史，不可继续发送消息。',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          else if (_sendAccess == FederatedSendAccess.checking && !_revoked)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              color: AppColors.accentSoft,
+              child: const Text(
+                '已重新配对，正在向群主服核对成员资格与可读区间…',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.accentDeep,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          else if ((_hostOffline ||
+                  _sendAccess == FederatedSendAccess.offline) &&
+              !_revoked)
+            Container(
+              key: FederatedGroupChatPage.offlineBannerKey,
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              color: const Color(0xFFF3ECE4),
+              child: const Text(
+                '群主服当前离线，正展示本机已缓存历史；新发送消息会进入队列等待恢复送达。',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           Expanded(
             child: _revoked
                 ? Center(
@@ -1512,7 +2296,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                           ),
                           const SizedBox(height: AppSpacing.md),
                           const Text(
-                            '你已退出或被移出该跨服群，群消息访问权限已失效并已清除本地视图。',
+                            '你已退出或被移出该跨服群，群消息访问权限已失效并已清除本地缓存视图。',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: AppColors.inkMuted),
                           ),
@@ -1525,9 +2309,9 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                       ),
                     ),
                   )
-                : _loading && _messages.isEmpty
+                : _loading && _messages.isEmpty && queuedList.isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null && _messages.isEmpty
+                : _error != null && _messages.isEmpty && queuedList.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -1545,12 +2329,16 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                       ),
                     ),
                   )
-                : _messages.isEmpty && _pendingFailed.isEmpty
+                : _messages.isEmpty &&
+                      queuedList.isEmpty &&
+                      _pendingFailed.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       child: Text(
-                        '当前入群区间内还没有消息，发送一条跨服群消息试试吧。',
+                        _sendAccess == FederatedSendAccess.unpaired
+                            ? '当前无已缓存历史，且已解除互联。'
+                            : '当前入群区间内还没有消息，发送一条跨服群消息试试吧。',
                         key: FederatedGroupChatPage.emptyKey,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
@@ -1566,6 +2354,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                     itemCount:
                         (_canLoadOlder ? 1 : 0) +
                         _messages.length +
+                        queuedList.length +
                         _pendingFailed.length,
                     itemBuilder: (BuildContext context, int index) {
                       int cursor = index;
@@ -1652,9 +2441,10 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                                     visualDensity: VisualDensity.compact,
                                     tooltip: '引用回复',
                                     icon: const Icon(Icons.reply_rounded),
-                                    onPressed: () {
-                                      setState(() => _replyTarget = msg);
-                                    },
+                                    onPressed: canCompose
+                                        ? () =>
+                                              setState(() => _replyTarget = msg)
+                                        : null,
                                   ),
                                 ],
                               ),
@@ -1683,7 +2473,38 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                                   ),
                                 ),
                               ],
-                              if (msg.kind ==
+                              if (msg.segments != null &&
+                                  msg.segments!.isNotEmpty) ...<Widget>[
+                                for (final FederatedGroupSegment seg
+                                    in msg.segments!)
+                                  if (seg is FederatedTextSegment)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Text(
+                                        seg.text,
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          height: 1.45,
+                                          color: AppColors.ink,
+                                        ),
+                                      ),
+                                    )
+                                  else if (seg is FederatedMediaSegment)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: _FederatedGroupMediaTile(
+                                        key: ValueKey<String>(
+                                          'fed-media-tile-${msg.id}-${seg.media.mediaId}',
+                                        ),
+                                        groups: widget.groups,
+                                        group: widget.group,
+                                        messageId: msg.id,
+                                        media: seg.media,
+                                        onSessionExpired:
+                                            widget.onSessionExpired,
+                                      ),
+                                    ),
+                              ] else if (msg.kind ==
                                   FederatedGroupMessageKind.attachment)
                                 Container(
                                   width: double.infinity,
@@ -1693,7 +2514,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    '[跨服媒体占位] ${msg.text.isEmpty ? '本阶段暂不支持跨服媒体下载' : msg.text}',
+                                    '[跨服媒体] ${msg.text.isEmpty ? '无媒体段落详情' : msg.text}',
                                     style: const TextStyle(
                                       fontSize: 13,
                                       color: AppColors.inkMuted,
@@ -1744,8 +2565,58 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                           ),
                         );
                       }
+                      cursor -= _messages.length;
+                      if (cursor < queuedList.length) {
+                        final _QueuedGroupView queued = queuedList[cursor];
+                        return Container(
+                          key: ValueKey<String>(
+                            'fed-gm-queued-${queued.outboxId}',
+                          ),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3EFE6),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                queued.text,
+                                style: const TextStyle(fontSize: 14),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      _queuedLabel(queued.state),
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppColors.inkMuted,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  if (queued.state ==
+                                      FederatedDeliveryState.pending)
+                                    TextButton(
+                                      key: ValueKey<String>(
+                                        'fed-gm-cancel-${queued.outboxId}',
+                                      ),
+                                      onPressed: () =>
+                                          unawaited(_cancelQueued(queued)),
+                                      child: const Text('取消排队'),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }
                       final _PendingGroupSend failed =
-                          _pendingFailed[cursor - _messages.length];
+                          _pendingFailed[cursor - queuedList.length];
                       return Container(
                         key: ValueKey<String>(
                           'fed-gm-failed-${failed.clientNonce}',
@@ -1774,7 +2645,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                                   ),
                                 ),
                                 TextButton(
-                                  onPressed: _sending
+                                  onPressed: _sending || !canCompose
                                       ? null
                                       : () => unawaited(_retryFailed(failed)),
                                   child: const Text('重试发送'),
@@ -1791,6 +2662,10 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
             _GroupComposer(
               controller: _inputController,
               sending: _sending,
+              enabled: canCompose,
+              disabledHint: _sendAccess == FederatedSendAccess.unpaired
+                  ? '已解除跨服互联，仅可浏览已保存历史'
+                  : '正在核对群成员资格…',
               replyTarget: _replyTarget,
               replyAuthorLabel: _replyTarget == null
                   ? null
@@ -1808,10 +2683,206 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 }
 
+class _FederatedGroupMediaTile extends StatefulWidget {
+  const _FederatedGroupMediaTile({
+    super.key,
+    required this.groups,
+    required this.group,
+    required this.messageId,
+    required this.media,
+    this.onSessionExpired,
+  });
+
+  final GroupService groups;
+  final FederatedGroupRef group;
+  final String messageId;
+  final FederatedMediaInfo media;
+  final VoidCallback? onSessionExpired;
+
+  @override
+  State<_FederatedGroupMediaTile> createState() =>
+      _FederatedGroupMediaTileState();
+}
+
+class _FederatedGroupMediaTileState extends State<_FederatedGroupMediaTile> {
+  Uint8List? _bytes;
+  bool _fromCache = false;
+  bool _loading = false;
+  String? _error;
+
+  String get _fetchMediaId =>
+      widget.media.isVideo && widget.media.coverMediaId != null
+      ? widget.media.coverMediaId!
+      : widget.media.mediaId;
+
+  int? get _expectedByteSize =>
+      widget.media.isVideo && widget.media.coverMediaId != null
+      ? null
+      : widget.media.byteSize;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.media.isImage ||
+        (widget.media.isVideo && widget.media.coverMediaId != null)) {
+      unawaited(_fetch());
+    }
+  }
+
+  Future<void> _fetch() async {
+    if (_loading) {
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.groups.loadFederatedGroupMedia(
+        group: widget.group,
+        messageId: widget.messageId,
+        mediaId: _fetchMediaId,
+        expectedByteSize: _expectedByteSize,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _bytes = result.bytes;
+        _fromCache = result.fromCache;
+        _loading = false;
+        _error = null;
+      });
+    } on AuthFailure catch (failure) {
+      if (!mounted) {
+        return;
+      }
+      if (failure.status == 401) {
+        widget.onSessionExpired?.call();
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = failure.code == 'federation_media_unavailable'
+            ? '来源服务不可达，该媒体尚未在本设备缓存'
+            : failure.message;
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = '媒体加载失败（本设备未完整缓存）';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Uint8List? bytes = _bytes;
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF6F2EA),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (bytes != null &&
+              (widget.media.isImage || widget.media.coverMediaId != null))
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(
+                bytes,
+                height: 160,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text('图片已缓存（非解码预览测试数据）'),
+                ),
+              ),
+            )
+          else if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 8),
+                  Text('正在分块校验并缓存媒体…', style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            )
+          else if (_error != null)
+            Container(
+              key: ValueKey<String>(
+                'fed-media-unavailable-${widget.messageId}-${widget.media.mediaId}',
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.danger,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: ValueKey<String>(
+                      'fed-media-retry-${widget.messageId}-${widget.media.mediaId}',
+                    ),
+                    onPressed: _fetch,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '${widget.media.filename} · ${formatBytes(widget.media.byteSize)}'
+                  '${bytes != null ? (_fromCache ? ' · 本机缓存命中' : ' · 已完整缓存') : ''}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.inkMuted,
+                  ),
+                ),
+              ),
+              if (bytes == null && !_loading && _error == null)
+                TextButton(
+                  key: ValueKey<String>(
+                    'fed-media-fetch-${widget.messageId}-${widget.media.mediaId}',
+                  ),
+                  onPressed: _fetch,
+                  child: const Text('读取并缓存'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _GroupComposer extends StatelessWidget {
   const _GroupComposer({
     required this.controller,
     required this.sending,
+    required this.enabled,
+    required this.disabledHint,
     required this.replyTarget,
     required this.replyAuthorLabel,
     required this.mentions,
@@ -1823,6 +2894,8 @@ class _GroupComposer extends StatelessWidget {
 
   final TextEditingController controller;
   final bool sending;
+  final bool enabled;
+  final String disabledHint;
   final FederatedGroupMessage? replyTarget;
   final String? replyAuthorLabel;
   final List<FederatedGroupMember> mentions;
@@ -1842,15 +2915,15 @@ class _GroupComposer extends StatelessWidget {
           AppSpacing.md,
           AppSpacing.md,
         ),
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.border)),
+        decoration: BoxDecoration(
+          color: enabled ? AppColors.surface : const Color(0xFFF3EFE6),
+          border: const Border(top: BorderSide(color: AppColors.border)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            if (replyTarget != null)
+            if (replyTarget != null && enabled)
               Container(
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(
@@ -1883,7 +2956,7 @@ class _GroupComposer extends StatelessWidget {
                   ],
                 ),
               ),
-            if (mentions.isNotEmpty)
+            if (mentions.isNotEmpty && enabled)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Wrap(
@@ -1904,18 +2977,19 @@ class _GroupComposer extends StatelessWidget {
                   key: FederatedGroupChatPage.mentionButtonKey,
                   tooltip: '提及成员',
                   icon: const Icon(Icons.alternate_email_rounded),
-                  onPressed: sending ? null : onPickMention,
+                  onPressed: !enabled || sending ? null : onPickMention,
                 ),
                 Expanded(
                   child: TextField(
                     key: FederatedGroupChatPage.inputKey,
                     controller: controller,
+                    enabled: enabled,
                     maxLines: 4,
                     minLines: 1,
                     textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => onSend(),
-                    decoration: const InputDecoration(
-                      hintText: '输入跨服群消息（最多 1600 字）…',
+                    onSubmitted: enabled ? (_) => onSend() : null,
+                    decoration: InputDecoration(
+                      hintText: enabled ? '输入跨服群消息（最多 1600 字）…' : disabledHint,
                     ),
                   ),
                 ),
@@ -1925,7 +2999,7 @@ class _GroupComposer extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(76, 48),
                   ),
-                  onPressed: sending ? null : onSend,
+                  onPressed: !enabled || sending ? null : onSend,
                   child: Text(sending ? '发送中' : '发送'),
                 ),
               ],

@@ -8,6 +8,8 @@ import 'federation_directory_models.dart';
 
 const int maxFederatedChatTextLength = 1600;
 const int maxFederatedGroupMentions = 12;
+const int federationMediaChunkBytes = 256 * 1024;
+const int maxFederationMediaBytes = 32 * 1024 * 1024;
 
 int _requireNonNegInt(Object? value, String label) {
   if (value is! int || value < 0) {
@@ -115,6 +117,92 @@ enum FederatedGroupMessageKind {
   }
 }
 
+class FederatedMediaInfo {
+  const FederatedMediaInfo({
+    required this.mediaId,
+    required this.mediaType,
+    required this.filename,
+    required this.mimeType,
+    required this.byteSize,
+    this.coverMediaId,
+  });
+
+  final String mediaId;
+  final String mediaType;
+  final String filename;
+  final String mimeType;
+  final int byteSize;
+  final String? coverMediaId;
+
+  bool get isImage => mediaType == 'image';
+  bool get isVideo => mediaType == 'video';
+
+  factory FederatedMediaInfo.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('federated media info must be an object');
+    }
+    final String mediaId = _requireNonEmptyString(json['media_id'], 'media_id');
+    final String mediaType = _requireNonEmptyString(
+      json['media_type'],
+      'media_type',
+    );
+    if (mediaType != 'image' &&
+        mediaType != 'video' &&
+        mediaType != 'audio' &&
+        mediaType != 'document' &&
+        mediaType != 'other') {
+      throw const FormatException('federated media_type invalid');
+    }
+    return FederatedMediaInfo(
+      mediaId: mediaId,
+      mediaType: mediaType,
+      filename: _requireNonEmptyString(json['filename'], 'filename'),
+      mimeType: _requireNonEmptyString(json['mime_type'], 'mime_type'),
+      byteSize: _requireNonNegInt(json['byte_size'], 'byte_size'),
+      coverMediaId: _optionalNonEmptyString(
+        json['cover_media_id'],
+        'cover_media_id',
+      ),
+    );
+  }
+}
+
+sealed class FederatedGroupSegment {
+  const FederatedGroupSegment();
+
+  factory FederatedGroupSegment.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('federated segment must be an object');
+    }
+    final Object? type = json['type'];
+    if (type == 'text') {
+      final Object? text = json['text'];
+      if (text is! String) {
+        throw const FormatException('text segment requires string text');
+      }
+      return FederatedTextSegment(text: text);
+    }
+    if (type == 'media') {
+      return FederatedMediaSegment(
+        media: FederatedMediaInfo.fromJson(json['media']),
+      );
+    }
+    throw const FormatException('federated segment type invalid');
+  }
+}
+
+class FederatedTextSegment extends FederatedGroupSegment {
+  const FederatedTextSegment({required this.text});
+
+  final String text;
+}
+
+class FederatedMediaSegment extends FederatedGroupSegment {
+  const FederatedMediaSegment({required this.media});
+
+  final FederatedMediaInfo media;
+}
+
 class FederatedGroupMessage {
   const FederatedGroupMessage({
     required this.id,
@@ -125,6 +213,7 @@ class FederatedGroupMessage {
     required this.text,
     this.replyTo,
     this.mentions = const <FederatedUserRef>[],
+    this.segments,
   });
 
   final String id;
@@ -135,6 +224,7 @@ class FederatedGroupMessage {
   final String text;
   final String? replyTo;
   final List<FederatedUserRef> mentions;
+  final List<FederatedGroupSegment>? segments;
 
   factory FederatedGroupMessage.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -154,6 +244,14 @@ class FederatedGroupMessage {
             rawMentions.map(FederatedUserRef.fromJson),
           )
         : throw const FormatException('mentions must be a list');
+    final Object? rawSegments = json['segments'];
+    final List<FederatedGroupSegment>? segments = rawSegments == null
+        ? null
+        : rawSegments is List<dynamic>
+        ? List<FederatedGroupSegment>.unmodifiable(
+            rawSegments.map(FederatedGroupSegment.fromJson),
+          )
+        : throw const FormatException('segments must be a list');
     return FederatedGroupMessage(
       id: _requireNonEmptyString(json['id'], 'id'),
       position: _requireNonNegInt(json['position'], 'position'),
@@ -165,6 +263,7 @@ class FederatedGroupMessage {
       text: rawText,
       replyTo: _optionalNonEmptyString(json['reply_to'], 'reply_to'),
       mentions: mentions,
+      segments: segments,
     );
   }
 }
@@ -443,6 +542,261 @@ class FederatedGroupBookmark {
       avatarVersion: json['avatar_version'] is String
           ? json['avatar_version'] as String
           : null,
+    );
+  }
+}
+
+enum FederatedDeliveryState {
+  pending('pending'),
+  sending('sending'),
+  uncertain('uncertain'),
+  confirmed('confirmed'),
+  cancelled('cancelled'),
+  failed('failed');
+
+  const FederatedDeliveryState(this.wire);
+  final String wire;
+
+  bool get isInFlight =>
+      this == FederatedDeliveryState.pending ||
+      this == FederatedDeliveryState.sending ||
+      this == FederatedDeliveryState.uncertain;
+
+  static FederatedDeliveryState fromWire(Object? raw) {
+    return switch (raw) {
+      'pending' => FederatedDeliveryState.pending,
+      'sending' => FederatedDeliveryState.sending,
+      'uncertain' => FederatedDeliveryState.uncertain,
+      'confirmed' => FederatedDeliveryState.confirmed,
+      'cancelled' => FederatedDeliveryState.cancelled,
+      'failed' => FederatedDeliveryState.failed,
+      _ => throw const FormatException('outbox state invalid'),
+    };
+  }
+}
+
+enum FederatedSendAccess {
+  available('available'),
+  offline('offline'),
+  checking('checking'),
+  unpaired('unpaired'),
+  notMember('not_member');
+
+  const FederatedSendAccess(this.wire);
+  final String wire;
+
+  bool get allowsInput =>
+      this == FederatedSendAccess.available ||
+      this == FederatedSendAccess.offline;
+
+  static FederatedSendAccess fromWire(Object? raw) {
+    return switch (raw) {
+      'available' => FederatedSendAccess.available,
+      'offline' => FederatedSendAccess.offline,
+      'checking' => FederatedSendAccess.checking,
+      'unpaired' => FederatedSendAccess.unpaired,
+      'not_member' => FederatedSendAccess.notMember,
+      _ => throw const FormatException('send_access invalid'),
+    };
+  }
+}
+
+class FederatedQueuedSend {
+  const FederatedQueuedSend({
+    required this.id,
+    required this.kind,
+    required this.clientNonce,
+    required this.state,
+    this.errorCode,
+    this.resultDirectMessage,
+    this.resultGroupMessage,
+  });
+
+  final String id;
+  final String kind; // 'group' | 'direct'
+  final String clientNonce;
+  final FederatedDeliveryState state;
+  final String? errorCode;
+  final FederatedDirectMessage? resultDirectMessage;
+  final FederatedGroupMessage? resultGroupMessage;
+
+  factory FederatedQueuedSend.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('queued send must be an object');
+    }
+    final String id = _requireNonEmptyString(json['id'], 'id');
+    if (!isValidFederationLocalId(id)) {
+      throw const FormatException('queued send id invalid');
+    }
+    final String kind = _requireNonEmptyString(json['kind'], 'kind');
+    if (kind != 'group' && kind != 'direct') {
+      throw const FormatException('queued send kind invalid');
+    }
+    final Object? rawResult = json['result'];
+    FederatedDirectMessage? directResult;
+    FederatedGroupMessage? groupResult;
+    if (rawResult != null) {
+      if (rawResult is! Map<String, dynamic>) {
+        throw const FormatException('queued send result must be an object');
+      }
+      if (kind == 'direct') {
+        directResult = FederatedDirectMessage.fromJson(rawResult['message']);
+      } else {
+        groupResult = FederatedGroupMessage.fromJson(rawResult);
+      }
+    }
+    return FederatedQueuedSend(
+      id: id,
+      kind: kind,
+      clientNonce: _requireNonEmptyString(json['client_nonce'], 'client_nonce'),
+      state: FederatedDeliveryState.fromWire(json['state']),
+      errorCode: json['error_code'] is String
+          ? json['error_code'] as String
+          : null,
+      resultDirectMessage: directResult,
+      resultGroupMessage: groupResult,
+    );
+  }
+}
+
+class FederatedQueuePage {
+  const FederatedQueuePage({
+    required this.items,
+    required this.nextAfterSequence,
+    required this.hasMore,
+  });
+
+  final List<FederatedQueuedSend> items;
+  final int nextAfterSequence;
+  final bool hasMore;
+
+  factory FederatedQueuePage.fromJson(Object? json) {
+    if (json is! Map<String, dynamic> ||
+        json['items'] is! List ||
+        json['has_more'] is! bool) {
+      throw const FormatException('outbox queue page has invalid fields');
+    }
+    return FederatedQueuePage(
+      items: List<FederatedQueuedSend>.unmodifiable(
+        (json['items'] as List<dynamic>).map(FederatedQueuedSend.fromJson),
+      ),
+      nextAfterSequence: _requireNonNegInt(
+        json['next_after_sequence'],
+        'next_after_sequence',
+      ),
+      hasMore: json['has_more'] as bool,
+    );
+  }
+}
+
+class FederatedRemoteGroupSession {
+  const FederatedRemoteGroupSession({
+    required this.group,
+    this.name,
+    required this.grant,
+    required this.cachedThrough,
+    required this.sendAccess,
+  });
+
+  final FederatedGroupRef group;
+  final String? name;
+  final FederatedGroupGrant grant;
+  final int cachedThrough;
+  final FederatedSendAccess sendAccess;
+
+  factory FederatedRemoteGroupSession.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('remote group session must be an object');
+    }
+    return FederatedRemoteGroupSession(
+      group: FederatedGroupRef.fromJson(json['group']),
+      name: json['name'] is String ? json['name'] as String : null,
+      grant: FederatedGroupGrant.fromJson(json['grant']),
+      cachedThrough: _requireNonNegInt(
+        json['cached_through'],
+        'cached_through',
+      ),
+      sendAccess: FederatedSendAccess.fromWire(json['send_access']),
+    );
+  }
+}
+
+class FederatedRemoteGroupPage {
+  const FederatedRemoteGroupPage({required this.items, this.nextAfterGroup});
+
+  final List<FederatedRemoteGroupSession> items;
+  final FederatedGroupRef? nextAfterGroup;
+
+  factory FederatedRemoteGroupPage.fromJson(Object? json) {
+    if (json is! Map<String, dynamic> || json['items'] is! List) {
+      throw const FormatException('remote group page has invalid fields');
+    }
+    return FederatedRemoteGroupPage(
+      items: List<FederatedRemoteGroupSession>.unmodifiable(
+        (json['items'] as List<dynamic>).map(
+          FederatedRemoteGroupSession.fromJson,
+        ),
+      ),
+      nextAfterGroup: json['next_after_group'] == null
+          ? null
+          : FederatedGroupRef.fromJson(json['next_after_group']),
+    );
+  }
+}
+
+class FederatedPeerAccess {
+  const FederatedPeerAccess({required this.instanceId, required this.paired});
+
+  final String instanceId;
+  final bool paired;
+
+  factory FederatedPeerAccess.fromJson(Object? json) {
+    if (json is! Map<String, dynamic> || json['paired'] is! bool) {
+      throw const FormatException('peer access response invalid');
+    }
+    final String instanceId = _requireNonEmptyString(
+      json['instance_id'],
+      'instance_id',
+    );
+    if (!isValidFederationHex32(instanceId)) {
+      throw const FormatException('peer access instance_id invalid');
+    }
+    return FederatedPeerAccess(
+      instanceId: instanceId,
+      paired: json['paired'] as bool,
+    );
+  }
+}
+
+class FederatedGroupMediaChunk {
+  const FederatedGroupMediaChunk({
+    required this.media,
+    required this.offset,
+    required this.base64,
+    required this.sha256Hex,
+    required this.complete,
+  });
+
+  final FederatedMediaInfo media;
+  final int offset;
+  final String base64;
+  final String sha256Hex;
+  final bool complete;
+
+  factory FederatedGroupMediaChunk.fromJson(Object? json) {
+    if (json is! Map<String, dynamic> || json['complete'] is! bool) {
+      throw const FormatException('group media chunk has invalid fields');
+    }
+    final String sha = _requireNonEmptyString(json['sha256'], 'sha256');
+    if (!isValidFederationHex32(sha)) {
+      throw const FormatException('media chunk sha256 invalid');
+    }
+    return FederatedGroupMediaChunk(
+      media: FederatedMediaInfo.fromJson(json['media']),
+      offset: _requireNonNegInt(json['offset'], 'offset'),
+      base64: _requireNonEmptyString(json['base64'], 'base64'),
+      sha256Hex: sha,
+      complete: json['complete'] as bool,
     );
   }
 }

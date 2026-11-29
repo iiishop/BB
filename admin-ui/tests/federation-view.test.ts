@@ -223,6 +223,37 @@ describe('FederationView', () => {
     wrapper.unmount();
   });
 
+  it('displays real queue count and supports two-step unpair in partner dialog', async () => {
+    const api = new FakeApi();
+    const peerA = makeInstanceBinding({
+      identity: { instance_id: 'a'.repeat(64), public_key: '2'.repeat(64) },
+      domain: 'alpha.bb.test',
+      revision: 1,
+    });
+    api.federationStatusResult = async () => makeFederationStatus({ peers: [peerA] });
+    api.federationQueueCountsResult = async () => ({
+      peers: [{ instance_id: peerA.identity.instance_id, queued_count: 4 }],
+    });
+
+    const { wrapper } = mountFederationView(api);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('队列 4');
+
+    await wrapper.findAll('button').find((btn) => btn.text().trim() === '详情')?.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('4 条');
+    await wrapper.findAll('button').find((btn) => btn.text().trim() === '解除互联')?.trigger('click');
+    await flushPromises();
+    await wrapper.findAll('button').find((btn) => btn.text().trim() === '确认解除互联')?.trigger('click');
+    await flushPromises();
+
+    expect(api.calls.unpairFederationPeer).toEqual([[peerA.identity.instance_id]]);
+    expect(wrapper.text()).toContain('已互联 · 0');
+    wrapper.unmount();
+  });
+
   it('never uses inline style attributes under self-only CSP', () => {
     const files = [
       'src/views/FederationView.vue',

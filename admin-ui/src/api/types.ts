@@ -177,6 +177,19 @@ export interface PeerEndpoint {
   instance_id: string;
 }
 
+export interface PeerSelector {
+  instance_id: string;
+}
+
+export interface PeerQueueCount {
+  instance_id: string;
+  queued_count: number;
+}
+
+export interface PeerQueueCounts {
+  peers: PeerQueueCount[];
+}
+
 export interface Invitation {
   invite_id: string;
   issuer: InstanceBinding;

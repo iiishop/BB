@@ -478,6 +478,116 @@ class GroupApiClient {
     return _parse(() => FederatedDirectSessionPage.fromJson(json));
   }
 
+  Future<FederatedQueuedSend> enqueueFederatedOutbox({
+    required String token,
+    required String kind,
+    required Map<String, dynamic> message,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/outbox/enqueue',
+      token: token,
+      payload: <String, dynamic>{'kind': kind, 'message': message},
+      expectedStatuses: const <int>{HttpStatus.ok, HttpStatus.accepted},
+    );
+    return _parse(() => FederatedQueuedSend.fromJson(json));
+  }
+
+  Future<FederatedQueuePage> listFederatedOutbox({
+    required String token,
+    int afterSequence = 0,
+    int limit = 20,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/outbox/list',
+      token: token,
+      payload: <String, dynamic>{
+        'after_sequence': afterSequence,
+        'limit': limit,
+      },
+    );
+    return _parse(() => FederatedQueuePage.fromJson(json));
+  }
+
+  Future<FederatedQueuedSend> cancelFederatedOutbox({
+    required String token,
+    required String id,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/outbox/cancel',
+      token: token,
+      payload: <String, dynamic>{'id': id},
+    );
+    return _parse(() => FederatedQueuedSend.fromJson(json));
+  }
+
+  Future<FederatedRemoteGroupPage> fetchFederatedRemoteGroupSessions({
+    required String token,
+    FederatedGroupRef? afterGroup,
+    int limit = 20,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/sessions',
+      token: token,
+      payload: <String, dynamic>{
+        if (afterGroup != null) 'after_group': afterGroup.toJson(),
+        'limit': limit,
+      },
+    );
+    return _parse(() => FederatedRemoteGroupPage.fromJson(json));
+  }
+
+  Future<FederatedGroupHistoryPage> fetchFederatedCachedGroupHistory({
+    required String token,
+    required FederatedGroupRef group,
+    int? afterPosition,
+    int? beforePosition,
+    int limit = 20,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/cached-history',
+      token: token,
+      payload: <String, dynamic>{
+        'group': group.toJson(),
+        'after_position': ?afterPosition,
+        'before_position': ?beforePosition,
+        'limit': limit,
+      },
+    );
+    return _parse(() => FederatedGroupHistoryPage.fromJson(json));
+  }
+
+  Future<FederatedPeerAccess> fetchFederatedPeerAccess({
+    required String token,
+    required String instanceId,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/peers/access',
+      token: token,
+      payload: <String, dynamic>{'instance_id': instanceId},
+    );
+    return _parse(() => FederatedPeerAccess.fromJson(json));
+  }
+
+  Future<FederatedGroupMediaChunk> fetchFederatedGroupMediaChunk({
+    required String token,
+    required FederatedGroupRef group,
+    required String messageId,
+    required String mediaId,
+    int offset = 0,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/federation/groups/media',
+      token: token,
+      payload: <String, dynamic>{
+        'group': group.toJson(),
+        'message_id': messageId,
+        'media_id': mediaId,
+        'offset': offset,
+      },
+    );
+    return _parse(() => FederatedGroupMediaChunk.fromJson(json));
+  }
+
   /// Fetches a group avatar from its server-issued [avatarUrl] with optional
   /// `If-None-Match` and `?variant=thumb`. Rejects cross-origin URLs so a
   /// session token can never leave the configured server.
@@ -550,7 +660,13 @@ class GroupApiClient {
     String path, {
     required String token,
     required Map<String, dynamic> payload,
-  }) async => (await _post(path, token: token, payload: payload)).body;
+    Set<int> expectedStatuses = const <int>{HttpStatus.ok},
+  }) async => (await _post(
+    path,
+    token: token,
+    payload: payload,
+    expectedStatuses: expectedStatuses,
+  )).body;
 
   Future<GroupProfile> _postProfile(
     String path, {
@@ -571,6 +687,7 @@ class GroupApiClient {
     String path, {
     required String token,
     required Map<String, dynamic> payload,
+    Set<int> expectedStatuses = const <int>{HttpStatus.ok},
   }) async {
     final response = await _http.send(
       'POST',
@@ -586,7 +703,7 @@ class GroupApiClient {
       body: utf8.encode(jsonEncode(payload)),
     );
     final String rawBody = utf8.decode(response.bytes, allowMalformed: true);
-    if (response.status != HttpStatus.ok) {
+    if (!expectedStatuses.contains(response.status)) {
       throw _decodeFailure(response.status, rawBody);
     }
     try {

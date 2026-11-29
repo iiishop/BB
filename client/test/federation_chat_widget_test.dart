@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
@@ -13,6 +14,7 @@ import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/conversation_access.dart';
+import 'package:bb_client/services/federated_media_cache.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
@@ -22,6 +24,7 @@ import 'package:bb_client/ui/chat/federated_chat_pages.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/profile/federated_directory_ui.dart';
 import 'package:bb_client/ui/profile/group_profile_host.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,9 +77,27 @@ class _Stage3MockServer {
   Uri get baseUri => Uri.parse('http://127.0.0.1:${_server.port}');
 
   bool failNextDirectSend = false;
+  bool peerPaired = true;
+  String groupSendAccess = 'available';
+  bool queueNextAsPending = false;
+  bool confirmPendingOnList = false;
+  bool requireCachedHistoryReverification = false;
+  bool mediaUnavailable = false;
+  bool corruptNextMediaChunk = false;
   bool groupActive = true;
   int groupVisibleAfter = 1;
+  int groupGrantRevision = 1;
   bool removeSelfAsRemoteOwnerTest = false;
+  String activeAccount = '10000401';
+
+  final Map<String, ({String mimeType, String filename, Uint8List bytes})>
+  mediaBlobs =
+      <String, ({String mimeType, String filename, Uint8List bytes})>{};
+
+  final List<Map<String, dynamic>> outboxJobs = <Map<String, dynamic>>[];
+  final Map<String, Map<String, dynamic>> _outboxPayloadById =
+      <String, Map<String, dynamic>>{};
+  int _outboxSeq = 0;
 
   final List<Map<String, dynamic>> directMessages = <Map<String, dynamic>>[
     <String, dynamic>{
@@ -134,9 +155,11 @@ class _Stage3MockServer {
 
   final List<Map<String, dynamic>> directSendCalls = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> groupSendCalls = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> outboxCancelCalls = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> decideCalls = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> leaveCalls = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> removeCalls = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> mediaChunkCalls = <Map<String, dynamic>>[];
 
   Future<void> close() => _server.close(force: true);
 
@@ -149,10 +172,10 @@ class _Stage3MockServer {
 
     if (path == '/auth/me') {
       await _json(request, 200, <String, dynamic>{
-        'account': '10000401',
-        'username': 'Alice',
+        'account': activeAccount,
+        'username': activeAccount == '10000401' ? 'Alice' : 'BobLocal',
         'signature': '本服测试账号',
-        'avatar_url': '/avatars/10000401.png',
+        'avatar_url': '/avatars/$activeAccount.png',
         'avatar_version': 'u1',
       });
       return;
@@ -304,6 +327,247 @@ class _Stage3MockServer {
       await _json(request, 200, <String, dynamic>{'message': msg});
       return;
     }
+    if (path == '/chat/federation/peers/access') {
+      await _json(request, 200, <String, dynamic>{
+        'instance_id': body!['instance_id'],
+        'paired': peerPaired,
+      });
+      return;
+    }
+    if (path == '/chat/federation/outbox/enqueue') {
+      final String kind = body!['kind'] as String;
+      final Map<String, dynamic> msgPayload =
+          body['message'] as Map<String, dynamic>;
+      final String clientNonce = msgPayload['client_nonce'] as String;
+      if (kind == 'direct') {
+        directSendCalls.add(msgPayload);
+        if (failNextDirectSend) {
+          failNextDirectSend = false;
+          await _json(request, 503, <String, dynamic>{
+            'error': <String, dynamic>{
+              'code': 'peer_unavailable',
+              'message': '对端临时离线',
+              'fields': <dynamic>[],
+            },
+          });
+          return;
+        }
+        if (!peerPaired) {
+          await _json(request, 403, <String, dynamic>{
+            'error': <String, dynamic>{
+              'code': 'peer_unpaired',
+              'message': '双方已解除跨服互联',
+              'fields': <dynamic>[],
+            },
+          });
+          return;
+        }
+      } else if (kind == 'group') {
+        groupSendCalls.add(msgPayload);
+        if (groupSendAccess == 'unpaired') {
+          await _json(request, 403, <String, dynamic>{
+            'error': <String, dynamic>{
+              'code': 'peer_unpaired',
+              'message': '双方已解除跨服互联',
+              'fields': <dynamic>[],
+            },
+          });
+          return;
+        }
+      }
+
+      for (final Map<String, dynamic> existing in outboxJobs) {
+        if (existing['kind'] == kind &&
+            existing['client_nonce'] == clientNonce) {
+          await _json(request, 202, existing);
+          return;
+        }
+      }
+
+      _outboxSeq += 1;
+      final String id = _outboxSeq.toString().padLeft(32, '0');
+      final bool pending = queueNextAsPending;
+      queueNextAsPending = false;
+      final Map<String, dynamic> sendObj = pending
+          ? <String, dynamic>{
+              'id': id,
+              'kind': kind,
+              'client_nonce': clientNonce,
+              'state': 'pending',
+              'error_code': null,
+              'result': null,
+            }
+          : <String, dynamic>{
+              'id': id,
+              'kind': kind,
+              'client_nonce': clientNonce,
+              'state': 'confirmed',
+              'error_code': null,
+              'result': _confirmOutboxPayload(kind, msgPayload),
+            };
+      _outboxPayloadById[id] = msgPayload;
+      outboxJobs.add(sendObj);
+      await _json(request, 202, sendObj);
+      return;
+    }
+    if (path == '/chat/federation/outbox/list') {
+      if (confirmPendingOnList) {
+        confirmPendingOnList = false;
+        for (int i = 0; i < outboxJobs.length; i += 1) {
+          final Map<String, dynamic> job = outboxJobs[i];
+          if (job['state'] == 'pending') {
+            final Map<String, dynamic> payload =
+                _outboxPayloadById[job['id'] as String]!;
+            outboxJobs[i] = <String, dynamic>{
+              'id': job['id'],
+              'kind': job['kind'],
+              'client_nonce': job['client_nonce'],
+              'state': 'confirmed',
+              'error_code': null,
+              'result': _confirmOutboxPayload(job['kind'] as String, payload),
+            };
+          }
+        }
+      }
+      await _json(request, 200, <String, dynamic>{
+        'items': outboxJobs,
+        'next_after_sequence': _outboxSeq,
+        'has_more': false,
+      });
+      return;
+    }
+    if (path == '/chat/federation/outbox/cancel') {
+      outboxCancelCalls.add(body!);
+      final String targetId = body['id'] as String;
+      for (int i = 0; i < outboxJobs.length; i += 1) {
+        if (outboxJobs[i]['id'] == targetId) {
+          outboxJobs[i] = <String, dynamic>{
+            ...outboxJobs[i],
+            'state': 'cancelled',
+          };
+          await _json(request, 200, outboxJobs[i]);
+          return;
+        }
+      }
+      await _json(request, 404, <String, dynamic>{
+        'error': <String, dynamic>{
+          'code': 'not_found',
+          'message': 'not_found',
+          'fields': <dynamic>[],
+        },
+      });
+      return;
+    }
+    if (path == '/chat/federation/groups/sessions') {
+      await _json(request, 200, <String, dynamic>{
+        'items': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'group': <String, dynamic>{
+              'instance_id': _peerBInstanceId,
+              'group_id': _remoteGroupId,
+            },
+            'name': '潮汐自习室',
+            'grant': <String, dynamic>{
+              'active': groupActive,
+              'revision': groupGrantRevision,
+              'visible_after': groupVisibleAfter,
+            },
+            'cached_through': groupMessages.last['position'],
+            'send_access': groupSendAccess,
+          },
+        ],
+        'next_after_group': null,
+      });
+      return;
+    }
+    if (path == '/chat/federation/groups/cached-history') {
+      if (requireCachedHistoryReverification) {
+        await _json(request, 409, <String, dynamic>{
+          'error': <String, dynamic>{
+            'code': 'membership_verification_required',
+            'message': 'membership_verification_required',
+            'fields': <dynamic>[],
+          },
+        });
+        return;
+      }
+      final int? after = body?['after_position'] as int?;
+      final int? before = body?['before_position'] as int?;
+      final int minPos = (after != null && after > groupVisibleAfter)
+          ? after
+          : groupVisibleAfter;
+      final List<Map<String, dynamic>> visible = groupMessages
+          .where(
+            (m) =>
+                (m['position'] as int) > minPos &&
+                (before == null || (m['position'] as int) < before),
+          )
+          .toList();
+      final int cursor = visible.isNotEmpty
+          ? visible.last['position'] as int
+          : minPos;
+      await _json(request, 200, <String, dynamic>{
+        'grant': <String, dynamic>{
+          'active': groupActive,
+          'revision': groupGrantRevision,
+          'visible_after': groupVisibleAfter,
+        },
+        'items': visible,
+        'next_position': cursor,
+        'has_more': false,
+      });
+      return;
+    }
+    if (path == '/chat/federation/groups/media') {
+      mediaChunkCalls.add(body!);
+      if (mediaUnavailable) {
+        await _json(request, 502, <String, dynamic>{
+          'error': <String, dynamic>{
+            'code': 'federation_media_unavailable',
+            'message': '来源服务器离线，无法读取分块',
+            'fields': <dynamic>[],
+          },
+        });
+        return;
+      }
+      final String mediaId = body['media_id'] as String;
+      final int offset = body['offset'] as int? ?? 0;
+      final blob = mediaBlobs[mediaId];
+      if (blob == null) {
+        await _json(request, 404, <String, dynamic>{
+          'error': <String, dynamic>{
+            'code': 'not_found',
+            'message': 'not_found',
+            'fields': <dynamic>[],
+          },
+        });
+        return;
+      }
+      const int chunkSize = 256 * 1024;
+      final int end = (offset + chunkSize > blob.bytes.length)
+          ? blob.bytes.length
+          : offset + chunkSize;
+      final Uint8List slice = Uint8List.sublistView(blob.bytes, offset, end);
+      String digest = sha256.convert(slice).toString();
+      if (corruptNextMediaChunk) {
+        corruptNextMediaChunk = false;
+        digest = '0' * 64;
+      }
+      await _json(request, 200, <String, dynamic>{
+        'media': <String, dynamic>{
+          'media_id': mediaId,
+          'media_type': 'image',
+          'mime_type': blob.mimeType,
+          'filename': blob.filename,
+          'byte_size': blob.bytes.length,
+        },
+        'offset': offset,
+        'complete': end >= blob.bytes.length,
+        'sha256': digest,
+        'base64': base64Encode(slice),
+      });
+      return;
+    }
     if (path == '/chat/federation/groups/inbox') {
       await _json(request, 200, <String, dynamic>{
         'local_instance_id': _localInstanceId,
@@ -408,8 +672,8 @@ class _Stage3MockServer {
           : minPos;
       await _json(request, 200, <String, dynamic>{
         'grant': <String, dynamic>{
-          'active': true,
-          'revision': 1,
+          'active': groupActive,
+          'revision': groupGrantRevision,
           'visible_after': groupVisibleAfter,
         },
         'items': visible,
@@ -461,6 +725,41 @@ class _Stage3MockServer {
         'fields': <dynamic>[],
       },
     });
+  }
+
+  Map<String, dynamic> _confirmOutboxPayload(
+    String kind,
+    Map<String, dynamic> body,
+  ) {
+    if (kind == 'direct') {
+      final int nextPos = directMessages.isEmpty
+          ? 1
+          : (directMessages.last['position'] as int) + 1;
+      final Map<String, dynamic> msg = <String, dynamic>{
+        'id': 'dm-$nextPos',
+        'conversation_id': _directConversationId,
+        'position': nextPos,
+        'created_at': '2026-11-28T21:10:00Z',
+        'sender': _localUser.toJson(),
+        'recipient': body['peer'],
+        'text': body['text'],
+      };
+      directMessages.add(msg);
+      return <String, dynamic>{'message': msg};
+    }
+    final int nextPos = (groupMessages.last['position'] as int) + 1;
+    final Map<String, dynamic> msg = <String, dynamic>{
+      'id': 'gm-$nextPos',
+      'position': nextPos,
+      'created_at': '2026-11-28T21:15:00Z',
+      'author': _localUser.toJson(),
+      'kind': 'text',
+      'text': body['text'],
+      'reply_to': body['reply_to'],
+      'mentions': body['mentions'] ?? <dynamic>[],
+    };
+    groupMessages.add(msg);
+    return msg;
   }
 
   Future<void> _json(
@@ -567,6 +866,9 @@ void main() {
         api: GroupApiClient(baseUri: server.baseUri),
         session: session,
         avatarCache: AvatarCache(),
+        federatedMediaCache: FederatedMediaCache(
+          directory: Directory('${tempDir.path}/fed-media-cache'),
+        ),
       );
       shared = SharedConversationService(
         api: chat.api,
@@ -756,6 +1058,369 @@ void main() {
         expect(server.leaveCalls, hasLength(1));
         expect(find.byKey(FederatedGroupChatPage.revokedKey), findsOneWidget);
         expect(find.text('收到，感谢邀请'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 4);
+      },
+    );
+
+    testWidgets(
+      'Stage 4 outbox queues (202), cancels pending without duplicate, and confirms on sync',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: FederatedDirectChatPage(
+              peer: _remotePeer,
+              origin: const FederatedOrigin(
+                instanceId: _peerBInstanceId,
+                domain: 'owl.im',
+              ),
+              groups: groups,
+              onSessionExpired: () {},
+            ),
+          ),
+        );
+        await _settle(tester);
+
+        // First send enters pending queue; cancel removes it before delivery.
+        server.queueNextAsPending = true;
+        await tester.enterText(
+          find.byKey(FederatedDirectChatPage.inputKey),
+          '准备取消的离线消息',
+        );
+        await tester.tap(find.byKey(FederatedDirectChatPage.sendButtonKey));
+        await _settle(tester);
+
+        expect(find.text('准备取消的离线消息'), findsOneWidget);
+        expect(find.text('排队待发送'), findsOneWidget);
+        expect(find.text('取消排队'), findsOneWidget);
+
+        await tester.tap(find.text('取消排队'));
+        await _settle(tester);
+        expect(server.outboxCancelCalls, hasLength(1));
+        expect(find.text('准备取消的离线消息'), findsNothing);
+
+        // Second send queues as pending, then reconnects and confirms on refresh without duplicate.
+        server.queueNextAsPending = true;
+        await tester.enterText(
+          find.byKey(FederatedDirectChatPage.inputKey),
+          '排队后补发确认消息',
+        );
+        await tester.tap(find.byKey(FederatedDirectChatPage.sendButtonKey));
+        await _settle(tester);
+
+        expect(find.text('排队待发送'), findsOneWidget);
+        server.confirmPendingOnList = true;
+        await tester.tap(find.byKey(FederatedDirectChatPage.refreshKey));
+        await _settle(tester);
+
+        expect(find.text('排队待发送'), findsNothing);
+        expect(find.text('排队后补发确认消息'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 4);
+      },
+    );
+
+    testWidgets(
+      'Stage 4 cold-start recovers /groups/sessions + /cached-history (409 re-pair) and unpair greys out DM/Group composers while preserving confirmed history',
+      (WidgetTester tester) async {
+        server.requireCachedHistoryReverification = true;
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: HomeView(
+              user: const AuthUser(account: '10000401', username: 'Alice'),
+              profile: profile,
+              auth: auth,
+              heartbeat: heartbeat,
+              chat: chat,
+              groups: groups,
+              shared: shared,
+              onSignedOut: (_) {},
+              onSessionExpired: () {},
+            ),
+          ),
+        );
+        await _settle(tester);
+
+        // Cold-start UsersListView recovers remote group from /groups/sessions without inbox prompt.
+        final Finder groupBookmark = find.byKey(
+          ValueKey<String>(
+            'fed-group-bookmark-${const FederatedGroupRef(instanceId: _peerBInstanceId, groupId: _remoteGroupId).stableKey}',
+          ),
+        );
+        expect(groupBookmark, findsOneWidget);
+        await tester.tap(groupBookmark);
+        await _settle(tester);
+
+        // Handles 409 membership_verification_required on cached-history and loads live history.
+        expect(find.byType(FederatedGroupChatPage), findsOneWidget);
+        expect(find.text('欢迎来到潮汐自习室'), findsOneWidget);
+
+        // Transition to unpaired: composer disabled/greyed out, history preserved.
+        server.groupSendAccess = 'unpaired';
+        await tester.tap(find.byKey(FederatedGroupChatPage.refreshKey));
+        await _settle(tester);
+
+        expect(
+          find.byKey(FederatedGroupChatPage.unpairedBannerKey),
+          findsOneWidget,
+        );
+        final TextField groupInput = tester.widget<TextField>(
+          find.byKey(FederatedGroupChatPage.inputKey),
+        );
+        expect(groupInput.enabled, isFalse);
+        expect(find.text('欢迎来到潮汐自习室'), findsOneWidget);
+
+        // Back to direct chat under unpaired peer access -> input & retry disabled, history stays readable.
+        await tester.pageBack();
+        await _settle(tester);
+        server.peerPaired = false;
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('fed-direct-session-$_directConversationId'),
+          ),
+        );
+        await _settle(tester);
+
+        expect(
+          find.byKey(FederatedDirectChatPage.unpairedBannerKey),
+          findsOneWidget,
+        );
+        final TextField dmInput = tester.widget<TextField>(
+          find.byKey(FederatedDirectChatPage.inputKey),
+        );
+        expect(dmInput.enabled, isFalse);
+        expect(find.text('最新跨服私聊消息'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 4);
+      },
+    );
+
+    testWidgets(
+      'Stage 4 chunked media downloads with SHA-256 verification, serves offline device cache hit, returns 502 miss for other account, rejects corrupt chunk, and purges on revocation',
+      (WidgetTester tester) async {
+        // 300 KiB deterministic payload forces 2 chunks (> 256 KiB).
+        final Uint8List largeBytes = Uint8List.fromList(
+          List<int>.generate(300 * 1024, (int i) => (i * 31) & 0xff),
+        );
+        // Valid 1x1 PNG for widget rendering check.
+        final Uint8List png1x1 = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xl7sAAAAASUVORK5CYII=',
+        );
+        const FederatedGroupRef groupRef = FederatedGroupRef(
+          instanceId: _peerBInstanceId,
+          groupId: _remoteGroupId,
+        );
+        const String mediaBigId = '33333333333333333333333333333331';
+        const String mediaImgId = '33333333333333333333333333333332';
+        const String mediaMissingId = '33333333333333333333333333333333';
+        server.mediaBlobs[mediaBigId] = (
+          mimeType: 'application/octet-stream',
+          filename: 'bundle.bin',
+          bytes: largeBytes,
+        );
+        server.mediaBlobs[mediaImgId] = (
+          mimeType: 'image/png',
+          filename: 'photo.png',
+          bytes: png1x1,
+        );
+        server.groupMessages.add(<String, dynamic>{
+          'id': 'gm-media-seg',
+          'position': 4,
+          'created_at': '2026-11-28T21:20:00Z',
+          'author': _remotePeer.toJson(),
+          'kind': 'attachment',
+          'text': '看这张照片和附件',
+          'segments': <Map<String, dynamic>>[
+            <String, dynamic>{'type': 'text', 'text': '图文第一段'},
+            <String, dynamic>{
+              'type': 'media',
+              'media': <String, dynamic>{
+                'media_id': mediaImgId,
+                'media_type': 'image',
+                'mime_type': 'image/png',
+                'filename': 'photo.png',
+                'byte_size': png1x1.length,
+              },
+            },
+          ],
+          'reply_to': null,
+          'mentions': <Map<String, dynamic>>[],
+        });
+
+        // 1. Corrupt chunk digest fails closed without committing to device cache.
+        server.corruptNextMediaChunk = true;
+        AuthFailure? corruptErr;
+        await tester.runAsync(() async {
+          try {
+            await groups.loadFederatedGroupMedia(
+              group: groupRef,
+              messageId: 'gm-big',
+              mediaId: mediaBigId,
+              expectedByteSize: largeBytes.length,
+            );
+          } on AuthFailure catch (e) {
+            corruptErr = e;
+          }
+        });
+        expect(corruptErr?.code, 'federation_media_corrupt');
+        expect(
+          await tester.runAsync(
+            () => groups.federatedMediaCache.readComplete(
+              account: '10000401',
+              group: groupRef,
+              messageId: 'gm-big',
+              mediaId: mediaBigId,
+            ),
+          ),
+          isNull,
+        );
+
+        // 2. Multi-chunk (>256 KiB) download verifies both slices and commits complete file.
+        server.mediaChunkCalls.clear();
+        final firstFetch = (await tester.runAsync(
+          () => groups.loadFederatedGroupMedia(
+            group: groupRef,
+            messageId: 'gm-big',
+            mediaId: mediaBigId,
+            expectedByteSize: largeBytes.length,
+          ),
+        ))!;
+        expect(firstFetch.fromCache, isFalse);
+        expect(firstFetch.bytes, largeBytes);
+        expect(
+          server.mediaChunkCalls
+              .where((c) => c['media_id'] == mediaBigId)
+              .length,
+          2,
+        );
+
+        // 3. Render group UI -> auto-loads image segment, then take origin offline!
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: FederatedGroupChatPage(
+              group: groupRef,
+              name: '潮汐自习室',
+              groups: groups,
+              onSessionExpired: () {},
+            ),
+          ),
+        );
+        await _settle(tester, rounds: 24);
+        expect(find.text('图文第一段'), findsOneWidget);
+        expect(find.textContaining('photo.png'), findsOneWidget);
+        expect(find.textContaining('已完整缓存'), findsOneWidget);
+
+        // Take origin offline -> Account 10000401 hits complete device cache offline!
+        server.mediaUnavailable = true;
+        final cachedHit = (await tester.runAsync(
+          () => groups.loadFederatedGroupMedia(
+            group: groupRef,
+            messageId: 'gm-big',
+            mediaId: mediaBigId,
+            expectedByteSize: largeBytes.length,
+          ),
+        ))!;
+        expect(cachedHit.fromCache, isTrue);
+        expect(cachedHit.bytes, largeBytes);
+
+        final cachedImgHit = (await tester.runAsync(
+          () => groups.loadFederatedGroupMedia(
+            group: groupRef,
+            messageId: 'gm-media-seg',
+            mediaId: mediaImgId,
+            expectedByteSize: png1x1.length,
+          ),
+        ))!;
+        expect(cachedImgHit.fromCache, isTrue);
+
+        // 4. Another account on the EXACT same cache directory gets MISS -> 502!
+        server.activeAccount = '10000402';
+        final AuthSession otherSession = AuthSession()
+          ..establish(
+            token: 'test-token-2',
+            user: const AuthUser(account: '10000402', username: 'BobLocal'),
+          );
+        final GroupService otherAccountGroups = GroupService(
+          api: GroupApiClient(baseUri: server.baseUri),
+          session: otherSession,
+          avatarCache: AvatarCache(),
+          federatedMediaCache: groups.federatedMediaCache,
+        );
+        AuthFailure? missErr;
+        await tester.runAsync(() async {
+          try {
+            await otherAccountGroups.loadFederatedGroupMedia(
+              group: groupRef,
+              messageId: 'gm-big',
+              mediaId: mediaBigId,
+              expectedByteSize: largeBytes.length,
+            );
+          } on AuthFailure catch (e) {
+            missErr = e;
+          }
+        });
+        expect(missErr?.code, 'federation_media_unavailable');
+
+        // Check UI unavailable fallback renders cleanly for uncached media when origin offline.
+        server.groupMessages.add(<String, dynamic>{
+          'id': 'gm-uncached',
+          'position': 5,
+          'created_at': '2026-11-28T21:21:00Z',
+          'author': _remotePeer.toJson(),
+          'kind': 'attachment',
+          'text': 'missing.png',
+          'segments': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'type': 'media',
+              'media': <String, dynamic>{
+                'media_id': mediaMissingId,
+                'media_type': 'image',
+                'mime_type': 'image/png',
+                'filename': 'missing.png',
+                'byte_size': 123,
+              },
+            },
+          ],
+          'reply_to': null,
+          'mentions': <Map<String, dynamic>>[],
+        });
+        await tester.tap(find.byKey(FederatedGroupChatPage.refreshKey));
+        await _settle(tester);
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'fed-media-unavailable-gm-uncached-$mediaMissingId',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // 5. Revocation (grant.revision bump or !active) purges Account 10000401's group media cache!
+        server.activeAccount = '10000401';
+        server.groupActive = false;
+        server.groupGrantRevision = 2;
+        await tester.tap(find.byKey(FederatedGroupChatPage.refreshKey));
+        await _settle(tester);
+        expect(
+          await tester.runAsync(
+            () => groups.federatedMediaCache.readComplete(
+              account: '10000401',
+              group: groupRef,
+              messageId: 'gm-big',
+              mediaId: mediaBigId,
+            ),
+          ),
+          isNull,
+        );
 
         await tester.pumpWidget(const SizedBox.shrink());
         await _settle(tester, rounds: 4);
