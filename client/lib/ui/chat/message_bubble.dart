@@ -1808,52 +1808,57 @@ class _AttachmentCard extends StatelessWidget {
             ],
           )
         else
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: mine
-                      ? AppColors.surface.withValues(alpha: 0.16)
-                      : AppColors.accentSoft,
-                  borderRadius: BorderRadius.circular(10),
+          InkWell(
+            onTap: attachment.isPdf && !busy && onOpenMedia != null
+                ? () => onOpenMedia!(message, null)
+                : null,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: mine
+                        ? AppColors.surface.withValues(alpha: 0.16)
+                        : AppColors.accentSoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    attachmentIcon(attachment.mimeType),
+                    color: mine
+                        ? AppColors.surface
+                        : attachmentColor(attachment.mimeType),
+                    size: 20,
+                  ),
                 ),
-                child: Icon(
-                  attachmentIcon(attachment.mimeType),
-                  color: mine
-                      ? AppColors.surface
-                      : attachmentColor(attachment.mimeType),
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      attachment.filename,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: textColor,
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        attachment.filename,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${attachment.kind.previewLabel} · '
-                      '${formatBytes(attachment.byteSize)}',
-                      style: TextStyle(fontSize: 12, color: mutedColor),
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Text(
+                        '${attachment.kind.previewLabel} · '
+                        '${formatBytes(attachment.byteSize)}',
+                        style: TextStyle(fontSize: 12, color: mutedColor),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         // Videos keep only the picture and its actions on long press / right
         // click. Other attachments keep the visible download/save shortcuts.
