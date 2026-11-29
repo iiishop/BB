@@ -12,22 +12,31 @@ from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
 
 
-def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeypatch):
-    path = tmp_path / "v15-federation.db"
+def migrate_through(path, monkeypatch, version):
+    """Prepare an old schema using the real scripts through its version."""
     read_text = Path.read_text
+
+    def historical_script(source, **kwargs):
+        number, _, _ = source.name.partition("_")
+        if (
+            source.parent.name == "migrations"
+            and number.isdigit()
+            and int(number) > version
+        ):
+            return ""
+        return read_text(source, **kwargs)
+
     with monkeypatch.context() as old_schema:
-        old_schema.setattr(
-            Path,
-            "read_text",
-            lambda p, **kwargs: (
-                ""
-                if p.name.startswith(("016_", "017_", "018_", "019_", "020_", "021_"))
-                else read_text(p, **kwargs)
-            ),
-        )
+        old_schema.setattr(Path, "read_text", historical_script)
         migrate(path)
     with connection(path, write=True) as db:
-        db.execute("PRAGMA user_version=15")
+        db.execute(f"PRAGMA user_version={version}")
+
+
+def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeypatch):
+    path = tmp_path / "v15-federation.db"
+    migrate_through(path, monkeypatch, 15)
+    with connection(path, write=True) as db:
         db.execute(
             "INSERT INTO users(account,username,password) VALUES ('12345678','Owner','$argon2id$fixture')"
         )
@@ -94,33 +103,8 @@ def test_newer_schema_is_never_downgraded(tmp_path):
 def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypatch):
     path = tmp_path / "v10-group.db"
     owner = "10000001"
-    read_text = Path.read_text
-    with monkeypatch.context() as old_schema:
-        old_schema.setattr(
-            Path,
-            "read_text",
-            lambda p, **kwargs: (
-                ""
-                if p.name
-                in {
-                    "011_group_profile_revision.sql",
-                    "012_chat_alerts.sql",
-                    "013_chat_replies.sql",
-                    "014_notice_changes.sql",
-                    "015_federation_directory.sql",
-                    "016_federation_chat.sql",
-                    "017_federation_recovery.sql",
-                    "018_federation_pair_generation.sql",
-                    "019_management_profiles.sql",
-                    "020_account_deletion.sql",
-                    "021_federation_lifecycle.sql",
-                }
-                else read_text(p, **kwargs)
-            ),
-        )
-        migrate(path)
+    migrate_through(path, monkeypatch, 10)
     with connection(path, write=True) as db:
-        db.execute("PRAGMA user_version=10")
         db.execute(
             "INSERT INTO users(account,username,password) VALUES (?,'Owner','$argon2id$fixture')",
             (owner,),
@@ -163,31 +147,9 @@ def test_notice_change_migration_preserves_events_and_cursor_high_water(
 ):
     path = tmp_path / "v13-events.db"
     account = "10000001"
-    read_text = Path.read_text
-    with monkeypatch.context() as old_schema:
-        old_schema.setattr(
-            Path,
-            "read_text",
-            lambda p, **kwargs: (
-                ""
-                if p.name
-                in {
-                    "014_notice_changes.sql",
-                    "015_federation_directory.sql",
-                    "016_federation_chat.sql",
-                    "017_federation_recovery.sql",
-                    "018_federation_pair_generation.sql",
-                    "019_management_profiles.sql",
-                    "020_account_deletion.sql",
-                    "021_federation_lifecycle.sql",
-                }
-                else read_text(p, **kwargs)
-            ),
-        )
-        migrate(path)
+    migrate_through(path, monkeypatch, 13)
 
     with connection(path, write=True) as db:
-        db.execute("PRAGMA user_version=13")
         db.execute(
             "INSERT INTO users(account,username,password) VALUES (?,'Owner','$argon2id$fixture')",
             (account,),
@@ -486,20 +448,7 @@ def test_upgrade_standalone_dea538_layout_preserves_deletions(
     tmp_path, monkeypatch, standalone_version
 ):
     path = tmp_path / "standalone-dea538.sqlite"
-    read_text = Path.read_text
-    with monkeypatch.context() as old_schema:
-        old_schema.setattr(
-            Path,
-            "read_text",
-            lambda p, **kwargs: (
-                ""
-                if p.name.startswith(
-                    ("015_", "016_", "017_", "018_", "019_", "020_", "021_")
-                )
-                else read_text(p, **kwargs)
-            ),
-        )
-        migrate(path)
+    migrate_through(path, monkeypatch, 14)
     scripts = Path(__file__).parents[1] / "src/bb_server/migrations"
     with sqlite3.connect(path) as db:
         db.executescript((scripts / "019_management_profiles.sql").read_text())
