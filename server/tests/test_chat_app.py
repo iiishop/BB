@@ -341,45 +341,147 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
         )
         assert contact["last_message"]["sender_id"] == me
 
-        signature = "本机同号联系人的签名"
+
+def test_application_reads_selected_contact_profiles_at_each_home(tmp_path):
+    with app_nodes(tmp_path) as (nodes, api, admins, bindings, routes, drops, _):
+        a, _ = nodes
+        ap, bp = api
+        owners = [_login(listener, ACCOUNT) for listener in api]
+        readers = [_login(listener, SECOND) for listener in api]
+        profile_ids = []
+        expected = {}
+        for seed, listener, owner, reader in zip((546, 547), api, owners, readers):
+            signature = f"同号用户的签名 {seed}"
+            assert (
+                listener.patch(
+                    "/me/profile", headers=owner, json={"signature": signature}
+                ).status_code
+                == 200
+            )
+            assert (
+                upload(listener, owner, encode(numbered_cover(seed))).status_code == 200
+            )
+            uid = _chat(listener, owner, "/me")["user_id"]
+            profile_ids.append(uid)
+            native = _request(listener, reader, f"/users/{ACCOUNT}/profile")
+            cover = listener.get(f"/covers/{ACCOUNT}", headers=reader)
+            assert native["signature"] == signature
+            assert cover.status_code == 200
+            assert cover.headers["x-bb-cover-default"] == "false"
+            expected[uid] = native, cover
+        a_id, b_id = profile_ids
+        assert a_id != b_id
+        assert expected[a_id][1].content != expected[b_id][1].content
+
+        for listener, reader, local_id in zip(api, readers, profile_ids):
+            found = _chat(listener, reader, "/users/search", {"query": ACCOUNT})[
+                "items"
+            ]
+            assert {user["user_id"] for user in found} == set(profile_ids)
+            for row in found:
+                uid = row["user_id"]
+                native, cover = expected[uid]
+                root = f"{PREFIX}/users/{uid}"
+                profile = _request(listener, reader, root + "/profile")
+                for field in ("account", "username", "signature"):
+                    assert profile[field] == native[field]
+                assert profile["avatar_url"] == (
+                    native["avatar_url"] if uid == local_id else ""
+                )
+                actual = listener.get(root + "/cover", headers=reader)
+                assert actual.status_code == 200
+                assert actual.content == cover.content
+                for header in (
+                    "etag",
+                    "content-type",
+                    "x-bb-cover-default",
+                    "cache-control",
+                    "vary",
+                ):
+                    assert actual.headers[header] == cover.headers[header]
+                conditional = listener.get(
+                    root + "/cover",
+                    headers={**reader, "If-None-Match": actual.headers["etag"]},
+                )
+                assert conditional.status_code == 304
+                assert conditional.content == b""
+
+        # Only an actually unset profile gives a null signature and packaged cover.
+        b_reader_id = _chat(bp, readers[1], "/me")["user_id"]
+        found = _chat(ap, readers[0], "/users/search", {"query": SECOND})["items"]
+        assert b_reader_id in {row["user_id"] for row in found}
+        default_path = f"{PREFIX}/users/{b_reader_id}"
+        assert _request(ap, readers[0], default_path + "/profile")["signature"] is None
+        default = ap.get(default_path + "/cover", headers=readers[0])
+        native_default = bp.get(f"/covers/{SECOND}", headers=owners[1])
+        assert default.status_code == native_default.status_code == 200
+        assert default.headers["x-bb-cover-default"] == "true"
+        assert default.content == native_default.content
+        assert default.headers["etag"] == native_default.headers["etag"]
+
+        # Home writes are visible immediately and make a cached cover ETag stale.
         assert (
-            ap.patch(
-                "/me/profile", headers=ah, json={"signature": signature}
+            bp.patch(
+                "/me/profile", headers=owners[1], json={"signature": None}
             ).status_code
             == 200
         )
-        assert upload(ap, ah, encode(numbered_cover(546))).status_code == 200
-        own_path = PREFIX + f"/users/{me}"
-        peer_path = PREFIX + f"/users/{peer['user_id']}"
-
-        # A different authenticated viewer selects both contacts by returned ID.
-        assert _request(ap, a2, own_path + "/profile")["signature"] == signature
-        remote_profile = _request(ap, a2, peer_path + "/profile")
-        assert remote_profile["account"] == ACCOUNT
-        assert remote_profile["username"] == peer["username"]
-        assert remote_profile["signature"] is None
-        assert remote_profile["avatar_url"] == ""
-        native_cover = ap.get(f"/covers/{ACCOUNT}", headers=a2)
-        scoped_cover = ap.get(own_path + "/cover", headers=a2)
-        remote_cover = ap.get(peer_path + "/cover", headers=a2)
-        assert native_cover.status_code == scoped_cover.status_code == 200
-        assert scoped_cover.headers["x-bb-cover-default"] == "false"
-        assert scoped_cover.content == native_cover.content
-        assert remote_cover.status_code == 200
-        assert remote_cover.headers["x-bb-cover-default"] == "true"
-        assert remote_cover.content != native_cover.content
+        assert upload(bp, owners[1], encode(numbered_cover(548))).status_code == 200
+        remote_path = f"{PREFIX}/users/{b_id}"
+        previous = expected[b_id][1]
+        conditional = {**readers[0], "If-None-Match": previous.headers["etag"]}
+        assert _request(ap, readers[0], remote_path + "/profile")["signature"] is None
+        refreshed = ap.get(remote_path + "/cover", headers=conditional)
+        assert refreshed.status_code == 200 and refreshed.content != previous.content
         assert (
-            ap.get(
-                own_path + "/cover",
-                headers={**a2, "If-None-Match": scoped_cover.headers["etag"]},
-            ).status_code
-            == 304
+            refreshed.content
+            == bp.get(f"/covers/{ACCOUNT}", headers=readers[1]).content
         )
-        assert ap.get(own_path + "/profile").status_code == 401
-        assert ap.get(own_path + "/cover").status_code == 401
-        unknown_path = PREFIX + f"/users/{'0' * 64}"
-        _request(ap, a2, unknown_path + "/profile", status=404)
-        assert ap.get(unknown_path + "/cover", headers=a2).status_code == 404
+        assert refreshed.headers["etag"] != previous.headers["etag"]
+
+        unknown = PREFIX + f"/users/{'0' * 64}"
+        for suffix in ("/profile", "/cover"):
+            assert ap.get(remote_path + suffix).status_code == 401
+            assert ap.get(unknown + suffix, headers=readers[0]).status_code == 404
+        beta_port = routes.pop(DOMAINS[1])
+        try:
+            for suffix in ("/profile", "/cover"):
+                assert (
+                    ap.get(remote_path + suffix, headers=conditional).status_code == 502
+                )
+        finally:
+            routes[DOMAINS[1]] = beta_port
+
+        # Suppress lifecycle delivery so the home must deny the deleted identity
+        # even while the requester's directory projection still contains it.
+        drops.add((DOMAINS[1], PEER_PREFIX + "/lifecycle"))
+        assert (
+            bp.post(
+                "/me/account/delete",
+                headers=owners[1],
+                json={"confirm_account": ACCOUNT},
+            ).status_code
+            == 204
+        )
+        with connection(a.database) as db:
+            assert db.execute(
+                "SELECT 1 FROM chat_app_people WHERE id=?", (b_id,)
+            ).fetchone()
+            assert not db.execute("SELECT 1 FROM federation_retired_users").fetchone()
+        for suffix in ("/profile", "/cover"):
+            assert ap.get(remote_path + suffix, headers=conditional).status_code == 404
+
+        a.write(
+            admins[0],
+            "/peers/unpair",
+            {"instance_id": bindings[1]["identity"]["instance_id"]},
+        )
+        for suffix in ("/profile", "/cover"):
+            assert ap.get(default_path + suffix, headers=readers[0]).status_code == 403
+        assert (
+            _request(ap, readers[0], f"{PREFIX}/users/{a_id}/profile")["signature"]
+            == expected[a_id][0]["signature"]
+        )
 
 
 def _upload(api, auth, conversation, data, filename, mime):

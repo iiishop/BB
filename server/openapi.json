@@ -7663,6 +7663,36 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
           }
         }
       }
@@ -7802,6 +7832,36 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
           }
         }
       }
@@ -10030,6 +10090,224 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Signed_PeerResult_Union_UserCard__NoneType___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/directory/user-profile": {
+      "post": {
+        "summary": "Peer Directory User Profile",
+        "operationId": "peer_directory_user_profile_federation_v1_directory_user_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_UserProfileRead__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_Union_UserProfileData__NoneType___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/directory/user-cover": {
+      "post": {
+        "summary": "Peer Directory User Cover",
+        "operationId": "peer_directory_user_cover_federation_v1_directory_user_cover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_UserProfileRead__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_Union_UserCoverData__NoneType___"
                 }
               }
             }
@@ -27270,6 +27548,66 @@
         ],
         "title": "PeerCall[UserPageQuery]"
       },
+      "PeerCall_UserProfileRead_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/UserProfileRead"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[UserProfileRead]"
+      },
       "PeerCall_UserRef_": {
         "properties": {
           "sender": {
@@ -28140,6 +28478,62 @@
           "body"
         ],
         "title": "PeerResult[Union[UserCard, NoneType]]"
+      },
+      "PeerResult_Union_UserCoverData__NoneType__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserCoverData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[Union[UserCoverData, NoneType]]"
+      },
+      "PeerResult_Union_UserProfileData__NoneType__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserProfileData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[Union[UserProfileData, NoneType]]"
       },
       "PlainSystem": {
         "properties": {
@@ -30322,6 +30716,27 @@
         ],
         "title": "Signed[PeerCall[UserPageQuery]]"
       },
+      "Signed_PeerCall_UserProfileRead__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_UserProfileRead_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[UserProfileRead]]"
+      },
       "Signed_PeerCall_UserRef__": {
         "properties": {
           "payload": {
@@ -30763,6 +31178,48 @@
         ],
         "title": "Signed[PeerResult[Union[UserCard, NoneType]]]"
       },
+      "Signed_PeerResult_Union_UserCoverData__NoneType___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_Union_UserCoverData__NoneType__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[Union[UserCoverData, NoneType]]]"
+      },
+      "Signed_PeerResult_Union_UserProfileData__NoneType___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_Union_UserProfileData__NoneType__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[Union[UserProfileData, NoneType]]]"
+      },
       "SyncedGroup": {
         "properties": {
           "page": {
@@ -31125,6 +31582,47 @@
         ],
         "title": "UserCard"
       },
+      "UserCoverData": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "mime_type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Mime Type"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^sha256-[0-9a-f]{64}$",
+            "title": "Version"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 699052,
+            "minLength": 1,
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user",
+          "mime_type",
+          "version",
+          "is_default",
+          "data"
+        ],
+        "title": "UserCoverData"
+      },
       "UserIdentity": {
         "properties": {
           "user_id": {
@@ -31203,6 +31701,62 @@
           "query"
         ],
         "title": "UserPageQuery"
+      },
+      "UserProfileData": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 3,
+            "title": "Username"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 49
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user",
+          "account",
+          "username",
+          "signature"
+        ],
+        "title": "UserProfileData"
+      },
+      "UserProfileRead": {
+        "properties": {
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "viewer",
+          "user"
+        ],
+        "title": "UserProfileRead"
       },
       "UserRef": {
         "properties": {

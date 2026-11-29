@@ -11,14 +11,17 @@ from bb_auth_contract.federation_directory import (
     GroupRequest,
     RequestPage,
     UserCard,
+    UserCoverData,
+    UserProfileData,
     UserRef,
 )
 from bb_auth_contract.media import THUMB_MAX_BYTES
 
 from . import avatars, chat_store, groups
 from .chat import fail
+from .covers import read_cover
 from .federation_tombstones import require_remote_user
-from .storage import connection
+from .storage import connection, get_profile
 
 
 def user_card(instance_id, row):
@@ -136,6 +139,37 @@ class DirectoryStore:
                 (body.user_id,),
             ).fetchone()
         return user_card(instance_id, row) if row else None
+
+    def _profile_target(self, instance_id, body):
+        with connection(self.path) as db:
+            require_remote_user(db, body.viewer)
+        card = self.user(instance_id, body.user)
+        if card is None:
+            fail(404, "not_found")
+        return card
+
+    def user_profile(self, instance_id, body):
+        card = self._profile_target(instance_id, body)
+        row = get_profile(self.path, card.account, identity_id=card.user.user_id)
+        if row is None:
+            fail(404, "not_found")
+        return UserProfileData(
+            user=card.user,
+            account=row["account"],
+            username=row["username"],
+            signature=row["signature"],
+        )
+
+    def user_cover(self, instance_id, body):
+        card = self._profile_target(instance_id, body)
+        display = read_cover(self.path, card.account, identity_id=card.user.user_id)
+        return UserCoverData(
+            user=card.user,
+            mime_type=display.mime_type,
+            version=display.version,
+            is_default=display.is_default,
+            data=base64.b64encode(display.data).decode("ascii"),
+        )
 
     def group_number(self, instance_id, body):
         with connection(self.path) as db:

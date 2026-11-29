@@ -27,14 +27,14 @@ class Display:
     is_default: bool = False
 
 
-def _version(data: bytes) -> str:
+def cover_version(data: bytes) -> str:
     return "sha256-" + hashlib.sha256(data).hexdigest()
 
 
 @cache
 def default_cover() -> Display:
     data = Path(__file__).with_name("profile_cover_default.png").read_bytes()
-    return Display(data, "image/png", _version(data), is_default=True)
+    return Display(data, "image/png", cover_version(data), is_default=True)
 
 
 def read_cover(path: Path, account: str, *, identity_id: str | None = None) -> Display:
@@ -108,7 +108,7 @@ def _store_source(db, digest, raw: bytes, source: CoverSource):
             if source.safe_original
             else display_image(source, prefer_lossless=len(raw) <= MAX_DISPLAY_BYTES)
         )
-        version = _version(raw if display is None else display)
+        version = cover_version(raw if display is None else display)
         values = (
             width,
             height,

@@ -40,8 +40,8 @@ JSON POST inputs and outputs use the existing group DTO field names unless speci
 | --- | --- | --- |
 | POST /chat/app/users/search | `query`, optional `cursor`, `limit` | `{items,next_cursor}` across the directory. Each item has DirectoryUser fields plus `user_id` and a direct `conversation` (null for the caller). |
 | GET /chat/app/users | Optional `cursor`, `limit` | Existing UserPage with the same extra user fields. The latest message preview includes `sender_id`. |
-| GET /chat/app/users/{user_id}/profile | Selected opaque user ID | Existing Profile shape. A signature is null when unavailable. |
-| GET /chat/app/users/{user_id}/cover | Selected opaque user ID and optional `If-None-Match` | Existing authenticated cover response, including its ETag and default flag. Returns the packaged default when no custom cover is available. |
+| GET /chat/app/users/{user_id}/profile | Selected opaque user ID | Existing Profile shape. A null signature means the account has no signature. |
+| GET /chat/app/users/{user_id}/cover | Selected opaque user ID and optional `If-None-Match` | Existing authenticated cover response, including its ETag and default flag. Returns the packaged default if the account has no custom cover. |
 | POST /chat/app/groups/search | `group_number` | `{items:[GroupProfile,…]}`. Open a selected row using its conversation reference, even when the displayed number is shared. |
 | POST /chat/app/groups/profile | `conversation` | Existing GroupProfile plus `send_capability`. Includes `X-BB-Group-Profile-Revision` for the existing versioned group snapshot. |
 | POST /chat/app/groups/members | `conversation`, optional `cursor`, `limit`, `include_counts` | Existing GroupMemberPage with opaque `next_cursor` and `user_id` on each member. |
@@ -51,7 +51,7 @@ JSON POST inputs and outputs use the existing group DTO field names unless speci
 | POST /chat/app/groups/leave | `conversation` | GroupProfile, including `send_capability`. |
 | POST /chat/app/groups/dissolve | `conversation` | GroupProfile, including `send_capability`. |
 
-Use the selected `user_id` for both profile and cover reads. Unknown or retired users return HTTP 404. Rich profile fields are available from their existing local store. A directory card without rich fields keeps its nickname and BB number, with a null signature and the packaged default cover.
+Use the selected `user_id` for both profile and cover reads. The user's home instance applies the existing visibility rule for authenticated users and reads its current signature and display cover. Both peers need the updated directory read operations to serve these fields. Pairing removal returns an access error, unknown or retired users return HTTP 404, and an unavailable home returns HTTP 502. A cover request checks access before honoring `If-None-Match`. The directory projection continues to store the selected identity and basic card fields.
 
 The group home evaluates `can_invite` with the current membership and the owner's member-invitation setting. Only the owner sees `allow_member_invites`. An invite rechecks the same policy at commit and uses the ordinary group invitation notice. The existing direct pairing requirement between the group home and an invitee's home still applies.
 

@@ -6,6 +6,7 @@ from pydantic import Field, StringConstraints, model_serializer
 
 from .chat import Account
 from .conversation import GroupConversationId, GroupNumber
+from .cover import MAX_DISPLAY_BASE64, CoverMime
 from .federation import PUBLIC_PREFIX, Domain, FederationModel, Hex32, PairGeneration
 from .group import Description, Name
 from .media import THUMB_MAX_BYTES
@@ -19,6 +20,7 @@ AvatarVersion = Annotated[str, Field(pattern=r"^(identicon-v1|sha256)-[0-9a-f]{6
 Limit = Annotated[int, Field(ge=1, le=15)]
 AVATAR_BASE64_LIMIT = ((THUMB_MAX_BYTES + 2) // 3) * 4
 AVATAR_REPLY_LIMIT = AVATAR_BASE64_LIMIT + 2048
+COVER_REPLY_LIMIT = MAX_DISPLAY_BASE64 + 2048
 
 
 class UserRef(FederationModel):
@@ -40,6 +42,23 @@ class UserCard(FederationModel):
     user: UserRef
     account: Account
     username: Nickname
+
+
+class UserProfileRead(FederationModel):
+    viewer: UserRef
+    user: UserRef
+
+
+class UserProfileData(UserCard):
+    signature: Annotated[str, Field(max_length=49)] | None
+
+
+class UserCoverData(FederationModel):
+    user: UserRef
+    mime_type: CoverMime
+    version: str = Field(pattern=r"^sha256-[0-9a-f]{64}$")
+    is_default: bool
+    data: str = Field(min_length=1, max_length=MAX_DISPLAY_BASE64, repr=False)
 
 
 class UserPageQuery(FederationModel):
@@ -173,6 +192,8 @@ class PeerResult[Body](FederationModel):
 PEER = {
     "users": (UserPageQuery, FederatedUserPage),
     "user": (UserRef, UserCard | None),
+    "user-profile": (UserProfileRead, UserProfileData | None),
+    "user-cover": (UserProfileRead, UserCoverData | None),
     "group-number": (GroupLookup, FederatedGroupProfile | None),
     "group-profile": (FederatedGroupTarget, FederatedGroupProfile | None),
     "group-avatar": (FederatedGroupTarget, GroupAvatar | None),

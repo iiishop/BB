@@ -75,7 +75,7 @@ from bb_server.avatars import (
 )
 from bb_server.chat_app_directory import AppDirectory
 from bb_server.chat_app_notices import AppNotices
-from bb_server.covers import Display, default_cover, read_cover, replace_cover
+from bb_server.covers import Display, read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
 from bb_server.storage import (
@@ -517,11 +517,12 @@ def create_app(
     recovery = federation_recovery.Recovery(cross_chat)
     native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
     app_directory = AppDirectory(cross_chat, recovery, native_groups)
+    peer_profile_errors = {code: {"model": ErrorResponse} for code in (403, 409, 502)}
 
     @app.get(
         CHAT_APP_PREFIX + "/users/{user_id}/profile",
         response_model=AppUserProfile,
-        responses=protected_errors,
+        responses={**protected_errors, **peer_profile_errors},
     )
     def chat_user_profile(user_id: UserId, identity: Identity):
         viewer = app_directory.viewer(identity["account"])
@@ -530,18 +531,19 @@ def create_app(
             return profile_body(
                 card.account, identity_id=card.user.user_id
             ).model_dump()
+        profile = directory.user_profile(viewer.user, card.user)
         return AppUserProfile(
-            account=card.account,
-            username=card.username,
-            signature=None,
+            account=profile.account,
+            username=profile.username,
+            signature=profile.signature,
             avatar_url="",
-            avatar_version=default_version(card.account),
+            avatar_version=default_version(profile.account),
         )
 
     @app.get(
         CHAT_APP_PREFIX + "/users/{user_id}/cover",
         response_class=Response,
-        responses=cover_responses,
+        responses={**cover_responses, **peer_profile_errors},
     )
     def chat_user_cover(
         user_id: UserId,
@@ -553,7 +555,7 @@ def create_app(
         display = (
             read_cover(path, card.account, identity_id=card.user.user_id)
             if card.user.instance_id == viewer.user.instance_id
-            else default_cover()
+            else directory.user_cover(viewer.user, card.user)
         )
         return cover_response(display, if_none_match)
 
