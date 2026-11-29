@@ -5,13 +5,13 @@ import hashlib
 import io
 
 from bb_auth_contract.federation_media import CHUNK_BYTES
+from bb_server.storage import connection
 from PIL import Image
+from test_account_deletion_http import join
 from test_federation import DOMAINS
 from test_federation_chat import _decide, _history
 from test_federation_directory import ACCOUNT, SECOND, _call, _group, _login, _post
-from test_federation_recovery import recovery_nodes
-
-from bb_server.storage import connection
+from test_federation_recovery import _until, recovery_nodes
 
 
 def _upload(api, auth, group, filename, contents, mime):
@@ -140,3 +140,85 @@ def test_media_read_uses_source_message_and_viewer_grant(tmp_path):
             == "federation_media_unavailable"
         )
         assert not second.exists()
+
+
+def test_native_markdown_mentions_in_group_history_and_reconnect(tmp_path):
+    with recovery_nodes(tmp_path) as (nodes, life, apis, _, bindings, routes, _, _):
+        a, b, _ = nodes
+        ap, bp, _ = apis
+        ah, bh, member = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(bp, SECOND)
+        group = {
+            "instance_id": bindings[1]["identity"]["instance_id"],
+            "group_id": _group(b, bp, bh, "40000002", "提及群"),
+        }
+        conversation = {"id": group["group_id"], "type": "group"}
+        join(bp, bh, member, conversation)
+        _decide(bp, bh, _call(ap, "/groups/apply", {"group": group}, ah))
+        assert not _history(ap, ah, group)["items"]
+
+        png = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(png, format="PNG")
+        picture = _upload(bp, bh, group, "mention.png", png.getvalue(), "image/png")
+        greeting = {"type": "text", "text": "请看"}
+        mention = {"type": "mention", "account": SECOND}
+        image = {"type": "image", "media_id": picture["media_id"]}
+        tail = {"type": "text", "text": "图后文字"}
+
+        def send(nonce, content, **fields):
+            return _post(
+                bp,
+                "/messages",
+                {
+                    "conversation": conversation,
+                    "client_nonce": nonce,
+                    "content": content,
+                    **fields,
+                },
+                bh,
+            )
+
+        def check(item, saved, text, segments=None):
+            assert (item["id"], item["position"]) == (saved["id"], saved["position"])
+            assert item["text"] == text
+            assert item.get("segments") == segments
+
+        sent_text = send("online-mention", [greeting, mention], body_format="markdown")
+        sent_image = send(
+            "online-mixed", [greeting, mention, image, tail], body_format="markdown"
+        )
+        assert sent_text["content"][1]["text"] == "@另一账号"
+        (text_item,) = _history(ap, ah, group, limit=1)["items"]
+        mixed = [
+            greeting,
+            {"type": "text", "text": "@另一账号"},
+            {"type": "media", "media": picture},
+            tail,
+        ]
+        check(text_item, sent_text, "请看@另一账号")
+        (image_item,) = _history(ap, ah, group, after_position=sent_text["position"])[
+            "items"
+        ]
+        check(image_item, sent_image, "请看@另一账号[图片]图后文字", mixed)
+
+        domain = DOMAINS[1]
+        route = routes.pop(domain)
+        late_text = send("offline-mention", [greeting, mention], body_format="markdown")
+        late_image = send(
+            "offline-mixed", [greeting, mention, image, tail], body_format="markdown"
+        )
+
+        life[0].close()
+        ap = life[0].enter_context(a.business())
+        query = {"group": group, "after_position": sent_image["position"]}
+        assert not _call(ap, "/groups/cached-history", query, ah)["items"]
+        routes[domain] = route
+        recovered = _until(
+            lambda: _call(ap, "/groups/cached-history", query, ah),
+            lambda page: len(page["items"]) == 2,
+        )
+        recovered_text, recovered_image = recovered["items"]
+        check(recovered_text, late_text, "请看@另一账号")
+        check(recovered_image, late_image, "请看@另一账号[图片]图后文字", mixed)
+        assert (
+            _history(ap, ah, group, after_position=sent_image["position"]) == recovered
+        )

@@ -161,8 +161,9 @@ def _legacy_segments(db, payload):
     }
     segments = []
     for part in content:
-        if part["type"] == "text":
-            segments.append(part)
+        if part["type"] != "image":
+            # A native mention already carries the display text saved at send time.
+            segments.append({"type": "text", "text": part["text"]})
         elif part["media_id"] in linked:
             segments.append({"type": "media", "media": linked[part["media_id"]]})
         else:
@@ -179,7 +180,7 @@ def _legacy_message(db, local, row):
         else "[附件]"
         if kind == "attachment"
         else "".join(
-            part["text"] if part["type"] == "text" else "[图片]"
+            "[图片]" if part["type"] == "image" else part["text"]
             for part in payload["content"]
         )
     )
