@@ -260,17 +260,18 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
   }
 
   void _select(ChatUser user, {bool markViewed = true}) {
-    if (!_opened.contains(user.account)) {
-      _opened.add(user.account);
+    final String id = user.conversation?.id ?? user.account;
+    if (!_opened.contains(id)) {
+      _opened.add(id);
     }
-    _peers[user.account] = user;
-    if (_selected == user.account) {
+    _peers[id] = user;
+    if (_selected == id) {
       return;
     }
     setState(() {
-      _selected = user.account;
+      _selected = id;
     });
-    if (markViewed) {
+    if (markViewed && user.conversation == null) {
       // Same view fact the phone entry records; display bookkeeping only.
       unawaited(
         widget.chat
@@ -355,12 +356,23 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
   }
 
   void _onDirectoryLoaded(List<ChatUser> users) {
-    if (!mounted || _autoSelected || users.isEmpty) {
-      return;
+    if (!mounted || users.isEmpty) return;
+    bool changed = false;
+    for (final ChatUser user in users) {
+      final String id = user.conversation?.id ?? user.account;
+      final ChatUser? previous = _peers[id];
+      if (previous != null &&
+          (previous.presence != user.presence ||
+              previous.username != user.username ||
+              previous.avatarVersion != user.avatarVersion ||
+              previous.avatarUrl != user.avatarUrl)) {
+        _peers[id] = user;
+        changed = true;
+      }
     }
+    if (changed) setState(() {});
+    if (_autoSelected) return;
     _autoSelected = true;
-    // Show a conversation on first open instead of an empty right pane. This
-    // is a presentation choice; it does not record a "viewed" fact.
     _select(users.first, markViewed: false);
   }
 
@@ -551,10 +563,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               refreshTrigger: _groupsRefresh,
               presence: widget.presence,
               onlineFilter: widget.onlineFilter,
-              selectedAccount:
-                  _selected != null && !_selected!.startsWith('group:')
-                  ? _selected
-                  : null,
+              selectedAccount: _peers[_selected]?.identityKey,
               selectedConversationId:
                   _selected != null && _selected!.startsWith('group:')
                   ? _selected
@@ -605,7 +614,11 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               alerts: _effectiveAlerts,
               embedded: true,
               active: widget.visible && keyId == _selected,
-              onOpenDirectChat: (ChatUser user) async => _select(user),
+              onOpenDirectChat: (ChatUser user) async {
+                final ChatUser? contact = await widget.chat
+                    .resolveDirectoryContact(user);
+                if (mounted && contact != null) _select(contact);
+              },
               onGroupsChanged: _notifyGroupsChanged,
               onGroupRevoked: _onGroupRevoked,
             )
@@ -614,6 +627,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               key: ValueKey<String>('chat-workspace-page-$keyId'),
               peer: _peers[keyId]!,
               chat: widget.chat,
+              onGroupsChanged: _notifyGroupsChanged,
               profile: widget.profile,
               shared: widget.shared,
               alerts: _effectiveAlerts,

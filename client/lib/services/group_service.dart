@@ -9,12 +9,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
-import '../models/federation_chat_models.dart';
-import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import '../models/mention_models.dart';
 import '../models/reply_models.dart';
@@ -26,7 +22,6 @@ import 'chat_ledger.dart';
 import 'chat_service.dart';
 import 'client_identity.dart';
 import 'conversation_access.dart';
-import 'federated_media_cache.dart';
 import 'group_api_client.dart';
 import 'install_safety_gate.dart';
 import 'media_source.dart';
@@ -44,17 +39,14 @@ class GroupService {
     required this.session,
     AvatarCacheStore? avatarCache,
     AvatarSourceReader? avatarSources,
-    FederatedMediaCache? federatedMediaCache,
     this.access,
   }) : avatarCache = avatarCache ?? AvatarCache(),
-       avatarSources = avatarSources ?? DefaultAvatarSourceReader(),
-       federatedMediaCache = federatedMediaCache ?? FederatedMediaCache();
+       avatarSources = avatarSources ?? DefaultAvatarSourceReader();
 
   final GroupApiClient api;
   final AuthSession session;
   final AvatarCacheStore avatarCache;
   final AvatarSourceReader avatarSources;
-  final FederatedMediaCache federatedMediaCache;
   final ConversationAccessController? access;
   final StreamController<GroupProfile> _groupUpdates =
       StreamController<GroupProfile>.broadcast();
@@ -65,17 +57,6 @@ class GroupService {
       <String, ({int ticket, int epoch, GroupProfile profile})>{};
   final Map<String, int> _latestMutationCommit = <String, int>{};
   final Map<String, String> _knownAvatarVersions = <String, String>{};
-  final Map<String, Map<String, FederatedGroupBookmark>> _knownFederatedGroups =
-      <String, Map<String, FederatedGroupBookmark>>{};
-  final Map<String, Map<String, FederatedDirectChatSelection>>
-  _knownFederatedPeers = <String, Map<String, FederatedDirectChatSelection>>{};
-  final Map<String, Map<String, FederatedGroupGrant>> _knownGroupGrants =
-      <String, Map<String, FederatedGroupGrant>>{};
-  final Map<String, Map<String, FederatedTrackedOutboxEntry>>
-  _knownOutboxByAccount = <String, Map<String, FederatedTrackedOutboxEntry>>{};
-  final Map<(String, String, String), int> _outboxRevisions =
-      <(String, String, String), int>{};
-  final Map<String, String> _localInstanceIds = <String, String>{};
   int _avatarTicket = 0;
   final Map<String, int> _latestAvatarTicket = <String, int>{};
   final Map<String, int> _groupAvatarInvalidationTicket = <String, int>{};
@@ -113,12 +94,17 @@ class GroupService {
       epoch: ++_publishEpoch,
       profile: profile,
     );
-    final String? previousVersion = _knownAvatarVersions[profile.groupNumber];
-    _knownAvatarVersions[profile.groupNumber] = profile.avatarVersion;
+    final String avatarScope = api.application ? convId : profile.groupNumber;
+    final String? previousVersion = _knownAvatarVersions[avatarScope];
+    _knownAvatarVersions[avatarScope] = profile.avatarVersion;
     if (previousVersion == null
         ? invalidateAvatar
         : previousVersion != profile.avatarVersion) {
-      unawaited(invalidateGroupAvatar(profile.groupNumber));
+      unawaited(
+        invalidateGroupAvatar(
+          api.application ? profile.conversation.id : profile.groupNumber,
+        ),
+      );
     }
     if (!_groupUpdates.isClosed) {
       _groupUpdates.add(profile);
@@ -153,7 +139,11 @@ class GroupService {
       // while this request was in flight; re-query so the UI converges to the
       // authoritative server state regardless of commit order or session writes.
       try {
-        return await findGroup(profile.groupNumber, captured: captured);
+        return await groupProfile(
+          profile.conversation,
+          groupNumber: profile.groupNumber,
+          captured: captured,
+        );
       } on AuthFailure catch (failure) {
         if (failure.status == 401 || failure == staleIdentity) {
           rethrow;
@@ -164,7 +154,9 @@ class GroupService {
       }
     }
     if (invalidateAvatar) {
-      await invalidateGroupAvatar(profile.groupNumber);
+      await invalidateGroupAvatar(
+        api.application ? profile.conversation.id : profile.groupNumber,
+      );
     }
     _ensureCurrent(captured);
     return _emitGroupUpdate(profile, ticket: commitTicket);
@@ -278,6 +270,34 @@ class GroupService {
     );
   }
 
+  Future<List<GroupProfile>> searchGroups(String groupNumber) async {
+    if (!api.application) return <GroupProfile>[await findGroup(groupNumber)];
+    final AuthIdentity identity = _requireIdentity(null);
+    final List<GroupProfile> results = await api.searchGroups(
+      token: identity.token,
+      groupNumber: groupNumber,
+    );
+    _ensureCurrent(identity);
+    return results;
+  }
+
+  Future<GroupProfile> groupProfile(
+    ConversationRef conversation, {
+    required String groupNumber,
+    AuthIdentity? captured,
+  }) async {
+    if (!api.application) return findGroup(groupNumber, captured: captured);
+    final AuthIdentity identity = _requireIdentity(captured);
+    final int ticket = ++_profileTicket;
+    final GroupProfile profile = await api.loadGroupProfile(
+      token: identity.token,
+      conversation: conversation,
+    );
+    _ensureCurrent(identity);
+    if (profile.conversation != conversation) throw upstreamMalformed;
+    return _emitGroupUpdate(profile, ticket: ticket);
+  }
+
   Future<GroupProfile> findGroup(
     String groupNumber, {
     AuthIdentity? captured,
@@ -345,8 +365,9 @@ class GroupService {
     GroupConversationItem item, {
     AuthIdentity? captured,
   }) async {
-    final GroupProfile profile = await findGroup(
-      item.groupNumber,
+    final GroupProfile profile = await groupProfile(
+      item.conversation,
+      groupNumber: item.groupNumber,
       captured: captured,
     );
     if (profile.conversation != item.conversation) {
@@ -450,7 +471,9 @@ class GroupService {
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
     _requireGroupConversation(conversation);
-    if (afterAccount.isNotEmpty && !isValidAccount(afterAccount)) {
+    if (!api.application &&
+        afterAccount.isNotEmpty &&
+        !isValidAccount(afterAccount)) {
       throw _validation('after_account', 'after_account 必须是 8 位账号');
     }
     if (limit < 1 || limit > 100) {
@@ -467,7 +490,9 @@ class GroupService {
       _ensureCurrent(identity);
       return page;
     } on AuthFailure catch (failure) {
-      await _maybeRevokeOnFailure(identity.account, conversation, failure);
+      if (!api.application) {
+        await _maybeRevokeOnFailure(identity.account, conversation, failure);
+      }
       rethrow;
     }
   }
@@ -483,7 +508,7 @@ class GroupService {
       throw _validation('accounts', '邀请列表必须包含 1–100 个账号');
     }
     for (final String account in accounts) {
-      if (!isValidAccount(account)) {
+      if (api.application ? account.isEmpty : !isValidAccount(account)) {
         throw _validation('accounts', '账号必须是 8 位 BB 号');
       }
     }
@@ -536,7 +561,7 @@ class GroupService {
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
     _requireGroupConversation(conversation);
-    if (!isValidAccount(account)) {
+    if (api.application ? account.isEmpty : !isValidAccount(account)) {
       throw _validation('account', '账号必须是 8 位 BB 号');
     }
     final int startTicket = ++_profileTicket;
@@ -547,7 +572,7 @@ class GroupService {
       account: account,
     );
     _ensureCurrent(identity);
-    if (account == identity.account) {
+    if (!api.application && account == identity.account) {
       await access?.revoke(identity.account, conversation.id);
     }
     return _finalizeMutation(
@@ -671,1056 +696,17 @@ class GroupService {
     return notice;
   }
 
-  Future<FederatedUserSearchResult> searchFederatedUsers({
-    required String query,
-    int limit = 15,
-    String? instanceId,
-    String? afterAccount,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final String trimmed = query.trim();
-    if (trimmed.isEmpty || trimmed.runes.length > 24) {
-      throw _validation('query', '搜索关键词长度必须在 1–24 个字符之间');
-    }
-    if (limit < 1 || limit > 15) {
-      throw _validation('limit', 'limit 必须在 1–15 之间');
-    }
-    if (instanceId != null && !isValidFederationHex32(instanceId)) {
-      throw _validation('instance_id', 'instance_id 无效');
-    }
-    if (afterAccount != null) {
-      if (instanceId == null) {
-        throw _validation('instance_id', '分页必须指明来源实例');
-      }
-      if (!isValidAccount(afterAccount)) {
-        throw _validation('after_account', 'after_account 必须是 8 位 BB 号');
-      }
-    }
-    final FederatedUserSearchResult result = await api.searchFederatedUsers(
-      token: identity.token,
-      query: trimmed,
-      limit: limit,
-      instanceId: instanceId,
-      afterAccount: afterAccount,
-    );
-    _ensureCurrent(identity);
-    _localInstanceIds[identity.account] = result.localInstanceId;
-    final Map<String, FederatedDirectChatSelection> peerCache =
-        _knownFederatedPeers.putIfAbsent(
-          identity.account,
-          () => <String, FederatedDirectChatSelection>{},
-        );
-    for (final FederatedUserOriginPage page in result.pages) {
-      for (final FederatedUserCard card in page.items) {
-        peerCache[card.user.stableKey] = FederatedDirectChatSelection(
-          card: card,
-          origin: page.origin,
-        );
-      }
-    }
-    return result;
-  }
-
-  Future<FederatedGroupSearchResult> searchFederatedGroups(
-    String groupNumber, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (!isValidGroupNumber(groupNumber)) {
-      throw _validation('group_number', '群号必须是 8 位数字且首位非零');
-    }
-    final FederatedGroupSearchResult result = await api.searchFederatedGroups(
-      token: identity.token,
-      groupNumber: groupNumber,
-    );
-    _ensureCurrent(identity);
-    _localInstanceIds[identity.account] = result.localInstanceId;
-    return result;
-  }
-
-  Future<FederatedLocatedGroup> fetchFederatedGroupProfile(
-    FederatedGroupRef group, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final FederatedLocatedGroup profile = await api.fetchFederatedGroupProfile(
-      token: identity.token,
-      group: group,
-    );
-    _ensureCurrent(identity);
-    return profile;
-  }
-
-  Future<Uint8List> loadFederatedGroupAvatar({
-    required FederatedGroupRef group,
-    String? expectedVersion,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final String key =
-        'fed-group-${group.instanceId}-${group.groupId.replaceAll(':', '-')}';
-    final CachedAvatar? cached = await avatarCache.read(key, thumb: true);
-    if (cached != null &&
-        expectedVersion != null &&
-        cached.version == expectedVersion) {
-      return cached.bytes;
-    }
-    final FederatedGroupAvatar fetched = await api.fetchFederatedGroupAvatar(
-      token: identity.token,
-      group: group,
-    );
-    _ensureCurrent(identity);
-    final Uint8List bytes = fetched.decodeBytes();
-    await avatarCache.write(key, bytes, fetched.avatarVersion, thumb: true);
-    return bytes;
-  }
-
-  Future<FederatedGroupRequest> inviteFederatedUser({
-    required FederatedGroupRef group,
-    required FederatedUserRef user,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final FederatedGroupRequest request = await api.inviteFederatedUser(
-      token: identity.token,
-      group: group,
-      user: user,
-    );
-    _ensureCurrent(identity);
-    return request;
-  }
-
-  Future<FederatedGroupRequest> applyToFederatedGroup(
-    FederatedGroupRef group, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final FederatedGroupRequest request = await api.applyToFederatedGroup(
-      token: identity.token,
-      group: group,
-    );
-    _ensureCurrent(identity);
-    return request;
-  }
-
-  Future<FederatedInboxResult> fetchFederatedInbox({
-    String? instanceId,
-    int limit = 15,
-    String? beforeRequestId,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 15) {
-      throw _validation('limit', 'limit 必须在 1–15 之间');
-    }
-    if (instanceId != null && !isValidFederationHex32(instanceId)) {
-      throw _validation('instance_id', 'instance_id 无效');
-    }
-    if (beforeRequestId != null) {
-      if (instanceId == null) {
-        throw _validation('instance_id', '分页必须指明来源实例');
-      }
-      if (!isValidFederationLocalId(beforeRequestId)) {
-        throw _validation('before_request_id', 'before_request_id 无效');
-      }
-    }
-    final FederatedInboxResult result = await api.fetchFederatedInbox(
-      token: identity.token,
-      instanceId: instanceId,
-      limit: limit,
-      beforeRequestId: beforeRequestId,
-    );
-    _ensureCurrent(identity);
-    _localInstanceIds[identity.account] = result.localInstanceId;
-    return result;
-  }
-
-  String? cachedLocalInstanceId({String? account}) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
-      return null;
-    }
-    return _localInstanceIds[effective];
-  }
-
-  Future<String> resolveLocalInstanceId({AuthIdentity? captured}) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final String? cached = _localInstanceIds[identity.account];
-    if (cached != null) {
-      return cached;
-    }
-    final FederatedInboxResult inbox = await fetchFederatedInbox(
-      limit: 1,
-      captured: identity,
-    );
-    return inbox.localInstanceId;
-  }
-
-  List<FederatedGroupBookmark> knownFederatedGroups({String? account}) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
-      return const <FederatedGroupBookmark>[];
-    }
-    final Map<String, FederatedGroupBookmark>? map =
-        _knownFederatedGroups[effective];
-    if (map == null || map.isEmpty) {
-      return const <FederatedGroupBookmark>[];
-    }
-    return List<FederatedGroupBookmark>.unmodifiable(map.values);
-  }
-
-  FederatedDirectChatSelection? lookupKnownFederatedPeer(
-    FederatedUserRef user, {
-    String? account,
-  }) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
-      return null;
-    }
-    return _knownFederatedPeers[effective]?[user.stableKey];
-  }
-
-  void rememberFederatedPeer(FederatedDirectChatSelection selection) {
-    final AuthIdentity? identity = session.identity;
-    if (identity == null) {
-      return;
-    }
-    _knownFederatedPeers.putIfAbsent(
-      identity.account,
-      () => <String, FederatedDirectChatSelection>{},
-    )[selection.user.stableKey] = selection;
-  }
-
-  void rememberFederatedGroup(FederatedGroupBookmark bookmark) {
-    final AuthIdentity? identity = session.identity;
-    if (identity == null) {
-      return;
-    }
-    _knownFederatedGroups.putIfAbsent(
-      identity.account,
-      () => <String, FederatedGroupBookmark>{},
-    )[bookmark.group.stableKey] = bookmark;
-  }
-
-  void forgetFederatedGroup(FederatedGroupRef group) {
-    final AuthIdentity? identity = session.identity;
-    if (identity == null) {
-      return;
-    }
-    _knownFederatedGroups[identity.account]?.remove(group.stableKey);
-  }
-
-  Future<FederatedEnrollmentResult> decideFederatedGroupRequest({
-    required FederatedGroupRef group,
-    required String requestId,
-    required bool accept,
-    String? groupName,
-    FederatedOrigin? origin,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (!isValidFederationLocalId(requestId)) {
-      throw _validation('request_id', 'request_id 无效');
-    }
-    final FederatedEnrollmentResult result = await api
-        .decideFederatedGroupRequest(
-          token: identity.token,
-          group: group,
-          requestId: requestId,
-          accept: accept,
-        );
-    _ensureCurrent(identity);
-    if (result.state == FederatedEnrollmentState.accepted &&
-        result.request.kind == FederatedGroupRequestKind.invitation) {
-      rememberFederatedGroup(
-        FederatedGroupBookmark(
-          group: result.request.group,
-          name: groupName ?? result.request.groupName,
-          origin: origin,
-        ),
-      );
-    }
-    return result;
-  }
-
-  Future<FederatedGroupMessage> sendFederatedGroupMessage({
-    required FederatedGroupRef group,
-    required String clientNonce,
-    required String text,
-    String? replyTo,
-    List<FederatedUserRef> mentions = const <FederatedUserRef>[],
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (text.isEmpty || text.length > maxFederatedChatTextLength) {
-      throw _validation('text', '消息正文长度必须在 1–1600 之间');
-    }
-    if (mentions.length > maxFederatedGroupMentions) {
-      throw _validation('mentions', '单条消息最多提及 12 位群成员');
-    }
-    final Set<String> seenMentions = <String>{};
-    for (final FederatedUserRef ref in mentions) {
-      if (!seenMentions.add(ref.stableKey)) {
-        throw _validation('mentions', '提及成员不可重复');
-      }
-    }
-    final FederatedGroupMessage message = await api.sendFederatedGroupMessage(
-      token: identity.token,
-      group: group,
-      clientNonce: clientNonce,
-      text: text,
-      replyTo: replyTo,
-      mentions: mentions,
-    );
-    _ensureCurrent(identity);
-    return message;
-  }
-
-  Future<FederatedGroupHistoryPage> fetchFederatedGroupHistory({
-    required FederatedGroupRef group,
-    int? afterPosition,
-    int? beforePosition,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    if (afterPosition != null && beforePosition != null) {
-      throw _validation('history', '不能同时指定 after_position 和 before_position');
-    }
-    if (afterPosition != null && afterPosition < 0) {
-      throw _validation('after_position', 'after_position 不能为负数');
-    }
-    if (beforePosition != null && beforePosition < 1) {
-      throw _validation('before_position', 'before_position 必须大于 0');
-    }
-    try {
-      final FederatedGroupHistoryPage page = await api
-          .fetchFederatedGroupHistory(
-            token: identity.token,
-            group: group,
-            afterPosition: afterPosition,
-            beforePosition: beforePosition,
-            limit: limit,
-          );
-      _ensureCurrent(identity);
-      await _recordAndCheckGrant(
-        account: identity.account,
-        group: group,
-        grant: page.grant,
-      );
-      return page;
-    } on AuthFailure catch (failure) {
-      if (failure.status == 404) {
-        await _discardFederatedGroup(group, identity);
-      }
-      rethrow;
-    }
-  }
-
-  Future<FederatedGroupRoster> fetchFederatedGroupMembers({
-    required FederatedGroupRef group,
-    FederatedUserRef? afterUser,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    try {
-      final FederatedGroupRoster roster = await api.fetchFederatedGroupMembers(
-        token: identity.token,
-        group: group,
-        afterUser: afterUser,
-        limit: limit,
-      );
-      _ensureCurrent(identity);
-      return roster;
-    } on AuthFailure catch (failure) {
-      if (failure.status == 404) {
-        await _discardFederatedGroup(group, identity);
-      }
-      rethrow;
-    }
-  }
-
-  Future<FederatedGroupGrant> leaveFederatedGroup(
-    FederatedGroupRef group, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final FederatedGroupGrant grant = await api.leaveFederatedGroup(
-      token: identity.token,
-      group: group,
-    );
-    _ensureCurrent(identity);
-    if (!grant.active) {
-      forgetFederatedGroup(group);
-      await federatedMediaCache.purgeGroup(
-        account: identity.account,
-        group: group,
-      );
-    }
-    return grant;
-  }
-
-  Future<FederatedGroupGrant> removeFederatedGroupMember({
-    required FederatedGroupRef group,
-    required FederatedUserRef user,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final FederatedGroupGrant grant = await api.removeFederatedGroupMember(
-      token: identity.token,
-      group: group,
-      user: user,
-    );
-    _ensureCurrent(identity);
-    return grant;
-  }
-
-  Future<FederatedDirectMessage> sendFederatedDirectMessage({
-    required FederatedUserRef peer,
-    required String clientNonce,
-    required String text,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (text.isEmpty || text.length > maxFederatedChatTextLength) {
-      throw _validation('text', '消息正文长度必须在 1–1600 之间');
-    }
-    final FederatedDirectMessage message = await api.sendFederatedDirectMessage(
-      token: identity.token,
-      peer: peer,
-      clientNonce: clientNonce,
-      text: text,
-    );
-    _ensureCurrent(identity);
-    return message;
-  }
-
-  Future<FederatedDirectHistoryPage> fetchFederatedDirectHistory({
-    required FederatedUserRef peer,
-    int? beforePosition,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    if (beforePosition != null && beforePosition < 1) {
-      throw _validation('before_position', 'before_position 必须大于 0');
-    }
-    final FederatedDirectHistoryPage page = await api
-        .fetchFederatedDirectHistory(
-          token: identity.token,
-          peer: peer,
-          beforePosition: beforePosition,
-          limit: limit,
-        );
-    _ensureCurrent(identity);
-    return page;
-  }
-
-  Future<FederatedDirectSessionPage> fetchFederatedDirectSessions({
-    String? afterConversationId,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    if (afterConversationId != null &&
-        !isValidFederationHex32(afterConversationId)) {
-      throw _validation('after_conversation_id', '会话游标无效');
-    }
-    final FederatedDirectSessionPage page = await api
-        .fetchFederatedDirectSessions(
-          token: identity.token,
-          afterConversationId: afterConversationId,
-          limit: limit,
-        );
-    _ensureCurrent(identity);
-    return page;
-  }
-
-  Future<void> _discardFederatedGroup(
-    FederatedGroupRef group,
-    AuthIdentity identity,
-  ) async {
-    _ensureCurrent(identity);
-    forgetFederatedGroup(group);
-    clearOutboxDraftsForTarget(
-      kind: 'group',
-      targetStableKey: group.stableKey,
-      account: identity.account,
-    );
-    _knownGroupGrants[identity.account]?.remove(group.stableKey);
-    await federatedMediaCache.purgeGroup(
-      account: identity.account,
-      group: group,
-    );
-  }
-
-  Future<void> _recordAndCheckGrant({
-    required String account,
-    required FederatedGroupRef group,
-    required FederatedGroupGrant grant,
-  }) async {
-    final Map<String, FederatedGroupGrant> byGroup = _knownGroupGrants
-        .putIfAbsent(account, () => <String, FederatedGroupGrant>{});
-    final FederatedGroupGrant? prev = byGroup[group.stableKey];
-    byGroup[group.stableKey] = grant;
-    if (!grant.active ||
-        (prev != null &&
-            (prev.revision != grant.revision ||
-                prev.visibleAfter != grant.visibleAfter))) {
-      if (!grant.active) {
-        forgetFederatedGroup(group);
-      }
-      await federatedMediaCache.purgeGroup(account: account, group: group);
-    }
-  }
-
-  List<FederatedTrackedOutboxEntry> outboxDraftsForTarget({
-    required String kind,
-    required String targetStableKey,
-    String? account,
-  }) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
-      return const <FederatedTrackedOutboxEntry>[];
-    }
-    final Map<String, FederatedTrackedOutboxEntry>? map =
-        _knownOutboxByAccount[effective];
-    if (map == null || map.isEmpty) {
-      return const <FederatedTrackedOutboxEntry>[];
-    }
-    return map.values
-        .where(
-          (FederatedTrackedOutboxEntry entry) =>
-              entry.kind == kind && entry.targetStableKey == targetStableKey,
-        )
-        .toList(growable: false);
-  }
-
-  void _recordOutboxJob({
-    required String account,
-    required FederatedQueuedSend job,
-    String? fallbackText,
-    String? fallbackReplyTo,
-    List<FederatedUserRef> fallbackMentions = const <FederatedUserRef>[],
-  }) {
-    final Map<String, FederatedTrackedOutboxEntry> store = _knownOutboxByAccount
-        .putIfAbsent(account, () => <String, FederatedTrackedOutboxEntry>{});
-    final FederatedTrackedOutboxEntry? prev = store[job.id];
-    if (!job.state.isInFlight ||
-        (job.state == FederatedDeliveryState.pending && job.draft == null)) {
-      store.remove(job.id);
-      return;
-    }
-    final String? effectiveText = job.draft?.text ?? prev?.text ?? fallbackText;
-    if (effectiveText == null || effectiveText.isEmpty) {
-      return;
-    }
-    store[job.id] = FederatedTrackedOutboxEntry(
-      id: job.id,
-      kind: job.kind,
-      targetStableKey: job.targetStableKey,
-      clientNonce: job.clientNonce,
-      text: effectiveText,
-      replyTo: job.draft?.replyTo ?? prev?.replyTo ?? fallbackReplyTo,
-      mentions: job.draft != null
-          ? job.draft!.mentions
-          : (prev?.mentions ?? fallbackMentions),
-      state: job.state,
-      errorCode: job.errorCode,
-    );
-  }
-
-  void _touchOutbox((String, String, String) target) {
-    _outboxRevisions.update(
-      target,
-      (revision) => revision + 1,
-      ifAbsent: () => 1,
-    );
-  }
-
-  void removeOutboxDraft(String id) {
-    final String? account = session.identity?.account;
-    if (account == null) {
-      return;
-    }
-    final FederatedTrackedOutboxEntry? entry = _knownOutboxByAccount[account]
-        ?.remove(id);
-    if (entry != null) {
-      _touchOutbox((account, entry.kind, entry.targetStableKey));
-    }
-  }
-
-  void clearOutboxDraftsForTarget({
-    required String kind,
-    required String targetStableKey,
-    String? account,
-  }) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
-      return;
-    }
-    _touchOutbox((effective, kind, targetStableKey));
-    _knownOutboxByAccount[effective]?.removeWhere(
-      (_, FederatedTrackedOutboxEntry entry) =>
-          entry.kind == kind && entry.targetStableKey == targetStableKey,
-    );
-  }
-
-  Future<FederatedOutboxSyncOutcome?> syncFederatedOutboxForTarget({
-    required String kind,
-    required String targetStableKey,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(null);
-    final target = (identity.account, kind, targetStableKey);
-    final int? revision = _outboxRevisions[target];
-    int afterSequence = 0;
-    final Map<String, FederatedQueuedSend> seen =
-        <String, FederatedQueuedSend>{};
-    while (true) {
-      final FederatedQueuePage page = await api.listFederatedOutbox(
-        token: identity.token,
-        afterSequence: afterSequence,
-      );
-      _ensureCurrent(identity);
-      // A cancel, enqueue, unpair or newer refresh can supersede this snapshot.
-      if (_outboxRevisions[target] != revision) {
-        return null;
-      }
-      for (final FederatedQueuedSend job in page.items) {
-        if (job.matchesTarget(kind: kind, targetStableKey: targetStableKey)) {
-          seen[job.id] = job;
-        }
-      }
-      if (!page.hasMore) {
-        break;
-      }
-      if (page.nextAfterSequence <= afterSequence) {
-        throw const FormatException('outbox cursor did not advance');
-      }
-      afterSequence = page.nextAfterSequence;
-    }
-
-    final Map<String, FederatedTrackedOutboxEntry> store = _knownOutboxByAccount
-        .putIfAbsent(
-          identity.account,
-          () => <String, FederatedTrackedOutboxEntry>{},
-        );
-    final List<FederatedQueuedSend> confirmedJobs = <FederatedQueuedSend>[];
-    final List<FederatedTrackedOutboxEntry> failedEntries =
-        <FederatedTrackedOutboxEntry>[];
-    for (final FederatedQueuedSend job in seen.values) {
-      final FederatedTrackedOutboxEntry? previous = store[job.id];
-      if (previous != null) {
-        if (job.state == FederatedDeliveryState.confirmed) {
-          confirmedJobs.add(job);
-        } else if (job.state == FederatedDeliveryState.failed) {
-          failedEntries.add(
-            FederatedTrackedOutboxEntry(
-              id: previous.id,
-              kind: previous.kind,
-              targetStableKey: previous.targetStableKey,
-              clientNonce: previous.clientNonce,
-              text: previous.text,
-              replyTo: previous.replyTo,
-              mentions: previous.mentions,
-              state: job.state,
-              errorCode: job.errorCode,
-            ),
-          );
-        }
-      }
-      _recordOutboxJob(account: identity.account, job: job);
-    }
-    store.removeWhere(
-      (id, entry) =>
-          entry.kind == kind &&
-          entry.targetStableKey == targetStableKey &&
-          !seen.containsKey(id),
-    );
-    _touchOutbox(target);
-    return FederatedOutboxSyncOutcome(
-      activeEntries: outboxDraftsForTarget(
-        kind: kind,
-        targetStableKey: targetStableKey,
-      ),
-      confirmedJobs: confirmedJobs,
-      failedEntries: failedEntries,
-    );
-  }
-
-  Future<FederatedQueuedSend> enqueueFederatedGroupOutbox({
-    required FederatedGroupRef group,
-    required String clientNonce,
-    required String text,
-    String? replyTo,
-    List<FederatedUserRef> mentions = const <FederatedUserRef>[],
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (text.isEmpty || text.length > maxFederatedChatTextLength) {
-      throw _validation('text', '消息正文长度必须在 1–1600 之间');
-    }
-    if (mentions.length > maxFederatedGroupMentions) {
-      throw _validation('mentions', '单条消息最多提及 12 位群成员');
-    }
-    final FederatedQueuedSend job = await api.enqueueFederatedOutbox(
-      token: identity.token,
-      kind: 'group',
-      message: <String, dynamic>{
-        'group': group.toJson(),
-        'client_nonce': clientNonce,
-        'text': text,
-        'reply_to': ?replyTo,
-        if (mentions.isNotEmpty)
-          'mentions': <Map<String, dynamic>>[
-            for (final FederatedUserRef ref in mentions) ref.toJson(),
-          ],
-      },
-    );
-    _ensureCurrent(identity);
-    _touchOutbox((identity.account, job.kind, job.targetStableKey));
-    _recordOutboxJob(
-      account: identity.account,
-      job: job,
-      fallbackText: text,
-      fallbackReplyTo: replyTo,
-      fallbackMentions: mentions,
-    );
-    return job;
-  }
-
-  Future<FederatedQueuedSend> enqueueFederatedDirectOutbox({
-    required FederatedUserRef peer,
-    required String clientNonce,
-    required String text,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (text.isEmpty || text.length > maxFederatedChatTextLength) {
-      throw _validation('text', '消息正文长度必须在 1–1600 之间');
-    }
-    final FederatedQueuedSend job = await api.enqueueFederatedOutbox(
-      token: identity.token,
-      kind: 'direct',
-      message: <String, dynamic>{
-        'peer': peer.toJson(),
-        'client_nonce': clientNonce,
-        'text': text,
-      },
-    );
-    _ensureCurrent(identity);
-    _touchOutbox((identity.account, job.kind, job.targetStableKey));
-    _recordOutboxJob(account: identity.account, job: job, fallbackText: text);
-    return job;
-  }
-
-  Future<FederatedQueuePage> listFederatedOutbox({
-    int afterSequence = 0,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    if (afterSequence < 0) {
-      throw _validation('after_sequence', 'after_sequence 不能为负数');
-    }
-    final FederatedQueuePage page = await api.listFederatedOutbox(
-      token: identity.token,
-      afterSequence: afterSequence,
-      limit: limit,
-    );
-    _ensureCurrent(identity);
-    return page;
-  }
-
-  Future<FederatedQueuedSend> cancelFederatedOutbox(
-    String id, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (!isValidFederationLocalId(id)) {
-      throw _validation('id', '队列任务 ID 无效');
-    }
-    final FederatedQueuedSend job = await api.cancelFederatedOutbox(
-      token: identity.token,
-      id: id,
-    );
-    _ensureCurrent(identity);
-    _touchOutbox((identity.account, job.kind, job.targetStableKey));
-    _recordOutboxJob(account: identity.account, job: job);
-    return job;
-  }
-
-  Future<FederatedRemoteGroupPage> fetchFederatedRemoteGroupSessions({
-    FederatedGroupRef? afterGroup,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    final FederatedRemoteGroupPage page = await api
-        .fetchFederatedRemoteGroupSessions(
-          token: identity.token,
-          afterGroup: afterGroup,
-          limit: limit,
-        );
-    _ensureCurrent(identity);
-    for (final FederatedRemoteGroupSession sessionItem in page.items) {
-      if (!sessionItem.grant.active ||
-          sessionItem.sendAccess == FederatedSendAccess.notMember) {
-        await _discardFederatedGroup(sessionItem.group, identity);
-      }
-    }
-    return page;
-  }
-
-  /// Walk the server's group keyset under one authenticated identity.
-  Stream<List<FederatedRemoteGroupSession>> federatedRemoteGroupSessionPages({
-    AuthIdentity? captured,
-  }) async* {
-    final AuthIdentity identity = _requireIdentity(captured);
-    FederatedGroupRef? cursor;
-    while (true) {
-      final FederatedRemoteGroupPage page =
-          await fetchFederatedRemoteGroupSessions(
-            afterGroup: cursor,
-            captured: identity,
-          );
-      _ensureCurrent(identity);
-      final FederatedGroupRef? next = page.nextAfterGroup;
-      if (next != null &&
-          (page.items.isEmpty ||
-              (cursor != null &&
-                  next.stableKey.compareTo(cursor.stableKey) <= 0))) {
-        throw const FormatException(
-          'remote group session cursor did not advance',
-        );
-      }
-      yield page.items;
-      if (next == null) {
-        return;
-      }
-      cursor = next;
-    }
-  }
-
-  /// Revalidate previously authorized remote bookmarks missing from a complete
-  /// session list. A newly accepted invitation may not have a cached grant yet.
-  Future<void> reconcileFederatedGroupBookmarks(
-    Set<String> listedKeys, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    final String? localInstance = cachedLocalInstanceId(
-      account: identity.account,
-    );
-    if (localInstance == null) {
-      return;
-    }
-    final Map<String, FederatedGroupGrant>? grants =
-        _knownGroupGrants[identity.account];
-    for (final FederatedGroupBookmark bookmark in knownFederatedGroups(
-      account: identity.account,
-    )) {
-      final FederatedGroupRef group = bookmark.group;
-      if (group.instanceId == localInstance ||
-          listedKeys.contains(group.stableKey) ||
-          grants?[group.stableKey]?.active != true) {
-        continue;
-      }
-      try {
-        await fetchFederatedCachedGroupHistory(
-          group: group,
-          limit: 1,
-          captured: identity,
-        );
-      } on AuthFailure catch (failure) {
-        if (failure.status == 401) {
-          rethrow;
-        }
-        // A local 404 already removed the group. Transient errors keep the bookmark.
-      }
-    }
-  }
-
-  Future<FederatedGroupHistoryPage> fetchFederatedCachedGroupHistory({
-    required FederatedGroupRef group,
-    int? afterPosition,
-    int? beforePosition,
-    int limit = 20,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (limit < 1 || limit > 20) {
-      throw _validation('limit', 'limit 必须在 1–20 之间');
-    }
-    if (afterPosition != null && beforePosition != null) {
-      throw _validation('history', '不能同时指定 after_position 和 before_position');
-    }
-    try {
-      final FederatedGroupHistoryPage page = await api
-          .fetchFederatedCachedGroupHistory(
-            token: identity.token,
-            group: group,
-            afterPosition: afterPosition,
-            beforePosition: beforePosition,
-            limit: limit,
-          );
-      _ensureCurrent(identity);
-      await _recordAndCheckGrant(
-        account: identity.account,
-        group: group,
-        grant: page.grant,
-      );
-      return page;
-    } on AuthFailure catch (failure) {
-      if (failure.status == 404) {
-        await _discardFederatedGroup(group, identity);
-      }
-      rethrow;
-    }
-  }
-
-  Future<FederatedPeerAccess> fetchFederatedPeerAccess(
-    String instanceId, {
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (!isValidFederationHex32(instanceId)) {
-      throw _validation('instance_id', 'instance_id 无效');
-    }
-    final FederatedPeerAccess access = await api.fetchFederatedPeerAccess(
-      token: identity.token,
-      instanceId: instanceId,
-    );
-    _ensureCurrent(identity);
-    return access;
-  }
-
-  Future<({Uint8List bytes, FederatedMediaInfo? media, bool fromCache})>
-  loadFederatedGroupMedia({
-    required FederatedGroupRef group,
-    required String messageId,
-    required String mediaId,
-    int? expectedByteSize,
-    bool bypassCache = false,
-    AuthIdentity? captured,
-  }) async {
-    final AuthIdentity identity = _requireIdentity(captured);
-    if (!isValidFederationLocalId(mediaId)) {
-      throw _validation('media_id', 'media_id 无效');
-    }
-    if (!bypassCache) {
-      final Uint8List? cached = await federatedMediaCache.readComplete(
-        account: identity.account,
-        group: group,
-        messageId: messageId,
-        mediaId: mediaId,
-        expectedByteSize: expectedByteSize,
-      );
-      if (cached != null) {
-        _ensureCurrent(identity);
-        return (bytes: cached, media: null, fromCache: true);
-      }
-    }
-    final BytesBuilder collected = BytesBuilder(copy: false);
-    FederatedMediaInfo? mediaMeta;
-    const int maxChunks = 512;
-    for (int chunkIndex = 0; chunkIndex < maxChunks; chunkIndex += 1) {
-      final FederatedGroupMediaChunk chunk = await api
-          .fetchFederatedGroupMediaChunk(
-            token: identity.token,
-            group: group,
-            messageId: messageId,
-            mediaId: mediaId,
-            offset: collected.length,
-          );
-      _ensureCurrent(identity);
-      if (chunk.offset != collected.length) {
-        throw const AuthFailure(
-          status: 502,
-          code: 'federation_media_corrupt',
-          message: '媒体分块偏移量不连续，未写入设备缓存',
-        );
-      }
-      late final Uint8List decoded;
-      try {
-        decoded = base64Decode(chunk.base64);
-      } on FormatException {
-        throw const AuthFailure(
-          status: 502,
-          code: 'federation_media_corrupt',
-          message: '媒体分块编码无效，未写入设备缓存',
-        );
-      }
-      if (sha256.convert(decoded).toString() != chunk.sha256Hex) {
-        throw const AuthFailure(
-          status: 502,
-          code: 'federation_media_corrupt',
-          message: '媒体分块 SHA-256 校验失败，未写入设备缓存',
-        );
-      }
-      collected.add(decoded);
-      mediaMeta = chunk.media;
-      if (chunk.complete) {
-        final Uint8List completeBytes = collected.takeBytes();
-        if (completeBytes.length != chunk.media.byteSize) {
-          throw const AuthFailure(
-            status: 502,
-            code: 'federation_media_corrupt',
-            message: '媒体总长度与声明字节数不一致，未写入设备缓存',
-          );
-        }
-        await federatedMediaCache.commitVerified(
-          account: identity.account,
-          group: group,
-          messageId: messageId,
-          mediaId: mediaId,
-          bytes: completeBytes,
-        );
-        return (bytes: completeBytes, media: mediaMeta, fromCache: false);
-      }
-      if (decoded.isEmpty) {
-        throw const AuthFailure(
-          status: 502,
-          code: 'federation_media_corrupt',
-          message: '媒体下载分块为空且未标记完成',
-        );
-      }
-    }
-    throw const AuthFailure(
-      status: 502,
-      code: 'federation_media_corrupt',
-      message: '媒体分块数量超出限制',
-    );
-  }
-
   /// Loads and caches a group avatar separately from user avatars.
   Future<GroupAvatarImage> loadGroupAvatar({
     required String groupNumber,
     required String avatarUrl,
+    ConversationRef? conversation,
     AuthIdentity? captured,
     bool thumb = false,
   }) => _loadGroupAvatar(
-    groupNumber: groupNumber,
+    groupNumber: api.application
+        ? conversation?.id ?? groupNumber
+        : groupNumber,
     avatarUrl: avatarUrl,
     captured: captured,
     thumb: thumb,
@@ -1734,7 +720,8 @@ class GroupService {
     required bool thumb,
     required bool retriedAfterInvalidation,
   }) async {
-    if (!isValidGroupNumber(groupNumber)) {
+    if (!isValidGroupNumber(groupNumber) &&
+        !isValidGroupConversationId(groupNumber)) {
       throw _validation('group_number', '群号必须是 8 位数字');
     }
     final String token = _token(captured);
@@ -1902,7 +889,8 @@ class GroupService {
     }
   }
 
-  static String _avatarKey(String groupNumber) => 'group-$groupNumber';
+  static String _avatarKey(String groupNumber) =>
+      'group-${groupNumber.replaceAll(':', '-')}';
 
   static void _requireGroupConversation(ConversationRef conversation) {
     if (!conversation.isGroup) {
@@ -2056,6 +1044,13 @@ class SharedConversationService {
     if (!conversation.isGroup) {
       throw GroupService._validation('conversation', '需要群会话 ID');
     }
+    if (api.application) {
+      return groups.groupProfile(
+        conversation,
+        groupNumber: '',
+        captured: identity,
+      );
+    }
     String? groupNumber = groupNumberFor(identity.account, conversation.id);
     if (groupNumber == null) {
       String afterId = '';
@@ -2098,6 +1093,9 @@ class SharedConversationService {
     AuthIdentity? captured,
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
+    final String? selfUserId = api.application
+        ? await durableChat?.applicationUserId()
+        : null;
     final Set<String> displayed = await ledger.displayedMessageIds(
       identity.account,
     );
@@ -2125,7 +1123,7 @@ class SharedConversationService {
             }
             if (message.position <= group.historyThrough ||
                 message.isSystem ||
-                message.senderAccount == identity.account ||
+                message.isMine(identity.account, selfUserId: selfUserId) ||
                 displayed.contains(message.id)) {
               continue;
             }
@@ -2158,6 +1156,9 @@ class SharedConversationService {
     AuthIdentity? captured,
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
+    final String? selfUserId = api.application
+        ? await durableChat?.applicationUserId()
+        : null;
     if (!group.conversation.isGroup) {
       throw GroupService._validation('conversation', '需要群会话 ID');
     }
@@ -2167,7 +1168,7 @@ class SharedConversationService {
     final List<ChatMessage> inbound = <ChatMessage>[
       for (final ChatMessage message in messages)
         if (!message.isSystem &&
-            message.senderAccount != identity.account &&
+            !message.isMine(identity.account, selfUserId: selfUserId) &&
             message.position > group.historyThrough &&
             (message.conversation == null ||
                 message.conversation == group.conversation))
@@ -2567,7 +1568,7 @@ class SharedConversationService {
     }
     try {
       final ChatService? sender = durableChat;
-      if (sender != null && replyToMessageId != null) {
+      if (sender != null && (api.application || replyToMessageId != null)) {
         final SendOutcome outcome = await sender.sendAttachment(
           targetAccount: conversation.id,
           attachment: attachment,

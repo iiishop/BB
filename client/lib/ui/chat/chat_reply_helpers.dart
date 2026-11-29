@@ -4,9 +4,15 @@ import '../../services/chat_markdown_syntax.dart';
 import '../../models/chat_models.dart';
 
 /// Display label for the original author in a reply quote or composer bar.
-String replyQuoteAuthorLabel(ReplyQuote quote, String selfAccount) {
+String replyQuoteAuthorLabel(
+  ReplyQuote quote,
+  String selfAccount, {
+  String? selfUserId,
+}) {
   final String? account = quote.senderAccount;
-  if (account != null && account.isNotEmpty && account == selfAccount) {
+  if (selfUserId != null
+      ? quote.senderId == selfUserId
+      : account != null && account.isNotEmpty && account == selfAccount) {
     return '我';
   }
   final String? username = quote.senderUsername;
@@ -74,6 +80,7 @@ ReplyQuote replyQuoteFromMessage(
   return ReplyQuote(
     messageId: message.id,
     senderAccount: account,
+    senderId: message.senderId,
     senderUsername: username,
     preview: messageQuotePreview(message),
   );

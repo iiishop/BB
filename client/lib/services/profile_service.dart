@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'dart:typed_data';
 
+import '../models/chat_models.dart';
 import '../models/auth_models.dart';
 import '../models/profile_models.dart';
 import '../validation/profile_rules.dart';
@@ -161,6 +164,29 @@ class ProfileService implements ProfileGateway {
       );
     }
     return profile;
+  }
+
+  Future<Uint8List> loadDirectoryAvatar(ChatUser user) async {
+    final AuthIdentity? identity = auth.session.identity;
+    if (identity == null) throw unauthenticated;
+    if (user.avatarUrl.isEmpty) return Uint8List(0);
+    final String key =
+        'directory-${base64Url.encode(utf8.encode(user.identityKey))}';
+    final CachedAvatar? cached = await cache.read(key, thumb: true);
+    if (cached != null && cached.version == user.avatarVersion) {
+      _ensureCurrent(identity);
+      return cached.bytes;
+    }
+    final AvatarFetch response = await api.fetchAvatar(
+      token: identity.token,
+      account: user.account,
+      avatarUrl: user.avatarUrl,
+      thumb: true,
+    );
+    _ensureCurrent(identity);
+    await cache.write(key, response.bytes, response.version, thumb: true);
+    _ensureCurrent(identity);
+    return response.bytes;
   }
 
   @override

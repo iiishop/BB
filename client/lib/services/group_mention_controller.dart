@@ -183,6 +183,7 @@ class GroupMentionComposerController extends ChangeNotifier {
         start: active.triggerOffset,
         end: active.triggerOffset + inserted.length,
         account: member.account,
+        userId: member.userId,
         label: inserted,
       ),
     );

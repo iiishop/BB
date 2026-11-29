@@ -15,19 +15,20 @@ class OutgoingText extends OutgoingPart {
   final List<MessageMention> mentions;
 
   @override
-  BodySendPart toWirePart(String? mediaId) => mentions.isEmpty
-      ? TextPart(text)
-      : MentionedTextSendPart(text, mentions);
+  BodySendPart toWirePart(String? mediaId) =>
+      mentions.isEmpty ? TextPart(text) : MentionedTextSendPart(text, mentions);
 }
 
 class OutgoingMention extends OutgoingPart {
-  const OutgoingMention(this.account, {this.displayText});
+  const OutgoingMention(this.account, {this.displayText, this.userId});
 
   final String account;
+  final String? userId;
   final String? displayText;
 
   @override
-  MentionSendPart toWirePart(String? mediaId) => MentionSendPart(account);
+  MentionSendPart toWirePart(String? mediaId) =>
+      MentionSendPart(account, userId: userId);
 }
 
 class OutgoingImage extends OutgoingPart {

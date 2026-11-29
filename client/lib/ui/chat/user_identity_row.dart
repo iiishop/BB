@@ -45,7 +45,7 @@ class UserIdentityRow extends StatelessWidget {
       selected: selected,
       hint: onOpenChat == null ? null : (desktop ? '双击进入私聊' : '点击进入私聊'),
       child: Material(
-        key: rowKey(user.account),
+        key: rowKey(user.identityKey),
         color: selected == true ? AppColors.accentSoft : Colors.transparent,
         child: Row(
           children: <Widget>[
@@ -164,7 +164,8 @@ class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
   @override
   void didUpdateWidget(covariant UserIdentityAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.user.account != widget.user.account ||
+    if (oldWidget.user.identityKey != widget.user.identityKey ||
+        oldWidget.user.avatarUrl != widget.user.avatarUrl ||
         oldWidget.user.avatarVersion != widget.user.avatarVersion ||
         oldWidget.profile != widget.profile) {
       _future = _load();
@@ -172,6 +173,10 @@ class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
   }
 
   Future<Uint8List> _load() async {
+    final ProfileGateway profile = widget.profile;
+    if (widget.user.userId != null && profile is ProfileService) {
+      return profile.loadDirectoryAvatar(widget.user);
+    }
     final AvatarImage image = await widget.profile.loadAvatar(
       account: widget.user.account,
       thumb: true,

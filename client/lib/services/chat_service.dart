@@ -1073,6 +1073,68 @@ class ChatService {
     return page;
   }
 
+  AuthIdentity? _applicationIdentity;
+  Future<String>? _applicationUserId;
+
+  Future<String> applicationUserId() {
+    final AuthIdentity? identity = session.identity;
+    if (identity == null) return Future<String>.error(unauthenticated);
+    if (!identity.sameAs(_applicationIdentity) || _applicationUserId == null) {
+      _applicationIdentity = identity;
+      _applicationUserId = api
+          .applicationUserId(token: identity.token)
+          .then((id) {
+            if (!session.isCurrent(identity)) throw staleIdentity;
+            return id;
+          })
+          .catchError((Object error, StackTrace stack) {
+            if (_applicationIdentity == identity) _applicationUserId = null;
+            Error.throwWithStackTrace(error, stack);
+          });
+    }
+    return _applicationUserId!;
+  }
+
+  Future<UserPage> searchUsers({
+    required String query,
+    String? cursor,
+    int limit = 100,
+  }) async {
+    final AuthIdentity? identity = session.identity;
+    if (identity == null) throw unauthenticated;
+    final UserPage page = await api.searchUsers(
+      token: identity.token,
+      query: query,
+      cursor: cursor,
+      limit: limit,
+    );
+    if (!session.isCurrent(identity)) throw staleIdentity;
+    return page;
+  }
+
+  Future<ChatUser?> resolveDirectoryContact(ChatUser user) async {
+    final String? id = user.userId;
+    if (!api.application || user.conversation != null || id == null) {
+      return user;
+    }
+    String? cursor;
+    final Set<String> seen = <String>{};
+    do {
+      final UserPage page = await searchUsers(
+        query: user.account,
+        cursor: cursor,
+      );
+      for (final ChatUser match in page.items) {
+        if (match.userId == id) {
+          return match.conversation == null ? null : match;
+        }
+      }
+      cursor = page.nextCursor;
+      if (cursor != null && !seen.add(cursor)) throw upstreamMalformed;
+    } while (cursor != null);
+    return null;
+  }
+
   /// Reads one peer's presence from the same `GET /users` source the signed-in
   /// list uses, without paging the whole directory.
   ///
@@ -1085,6 +1147,7 @@ class ChatService {
     String account, {
     ExpectedIdentity? expectedIdentity,
   }) async {
+    if (api.application) return null;
     final int numeric = int.tryParse(account) ?? 0;
     // The keyset cursor must itself be a valid account: '' starts before the
     // smallest allocatable account, (account - 1) is the row just below this
@@ -1248,6 +1311,74 @@ class ChatService {
       throw unauthenticated;
     }
     return confirmed;
+  }
+
+  Future<int> recordApplicationDisplay({
+    required ConversationRef conversation,
+    required Iterable<ChatMessage> messages,
+  }) async {
+    final AuthIdentity? identity = session.identity;
+    if (identity == null) throw unauthenticated;
+    final String selfId = await applicationUserId();
+    final context = await _captureLocalBinding(identity.account);
+    if (!session.isCurrent(identity)) throw staleIdentity;
+    final Set<String> displayed = await ledger.displayedMessageIds(
+      identity.account,
+    );
+    final int confirmed = await _confirmInboundDisplay(
+      captured: identity,
+      consumerId: context.binding.consumerId,
+      peerAccount: conversation.id,
+      messages: <ChatMessage>[
+        for (final ChatMessage message in messages)
+          if (!message.isSystem &&
+              !message.isMine(identity.account, selfUserId: selfId) &&
+              !displayed.contains(message.id))
+            message,
+      ],
+    );
+    if (!session.isCurrent(identity)) throw staleIdentity;
+    return confirmed;
+  }
+
+  Future<Map<String, int>> incomingUnreadByApplicationPeer(
+    List<ChatUser> users,
+  ) async {
+    final AuthIdentity? identity = session.identity;
+    if (identity == null) throw unauthenticated;
+    final String selfId = await applicationUserId();
+    final Set<String> displayed = await ledger.displayedMessageIds(
+      identity.account,
+    );
+    final Map<String, int> unread = <String, int>{};
+    for (final ChatUser user in users) {
+      final ConversationRef? conversation = user.conversation;
+      if (conversation == null || user.lastMessage == null) continue;
+      int position = 0;
+      int count = 0;
+      while (true) {
+        final MessagePage page = await sharedConversations
+            .loadConversationHistory(
+              conversation: conversation,
+              afterPosition: position,
+              limit: 100,
+              captured: identity,
+            );
+        count += page.items
+            .where(
+              (message) =>
+                  !message.isSystem &&
+                  !message.isMine(identity.account, selfUserId: selfId) &&
+                  !displayed.contains(message.id),
+            )
+            .length;
+        if (!page.hasMore) break;
+        if (page.nextPosition <= position) throw upstreamMalformed;
+        position = page.nextPosition;
+      }
+      unread[user.identityKey] = count;
+    }
+    return unread;
   }
 
   /// Records inbound [messages] the human UI actually rendered.
@@ -1447,9 +1578,8 @@ class ChatService {
     String? target,
     ChatMessageKind? kind,
   }) {
-    final actualTarget = message.isGroup ? message.conversation!.id : message.targetAccount;
     if (message.senderAccount != account ||
-        (target != null && actualTarget != target) ||
+        (target != null && !message.matchesSendTarget(target)) ||
         (kind != null && message.kind != kind) ||
         (message.operationId != null && message.operationId != operationId)) {
       throw upstreamMalformed;
@@ -1620,7 +1750,9 @@ class ChatService {
     final AuthIdentity captured = context.identity;
     final String account = captured.account;
     final String token = captured.token;
-    final member = isGroupId(targetAccount) ? await requireGroup(captured, targetAccount) : null;
+    final member = !api.application && isGroupId(targetAccount)
+        ? await requireGroup(captured, targetAccount)
+        : null;
     _expectCurrentIdentity(expectedIdentity, context.binding, captured);
     final ExpectedIdentity currentIdentity = context.binding.identity;
     final String opId = operationId ?? newOperationId('b');
@@ -1663,7 +1795,9 @@ class ChatService {
           mentionedAccounts: frozenMentions,
         );
       }
-      if (record.state == 'failed' && record.errorStatus == 409) {
+      if (record.state == 'failed' &&
+          record.errorStatus == 409 &&
+          record.errorCode != 'send_unavailable') {
         // A conflicting operation must never be replayed under the same id.
         throw _storedFailure(record);
       }
@@ -1699,7 +1833,9 @@ class ChatService {
       if (record.expectedIdentity?.matches(currentIdentity) != true) {
         throw staleIdentity;
       }
-      if (record.state == 'failed' && record.errorStatus == 409) {
+      if (record.state == 'failed' &&
+          record.errorStatus == 409 &&
+          record.errorCode != 'send_unavailable') {
         throw _storedFailure(record);
       }
       if (record.preparedBody == null && record.state != 'succeeded') {
@@ -1874,6 +2010,9 @@ class ChatService {
     return wireParts;
   }
 
+  bool _usesConversationTarget(String target) =>
+      isGroupId(target) || (api.application && target.startsWith('dm:'));
+
   Future<Attachment> _uploadChatMedia({
     required String token,
     required String targetAccount,
@@ -1882,10 +2021,15 @@ class ChatService {
     required String mimeType,
     String? coverMediaId,
   }) {
-    if (isGroupId(targetAccount)) {
-      return api.uploadConversationMedia(token: token,
-        conversation: ConversationRef.group(targetAccount), bytes: bytes,
-        filename: filename, mimeType: mimeType, coverMediaId: coverMediaId);
+    if (_usesConversationTarget(targetAccount)) {
+      return api.uploadConversationMedia(
+        token: token,
+        conversation: ConversationRef.parseId(targetAccount),
+        bytes: bytes,
+        filename: filename,
+        mimeType: mimeType,
+        coverMediaId: coverMediaId,
+      );
     }
     return api.uploadMedia(token: token, targetAccount: targetAccount, bytes: bytes,
       filename: filename, mimeType: mimeType, coverMediaId: coverMediaId);
@@ -1943,10 +2087,10 @@ class ChatService {
                 mentionedAccounts: mentionedAccounts,
                 replyToMessageId: replyToMessageId,
               )
-            : isGroupId(targetAccount)
+            : _usesConversationTarget(targetAccount)
             ? await api.sendConversationMessage(
                 token: captured.token,
-                conversation: ConversationRef.group(targetAccount),
+                conversation: ConversationRef.parseId(targetAccount),
                 clientNonce: clientNonce,
                 content: content,
                 mentionedAccounts: mentionedAccounts,
@@ -1997,10 +2141,10 @@ class ChatService {
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
-        final message = isGroupId(targetAccount)
+        final message = _usesConversationTarget(targetAccount)
             ? await api.sendConversationAttachment(
                 token: captured.token,
-                conversation: ConversationRef.group(targetAccount),
+                conversation: ConversationRef.parseId(targetAccount),
                 clientNonce: clientNonce,
                 mediaId: mediaId,
                 replyToMessageId: replyToMessageId,
@@ -2233,7 +2377,9 @@ class ChatService {
     final AuthIdentity captured = context.identity;
     final String account = captured.account;
     final String token = captured.token;
-    final member = isGroupId(targetAccount) ? await requireGroup(captured, targetAccount) : null;
+    final member = !api.application && isGroupId(targetAccount)
+        ? await requireGroup(captured, targetAccount)
+        : null;
     _expectCurrentIdentity(expectedIdentity, context.binding, captured);
     final ExpectedIdentity currentIdentity = context.binding.identity;
     final String opId = operationId ?? newOperationId('a');
@@ -2262,7 +2408,9 @@ class ChatService {
           attachment: attachment,
         );
       }
-      if (record.state == 'failed' && record.errorStatus == 409) {
+      if (record.state == 'failed' &&
+          record.errorStatus == 409 &&
+          record.errorCode != 'send_unavailable') {
         throw _storedFailure(record);
       }
       final bool identityMatches =

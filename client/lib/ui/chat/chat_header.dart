@@ -28,7 +28,6 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     this.peerPresence,
     this.embedded = false,
     this.leading,
-    this.extraAction,
   });
 
   static const double headerHeight = 72;
@@ -54,7 +53,6 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final Presence? peerPresence;
   final bool embedded;
   final Widget? leading;
-  final Widget? extraAction;
 
   @override
   Size get preferredSize => const Size.fromHeight(headerHeight);
@@ -156,7 +154,6 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: <Widget>[
-        ?extraAction,
         _HeaderRefreshButton(
           buttonKey: refreshKey,
           loading: isGroup && groupCountsLoading,

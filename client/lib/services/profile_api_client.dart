@@ -221,14 +221,24 @@ class ProfileApiClient {
     required String account,
     String? ifNoneMatch,
     bool thumb = false,
+    String? avatarUrl,
   }) async {
     final Map<String, String> extra = <String, String>{};
     if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
       extra[HttpHeaders.ifNoneMatchHeader] = '"$ifNoneMatch"';
     }
+    final Uri resolved = baseUri.resolve(avatarUrl ?? '/avatars/$account.png');
+    if (resolved.origin != baseUri.origin || resolved.userInfo.isNotEmpty) {
+      throw upstreamMalformed;
+    }
+    final Uri target = thumb
+        ? resolved.replace(
+            queryParameters: {...resolved.queryParameters, 'variant': 'thumb'},
+          )
+        : resolved;
     final _Response response = await _send(
       'GET',
-      thumb ? '/avatars/$account.png?variant=thumb' : '/avatars/$account.png',
+      target.toString(),
       token: token,
       extraHeaders: extra,
       maxBytes: maxAvatarResponseBytes,
