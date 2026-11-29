@@ -20,7 +20,7 @@ from bb_auth_contract.federation_media import GroupPresentation
 
 from . import avatars, chat, chat_queries, chat_store
 from .chat import fail
-from .chat_app_directory import AVAILABLE, SendDenied, disabled
+from .chat_app_directory import AVAILABLE, SendDenied, disabled, retry_send
 from .chat_app_ids import group_address, projected_group_id, user_id
 from .federation_direct_chat import conversation_id
 from .federation_tombstones import require_remote_user
@@ -28,7 +28,7 @@ from .storage import connection
 
 _REMOTE_DIRECT = re.compile(r"dm:[a-f0-9]{64}")
 _TRANSPORT_FAILURE = {502, 503, 504}
-_CACHE_ACCESS = {"unpaired", "unreachable"}
+_CACHE_ACCESS = {"unpaired", "offline"}
 _APP_HISTORY = """(SELECT * FROM federation_group_cache UNION ALL SELECT * FROM chat_app_group_archive)"""
 
 
@@ -360,8 +360,8 @@ class AppMessages:
             limit=min(limit, 20),
         )
         access = self.directory.group_access(viewer, ref)
-        reason = access.capability["reason"]
-        if reason == "dissolved":
+        state = access.state
+        if state == "dissolved":
             fail(404, "not_found")
         if (
             access.grant is not None
@@ -369,7 +369,7 @@ class AppMessages:
             and not access.grant["active"]
         ):
             return self._archived_group_page(viewer, ref, query, access.capability)
-        if reason not in _CACHE_ACCESS:
+        if state not in _CACHE_ACCESS:
             try:
                 data = self.chat.group_history(account, query)
             except ContractError as error:
@@ -637,13 +637,12 @@ class AppMessages:
                 )
             except ContractError as error:
                 if error.status in _TRANSPORT_FAILURE:
-                    raise SendDenied(disabled("unreachable")) from None
+                    retry_send()
                 if error.body["error"]["code"] in ("peer_required", "pairing_changed"):
-                    raise SendDenied(
-                        self.direct_capability(peer)
-                        if not self.recovery._generation(peer.instance_id)
-                        else disabled("checking")
-                    ) from None
+                    capability = self.direct_capability(peer)
+                    if not capability["can_send"]:
+                        raise SendDenied(capability) from None
+                    retry_send()
                 raise
             return self.direct_message(viewer, result.message)
         if id.startswith("dm:"):
@@ -661,8 +660,7 @@ class AppMessages:
             )
         ref = self.directory.resolve_group(viewer, id)
         access = self.directory.group_access(viewer, ref)
-        if not access.capability["can_send"]:
-            raise SendDenied(access.capability)
+        access.require_send()
         if not self._needs_group_adapter(viewer, body, ref):
             try:
                 return self.native_message(
@@ -707,14 +705,11 @@ class AppMessages:
             code = error.body["error"]["code"]
             if error.status in _TRANSPORT_FAILURE:
                 self.mark_unreachable(viewer, ref, access.grant)
-                raise SendDenied(disabled("unreachable")) from None
+                retry_send()
             if code in ("peer_required", "pairing_changed"):
-                reason = (
-                    "unpaired"
-                    if self.recovery._generation(ref.instance_id) is None
-                    else "checking"
-                )
-                raise SendDenied(disabled(reason)) from None
+                current = self.directory.group_access(viewer, ref)
+                current.require_send()
+                retry_send()
             if error.status == 404 or code == "group_grant_changed":
                 try:
                     self.chat.group_history(
@@ -724,6 +719,8 @@ class AppMessages:
                     latest = self.directory.group_access(viewer, ref).capability
                     if not latest["can_send"]:
                         raise SendDenied(latest) from None
+                if code == "group_grant_changed":
+                    retry_send()
             raise
         if access.grant:
             from bb_auth_contract.federation_chat import GroupGrant
@@ -941,7 +938,7 @@ class AppMessages:
                 )
                 profile = self.directory.group_profile(viewer, ref)
                 last = None
-                if row["last"] and profile["send_capability"]["reason"] != "checking":
+                if row["last"] and self.recovery._link_group(row) != "checking":
                     with connection(self.path) as db:
                         cached = db.execute(
                             f"""SELECT payload FROM {_APP_HISTORY} WHERE

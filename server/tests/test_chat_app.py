@@ -3,8 +3,17 @@
 from contextlib import ExitStack, contextmanager
 
 from argon2 import PasswordHasher
+from bb_auth_contract.federation_chat import PEER_PREFIX
 from test_federation import DOMAINS, Node, ingress
-from test_federation_directory import ACCOUNT, PASSWORD, SECOND, _group, _login, _pair
+from test_federation_directory import (
+    ACCOUNT,
+    PASSWORD,
+    SECOND,
+    _call,
+    _group,
+    _login,
+    _pair,
+)
 from test_federation_recovery import _until
 from test_profile_cover import encode, numbered_cover, upload
 
@@ -126,7 +135,7 @@ def _joined(a, b, ap, bp, ah, bh):
 
 
 def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
-    with app_nodes(tmp_path) as (nodes, api, admins, bindings, routes, _, _):
+    with app_nodes(tmp_path) as (nodes, api, admins, bindings, routes, drops, _):
         a, b = nodes
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
@@ -162,19 +171,45 @@ def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
 
         host_domain = DOMAINS[1]
         host_port = routes.pop(host_domain)
-        page = _until(
-            lambda: _history(ap, ah, remote),
-            lambda result: result["send_capability"]["reason"] == "unreachable",
-        )
+        page = _history(ap, ah, remote)
+        enabled = {"can_send": True, "reason": None, "message": None}
+        assert page["send_capability"] == enabled
         assert [item["id"] for item in page["items"]] == [first["id"], answer["id"]]
-        denied = _send(ap, ah, remote, "reject-offline", status=409)
-        assert denied["send_capability"] == page["send_capability"]
-        assert denied["error"]["code"] == "send_unavailable"
+        for item in _list(ap, ah):
+            if item["conversation"] == remote:
+                assert item["send_capability"] == enabled
+                break
+        else:
+            raise AssertionError("the group disappeared during a temporary outage")
+        profile = _chat(ap, ah, "/groups/profile", {"conversation": remote})
+        assert profile["send_capability"] == enabled
+        offline = _send(ap, ah, remote, "retry-after-outage", status=503)
+        assert set(offline) == {"error"}
+        assert offline["error"]["code"] == "upstream_unavailable"
+        assert [m["id"] for m in _history(bp, bh, home)["items"]] == [
+            first["id"],
+            answer["id"],
+        ]
         routes[host_domain] = host_port
-        _until(
-            lambda: _history(ap, ah, remote),
-            lambda result: result["send_capability"]["can_send"],
-        )
+        recovered = _send(ap, ah, remote, "retry-after-outage")
+        assert _send(ap, ah, remote, "retry-after-outage") == recovered
+
+        # Drop the reply after the authority commits. Retrying the same nonce
+        # must return the committed message rather than inserting a second one.
+        dropped = (host_domain, PEER_PREFIX + "/group-queued-send")
+        drops.add(dropped)
+        try:
+            ambiguous = _send(ap, ah, remote, "retry-lost-response", status=503)
+            assert set(ambiguous) == {"error"}
+            assert ambiguous["error"]["code"] == "upstream_unavailable"
+            committed = _history(bp, bh, home)["items"][-1]
+            assert committed["content"][0]["text"] == "retry-lost-response"
+        finally:
+            drops.remove(dropped)
+        assert _send(ap, ah, remote, "retry-lost-response")["id"] == committed["id"]
+        final_ids = [first["id"], answer["id"], recovered["id"], committed["id"]]
+        assert [m["id"] for m in _history(bp, bh, home)["items"]] == final_ids
+        assert [m["id"] for m in _history(ap, ah, remote)["items"]] == final_ids
 
         a.write(
             admins[0],
@@ -183,12 +218,50 @@ def test_application_chat_unifies_conversations_and_disables_sends(tmp_path):
         )
         page = _history(ap, ah, remote)
         assert page["send_capability"]["reason"] == "unpaired"
-        assert [item["id"] for item in page["items"]] == [first["id"], answer["id"]]
+        assert [item["id"] for item in page["items"]] == final_ids
         assert (
             _send(ap, ah, remote, "reject-unpaired", status=409)["send_capability"]
             == page["send_capability"]
         )
         assert any(row["conversation"] == remote for row in _list(ap, ah))
+
+        # A new pairing must reverify membership before exposing cached messages
+        # or using the previous pairing's grant to send.
+        _until(
+            lambda: _call(
+                bp,
+                "/peers/access",
+                {"instance_id": bindings[0]["identity"]["instance_id"]},
+                bh,
+            ),
+            lambda result: not result["paired"],
+        )
+        blocked = {
+            (host_domain, PEER_PREFIX + route)
+            for route in ("/group-sync", "/group-history")
+        }
+        drops.update(blocked)
+        try:
+            _pair(a, admins[0], b, admins[1], bindings[1])
+            row = next(row for row in _list(ap, ah) if row["conversation"] == remote)
+            assert row["send_capability"] == enabled
+            assert row["last_message"] is None
+            assert (
+                _history(ap, ah, remote, status=409)["error"]["code"]
+                == "membership_verification_required"
+            )
+            verifying = _send(ap, ah, remote, "retry-after-verification", status=503)
+            assert set(verifying) == {"error"}
+            assert verifying["error"]["code"] == "upstream_unavailable"
+        finally:
+            drops.difference_update(blocked)
+        assert [m["id"] for m in _history(bp, bh, home)["items"]] == final_ids
+        assert [m["id"] for m in _history(ap, ah, remote)["items"]] == final_ids
+        verified = _send(ap, ah, remote, "retry-after-verification")
+        assert [m["id"] for m in _history(bp, bh, home)["items"]] == [
+            *final_ids,
+            verified["id"],
+        ]
 
 
 def test_application_rejects_nonce_reuse_between_home_group_write_paths(tmp_path):

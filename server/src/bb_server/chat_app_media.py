@@ -21,7 +21,6 @@ from fastapi.responses import Response
 
 from .chat import fail, media_view, readable_media, validated_upload
 from .chat_app_direct_media import DirectAppMedia, collect_chunks
-from .chat_app_directory import SendDenied
 from .chat_app_ids import opaque_id
 from .chat_store import active_membership
 from .media_thumbnails import encode_stream
@@ -100,9 +99,9 @@ class AppMedia:
         ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
         access = self.directory.group_access(viewer, ref)
         allowed = (
-            ("not_member",) if row["archived"] else (None, "unpaired", "unreachable")
+            ("not_member",) if row["archived"] else ("available", "unpaired", "offline")
         )
-        if access.capability["reason"] not in allowed:
+        if access.state not in allowed:
             fail(404, "not_found")
         if access.grant is None or row["position"] <= access.grant["visible_after"]:
             fail(404, "not_found")
@@ -281,8 +280,7 @@ class AppMedia:
             )
         ref = self.directory.resolve_group(viewer, conversation_id)
         access = self.directory.group_access(viewer, ref)
-        if not access.capability["can_send"]:
-            raise SendDenied(access.capability)
+        access.require_send()
         if ref.instance_id == viewer.user.instance_id:
             return self.native_upload(
                 file,

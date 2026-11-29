@@ -29,8 +29,6 @@ from .storage import connection
 AVAILABLE = {"can_send": True, "reason": None, "message": None}
 DISABLED = {
     "unpaired": "当前连接已解除，暂时无法发送消息。",
-    "unreachable": "当前连接不可用，请稍后再试。",
-    "checking": "正在确认会话权限，请稍后再试。",
     "not_member": "你已不在此群，无法发送消息。",
     "dissolved": "此群已解散，无法发送消息。",
 }
@@ -63,7 +61,24 @@ def direct_address(viewer, peer):
 class GroupAccess:
     target: GroupRef
     grant: object | None
-    capability: dict
+    state: str
+
+    @property
+    def capability(self):
+        if self.state in ("available", "offline", "checking"):
+            return AVAILABLE
+        return disabled(self.state)
+
+    def require_send(self):
+        capability = self.capability
+        if not capability["can_send"]:
+            raise SendDenied(capability)
+        if self.state == "checking":
+            retry_send()
+
+
+def retry_send():
+    raise ContractError(503, "upstream_unavailable", "服务暂不可用，请稍后重试")
 
 
 class AppDirectory:
@@ -274,31 +289,23 @@ class AppDirectory:
                 ).fetchone()
                 if row is None:
                     fail(404, "not_found")
-                capability = (
-                    disabled("dissolved")
+                state = (
+                    "dissolved"
                     if row["status"] == "dissolved"
-                    else AVAILABLE
+                    else "available"
                     if row["active"]
-                    else disabled("not_member")
+                    else "not_member"
                 )
-                return GroupAccess(ref, None, capability)
+                return GroupAccess(ref, None, state)
             grant = self.recovery._group_row(db, viewer.user, ref)
             deleted = db.execute(
                 "SELECT 1 FROM federation_dissolved_groups WHERE instance_id=? AND group_id=?",
                 (ref.instance_id, ref.group_id),
             ).fetchone()
         if deleted:
-            return GroupAccess(ref, None, disabled("dissolved"))
-        if grant is None:
-            capability = disabled("not_member")
-        else:
-            state = self.recovery._link_group(grant)
-            capability = (
-                AVAILABLE
-                if state == "available"
-                else disabled("unreachable" if state == "offline" else state)
-            )
-        return GroupAccess(ref, grant, capability)
+            return GroupAccess(ref, None, "dissolved")
+        state = self.recovery._link_group(grant) if grant is not None else "not_member"
+        return GroupAccess(ref, grant, state)
 
     def profile(self, account, body):
         viewer = self.viewer(account)
@@ -330,7 +337,7 @@ class AppDirectory:
                 "SELECT profile FROM chat_app_groups WHERE instance_id=? AND group_id=?",
                 (ref.instance_id, ref.group_id),
             ).fetchone()
-        if refresh and access.capability["reason"] != "dissolved":
+        if refresh and access.state != "dissolved":
             try:
                 profile = self.remote.profile(
                     viewer.account, FederatedGroupTarget(group=ref)
@@ -355,7 +362,7 @@ class AppDirectory:
         if (
             (refresh or include_invite_access)
             and profile
-            and access.capability["reason"] != "dissolved"
+            and access.state != "dissolved"
         ):
             try:
                 policy = self.chat.group_invitation_access(
@@ -374,9 +381,7 @@ class AppDirectory:
             "avatar_version": profile.avatar_version
             if profile
             else avatars.default_version(id),
-            "status": "dissolved"
-            if access.capability["reason"] == "dissolved"
-            else "active",
+            "status": "dissolved" if access.state == "dissolved" else "active",
             **policy,
             "send_capability": access.capability,
         }
