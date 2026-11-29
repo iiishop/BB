@@ -208,7 +208,10 @@ class ChatApiClient {
       },
     );
     _requireSuccess(response, const <int>{200});
-    return ChatMessage.fromJson(_decodeMessages(response));
+    return ChatMessage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   Future<ReplyPage<UnreadReply>> listUnreadReplies({
@@ -311,7 +314,10 @@ class ChatApiClient {
       },
     );
     _requireSuccess(response, const <int>{200});
-    return ChatMessage.fromJson(_decodeMessages(response));
+    return ChatMessage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   /// One page of shared conversation history (`GET /chat/conversations/{id}/messages`).
@@ -345,7 +351,10 @@ class ChatApiClient {
     );
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
-    return MessagePage.fromJson(_decodeMessages(response));
+    return MessagePage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   /// Shared direct + active group conversations (`GET /chat/conversations`).
@@ -391,7 +400,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertSummaryPath),
+      _query(application ? '/chat/app/alerts/summary' : alertSummaryPath),
       token: token,
       payload: <String, dynamic>{
         if (afterConversationId != null && afterConversationId.isNotEmpty)
@@ -427,7 +436,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertListPath),
+      _query(application ? '/chat/app/alerts/list' : alertListPath),
       token: token,
       payload: <String, dynamic>{
         'conversation_id': conversation.id,
@@ -458,7 +467,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertMarkSeenPath),
+      _query(application ? '/chat/app/alerts/mark_seen' : alertMarkSeenPath),
       token: token,
       payload: <String, dynamic>{
         'conversation_id': conversation.id,

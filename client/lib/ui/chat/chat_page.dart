@@ -2281,7 +2281,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final ConversationRef? groupConv = _conversation;
     if (groupConv != null && widget.shared != null) {
       final MessageContextRecord? record = await widget.shared!
-          .loadMessageContext(conversation: groupConv, messageId: messageId);
+          .loadMessageContext(
+            conversation: groupConv,
+            messageId: messageId,
+            peerUserId: widget._peer?.userId,
+          );
       return record?.items;
     }
     final ContextResult? result = await widget.chat.query.getContext(
