@@ -5,6 +5,7 @@
 library;
 
 import 'chat_models.dart';
+import 'send_capability.dart';
 
 final RegExp accountPattern = RegExp(r'^[1-9][0-9]{7}$');
 final RegExp groupNumberPattern = RegExp(r'^[1-9][0-9]{7}$');
@@ -12,6 +13,7 @@ final RegExp groupConversationIdPattern = RegExp(r'^group:[a-f0-9]{32}$');
 final RegExp directConversationIdPattern = RegExp(
   r'^dm:([1-9][0-9]{7}):([1-9][0-9]{7})$',
 );
+final RegExp opaqueDirectConversationIdPattern = RegExp(r'^dm:[a-f0-9]{64}$');
 
 bool isValidAccount(String value) => accountPattern.hasMatch(value);
 
@@ -63,6 +65,9 @@ class ConversationRef {
   factory ConversationRef.parseId(String id) {
     if (id.startsWith('group:')) {
       return ConversationRef.group(id);
+    }
+    if (opaqueDirectConversationIdPattern.hasMatch(id)) {
+      return ConversationRef._(type: ConversationType.direct, id: id);
     }
     final Match? match = directConversationIdPattern.firstMatch(id);
     if (match != null) {
@@ -166,6 +171,8 @@ sealed class SharedConversation {
 
   int get latestPosition;
 
+  SendCapability? get sendCapability;
+
   factory SharedConversation.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('shared conversation must be an object');
@@ -181,17 +188,22 @@ sealed class SharedConversation {
 class DirectConversationItem extends SharedConversation {
   const DirectConversationItem({
     required this.conversation,
+    this.sendCapability,
     required this.peerAccount,
     required this.lastMessage,
     required this.lastActivityAt,
     required this.latestPosition,
     this.rawDisplayName,
+    this.peerUserId,
   });
 
   @override
   final ConversationRef conversation;
+  @override
+  final SendCapability? sendCapability;
   final String peerAccount;
   final String? rawDisplayName;
+  final String? peerUserId;
 
   @override
   final ChatMessage lastMessage;
@@ -238,7 +250,9 @@ class DirectConversationItem extends SharedConversation {
     }
     return DirectConversationItem(
       conversation: conversation,
+      sendCapability: SendCapability.parseOptional(json['send_capability']),
       peerAccount: peer,
+      peerUserId: json['peer_user_id'] as String?,
       rawDisplayName: displayName as String?,
       lastMessage: ChatMessage.fromJson(last),
       lastActivityAt: at.toUtc(),
@@ -250,6 +264,7 @@ class DirectConversationItem extends SharedConversation {
 class GroupConversationItem extends SharedConversation {
   const GroupConversationItem({
     required this.conversation,
+    this.sendCapability,
     required this.groupNumber,
     required this.displayName,
     required this.lastMessage,
@@ -263,6 +278,8 @@ class GroupConversationItem extends SharedConversation {
 
   @override
   final ConversationRef conversation;
+  @override
+  final SendCapability? sendCapability;
   final String groupNumber;
 
   @override
@@ -319,6 +336,7 @@ class GroupConversationItem extends SharedConversation {
     }
     return GroupConversationItem(
       conversation: conversation,
+      sendCapability: SendCapability.parseOptional(json['send_capability']),
       groupNumber: groupNumber,
       displayName: displayName,
       lastMessage: last == null ? null : ChatMessage.fromJson(last),

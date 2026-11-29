@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../models/auth_models.dart';
-import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import '../models/profile_models.dart';
 import '../services/auth_service.dart';
@@ -29,10 +28,10 @@ import 'notifications/pending_notice_count.dart';
 import 'chat/chat_page.dart';
 import 'chat/chat_workspace.dart';
 import 'chat/users_view.dart';
+import 'chat/user_directory_picker.dart';
 import 'updates/update_scope.dart';
 import 'updates/update_settings_host.dart';
 import 'profile/avatar_picker.dart';
-import 'profile/federated_directory_ui.dart';
 import 'profile/group_profile_host.dart';
 import 'profile/profile_panel.dart';
 import 'space/space_follow_store.dart';
@@ -65,7 +64,6 @@ class HomeView extends StatefulWidget {
     this.onCreateGroup,
     this.onFindGroup,
     this.onFindUser,
-    this.onSelectFederatedDirectChat,
   });
 
   final AuthUser user;
@@ -84,7 +82,6 @@ class HomeView extends StatefulWidget {
   final VoidCallback? onCreateGroup;
   final VoidCallback? onFindGroup;
   final VoidCallback? onFindUser;
-  final ValueChanged<FederatedDirectChatSelection>? onSelectFederatedDirectChat;
   final void Function(LogoutResult? result) onSignedOut;
   final void Function() onSessionExpired;
 
@@ -562,22 +559,29 @@ class _HomeViewState extends State<HomeView>
     if (chat == null) {
       return;
     }
-    final Future<void> viewed = chat
-        .markConversationViewed(
-          user.account,
-          throughPosition: chat.observedConversationPosition(user.account),
-        )
-        .then<void>((int _) {})
-        // A failed view record must not block opening or later refreshes; the
-        // next refresh retries the derivation from the same server facts.
-        .catchError((Object _) {});
+    final ChatUser? contact = await chat.resolveDirectoryContact(user);
+    if (!mounted || contact == null) return;
+    final Future<void> viewed = contact.conversation != null
+        ? Future<void>.value()
+        : chat
+              .markConversationViewed(
+                user.account,
+                throughPosition: chat.observedConversationPosition(
+                  user.account,
+                ),
+              )
+              .then<void>((int _) {})
+              // A failed view record must not block opening or later refreshes; the
+              // next refresh retries the derivation from the same server facts.
+              .catchError((Object _) {});
     // Selection is stored by account, not row index: after a reorder or a
     // refresh the note still marks this contact. The wide shell reuses the
     // field it passes to UsersListView when it opens the right-hand pane.
     if (mounted &&
-        (_selectedAccount != user.account || _selectedConversationId != null)) {
+        (_selectedAccount != contact.identityKey ||
+            _selectedConversationId != null)) {
       setState(() {
-        _selectedAccount = user.account;
+        _selectedAccount = contact.identityKey;
         _selectedConversationId = null;
       });
     }
@@ -585,7 +589,8 @@ class _HomeViewState extends State<HomeView>
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (BuildContext context) => ChatPage(
-          peer: user,
+          peer: contact,
+          onGroupsChanged: _bumpGroupsRefresh,
           chat: chat,
           profile: widget.profile,
           shared: widget.shared,
@@ -683,16 +688,15 @@ class _HomeViewState extends State<HomeView>
       widget.onFindUser!.call();
       return;
     }
-    final GroupService? groups = widget.groups;
-    if (groups == null) {
+    final ChatService? chat = widget.chat;
+    if (chat == null) {
       return;
     }
     await openFindUserDialog(
       context,
-      groups: groups,
+      chat: chat,
       profile: widget.profile,
       onOpenDirectChat: _openChat,
-      onSelectFederatedDirectChat: widget.onSelectFederatedDirectChat,
       onSessionExpired: widget.onSessionExpired,
     );
     if (mounted) {

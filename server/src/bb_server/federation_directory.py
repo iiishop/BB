@@ -1,10 +1,14 @@
 """Signed, one-hop discovery and group enrollment requests."""
 
+import base64
+
 from bb_auth_contract import ContractError, ErrorResponse
+from bb_auth_contract.cover import MAX_DISPLAY_BYTES
 from bb_auth_contract.federation import Signed
 from bb_auth_contract.federation_directory import (
     AVATAR_REPLY_LIMIT,
     CLIENT_PREFIX,
+    COVER_REPLY_LIMIT,
     PEER,
     PEER_PREFIX,
     FederatedGroupInvite,
@@ -24,17 +28,21 @@ from bb_auth_contract.federation_directory import (
     PeerCall,
     PeerResult,
     UserPageQuery,
+    UserProfileRead,
     UserSearch,
     UserSearchResult,
 )
 from fastapi import Depends, Response
 
 from .chat import fail
+from .covers import Display, cover_version
 from .federation_directory_store import DirectoryStore
 from .federation_peer import PeerExchange
 from .federation_store import wrong_identity
 
 _DIRECTORY_REPLY_LIMIT = 32 * 1024
+_PROFILE_READS = {"user-profile", "user-cover"}
+_LARGE_REPLIES = {"group-avatar": AVATAR_REPLY_LIMIT, "user-cover": COVER_REPLY_LIMIT}
 
 
 class Directory:
@@ -49,9 +57,7 @@ class Directory:
             "directory/" + operation,
             body,
             PEER[operation][1],
-            AVATAR_REPLY_LIMIT
-            if operation == "group-avatar"
-            else _DIRECTORY_REPLY_LIMIT,
+            _LARGE_REPLIES.get(operation, _DIRECTORY_REPLY_LIMIT),
         )
 
     def receive(self, operation, signed):
@@ -71,13 +77,21 @@ class Directory:
             raise wrong_identity()
         if operation == "user" and body.instance_id != local:
             raise wrong_identity()
+        if operation in _PROFILE_READS and (
+            body.viewer.instance_id != call.sender or body.user.instance_id != local
+        ):
+            raise wrong_identity()
 
         # Peer routes only call the destination's database. They never fan out.
         result_type = PEER[operation][1]
         handler = getattr(self.data, operation.replace("-", "_"))
-        return self.exchange.reply(
-            key, purpose, call, handler(local, body), result_type
-        )
+        try:
+            result = handler(local, body)
+        except ContractError as error:
+            if operation not in _PROFILE_READS or error.status != 404:
+                raise
+            result = None
+        return self.exchange.reply(key, purpose, call, result, result_type)
 
     def _sources(self, instance_id=None):
         state = self.federation.store.status()
@@ -216,6 +230,28 @@ class Directory:
             raise wrong_identity()
         return recipient
 
+    def _read_user_details(self, operation, viewer, user):
+        peer = self.federation.store.peer(user.instance_id)
+        result = self._call(peer, operation, UserProfileRead(viewer=viewer, user=user))
+        if result is None:
+            fail(404, "not_found")
+        if result.user != user:
+            raise wrong_identity()
+        return result
+
+    def user_profile(self, viewer, user):
+        return self._read_user_details("user-profile", viewer, user)
+
+    def user_cover(self, viewer, user):
+        result = self._read_user_details("user-cover", viewer, user)
+        try:
+            data = base64.b64decode(result.data, validate=True)
+        except ValueError:
+            raise wrong_identity() from None
+        if len(data) > MAX_DISPLAY_BYTES or cover_version(data) != result.version:
+            raise wrong_identity()
+        return Display(data, result.mime_type, result.version, result.is_default)
+
     def apply(self, account, body):
         _, identity, _ = self.federation.store.local()
         local = identity.instance_id
@@ -253,7 +289,6 @@ class Directory:
                     if any(
                         item.user != viewer
                         or item.group.instance_id != origin.instance_id
-                        or item.actor.instance_id != origin.instance_id
                         or item.kind != "invitation"
                         for item in page.items
                     ):

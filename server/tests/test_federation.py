@@ -165,13 +165,27 @@ def ingress(tmp_path):
 
 
 class Node:
-    def __init__(self, tmp_path, name, tls_port, tls_ca):
+    @classmethod
+    def cluster(cls, tmp_path, names, tls_port, tls_ca):
+        ports = {tls_port}
+
+        def allocate():
+            port = free_port()
+            while port in ports:
+                port = free_port()
+            ports.add(port)
+            return port
+
+        return [
+            cls(tmp_path, name, tls_port, tls_ca, allocate(), allocate())
+            for name in names
+        ]
+
+    def __init__(self, tmp_path, name, tls_port, tls_ca, port, admin_port):
         self.root = tmp_path / name
         self.root.mkdir()
         self.database = self.root / "business.db"
-        self.port, self.admin_port = free_port(), free_port()
-        while self.port == self.admin_port:
-            self.admin_port = free_port()
+        self.port, self.admin_port = port, admin_port
         self.admin_url = f"http://127.0.0.1:{self.admin_port}"
         self.env = {
             **os.environ,
@@ -259,7 +273,7 @@ def _endpoint(binding):
 def test_federation_processes_pair_recover_and_move(tmp_path):
     alpha, beta, gamma, moved = DOMAINS
     with ingress(tmp_path) as (tls_port, ca, routes, drops), ExitStack() as stack:
-        a, b, c = [Node(tmp_path, name, tls_port, ca) for name in ("a", "b", "c")]
+        a, b, c = Node.cluster(tmp_path, ("a", "b", "c"), tls_port, ca)
         routes.update({alpha: a.port, beta: b.port, gamma: c.port})
         a_lifetime, b_lifetime = ExitStack(), ExitStack()
         stack.enter_context(a_lifetime)
@@ -445,3 +459,10 @@ def test_federation_https_rejects_non_public_addresses_before_connect(host):
 def test_proof_challenge_models_reject_urls():
     with pytest.raises(ValueError):
         BindingChallenge(domain="https://alpha.bb.test", nonce="0" * 64)
+
+
+def test_node_cluster_reserves_distinct_listener_ports(tmp_path, monkeypatch):
+    ports = iter((61001, 61002, 61002, 61003, 61004))
+    monkeypatch.setattr(sys.modules[__name__], "free_port", lambda: next(ports))
+    a, b = Node.cluster(tmp_path, ("a", "b"), 61000, tmp_path / "test-ca.pem")
+    assert len({a.port, a.admin_port, b.port, b.admin_port}) == 4

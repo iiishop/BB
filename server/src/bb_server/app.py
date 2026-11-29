@@ -21,6 +21,8 @@ from bb_auth_contract import (
     structural_error,
     validate_rules,
 )
+from bb_auth_contract.chat_app import PREFIX as CHAT_APP_PREFIX
+from bb_auth_contract.chat_app import AppUserProfile, UserId
 from bb_auth_contract.cover import (
     DEFAULT_HEADER,
     MAX_COVER_BYTES,
@@ -52,6 +54,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bb_server import (
     chat_alerts,
+    chat_app,
     chat_media_gc,
     chat_mentions,
     chat_replies,
@@ -70,7 +73,9 @@ from bb_server.avatars import (
     read_avatar,
     replace_avatar,
 )
-from bb_server.covers import read_cover, replace_cover
+from bb_server.chat_app_directory import AppDirectory
+from bb_server.chat_app_notices import AppNotices
+from bb_server.covers import Display, read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
 from bb_server.storage import (
@@ -181,7 +186,8 @@ def create_app(
             asyncio.create_task(announce_bindings()),
             asyncio.create_task(
                 recover_federation(
-                    (recovery.deliver_next, recovery.sync_next), "federation_recovery"
+                    (recovery.deliver_next, recovery.sync_next, app_notices.sync_next),
+                    "federation_recovery",
                 )
             ),
             asyncio.create_task(
@@ -333,8 +339,8 @@ def create_app(
             .replace("+00:00", "Z")
         )
 
-    def profile_body(account: str):
-        row = get_profile(path, account)
+    def profile_body(account: str, *, identity_id: str | None = None):
+        row = get_profile(path, account, identity_id=identity_id)
         if row is None:
             raise ContractError(404, "not_found", "用户不存在")
         return ProfileResponse(
@@ -454,28 +460,31 @@ def create_app(
         "ETag": {"schema": {"type": "string"}},
         DEFAULT_HEADER: {"schema": {"type": "string", "enum": ["true", "false"]}},
     }
+    cover_responses = {
+        **protected_errors,
+        200: {
+            "headers": cover_headers,
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in MIME_TYPES
+            },
+        },
+        304: {"description": "ETag matched", "headers": cover_headers},
+    }
 
     @app.get(
         READ_PATH,
         response_class=Response,
-        responses={
-            **protected_errors,
-            200: {
-                "headers": cover_headers,
-                "content": {
-                    mime: {"schema": {"type": "string", "format": "binary"}}
-                    for mime in MIME_TYPES
-                },
-            },
-            304: {"description": "ETag matched", "headers": cover_headers},
-        },
+        responses=cover_responses,
     )
     def cover(
         account: Annotated[str, ApiPath(pattern=r"^[1-9][0-9]{7}$")],
         identity: Identity,
         if_none_match: Annotated[str | None, Header()] = None,
     ):
-        display = read_cover(path, account)
+        return cover_response(read_cover(path, account), if_none_match)
+
+    def cover_response(display: Display, if_none_match: str | None):
         etag = '"' + display.version + '"'
         headers = {
             "ETag": etag,
@@ -490,28 +499,72 @@ def create_app(
 
     from .chat import install
 
-    install(
+    native_media = install(
         app,
         path,
         media_root,
         avatars / "groups",
         current_session,
         clock,
+        lambda: federation.store.local()[1].instance_id,
     )
     chat_alerts.install(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
     )
     space.install(app, path, media_root / "space", current_session, clock)
-    groups.install(
-        app,
-        groups.Groups(path, media_root, avatars / "groups", clock),
-        current_session,
-        no_query,
-    )
     directory = federation_directory.Directory(federation, avatars / "groups")
-    federation_directory.install(app, directory, current_session, no_query)
     cross_chat = federation_chat.FederationChat(directory, media_root)
-    federation_chat.install(app, cross_chat, current_session, no_query)
     recovery = federation_recovery.Recovery(cross_chat)
+    native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
+    app_directory = AppDirectory(cross_chat, recovery, native_groups)
+    peer_profile_errors = {code: {"model": ErrorResponse} for code in (403, 409, 502)}
+
+    @app.get(
+        CHAT_APP_PREFIX + "/users/{user_id}/profile",
+        response_model=AppUserProfile,
+        responses={**protected_errors, **peer_profile_errors},
+    )
+    def chat_user_profile(user_id: UserId, identity: Identity):
+        viewer = app_directory.viewer(identity["account"])
+        card = app_directory.selected_user(viewer, user_id)
+        if card.user.instance_id == viewer.user.instance_id:
+            return profile_body(
+                card.account, identity_id=card.user.user_id
+            ).model_dump()
+        profile = directory.user_profile(viewer.user, card.user)
+        return AppUserProfile(
+            account=profile.account,
+            username=profile.username,
+            signature=profile.signature,
+            avatar_url="",
+            avatar_version=default_version(profile.account),
+        )
+
+    @app.get(
+        CHAT_APP_PREFIX + "/users/{user_id}/cover",
+        response_class=Response,
+        responses={**cover_responses, **peer_profile_errors},
+    )
+    def chat_user_cover(
+        user_id: UserId,
+        identity: Identity,
+        if_none_match: Annotated[str | None, Header()] = None,
+    ):
+        viewer = app_directory.viewer(identity["account"])
+        card = app_directory.selected_user(viewer, user_id)
+        display = (
+            read_cover(path, card.account, identity_id=card.user.user_id)
+            if card.user.instance_id == viewer.user.instance_id
+            else directory.user_cover(viewer.user, card.user)
+        )
+        return cover_response(display, if_none_match)
+
+    app_notices = AppNotices(app_directory)
+    groups.install(app, native_groups, current_session, no_query, app_notices)
+    federation_directory.install(app, directory, current_session, no_query)
+    federation_chat.install(app, cross_chat, current_session, no_query)
     federation_recovery.install(app, recovery, current_session, no_query)
+    chat_app.install(
+        app, current_session, no_query, app_directory, app_notices, native_media
+    )
     return app

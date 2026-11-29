@@ -85,6 +85,7 @@ class ChatMediaItem {
 List<ChatMediaItem> buildConversationMedia({
   required List<ChatMessage> messages,
   required String selfAccount,
+  String? selfUserId,
   required String selfName,
   required String peerName,
   Map<String, String>? senderNames,
@@ -96,7 +97,7 @@ List<ChatMediaItem> buildConversationMedia({
     if (message.kind == ChatMessageKind.system) {
       continue;
     }
-    final String sender = message.senderAccount == selfAccount
+    final String sender = message.isMine(selfAccount, selfUserId: selfUserId)
         ? selfName
         : (message.senderUsername?.isNotEmpty == true
               ? message.senderUsername!

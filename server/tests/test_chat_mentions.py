@@ -62,6 +62,18 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
         db.execute("DROP TABLE chat_replies")
         db.execute("DROP TABLE chat_unread_alerts")
         for table in (
+            "chat_app_alerts",
+            "chat_app_archive_media",
+            "chat_app_group_archive",
+            "chat_app_dm_media",
+            "chat_app_dm_uploads",
+            "chat_app_peer_uploads",
+            "chat_app_uploads",
+            "chat_app_group_media",
+            "chat_app_group_pending",
+            "chat_app_enrollment",
+            "chat_app_groups",
+            "chat_app_people",
             "federation_lifecycle_events",
             "federation_lifecycle_cursors",
             "federation_retired_users",

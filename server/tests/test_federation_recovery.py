@@ -33,7 +33,7 @@ def _until(read, condition, seconds=16):
 @contextmanager
 def recovery_nodes(tmp_path):
     with ingress(tmp_path) as (port, ca, routes, drops), ExitStack() as stack:
-        nodes = [Node(tmp_path, label, port, ca) for label in ("a", "b", "c")]
+        nodes = Node.cluster(tmp_path, ("a", "b", "c"), port, ca)
         routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
         business = [stack.enter_context(ExitStack()) for _ in nodes]
         apis = [

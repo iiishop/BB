@@ -1,0 +1,62 @@
+# Chat application API v1 (DEA-546 rev 0)
+
+The application uses its existing BB Bearer token. Chat locality is private to the server. A conversation reference remains `{"type":"group"|"direct","id":"…"}`. Group IDs are `group:<32 lowercase hex>`. Direct IDs are `dm:<low account>:<high account>` or `dm:<64 lowercase hex>`. Treat the ID as opaque and persist the returned reference. An account and a group number are display/lookup values and can collide. Use the returned conversation ID for navigation and the opaque `user_id` for identity comparisons. The current user's value is available at `GET /chat/app/me`, returning `{"user_id":"…"}`.
+
+## Conversations and messages
+
+| Method and path | Input | Output |
+| --- | --- | --- |
+| GET /chat/app/conversations | `after_id` (default empty), `limit` (1–100) | Existing shared conversation page (`items,next_cursor`). Every entry includes `send_capability`. Direct entries also include `peer_user_id`, `avatar_url`, `avatar_version`. |
+| GET /chat/app/conversations/{id}/messages | Existing `after_position`, `before_position`, `limit` query fields | Existing message page (`items,next_position,has_more`) plus `send_capability`. Follow the returned cursor and `has_more`, since the server may cap a page below the requested size. |
+| POST /chat/app/messages | Existing `SendMessage` JSON, with the returned `conversation` address. Each selected inline mention or mention range may include its `user_id`. | Existing message shape. |
+| POST /chat/app/messages/attachments | Existing `SendAttachment` JSON with the returned `conversation`. | Existing message shape. |
+| GET /chat/app/messages/{message_id} | Message ID | Existing message shape. |
+| GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` | Existing message context shape. |
+| POST /chat/app/media | Same multipart fields as /media (`file`, `conversation_id` or `target_account`, optional `cover_media_id`). | Existing Media shape. |
+| GET /chat/app/media/{media_id} | Optional `variant` and Range, as on /media | Original or thumbnail bytes, with normal authenticated media handling. |
+| GET /chat/app/media/{media_id}/metadata | Media ID | Existing Media shape. |
+
+The app uploads through `POST /chat/app/media`. The original upload endpoint remains available to existing callers. For user-authored messages, `sender_id` identifies the sender, `sender_username` is available where resolved, and direct messages may additionally include `target_user_id`. Existing body, attachment, reply and system message DTOs remain valid. A system message imported as plain text uses `system.type = "text"` with the usual top-level `text`. The existing message association header applies to local operation IDs. Use the same client nonce when retrying an ambiguous send. The server owns peer transport and background catch-up. Refresh the normal conversation/history view to observe changes that arrive between app events.
+
+`send_capability` is always an object with these fields:
+
+```json
+{"can_send":false,"reason":"unpaired","message":"当前连接已解除，暂时无法发送消息。"}
+```
+
+When enabled, `reason` and `message` are null. For a disabled composer, render the service-provided `message` verbatim and treat `reason` as extensible. An unpaired group, a lost membership, or a dissolved group uses the relevant access reason and rejects send with HTTP 409 and `{"error":{"code":"send_unavailable","message":"…","fields":[]},"send_capability":{…}}`.
+
+Temporary connection failures leave the capability enabled. An unsuccessful attempt caused by a temporarily unavailable upstream or a membership check still awaiting verification returns HTTP 503 with the ordinary application error envelope, `{"error":{"code":"upstream_unavailable","message":"…","fields":[]}}`. Use the normal failed-message retry with the original `client_nonce` and content. The application does not need to inspect the group's location or introduce another queue. The sending authority still checks the current pairing and membership before it commits.
+
+History during temporary connection failures uses the last authorized local copy. The existing local history and access-revoked event semantics still apply. A removed member can read a frozen copy of previously authorized messages and media already downloaded by the server. A new membership epoch or group dissolution discards the frozen copy.
+
+The app reads and updates mention and reply alerts through `POST /chat/app/alerts/summary`, `POST /chat/app/alerts/list`, and `POST /chat/app/alerts/mark_seen`. Requests and responses match the existing corresponding alert endpoints and accept all application conversation IDs.
+
+## Directory, groups and notices
+
+JSON POST inputs and outputs use the existing group DTO field names unless specified below.
+
+| Method and path | Input | Output |
+| --- | --- | --- |
+| POST /chat/app/users/search | `query`, optional `cursor`, `limit` | `{items,next_cursor}` across the directory. Each item has DirectoryUser fields plus `user_id` and a direct `conversation` (null for the caller). |
+| GET /chat/app/users | Optional `cursor`, `limit` | Existing UserPage with the same extra user fields. The latest message preview includes `sender_id`. |
+| GET /chat/app/users/{user_id}/profile | Selected opaque user ID | Existing Profile shape. A null signature means the account has no signature. |
+| GET /chat/app/users/{user_id}/cover | Selected opaque user ID and optional `If-None-Match` | Existing authenticated cover response, including its ETag and default flag. Returns the packaged default if the account has no custom cover. |
+| POST /chat/app/groups/search | `group_number` | `{items:[GroupProfile,…]}`. Open a selected row using its conversation reference, even when the displayed number is shared. |
+| POST /chat/app/groups/profile | `conversation` | Existing GroupProfile plus `send_capability`. Includes `X-BB-Group-Profile-Revision` for the existing versioned group snapshot. |
+| POST /chat/app/groups/members | `conversation`, optional `cursor`, `limit`, `include_counts` | Existing GroupMemberPage with opaque `next_cursor` and `user_id` on each member. |
+| POST /chat/app/groups/invite | `conversation`, `user_ids` | Existing GroupRequests. |
+| POST /chat/app/groups/apply | `conversation` | Existing GroupRequests. |
+| POST /chat/app/groups/remove_member | `conversation`, `user_id` | GroupProfile, including `send_capability`. |
+| POST /chat/app/groups/leave | `conversation` | GroupProfile, including `send_capability`. |
+| POST /chat/app/groups/dissolve | `conversation` | GroupProfile, including `send_capability`. |
+
+Use the selected `user_id` for both profile and cover reads. The user's home instance applies the existing visibility rule for authenticated users and reads its current signature and display cover. Both peers need the updated directory read operations to serve these fields. Pairing removal returns an access error, unknown or retired users return HTTP 404, and an unavailable home returns HTTP 502. A cover request checks access before honoring `If-None-Match`. The directory projection continues to store the selected identity and basic card fields.
+
+The group home evaluates `can_invite` with the current membership and the owner's member-invitation setting. Only the owner sees `allow_member_invites`. An invite rechecks the same policy at commit and uses the ordinary group invitation notice. The existing direct pairing requirement between the group home and an invitee's home still applies.
+
+Group creation and profile updates retain `/chat/groups/create` and `/chat/groups/update` with their current strictly typed requests. Use each profile or row's avatar URL as returned. A missing avatar URL is represented as the empty string.
+
+Applications and invitations are ordinary `group_application` and `group_invitation` notices in `POST /chat/notices/list` and use the existing `mark_read`, `execute_action`, and notice event routes. The optional existing number-based link is complemented by `link:{type:"conversation",id:"group_…"}` for projected groups. Map that link to a group conversation by replacing the first underscore with a colon. Messages and pending snapshots are exposed only to the authenticated viewer allowed to read them.
+
+The app keeps the existing MCP/DSH tool schemas and permissions. Two updated peers are required for the new signed rich-message presentation and attachment transfer. Pairing, delivery positions, nonce replay, and synchronization retain their existing mechanisms.

@@ -7,11 +7,8 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
-import '../../models/federation_chat_models.dart';
-import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
-import '../../services/auth_session.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
@@ -20,7 +17,6 @@ import '../../services/profile_service.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
 import 'conversation_order.dart';
-import 'federated_chat_pages.dart';
 import 'mention_widgets.dart';
 import 'user_identity_row.dart';
 
@@ -131,16 +127,11 @@ class UsersListView extends StatefulWidget {
 class _UsersListViewState extends State<UsersListView> {
   final List<ChatUser> _users = <ChatUser>[];
   final List<GroupConversationItem> _groups = <GroupConversationItem>[];
-  final List<FederatedDirectSession> _federatedDirectSessions =
-      <FederatedDirectSession>[];
-  final List<FederatedGroupBookmark> _federatedGroups =
-      <FederatedGroupBookmark>[];
-  final Map<String, FederatedRemoteGroupSession> _federatedGroupSessionsByKey =
-      <String, FederatedRemoteGroupSession>{};
 
   /// Server-derived incoming unread per conversation, absent when zero.
   Map<String, int> _unread = <String, int>{};
   bool _loading = true;
+  String? _selfUserId;
   String? _error;
   Timer? _refreshTimer;
   StreamSubscription<void>? _displayedSub;
@@ -192,7 +183,7 @@ class _UsersListViewState extends State<UsersListView> {
   /// The same last-confirmed presence the row badge renders, so a row cannot
   /// say 在线 while the filter hides it (or the other way round).
   Presence _presenceOf(ChatUser user) =>
-      widget.presence?.valueFor(user.account) ?? user.presence;
+      widget.presence?.valueFor(user.identityKey) ?? user.presence;
 
   @override
   void initState() {
@@ -334,7 +325,11 @@ class _UsersListViewState extends State<UsersListView> {
     final Map<String, String?> covered = _knownPreviews;
     try {
       final Map<String, int> unread = Map<String, int>.from(
-        await widget.chat.incomingUnreadByPeer(),
+        widget.chat.api.application
+            ? await widget.chat.incomingUnreadByApplicationPeer(
+                List<ChatUser>.of(_users),
+              )
+            : await widget.chat.incomingUnreadByPeer(),
       );
       if (widget.shared != null && _groups.isNotEmpty) {
         unread.addAll(
@@ -394,13 +389,15 @@ class _UsersListViewState extends State<UsersListView> {
     final List<ChatUser> users = <ChatUser>[];
     final Set<String> seen = <String>{};
     String after = '';
+    final Set<String> cursors = <String>{};
     while (true) {
       final UserPage page = await widget.chat.listUsers(
         afterAccount: after,
         limit: 100,
       );
       for (final ChatUser user in page.items) {
-        if (seen.add(user.account)) {
+        if ((!widget.chat.api.application || user.conversation != null) &&
+            seen.add(user.identityKey)) {
           users.add(user);
         }
       }
@@ -408,89 +405,10 @@ class _UsersListViewState extends State<UsersListView> {
       if (next == null) {
         return users;
       }
-      if (next.compareTo(after) <= 0) {
+      if (!cursors.add(next)) {
         throw const FormatException('user cursor did not advance');
       }
       after = next;
-    }
-  }
-
-  Future<List<FederatedDirectSession>>
-  _loadFederatedDirectSessionsSafe() async {
-    final GroupService? groups = widget.groups;
-    if (groups == null) {
-      return const <FederatedDirectSession>[];
-    }
-    try {
-      final AuthIdentity? identity = groups.session.identity;
-      final List<FederatedDirectSession> sessions = <FederatedDirectSession>[];
-      final Set<String> seen = <String>{};
-      String? cursor;
-      while (true) {
-        final FederatedDirectSessionPage page = await groups
-            .fetchFederatedDirectSessions(
-              afterConversationId: cursor,
-              captured: identity,
-            );
-        if (!mounted || widget.groups != groups) {
-          return List<FederatedDirectSession>.of(_federatedDirectSessions);
-        }
-        for (final FederatedDirectSession item in page.items) {
-          if (seen.add(item.conversationId)) {
-            sessions.add(item);
-          }
-        }
-        final String? next = page.nextAfterConversationId;
-        if (next == null) {
-          return sessions;
-        }
-        if (page.items.isEmpty ||
-            (cursor != null && next.compareTo(cursor) <= 0)) {
-          throw const FormatException('direct session cursor did not advance');
-        }
-        cursor = next;
-      }
-    } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
-        rethrow;
-      }
-      return List<FederatedDirectSession>.of(_federatedDirectSessions);
-    } catch (_) {
-      return List<FederatedDirectSession>.of(_federatedDirectSessions);
-    }
-  }
-
-  Future<List<FederatedRemoteGroupSession>>
-  _loadFederatedGroupSessionsSafe() async {
-    final GroupService? groups = widget.groups;
-    if (groups == null) {
-      return const <FederatedRemoteGroupSession>[];
-    }
-    try {
-      final AuthIdentity? identity = groups.session.identity;
-      final List<FederatedRemoteGroupSession> sessions =
-          <FederatedRemoteGroupSession>[];
-      final Set<String> seen = <String>{};
-      await for (final List<FederatedRemoteGroupSession> page
-          in groups.federatedRemoteGroupSessionPages(captured: identity)) {
-        if (!mounted || widget.groups != groups) {
-          return _federatedGroupSessionsByKey.values.toList(growable: false);
-        }
-        for (final FederatedRemoteGroupSession item in page) {
-          if (seen.add(item.group.stableKey)) {
-            sessions.add(item);
-          }
-        }
-      }
-      await groups.reconcileFederatedGroupBookmarks(seen, captured: identity);
-      return sessions;
-    } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
-        rethrow;
-      }
-      return _federatedGroupSessionsByKey.values.toList(growable: false);
-    } catch (_) {
-      return _federatedGroupSessionsByKey.values.toList(growable: false);
     }
   }
 
@@ -553,59 +471,12 @@ class _UsersListViewState extends State<UsersListView> {
         // started earlier must not overwrite a targeted read that started
         // later and already confirmed a value.
         final int? observation = presence?.beginObservation();
-        final Future<List<ChatUser>> directoryFuture = _loadDirectory();
-        final Future<List<GroupConversationItem>> groupsFuture =
-            widget.shared != null
-            ? _loadSharedGroups()
-            : Future<List<GroupConversationItem>>.value(
-                const <GroupConversationItem>[],
-              );
-        final Future<List<FederatedDirectSession>> fedSessionsFuture =
-            widget.groups != null
-            ? _loadFederatedDirectSessionsSafe()
-            : Future<List<FederatedDirectSession>>.value(
-                const <FederatedDirectSession>[],
-              );
-        final Future<List<FederatedRemoteGroupSession>> fedGroupSessionsFuture =
-            widget.groups != null
-            ? _loadFederatedGroupSessionsSafe()
-            : Future<List<FederatedRemoteGroupSession>>.value(
-                const <FederatedRemoteGroupSession>[],
-              );
-        final List<ChatUser> users = sortChatUsersByLastMessage(
-          await directoryFuture,
-        );
-        final List<GroupConversationItem> groups = await groupsFuture;
-        final List<FederatedDirectSession> fedSessions =
-            await fedSessionsFuture;
-        final List<FederatedRemoteGroupSession> fedGroupSessions =
-            await fedGroupSessionsFuture;
-        final Map<String, FederatedGroupBookmark> mergedFedGroups =
-            <String, FederatedGroupBookmark>{};
-        for (final FederatedGroupBookmark bm
-            in widget.groups?.knownFederatedGroups() ??
-                const <FederatedGroupBookmark>[]) {
-          mergedFedGroups[bm.group.stableKey] = bm;
-        }
-        final Map<String, FederatedRemoteGroupSession> sessionMap =
-            <String, FederatedRemoteGroupSession>{};
-        for (final FederatedRemoteGroupSession remote in fedGroupSessions) {
-          sessionMap[remote.group.stableKey] = remote;
-          final FederatedGroupBookmark? existing =
-              mergedFedGroups[remote.group.stableKey];
-          mergedFedGroups[remote.group.stableKey] = FederatedGroupBookmark(
-            group: remote.group,
-            name: (remote.name != null && remote.name!.trim().isNotEmpty)
-                ? remote.name!
-                : (existing?.name ??
-                      '群 ${remote.group.groupId.substring(0, 12)}…'),
-            groupNumber: existing?.groupNumber,
-            origin: existing?.origin,
-            avatarVersion: existing?.avatarVersion,
-          );
-        }
-        final List<FederatedGroupBookmark> fedGroups = mergedFedGroups.values
-            .toList(growable: false);
+        final String? selfUserId = widget.chat.api.application
+            ? await widget.chat.applicationUserId()
+            : null;
+        final List<ChatUser> directory = await _loadDirectory();
+        final List<GroupConversationItem> groups = await _loadSharedGroups();
+        final List<ChatUser> users = sortChatUsersByLastMessage(directory);
         if (!mounted) {
           return;
         }
@@ -621,15 +492,7 @@ class _UsersListViewState extends State<UsersListView> {
           _groups
             ..clear()
             ..addAll(groups);
-          _federatedDirectSessions
-            ..clear()
-            ..addAll(fedSessions);
-          _federatedGroupSessionsByKey
-            ..clear()
-            ..addAll(sessionMap);
-          _federatedGroups
-            ..clear()
-            ..addAll(fedGroups);
+          _selfUserId = selfUserId;
           _loading = false;
           _error = null;
         });
@@ -642,7 +505,8 @@ class _UsersListViewState extends State<UsersListView> {
         // header. The ticket makes an older read lose.
         presence?.seed(users, observation: observation);
         _knownPreviews = <String, String?>{
-          for (final ChatUser user in users) user.account: user.lastMessage?.id,
+          for (final ChatUser user in users)
+            user.identityKey: user.lastMessage?.id,
           for (final GroupConversationItem group in groups)
             'group:${group.conversation.id}:${group.membershipRevision}':
                 '${group.latestPosition}:${group.historyThrough}',
@@ -845,10 +709,7 @@ class _UsersListViewState extends State<UsersListView> {
         ),
       );
     }
-    if (_users.isEmpty &&
-        _groups.isEmpty &&
-        _federatedDirectSessions.isEmpty &&
-        _federatedGroups.isEmpty) {
+    if (_users.isEmpty && _groups.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -877,13 +738,6 @@ class _UsersListViewState extends State<UsersListView> {
         ? const <GroupConversationItem>[]
         : _groups;
     final List<Object> rows = _mergedRows(visible, visibleGroups);
-    final List<FederatedDirectSession> visibleFedDirect = filtering
-        ? const <FederatedDirectSession>[]
-        : _federatedDirectSessions;
-    final List<FederatedGroupBookmark> visibleFedGroups = filtering
-        ? const <FederatedGroupBookmark>[]
-        : _federatedGroups;
-    final int fedCount = visibleFedDirect.length + visibleFedGroups.length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: Center(
@@ -893,42 +747,12 @@ class _UsersListViewState extends State<UsersListView> {
             key: UsersListView.listKey,
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(gutter, AppSpacing.xs, gutter, 120),
-            itemCount: fedCount + rows.length + 1,
+            itemCount: rows.length + 1,
             itemBuilder: (BuildContext context, int index) {
-              if (index < visibleFedDirect.length) {
-                final FederatedDirectSession session = visibleFedDirect[index];
-                return _FederatedDirectSessionRow(
-                  key: ValueKey<String>(
-                    'fed-direct-session-${session.conversationId}',
-                  ),
-                  session: session,
-                  knownPeer: widget.groups?.lookupKnownFederatedPeer(
-                    session.peer,
-                  ),
-                  compact: compact,
-                  onTap: () => unawaited(_openFederatedDirectSession(session)),
-                );
-              }
-              final int fedGroupIdx = index - visibleFedDirect.length;
-              if (fedGroupIdx < visibleFedGroups.length) {
-                final FederatedGroupBookmark bookmark =
-                    visibleFedGroups[fedGroupIdx];
-                return _FederatedGroupBookmarkRow(
-                  key: ValueKey<String>(
-                    'fed-group-bookmark-${bookmark.group.stableKey}',
-                  ),
-                  bookmark: bookmark,
-                  remoteSession:
-                      _federatedGroupSessionsByKey[bookmark.group.stableKey],
-                  compact: compact,
-                  onTap: () => unawaited(_openFederatedGroupBookmark(bookmark)),
-                );
-              }
-              final int rowIdx = index - fedCount;
-              if (rowIdx == rows.length) {
+              if (index == rows.length) {
                 return _footer(filtering);
               }
-              final Object entry = rows[rowIdx];
+              final Object entry = rows[index];
               if (entry is GroupConversationItem) {
                 final AlertCounts groupAlertCounts =
                     _effectiveAlerts?.countsFor(entry.conversation.id) ??
@@ -943,6 +767,7 @@ class _UsersListViewState extends State<UsersListView> {
                   alertCounts: groupAlertCounts,
                   groups: widget.groups,
                   selfAccount: widget.chat.selfAccount,
+                  selfUserId: _selfUserId,
                   current:
                       entry.conversation.id == widget.selectedConversationId,
                   compact: compact,
@@ -953,14 +778,15 @@ class _UsersListViewState extends State<UsersListView> {
               }
               final ChatUser user = entry as ChatUser;
               final String? directConvId =
-                  (user.account != widget.chat.selfAccount &&
-                      isValidAccount(widget.chat.selfAccount) &&
-                      isValidAccount(user.account))
-                  ? ConversationRef.direct(
-                      widget.chat.selfAccount,
-                      user.account,
-                    ).id
-                  : null;
+                  user.conversation?.id ??
+                  ((user.account != widget.chat.selfAccount &&
+                          isValidAccount(widget.chat.selfAccount) &&
+                          isValidAccount(user.account))
+                      ? ConversationRef.direct(
+                          widget.chat.selfAccount,
+                          user.account,
+                        ).id
+                      : null);
               final AlertCounts directAlertCounts = directConvId == null
                   ? const AlertCounts(
                       unreadMentionCount: 0,
@@ -972,17 +798,18 @@ class _UsersListViewState extends State<UsersListView> {
                           unreadReplyCount: 0,
                         ));
               return _UserRow(
-                key: UsersListView.rowKey(user.account),
+                key: UsersListView.rowKey(user.identityKey),
                 user: user,
                 presence: _presenceOf(user),
-                unread: _unread[user.account] ?? 0,
+                unread: _unread[user.identityKey] ?? 0,
                 alertCounts: directAlertCounts,
                 directConversationId: directConvId,
                 profile: widget.profile,
                 selfAccount: widget.chat.selfAccount,
+                selfUserId: _selfUserId,
                 current:
                     widget.selectedConversationId == null &&
-                    user.account == widget.selectedAccount,
+                    user.identityKey == widget.selectedAccount,
                 compact: compact,
                 onTap: widget.onSelect == null
                     ? () => _open(user)
@@ -1027,57 +854,6 @@ class _UsersListViewState extends State<UsersListView> {
     }
   }
 
-  Future<void> _openFederatedDirectSession(
-    FederatedDirectSession session,
-  ) async {
-    final GroupService? groups = widget.groups;
-    if (groups == null) {
-      return;
-    }
-    final FederatedDirectChatSelection? known = groups.lookupKnownFederatedPeer(
-      session.peer,
-    );
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => FederatedDirectChatPage(
-          groups: groups,
-          peer: session.peer,
-          peerCard: known?.card,
-          origin: known?.origin,
-          onSessionExpired: widget.onSessionExpired,
-        ),
-      ),
-    );
-    if (mounted) {
-      await _refresh(silent: true);
-    }
-  }
-
-  Future<void> _openFederatedGroupBookmark(
-    FederatedGroupBookmark bookmark,
-  ) async {
-    final GroupService? groups = widget.groups;
-    if (groups == null) {
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => FederatedGroupChatPage(
-          groups: groups,
-          group: bookmark.group,
-          name: bookmark.name,
-          groupNumber: bookmark.groupNumber,
-          origin: bookmark.origin,
-          localInstanceId: groups.cachedLocalInstanceId(),
-          onSessionExpired: widget.onSessionExpired,
-        ),
-      ),
-    );
-    if (mounted) {
-      await _refresh(silent: true);
-    }
-  }
-
   Widget _footer(bool filtering) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
@@ -1099,6 +875,7 @@ class _UserRow extends StatelessWidget {
     required this.unread,
     required this.profile,
     required this.selfAccount,
+    this.selfUserId,
     required this.current,
     required this.compact,
     required this.onTap,
@@ -1118,6 +895,7 @@ class _UserRow extends StatelessWidget {
   final String? directConversationId;
   final ProfileGateway profile;
   final String selfAccount;
+  final String? selfUserId;
 
   /// Whether this is the conversation shown on the right of the wide shell.
   final bool current;
@@ -1130,7 +908,11 @@ class _UserRow extends StatelessWidget {
     final UserPreview? preview = user.lastMessage;
     final String senderName = preview == null
         ? ''
-        : (preview.senderAccount == selfAccount ? '我' : preview.senderUsername);
+        : ((selfUserId != null && preview.senderId != null
+                  ? preview.senderId == selfUserId
+                  : preview.senderAccount == selfAccount)
+              ? '我'
+              : preview.senderUsername);
     final String previewText = preview == null
         ? '暂无消息'
         : '$senderName：${preview.previewBody}';
@@ -1394,6 +1176,7 @@ class _GroupRow extends StatefulWidget {
     required this.group,
     required this.unread,
     required this.selfAccount,
+    this.selfUserId,
     required this.current,
     required this.compact,
     required this.onTap,
@@ -1409,6 +1192,7 @@ class _GroupRow extends StatefulWidget {
   final AlertCounts alertCounts;
   final GroupService? groups;
   final String selfAccount;
+  final String? selfUserId;
   final bool current;
   final bool compact;
   final VoidCallback onTap;
@@ -1451,6 +1235,7 @@ class _GroupRowState extends State<_GroupRow> {
     try {
       final GroupAvatarImage img = await groups.loadGroupAvatar(
         groupNumber: groupNumber,
+        conversation: widget.group.conversation,
         avatarUrl: avatarUrl,
         thumb: true,
       );
@@ -1472,7 +1257,8 @@ class _GroupRowState extends State<_GroupRow> {
     if (last.isSystem) {
       return last.systemText ?? '系统提示';
     }
-    final String sender = last.senderAccount == widget.selfAccount
+    final String sender =
+        last.isMine(widget.selfAccount, selfUserId: widget.selfUserId)
         ? '我'
         : ((last.senderUsername?.isNotEmpty ?? false)
               ? last.senderUsername!
@@ -1692,216 +1478,6 @@ class _UnreadBadge extends StatelessWidget {
             fontSize: 11,
             height: 1,
             fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FederatedDirectSessionRow extends StatelessWidget {
-  const _FederatedDirectSessionRow({
-    super.key,
-    required this.session,
-    this.knownPeer,
-    required this.compact,
-    required this.onTap,
-  });
-
-  final FederatedDirectSession session;
-  final FederatedDirectChatSelection? knownPeer;
-  final bool compact;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final String title =
-        knownPeer?.card.username ??
-        '跨服联系人 ${session.peer.userId.substring(0, 8)}…';
-    final String subtitle = knownPeer != null
-        ? '${knownPeer!.origin.displayLabel('')} · BB号 ${knownPeer!.card.account} · 消息 #${session.lastPosition}'
-        : '实例 ${session.peer.instanceId.substring(0, 8)}… · 消息 #${session.lastPosition}';
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: compact ? 4 : 6),
-          child: Row(
-            children: <Widget>[
-              const SizedBox(width: 4),
-              CircleAvatar(
-                radius: compact ? 20 : 22,
-                backgroundColor: AppColors.accentSoft,
-                child: const Icon(
-                  Icons.public_rounded,
-                  size: 18,
-                  color: AppColors.accentDeep,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.ink,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.accentSoft,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: const Text(
-                            '跨服私聊',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.accentDeep,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FederatedGroupBookmarkRow extends StatelessWidget {
-  const _FederatedGroupBookmarkRow({
-    super.key,
-    required this.bookmark,
-    this.remoteSession,
-    required this.compact,
-    required this.onTap,
-  });
-
-  final FederatedGroupBookmark bookmark;
-  final FederatedRemoteGroupSession? remoteSession;
-  final bool compact;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final String originLabel =
-        bookmark.origin?.displayLabel('') ??
-        '实例 ${bookmark.group.instanceId.substring(0, 8)}…';
-    final String badgeLabel = switch (remoteSession?.sendAccess) {
-      FederatedSendAccess.unpaired => '已解除互联',
-      FederatedSendAccess.offline => '来源离线',
-      FederatedSendAccess.checking => '待核权',
-      FederatedSendAccess.notMember => '已失效',
-      _ => '跨服群聊',
-    };
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: compact ? 4 : 6),
-          child: Row(
-            children: <Widget>[
-              const SizedBox(width: 4),
-              CircleAvatar(
-                radius: compact ? 20 : 22,
-                backgroundColor: AppColors.accentSoft,
-                child: const Icon(
-                  Icons.groups_rounded,
-                  size: 18,
-                  color: AppColors.accentDeep,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            bookmark.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.ink,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.accentSoft,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            badgeLabel,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.accentDeep,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      bookmark.groupNumber != null
-                          ? '$originLabel · 群号 ${bookmark.groupNumber}'
-                          : originLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
           ),
         ),
       ),

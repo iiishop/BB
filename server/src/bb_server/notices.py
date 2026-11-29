@@ -41,6 +41,7 @@ def insert(
         "INSERT INTO events(account,occurred_at,notification_id) VALUES (?,?,?)",
         (recipient, now, notice_id),
     )
+    return notice_id
 
 
 def get(db, recipient, notice_id):

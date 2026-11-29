@@ -49,6 +49,10 @@ def account_deleted(db, user_id):
         "DELETE FROM federation_group_cache_grants WHERE viewer_id=?", (user_id,)
     )
     db.execute("DELETE FROM federation_outbox WHERE viewer_id=?", (user_id,))
+    db.execute("DELETE FROM chat_app_alerts WHERE viewer_id=?", (user_id,))
+    db.execute("DELETE FROM chat_app_group_pending WHERE viewer_id=?", (user_id,))
+    db.execute("DELETE FROM chat_app_uploads WHERE viewer_id=?", (user_id,))
+    db.execute("DELETE FROM chat_app_dm_uploads WHERE viewer_id=?", (user_id,))
 
 
 def group_dissolved(db, group):
@@ -72,6 +76,7 @@ def group_dissolved(db, group):
             ),
         )
     db.execute("DELETE FROM federation_group_messages WHERE group_id=?", (group_id,))
+    db.execute("DELETE FROM chat_app_peer_uploads WHERE group_id=?", (group_id,))
     db.execute(
         """UPDATE federation_group_members SET active=0,revision=revision+1
            WHERE group_id=? AND active=1""",

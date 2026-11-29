@@ -10,11 +10,12 @@ import 'package:video_player/video_player.dart';
 
 import '../../app.dart';
 import '../../models/auth_models.dart';
+import '../../models/send_capability.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
-import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
+import '../../services/client_identity.dart';
 import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
@@ -32,7 +33,6 @@ import 'chat_header.dart';
 import 'chat_reply_helpers.dart';
 import 'chat_system_entry.dart';
 import 'clipboard_paste.dart';
-import 'federated_chat_pages.dart';
 import 'media_actions.dart';
 import 'media_save.dart';
 import 'media_viewer.dart';
@@ -163,6 +163,7 @@ class ChatPage extends StatefulWidget {
   static const double headerHeight = ChatHeader.headerHeight;
   static const double headerAvatarSize = ChatHeader.headerAvatarSize;
   static const Key keyboardBodyKey = Key('chat-keyboard-body');
+  static const Key sendDisabledReasonKey = Key('chat-send-disabled-reason');
   static const Key mediaTransitionKey = Key('chat-media-transition');
   static const Key alertJumpKey = FloatingAlertJumpButton.buttonKey;
 
@@ -257,6 +258,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _loading = true;
   String? _error;
   bool _revoked = false;
+  SendCapability? _sendCapability;
+  int _sendCapabilityGeneration = 0;
+  String? _selfUserId;
+  Map<String, String?> _mentionedUserIds = const <String, String?>{};
+
+  SendCapability? get _effectiveSendCapability =>
+      _sendCapability ?? widget.group?.sendCapability;
+  bool get _canSend =>
+      !_revoked &&
+      (_effectiveSendCapability?.canSend ?? !widget.chat.api.application);
+
+  bool _isMine(ChatMessage message) =>
+      message.isMine(_selfAccount ?? '', selfUserId: _selfUserId);
+
+  void _onSendFailure(AuthFailure failure) {
+    final SendCapability? capability = failure.sendCapability;
+    if (!mounted || capability == null) return;
+    setState(() {
+      _sendCapabilityGeneration += 1;
+      _sendCapability = capability;
+    });
+  }
+
   int? _capturedEpoch;
   GroupProfile? _liveGroupProfile;
   GroupMemberCounts? _groupCounts;
@@ -308,7 +332,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   bool get _isGroup => widget.group != null;
 
-  String get _scopeId => widget.group?.conversation.id ?? widget._peer!.account;
+  String get _scopeId => _conversation?.id ?? widget._peer!.account;
 
   String get _displayName =>
       _liveGroupProfile?.name ??
@@ -321,13 +345,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String get _groupAvatarVersion =>
       _liveGroupProfile?.avatarVersion ?? widget.group?.avatarVersion ?? '';
 
-  ConversationRef? get _conversation => widget.group?.conversation;
+  ConversationRef? get _conversation =>
+      widget.group?.conversation ?? widget._peer?.conversation;
 
   ConversationRef? get _alertConversation => _alertConversationFor(widget);
 
   ConversationRef? _alertConversationFor(ChatPage page) {
     if (page.group != null) {
       return page.group!.conversation;
+    }
+    if (page._peer?.conversation case final ConversationRef address) {
+      return address;
     }
     final String self = page.chat.selfAccount;
     final String peer = page._peer?.account ?? '';
@@ -358,17 +386,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Both sides are requested once when the conversation opens. The AppBar and
     // every bubble read this same controller, so scrolling cannot add requests.
-    final Iterable<String> initialAccounts = _isGroup
-        ? <String>[widget.chat.selfAccount]
-        : <String>[widget.chat.selfAccount, widget._peer!.account];
+    final Iterable<String> initialAccounts = <String>[widget.chat.selfAccount];
     _avatars = ChatAvatarController(
       profile: widget.profile,
       accounts: initialAccounts,
     )..addListener(_onAvatarsChanged);
     _scrollController.addListener(_onScrolled);
     if (!_isGroup) {
+      unawaited(_avatars.ensureContact(widget._peer!));
       widget.presence?.addListener(_onPresenceChanged);
-      widget.presence?.watch(widget._peer!.account);
+      widget.presence?.watch(widget._peer!.identityKey);
     } else {
       _attachGroupAccess();
       _subscribeGroupUpdates();
@@ -494,6 +521,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _groupCountsInFlight = false;
     _mentionRosterTicket += 1;
     _mentionedAccounts.clear();
+    _mentionedUserIds = const <String, String?>{};
     _duplicateMentionNames = const <String, String>{};
     _pollTimer?.cancel();
     for (final MediaStreamHandle handle in List<MediaStreamHandle>.of(
@@ -568,6 +596,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final GroupAvatarImage image = await groups.loadGroupAvatar(
         groupNumber: group.groupNumber,
+        conversation: group.conversation,
         avatarUrl: avatarUrl,
         thumb: true,
       );
@@ -609,7 +638,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void didUpdateWidget(covariant ChatPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     final String oldScope =
-        oldWidget.group?.conversation.id ?? oldWidget._peer!.account;
+        oldWidget.group?.conversation.id ??
+        oldWidget._peer?.conversation?.id ??
+        oldWidget._peer!.account;
     final String newScope = _scopeId;
     if (oldScope != newScope ||
         oldWidget.alerts != widget.alerts ||
@@ -634,12 +665,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (oldPeer != null) {
         oldWidget.presence
           ?..removeListener(_onPresenceChanged)
-          ..unwatch(oldPeer.account);
+          ..unwatch(oldPeer.identityKey);
       }
       if (!_isGroup) {
         widget.presence
           ?..addListener(_onPresenceChanged)
-          ..watch(widget._peer!.account);
+          ..watch(widget._peer!.identityKey);
       }
     }
     if (oldWidget.groups != widget.groups ||
@@ -663,6 +694,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // covers a parent that reuses the widget with another target.
       _pageEpoch += 1;
       _revoked = false;
+      _sendCapability = null;
+      _sendCapabilityGeneration += 1;
+      _selfUserId = null;
       _highlightTimer?.cancel();
       _liveGroupProfile = null;
       _groupCounts = null;
@@ -672,6 +706,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _groupCountsInFlight = false;
       _mentionRosterTicket += 1;
       _mentionedAccounts.clear();
+      _mentionedUserIds = const <String, String?>{};
       _duplicateMentionNames = const <String, String>{};
       _groupAvatarTicket += 1;
       _groupAvatarBytes = null;
@@ -764,7 +799,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (widget._peer != null) {
       widget.presence
         ?..removeListener(_onPresenceChanged)
-        ..unwatch(widget._peer!.account);
+        ..unwatch(widget._peer!.identityKey);
     }
     _detachGroupAccess();
     _effectiveAlerts?.removeListener(_onAlertsChanged);
@@ -810,15 +845,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     int? afterPosition,
     int? beforePosition,
     int limit = _historyWindow,
-  }) {
-    final GroupConversationItem? group = widget.group;
-    if (group != null) {
-      final SharedConversationService? shared = widget.shared;
+  }) async {
+    final ConversationRef? conversation = _conversation;
+    if (widget.chat.api.application) {
+      final int epoch = _pageEpoch;
+      final String id = await widget.chat.applicationUserId();
+      if (!mounted || epoch != _pageEpoch) throw staleIdentity;
+      _selfUserId = id;
+    }
+    if (conversation != null) {
+      final SharedConversationService? shared =
+          widget.shared ??
+          (widget.chat.api.application
+              ? widget.chat.sharedConversations
+              : null);
       if (shared == null) {
         return Future<MessagePage>.error(upstreamMalformed);
       }
       return shared.loadConversationHistory(
-        conversation: group.conversation,
+        conversation: conversation,
         afterPosition: afterPosition,
         beforePosition: beforePosition,
         limit: limit,
@@ -1013,6 +1058,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final int ticket = ++_mentionRosterTicket;
 
     final Map<String, String> namesByAccount = <String, String>{};
+    final Map<String, String?> idsByAccount = <String, String?>{};
     String after = '';
     try {
       while (true) {
@@ -1027,6 +1073,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           return;
         }
         for (final GroupMember member in page.items) {
+          if (idsByAccount.containsKey(member.account) &&
+              idsByAccount[member.account] != member.userId) {
+            idsByAccount[member.account] = null;
+          } else {
+            idsByAccount[member.account] = member.userId;
+          }
           // Match the send-time display snapshot's line-break handling.
           namesByAccount[member.account] = member.username.replaceAll(
             _displayNameLineBreak,
@@ -1037,14 +1089,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (next == null) {
           break;
         }
-        if (next.compareTo(after) <= 0) {
+        if (next == after) {
           namesByAccount.clear();
+          idsByAccount.clear();
           break;
         }
         after = next;
       }
     } catch (_) {
       namesByAccount.clear();
+      idsByAccount.clear();
     }
     if (!mounted || _mentionRosterTicket != ticket || widget.groups != groups) {
       return;
@@ -1054,6 +1108,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       countsByName.update(name, (int count) => count + 1, ifAbsent: () => 1);
     }
     setState(() {
+      _mentionedUserIds = idsByAccount;
       _duplicateMentionNames = <String, String>{
         for (final MapEntry<String, String> entry in namesByAccount.entries)
           if (countsByName[entry.value]! > 1) entry.key: entry.value,
@@ -1074,6 +1129,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final int epoch = _pageEpoch;
     final String scope = _scopeId;
     final int ticket = _beginHistoryRequest();
+    final int capabilityGeneration = _sendCapabilityGeneration;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -1098,6 +1154,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       );
       _suppressViewportAlerts = true;
       setState(() {
+        if (capabilityGeneration == _sendCapabilityGeneration) {
+          _sendCapability = page.sendCapability ?? _sendCapability;
+        }
         _mergeMessages(page.items);
         _fetchedThrough = page.items.isEmpty ? 0 : page.items.last.position;
         _hasOlder = page.hasMore;
@@ -1124,6 +1183,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
       }
+      if (_closeDeletedConversation(failure)) return;
       setState(() {
         _loading = false;
         _error = failure.message;
@@ -1220,8 +1280,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final int epoch = _pageEpoch;
     final String scope = _scopeId;
     final int ticket = _beginHistoryRequest();
+    final int capabilityGeneration = _sendCapabilityGeneration;
     try {
       final List<ChatMessage> loaded = <ChatMessage>[];
+      SendCapability? capability;
       int cursor = _fetchedThrough;
       bool hasMore = true;
       int pages = 0;
@@ -1230,6 +1292,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           afterPosition: cursor,
           limit: 100,
         );
+        capability = page.sendCapability;
         loaded.addAll(page.items);
         final int next = page.nextPosition > cursor
             ? page.nextPosition
@@ -1259,10 +1322,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             (ChatMessage message) =>
                 !known.contains(message.identity) &&
                 !message.isSystem &&
-                message.senderAccount != _selfAccount,
+                !_isMine(message),
           )
           .length;
       setState(() {
+        if (capabilityGeneration == _sendCapabilityGeneration) {
+          _sendCapability = capability ?? _sendCapability;
+        }
         _mergeMessages(loaded);
         // Only a contiguous server read advances the fetch cursor. Local
         // sends in _onSent never touch this value.
@@ -1287,7 +1353,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           )) {
         unawaited(
           widget.groups
-              ?.findGroup(widget.group!.groupNumber)
+              ?.findGroupForConversationItem(widget.group!)
               .then<void>((_) {}, onError: (Object _) {}),
         );
       }
@@ -1306,11 +1372,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (arrived.isNotEmpty) {
         _syncConversationAlerts();
       }
+    } on AuthFailure catch (failure) {
+      if (_historyRequestCurrent(ticket, epoch, scope)) {
+        _closeDeletedConversation(failure);
+      }
     } catch (_) {
       // Polling is best effort; the explicit refresh keeps the error visible.
     } finally {
       _endHistoryRequest(ticket);
     }
+  }
+
+  bool _closeDeletedConversation(AuthFailure failure) {
+    if (!widget.chat.api.application || _isGroup || failure.status != 404) {
+      return false;
+    }
+    _composerController.discardConversationDraft();
+    _pollTimer?.cancel();
+    setState(() {
+      _revoked = true;
+      _messages.clear();
+      _pending.clear();
+      _pendingDisplayed.clear();
+      _loading = false;
+      _error = failure.message;
+    });
+    widget.onGroupsChanged?.call();
+    return true;
   }
 
   String? get _selfAccount {
@@ -1323,13 +1411,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _invalidateLookup(String operationId) {
     _lookupGeneration[operationId] = (_lookupGeneration[operationId] ?? 0) + 1;
-  }
-
-  bool _matchesScope(ChatMessage message, String scope) {
-    if (_isGroup) {
-      return message.conversation?.id == scope;
-    }
-    return message.targetAccount == scope;
   }
 
   bool _lookupApplies(
@@ -1356,8 +1437,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _recordAssociation(ChatMessage message, String operationId) {
     final String? self = _selfAccount;
     if (self == null ||
-        message.senderAccount != self ||
-        !_matchesScope(message, _scopeId)) {
+        !_isMine(message) ||
+        !message.matchesSendTarget(_scopeId)) {
       return;
     }
     if (message.operationId != null && message.operationId != operationId) {
@@ -1421,8 +1502,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       final ChatMessage? message = result?.message;
       if (result?.status == OperationStatus.succeeded && message != null) {
-        if (message.senderAccount != account ||
-            !_matchesScope(message, scope) ||
+        if (!_isMine(message) ||
+            !message.matchesSendTarget(scope) ||
             (message.operationId != null &&
                 message.operationId != operationId)) {
           return;
@@ -1583,13 +1664,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       });
       return;
     }
-    unawaited(
-      widget.chat
-          .recordDisplayedIncoming(
-            peerAccount: widget._peer!.account,
+    final ConversationRef? conversation = _conversation;
+    final Future<int> displayed =
+        widget.chat.api.application && conversation != null
+        ? widget.chat.recordApplicationDisplay(
+            conversation: conversation,
             messages: batch,
           )
-          .then<void>((int _) {})
+        : widget.chat.recordDisplayedIncoming(
+            peerAccount: widget._peer!.account,
+            messages: batch,
+          );
+    unawaited(
+      displayed
+          .then<void>((int confirmed) {
+            if (confirmed > 0 && mounted) widget.onGroupsChanged?.call();
+          })
           .catchError((Object _) {
             // Keep the facts for the next activation; the service is
             // idempotent, so retrying cannot double-count.
@@ -1953,7 +2043,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _enterReply(ChatMessage message) {
-    if (_revoked || message.id.isEmpty) {
+    if (!_canSend || message.id.isEmpty) {
       return;
     }
     final String fallback = (message.senderUsername?.isNotEmpty ?? false)
@@ -2192,7 +2282,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final ConversationRef? groupConv = _conversation;
     if (groupConv != null && widget.shared != null) {
       final MessageContextRecord? record = await widget.shared!
-          .loadMessageContext(conversation: groupConv, messageId: messageId);
+          .loadMessageContext(
+            conversation: groupConv,
+            messageId: messageId,
+            peerUserId: widget._peer?.userId,
+          );
       return record?.items;
     }
     final ContextResult? result = await widget.chat.query.getContext(
@@ -2471,6 +2565,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return buildConversationMedia(
       messages: _messages,
       selfAccount: widget.chat.selfAccount,
+      selfUserId: _selfUserId,
       selfName: '我',
       peerName: _displayName,
     );
@@ -2748,7 +2843,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Last confirmed presence from the shared directory, else the snapshot the
   /// row handed over when the page opened.
   Presence get _presenceOfPeer =>
-      widget.presence?.valueFor(widget._peer!.account) ??
+      widget.presence?.valueFor(widget._peer!.identityKey) ??
       widget._peer!.presence;
 
   Future<void> _openHeaderProfile() async {
@@ -2762,6 +2857,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         () => openGroupProfileByNumber(
           context,
           groupNumber: group.groupNumber,
+          conversation: group.conversation,
           initialProfile: _liveGroupProfile,
           groups: groups,
           chat: widget.chat,
@@ -2772,59 +2868,50 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       );
       return;
     }
+    final ChatUser peer = widget._peer!;
     await _runCoveringRoute(
       () => openPersonProfile(
         context,
-        account: widget._peer!.account,
+        account: peer.account,
         gateway: widget.profile,
+        directoryUser: peer.userId == null ? null : peer,
       ),
     );
   }
 
-  Future<void> _openFederatedGroupView() async {
-    final GroupConversationItem? group = widget.group;
-    final GroupService? groups = widget.groups;
-    if (group == null || groups == null) {
-      return;
-    }
-    try {
-      final String localId = await groups.resolveLocalInstanceId();
-      if (!mounted) {
+  Future<void> _openChatPersonProfile(String account, {String? userId}) async {
+    if (_modalCovers > 0 || _revoked || account.isEmpty) return;
+    ChatUser? contact;
+    final int epoch = _pageEpoch;
+    if (widget.chat.api.application) {
+      final String? id = userId ?? _mentionedUserIds[account];
+      if (id == null) return;
+      try {
+        contact = await widget.chat.resolveDirectoryContact(
+          ChatUser(
+            account: account,
+            userId: id,
+            username: '',
+            avatarUrl: '',
+            avatarVersion: '',
+            presence: Presence.offline,
+          ),
+        );
+      } on AuthFailure catch (failure) {
+        if (mounted) _snack(failure.message);
         return;
       }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => FederatedGroupChatPage(
-            groups: groups,
-            group: FederatedGroupRef(
-              instanceId: localId,
-              groupId: group.conversation.id,
-            ),
-            name: group.displayName,
-            groupNumber: group.groupNumber,
-            localInstanceId: localId,
-            onGroupsChanged: widget.onGroupsChanged,
-          ),
-        ),
-      );
-    } on AuthFailure catch (failure) {
-      if (mounted) {
-        _snack(failure.message);
+      if (!mounted || _revoked || epoch != _pageEpoch || contact == null) {
+        return;
       }
-    } catch (_) {
-      if (mounted) {
-        _snack('打开跨服群聊失败，请重试');
-      }
-    }
-  }
-
-  Future<void> _openChatPersonProfile(String account) async {
-    if (_modalCovers > 0 || _revoked || account.isEmpty) {
-      return;
     }
     await _runCoveringRoute(
-      () =>
-          openPersonProfile(context, account: account, gateway: widget.profile),
+      () => openPersonProfile(
+        context,
+        account: account,
+        gateway: widget.profile,
+        directoryUser: contact,
+      ),
     );
   }
 
@@ -2856,6 +2943,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         (alerts != null && alertConv != null && !_revoked)
         ? alerts.unreadAlertMessageCountFor(alertConv.id)
         : 0;
+    final String? readOnlyMessage = switch (_effectiveSendCapability) {
+      SendCapability(canSend: false, :final message) => message,
+      _ => null,
+    };
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -2867,8 +2958,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         isGroup: _isGroup,
         avatarBytes: _isGroup
             ? _groupAvatarBytes
-            : _avatars.bytesFor(widget._peer!.account),
-        avatarLoading: !_isGroup && _avatars.isLoading(widget._peer!.account),
+            : _avatars.bytesFor(widget._peer!.identityKey),
+        avatarLoading:
+            !_isGroup && _avatars.isLoading(widget._peer!.identityKey),
         avatarSemanticLabel: _isGroup
             ? '查看群 $_displayName 的资料'
             : '查看 $_displayName 的资料',
@@ -2881,14 +2973,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         peerPresence: _isGroup ? null : _presenceOfPeer,
         embedded: widget.embedded,
         leading: widget.leading,
-        extraAction: _isGroup && widget.groups != null && !_revoked
-            ? IconButton(
-                key: const Key('chat-open-federated-group'),
-                tooltip: '跨服群聊视图',
-                icon: const Icon(Icons.public_rounded),
-                onPressed: () => unawaited(_openFederatedGroupView()),
-              )
-            : null,
       ),
       body: AnimatedPadding(
         key: ChatPage.keyboardBodyKey,
@@ -2899,6 +2983,41 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: Column(
           children: <Widget>[
+            if (_isGroup && readOnlyMessage != null)
+              Semantics(
+                key: ChatPage.sendDisabledReasonKey,
+                liveRegion: true,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: AppColors.warningSurface,
+                    border: Border(
+                      bottom: BorderSide(color: AppColors.warningBorder),
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          readOnlyMessage,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: AppColors.warning),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Expanded(
               child: LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints box) {
@@ -2945,6 +3064,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 },
               ),
             ),
+            if (!_isGroup && readOnlyMessage != null)
+              Semantics(
+                liveRegion: true,
+                child: ChatSystemEntry(
+                  key: ChatPage.sendDisabledReasonKey,
+                  text: readOnlyMessage,
+                ),
+              ),
             ChatComposer(
               key: ValueKey<String>('chat-composer-$_scopeId'),
               chat: widget.chat,
@@ -2957,7 +3084,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               conversationName: _displayName,
               latestMessage: () => _messages.lastOrNull,
               coverTranscript: _runCoveringRoute<void>,
-              enabled: !_revoked,
+              enabled: _canSend,
+              onSendFailure: _onSendFailure,
+              selfUserId: _selfUserId,
               clipboard: widget.clipboard,
               coverExtractor: widget.coverExtractor,
               controller: _composerController,
@@ -3180,11 +3309,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             key: ValueKey<String>('chat-bubble-$rowId'),
             message: message,
             selfAccount: widget.chat.selfAccount,
+            selfUserId: _selfUserId,
             peerUsername: (message.senderUsername?.isNotEmpty ?? false)
                 ? message.senderUsername!
                 : _displayName,
             chat: widget.chat,
             avatars: _avatars,
+            senderAvatarKey: !_isGroup && !_isMine(message)
+                ? widget._peer?.identityKey
+                : null,
             showSenderName: _isGroup,
             busy:
                 committed &&
@@ -3192,10 +3325,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 _busyMedia.contains(attachment.mediaId),
             sendState: displayedSendState,
             statusUnconfirmed: statusUnconfirmed,
-            onRetry: entry.pending?.state == SendFeedbackState.failed
+            onRetry:
+                _canSend && entry.pending?.state == SendFeedbackState.failed
                 ? () => _composerController.retryFailed(entry.operationId!)
                 : null,
-            onReply: committed && !_revoked ? () => _enterReply(message) : null,
+            onReply: committed && _canSend ? () => _enterReply(message) : null,
             onTapQuote: committed ? _jumpToQuotedOriginal : null,
             highlightKind: committed && highlighted ? _highlightedKind : null,
             composingReplyTarget:
@@ -3217,11 +3351,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ? () => _play(attachment)
                 : null,
             onOpenMedia: committed ? _openMedia : null,
-            onAvatarTap:
-                !message.isSystem &&
-                    message.senderAccount.isNotEmpty &&
-                    message.senderAccount != _selfAccount
-                ? () => _openChatPersonProfile(message.senderAccount)
+            onAvatarTap: !_isGroup && !_isMine(message)
+                ? _openHeaderProfile
+                : !message.isSystem &&
+                      message.senderAccount.isNotEmpty &&
+                      !_isMine(message)
+                ? () => _openChatPersonProfile(
+                    message.senderAccount,
+                    userId: message.senderId,
+                  )
                 : null,
             onMentionTap: committed && _isGroup && !_revoked
                 ? _openChatPersonProfile

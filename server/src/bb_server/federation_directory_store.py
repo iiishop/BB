@@ -11,14 +11,17 @@ from bb_auth_contract.federation_directory import (
     GroupRequest,
     RequestPage,
     UserCard,
+    UserCoverData,
+    UserProfileData,
     UserRef,
 )
 from bb_auth_contract.media import THUMB_MAX_BYTES
 
 from . import avatars, chat_store, groups
 from .chat import fail
+from .covers import read_cover
 from .federation_tombstones import require_remote_user
-from .storage import connection
+from .storage import connection, get_profile
 
 
 def user_card(instance_id, row):
@@ -50,6 +53,38 @@ def group_request(instance_id, row):
         created_at=row["created_at"],
         group_name=row["name"],
     )
+
+
+def record_group_request(db, instance_id, group, user, actor, kind, now):
+    require_remote_user(db, user)
+    if db.execute(
+        """SELECT 1 FROM federation_group_members
+           WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
+        (group["conversation_id"], user.instance_id, user.user_id),
+    ).fetchone():
+        fail(409, "already_member")
+    db.execute(
+        """INSERT INTO federation_group_requests
+           (id,group_id,user_instance,user_id,actor_instance,actor_user_id,kind,created_at)
+           VALUES (?,?,?,?,?,?,?,?)
+           ON CONFLICT(group_id,user_instance,user_id,kind) WHERE state='pending' DO NOTHING""",
+        (
+            uuid4().hex,
+            group["conversation_id"],
+            user.instance_id,
+            user.user_id,
+            actor.instance_id,
+            actor.user_id,
+            kind,
+            now,
+        ),
+    )
+    row = db.execute(
+        """SELECT * FROM federation_group_requests
+           WHERE group_id=? AND user_instance=? AND user_id=? AND kind=? AND state='pending'""",
+        (group["conversation_id"], user.instance_id, user.user_id, kind),
+    ).fetchone()
+    return group_request(instance_id, dict(row) | {"name": group["name"]})
 
 
 class DirectoryStore:
@@ -105,6 +140,37 @@ class DirectoryStore:
             ).fetchone()
         return user_card(instance_id, row) if row else None
 
+    def _profile_target(self, instance_id, body):
+        with connection(self.path) as db:
+            require_remote_user(db, body.viewer)
+        card = self.user(instance_id, body.user)
+        if card is None:
+            fail(404, "not_found")
+        return card
+
+    def user_profile(self, instance_id, body):
+        card = self._profile_target(instance_id, body)
+        row = get_profile(self.path, card.account, identity_id=card.user.user_id)
+        if row is None:
+            fail(404, "not_found")
+        return UserProfileData(
+            user=card.user,
+            account=row["account"],
+            username=row["username"],
+            signature=row["signature"],
+        )
+
+    def user_cover(self, instance_id, body):
+        card = self._profile_target(instance_id, body)
+        display = read_cover(self.path, card.account, identity_id=card.user.user_id)
+        return UserCoverData(
+            user=card.user,
+            mime_type=display.mime_type,
+            version=display.version,
+            is_default=display.is_default,
+            data=base64.b64encode(display.data).decode("ascii"),
+        )
+
     def group_number(self, instance_id, body):
         with connection(self.path) as db:
             row = db.execute(
@@ -140,38 +206,6 @@ class DirectoryStore:
                 avatar_version=_group_profile(instance_id, row).avatar_version,
             )
 
-    def _record(self, db, instance_id, group, user, actor, kind):
-        require_remote_user(db, user)
-        if db.execute(
-            """SELECT 1 FROM federation_group_members
-               WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
-            (group["conversation_id"], user.instance_id, user.user_id),
-        ).fetchone():
-            fail(409, "already_member")
-        now = chat_store.timestamp(self.clock)
-        db.execute(
-            """INSERT INTO federation_group_requests
-               (id,group_id,user_instance,user_id,actor_instance,actor_user_id,kind,created_at)
-               VALUES (?,?,?,?,?,?,?,?)
-               ON CONFLICT(group_id,user_instance,user_id,kind) WHERE state='pending' DO NOTHING""",
-            (
-                uuid4().hex,
-                group["conversation_id"],
-                user.instance_id,
-                user.user_id,
-                actor.instance_id,
-                actor.user_id,
-                kind,
-                now,
-            ),
-        )
-        row = db.execute(
-            """SELECT * FROM federation_group_requests
-               WHERE group_id=? AND user_instance=? AND user_id=? AND kind=? AND state='pending'""",
-            (group["conversation_id"], user.instance_id, user.user_id, kind),
-        ).fetchone()
-        return group_request(instance_id, dict(row) | {"name": group["name"]})
-
     def find_invitation(self, instance_id, account, body):
         with connection(self.path) as db:
             group = groups.by_id(db, body.group.group_id)
@@ -190,7 +224,15 @@ class DirectoryStore:
             group = groups.by_id(db, body.group.group_id)
             groups.require_inviter(db, group, account)
             actor = self._viewer(db, instance_id, account)
-            return self._record(db, instance_id, group, body.user, actor, "invitation")
+            return record_group_request(
+                db,
+                instance_id,
+                group,
+                body.user,
+                actor,
+                "invitation",
+                chat_store.timestamp(self.clock),
+            )
 
     def apply(self, instance_id, body):
         with connection(self.path, write=True) as db:
@@ -200,8 +242,14 @@ class DirectoryStore:
             ).fetchone()
             if group is None:
                 return None
-            return self._record(
-                db, instance_id, group, body.user, body.user, "application"
+            return record_group_request(
+                db,
+                instance_id,
+                group,
+                body.user,
+                body.user,
+                "application",
+                chat_store.timestamp(self.clock),
             )
 
     @staticmethod

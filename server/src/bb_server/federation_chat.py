@@ -18,6 +18,7 @@ from bb_auth_contract.federation_chat import (
     PeerDirectSend,
     PeerEnrollmentDecision,
     PeerGroupHistory,
+    PeerGroupInvitations,
     PeerGroupMembers,
     PeerGroupSend,
 )
@@ -152,7 +153,11 @@ class FederationChat:
                 queued,
                 generation=generation,
             )
-        if message.author != viewer or message.kind != "text" or message.position == 0:
+        if (
+            message.author != viewer
+            or message.position == 0
+            or message.kind != (body.presentation.kind if body.presentation else "text")
+        ):
             raise wrong_identity()
         return message
 
@@ -182,6 +187,18 @@ class FederationChat:
         return self._group_call(
             local, "group-members", PeerGroupMembers(**body.model_dump(), viewer=viewer)
         )
+
+    def group_invitation_access(self, viewer, group):
+        return self._call(
+            group.instance_id,
+            "group-invitation-access",
+            GroupViewer(group=group, viewer=viewer),
+        )
+
+    def group_invite(self, viewer, group, users):
+        request = PeerGroupInvitations(group=group, viewer=viewer, users=users)
+        # A successful response is bound to the signed request by PeerExchange.
+        return self._call(group.instance_id, "group-invite", request)
 
     def group_media(self, account, body):
         local = self._local()
@@ -254,6 +271,8 @@ class FederationChat:
             message.sender != body.sender
             or message.recipient != body.recipient
             or message.text != body.text
+            or message.reply_to != body.reply_to
+            or message.presentation != body.presentation
             or message.position == 0
             or message.conversation_id != conversation_id(body.sender, body.recipient)
         ):
@@ -280,6 +299,8 @@ class FederationChat:
             client_nonce=body.client_nonce,
             sender=viewer,
             recipient=body.peer,
+            reply_to=body.reply_to,
+            presentation=body.presentation,
         )
         if local < remote:
             self.directory.lookup_user(peer, body.peer)
@@ -311,6 +332,10 @@ class FederationChat:
     def _perform(self, operation, local, sender, body, generation):
         if operation == "lifecycle":
             return self.lifecycle.page(sender, body)
+        if operation == "direct-media":
+            if body.viewer.instance_id != sender:
+                raise wrong_identity()
+            return self.direct.media(local, body)
         if operation in ("direct-send", "direct-replica"):
             if body.sender.instance_id != sender or body.recipient.instance_id != local:
                 raise wrong_identity()
@@ -339,16 +364,38 @@ class FederationChat:
             return self.group.decide(local, body, owner=body.actor.user, card=card)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "group-invitation-access":
+            return self.group.invitation_access(local, body)
+        if operation == "group-invite":
+            if not self.group.invitation_access(local, body).can_invite:
+                fail(403, "forbidden")
+            users = {
+                (user.instance_id, user.user_id): user for user in body.users
+            }.values()
+            for user in users:
+                if user.instance_id != local:
+                    self.directory.lookup_user(self._peer(user.instance_id), user)
+            # The lookup can cross an unpair or a policy update before commit.
+            if self.federation.store.generation(sender) != generation:
+                fail(409, "pairing_changed")
+            return self.group.invite(local, body, users)
         if operation == "group-dissolve":
             return self.group.dissolve(local, body)
         if operation == "group-applications":
             return self.group.applications(local, body, body.viewer)
         if operation == "group-remove":
             return self.group.leave(local, body.group, body.user, owner=body.viewer)
+        if operation == "group-media-stage":
+            return self.group.media_stage(local, body, generation)
+        if operation == "group-send":
+            return self.group.send(local, body, generation=generation)
         if operation == "group-queued-send":
             original = PeerGroupSend(**body.model_dump(exclude={"expected_revision"}))
             return self.group.send(
-                local, original, expected_revision=body.expected_revision
+                local,
+                original,
+                expected_revision=body.expected_revision,
+                generation=generation,
             )
         if operation == "group-sync":
             page = self.group.history(local, body)

@@ -7,20 +7,16 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
-import '../../models/federation_chat_models.dart';
-import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_service.dart';
 import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
-import '../chat/federated_chat_pages.dart';
 import '../chat/user_directory_picker.dart';
 import '../chat/user_identity_row.dart';
 import '../notifications/notification_center.dart';
 import 'avatar_picker.dart';
-import 'federated_directory_ui.dart';
 import 'group_profile_panel.dart';
 import 'profile_panel.dart';
 
@@ -51,42 +47,16 @@ Future<GroupProfile?> openCreateGroupFlow(
     label: '创建群',
     builder: (BuildContext surfaceContext) => _CreateGroupSheet(
       groups: groups,
-      invitees: picked.map((ChatUser u) => u.account).toList(growable: false),
+      invitees: picked
+          .map((ChatUser u) => u.identityKey)
+          .toList(growable: false),
       avatarPicker: avatarPicker ?? const FileSelectorAvatarImagePicker(),
       onSessionExpired: onSessionExpired,
     ),
   );
 }
 
-class _FindGroupOutcome {
-  const _FindGroupOutcome.local(this.localProfile)
-    : localGroupNumber = null,
-      remoteGroup = null,
-      initialRemoteProfile = null,
-      localInstanceId = null;
-
-  const _FindGroupOutcome.localNumber(this.localGroupNumber)
-    : localProfile = null,
-      remoteGroup = null,
-      initialRemoteProfile = null,
-      localInstanceId = null;
-
-  const _FindGroupOutcome.remote({
-    required this.remoteGroup,
-    required this.localInstanceId,
-    this.initialRemoteProfile,
-  }) : localProfile = null,
-       localGroupNumber = null;
-
-  final GroupProfile? localProfile;
-  final String? localGroupNumber;
-  final FederatedGroupRef? remoteGroup;
-  final FederatedLocatedGroup? initialRemoteProfile;
-  final String? localInstanceId;
-}
-
-/// Opens the group-number lookup surface and transitions to local
-/// [openGroupProfileByNumber] or remote [openFederatedGroupProfile].
+/// Opens a group profile selected by its conversation address.
 Future<void> openFindGroupDialog(
   BuildContext context, {
   required GroupService groups,
@@ -96,36 +66,18 @@ Future<void> openFindGroupDialog(
   VoidCallback? onGroupsChanged,
   VoidCallback? onSessionExpired,
 }) async {
-  final _FindGroupOutcome? found = await openProfileSurface<_FindGroupOutcome>(
+  final GroupProfile? found = await openProfileSurface<GroupProfile>(
     context,
     label: '申请加入群',
-    builder: (BuildContext surfaceContext) =>
+    builder: (_) =>
         _FindGroupSheet(groups: groups, onSessionExpired: onSessionExpired),
   );
-  if (found == null || !context.mounted) {
-    return;
-  }
-  if (found.remoteGroup != null) {
-    await openFederatedGroupProfile(
-      context,
-      groups: groups,
-      group: found.remoteGroup!,
-      initialProfile: found.initialRemoteProfile,
-      localInstanceId: found.localInstanceId,
-      onGroupsChanged: onGroupsChanged,
-      onSessionExpired: onSessionExpired,
-    );
-    return;
-  }
-  final String? groupNumber =
-      found.localGroupNumber ?? found.localProfile?.groupNumber;
-  if (groupNumber == null) {
-    return;
-  }
+  if (found == null || !context.mounted) return;
   await openGroupProfileByNumber(
     context,
-    groupNumber: groupNumber,
-    initialProfile: found.localProfile,
+    groupNumber: found.groupNumber,
+    conversation: found.conversation,
+    initialProfile: found,
     groups: groups,
     chat: chat,
     profile: profile,
@@ -140,6 +92,7 @@ Future<void> openFindGroupDialog(
 Future<void> openGroupProfileByNumber(
   BuildContext context, {
   required String groupNumber,
+  ConversationRef? conversation,
   required GroupService groups,
   GroupProfile? initialProfile,
   ChatService? chat,
@@ -158,6 +111,7 @@ Future<void> openGroupProfileByNumber(
       : Colors.transparent,
   builder: (_) => _GroupProfileHost(
     groupNumber: groupNumber,
+    conversation: conversation,
     initialProfile: initialProfile,
     groups: groups,
     chat: chat,
@@ -183,7 +137,6 @@ class NotificationCenterHost extends StatefulWidget {
     this.onOpenDirectChat,
     this.onGroupsChanged,
     this.onNoticeActionSucceeded,
-    this.onSelectFederatedInboxDecision,
     this.onSessionExpired,
   });
 
@@ -195,8 +148,6 @@ class NotificationCenterHost extends StatefulWidget {
   final Future<void> Function(ChatUser user)? onOpenDirectChat;
   final VoidCallback? onGroupsChanged;
   final VoidCallback? onNoticeActionSucceeded;
-  final ValueChanged<FederatedPendingDecisionSelection>?
-  onSelectFederatedInboxDecision;
   final VoidCallback? onSessionExpired;
 
   @override
@@ -232,13 +183,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   int _reloadGeneration = 0;
   int _loadMoreGeneration = 0;
   String? _inFlightLoadMoreCursor;
-
-  FederatedInboxResult? _federatedInbox;
-  String? _federatedError;
-  final Set<String> _loadingMoreFederatedOrigins = <String>{};
-  final Set<String> _decidingFederatedRequests = <String>{};
-  final Map<String, FederatedEnrollmentResult> _decidedFederatedResults =
-      <String, FederatedEnrollmentResult>{};
 
   void _onRefreshSignal() {
     if (mounted) {
@@ -304,8 +248,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       });
     }
     try {
-      final Future<({FederatedInboxResult? inbox, String? error, bool expired})>
-      fedFuture = _fetchFederatedInboxSafe();
       final List<Notice> collected = <Notice>[];
       final Set<String> seenIds = <String>{};
       String? cursor;
@@ -359,19 +301,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         if (_inFlightLoadMoreCursor == null) {
           _loadMoreError = null;
         }
-      });
-      final ({FederatedInboxResult? inbox, String? error, bool expired}) fed =
-          await fedFuture;
-      if (!mounted || reloadGen != _reloadGeneration) {
-        return;
-      }
-      if (fed.expired) {
-        widget.onSessionExpired?.call();
-        return;
-      }
-      setState(() {
-        _federatedInbox = fed.inbox;
-        _federatedError = fed.error;
       });
     } on AuthFailure catch (failure) {
       if (!mounted || reloadGen != _reloadGeneration) {
@@ -534,10 +463,12 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   }
 
   Future<void> _openLink(NoticeLink link) async {
-    if (link.type == 'group') {
+    final ConversationRef? conversation = link.conversation;
+    if (link.isGroup || conversation != null) {
       await openGroupProfileByNumber(
         context,
-        groupNumber: link.id,
+        groupNumber: link.isGroup ? link.id : '',
+        conversation: conversation,
         groups: widget.groups,
         chat: widget.chat,
         profile: widget.profile,
@@ -558,367 +489,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<({FederatedInboxResult? inbox, String? error, bool expired})>
-  _fetchFederatedInboxSafe() async {
-    try {
-      final FederatedInboxResult inbox = await widget.groups
-          .fetchFederatedInbox(limit: 15);
-      return (inbox: inbox, error: null, expired: false);
-    } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
-        return (inbox: null, error: null, expired: true);
-      }
-      if (failure.status == 404) {
-        return (inbox: null, error: null, expired: false);
-      }
-      return (inbox: _federatedInbox, error: failure.message, expired: false);
-    } catch (_) {
-      return (inbox: _federatedInbox, error: '跨服收件箱加载失败，请重试', expired: false);
-    }
-  }
-
-  Future<void> _loadMoreFederatedOrigin(
-    FederatedOriginRequestsPage page,
-  ) async {
-    final String? cursor = page.nextBeforeRequestId;
-    final FederatedInboxResult? current = _federatedInbox;
-    if (cursor == null ||
-        current == null ||
-        _loadingMoreFederatedOrigins.contains(page.origin.instanceId)) {
-      return;
-    }
-    setState(() => _loadingMoreFederatedOrigins.add(page.origin.instanceId));
-    try {
-      final FederatedInboxResult more = await widget.groups.fetchFederatedInbox(
-        instanceId: page.origin.instanceId,
-        limit: 15,
-        beforeRequestId: cursor,
-      );
-      if (!mounted) {
-        return;
-      }
-      final FederatedOriginRequestsPage? nextPage = more.pages.isEmpty
-          ? null
-          : more.pages.first;
-      setState(() {
-        _loadingMoreFederatedOrigins.remove(page.origin.instanceId);
-        if (nextPage != null) {
-          final List<FederatedOriginRequestsPage> updatedPages = current.pages
-              .map((FederatedOriginRequestsPage existing) {
-                if (existing.origin.instanceId != page.origin.instanceId) {
-                  return existing;
-                }
-                final List<FederatedGroupRequest> merged =
-                    <FederatedGroupRequest>[...existing.items];
-                final Set<String> seen = <String>{
-                  for (final FederatedGroupRequest r in existing.items)
-                    r.requestId,
-                };
-                for (final FederatedGroupRequest item in nextPage.items) {
-                  if (seen.add(item.requestId)) {
-                    merged.add(item);
-                  }
-                }
-                return FederatedOriginRequestsPage(
-                  origin: existing.origin,
-                  items: List<FederatedGroupRequest>.unmodifiable(merged),
-                  nextBeforeRequestId: nextPage.nextBeforeRequestId,
-                );
-              })
-              .toList(growable: false);
-          _federatedInbox = FederatedInboxResult(
-            localInstanceId: current.localInstanceId,
-            pages: List<FederatedOriginRequestsPage>.unmodifiable(updatedPages),
-            unavailable: current.unavailable,
-          );
-        }
-      });
-    } on AuthFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      setState(
-        () => _loadingMoreFederatedOrigins.remove(page.origin.instanceId),
-      );
-      if (failure.status == 401) {
-        widget.onSessionExpired?.call();
-      } else {
-        _snack(failure.message);
-      }
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(
-        () => _loadingMoreFederatedOrigins.remove(page.origin.instanceId),
-      );
-      _snack('加载更多跨服记录失败');
-    }
-  }
-
-  Future<void> _openFederatedInboxGroup(
-    FederatedGroupRef group,
-    String localInstanceId,
-  ) async {
-    if (group.instanceId == localInstanceId) {
-      try {
-        final FederatedLocatedGroup located = await widget.groups
-            .fetchFederatedGroupProfile(group);
-        if (!mounted) {
-          return;
-        }
-        await openGroupProfileByNumber(
-          context,
-          groupNumber: located.groupNumber,
-          groups: widget.groups,
-          chat: widget.chat,
-          profile: widget.profile,
-          onOpenDirectChat: widget.onOpenDirectChat,
-          onGroupsChanged: widget.onGroupsChanged,
-          onSessionExpired: widget.onSessionExpired,
-        );
-      } on AuthFailure catch (failure) {
-        if (failure.status == 401) {
-          widget.onSessionExpired?.call();
-        } else {
-          _snack(failure.message);
-        }
-      } catch (_) {
-        _snack('打开群资料失败，请重试');
-      }
-      return;
-    }
-    await openFederatedGroupProfile(
-      context,
-      groups: widget.groups,
-      group: group,
-      localInstanceId: localInstanceId,
-      onGroupsChanged: widget.onGroupsChanged,
-      onSessionExpired: widget.onSessionExpired,
-    );
-  }
-
-  Future<void> _decideFederatedRequest(
-    FederatedGroupRequest request,
-    FederatedOrigin origin,
-    String action,
-  ) async {
-    if (_decidingFederatedRequests.contains(request.requestId)) {
-      return;
-    }
-    final bool accept = action == 'accept';
-    setState(() => _decidingFederatedRequests.add(request.requestId));
-    try {
-      final FederatedEnrollmentResult result = await widget.groups
-          .decideFederatedGroupRequest(
-            group: request.group,
-            requestId: request.requestId,
-            accept: accept,
-            groupName: request.groupName,
-            origin: origin,
-          );
-      if (!mounted) {
-        return;
-      }
-      widget.onSelectFederatedInboxDecision?.call(
-        FederatedPendingDecisionSelection(
-          request: result.request,
-          origin: origin,
-          action: action,
-        ),
-      );
-      setState(() {
-        _decidingFederatedRequests.remove(request.requestId);
-        _decidedFederatedResults[request.requestId] = result;
-      });
-      widget.onGroupsChanged?.call();
-      widget.onNoticeActionSucceeded?.call();
-      _snack(
-        result.state == FederatedEnrollmentState.accepted
-            ? (request.kind == FederatedGroupRequestKind.application
-                  ? '已同意入群申请'
-                  : '已接受跨服群聊邀请')
-            : '已拒绝该请求',
-      );
-    } on AuthFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      setState(() => _decidingFederatedRequests.remove(request.requestId));
-      if (failure.status == 401) {
-        widget.onSessionExpired?.call();
-      } else {
-        _snack(failure.message);
-      }
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() => _decidingFederatedRequests.remove(request.requestId));
-      _snack('跨服审批提交失败，请重试');
-    }
-  }
-
-  Future<void> _openFederatedGroupChat(
-    FederatedGroupRequest request,
-    FederatedOrigin origin,
-    String localInstanceId,
-  ) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => FederatedGroupChatPage(
-          groups: widget.groups,
-          group: request.group,
-          name: request.groupName,
-          origin: origin,
-          localInstanceId: localInstanceId,
-          onGroupsChanged: widget.onGroupsChanged,
-          onSessionExpired: widget.onSessionExpired,
-        ),
-      ),
-    );
-    if (mounted) {
-      await reload(silent: true);
-    }
-  }
-
-  Widget? _buildFederatedBanner() {
-    final FederatedInboxResult? inbox = _federatedInbox;
-    if (_federatedError != null) {
-      return Container(
-        key: const Key('federated-inbox-error'),
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm + 2,
-        ),
-        decoration: BoxDecoration(
-          color: AppColors.dangerSurface,
-          borderRadius: BorderRadius.circular(AppRadius.field),
-          border: Border.all(color: AppColors.dangerBorder),
-        ),
-        child: Row(
-          children: <Widget>[
-            const Icon(Icons.error_outline, size: 18, color: AppColors.danger),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                _federatedError!,
-                style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
-              ),
-            ),
-            TextButton(onPressed: reload, child: const Text('重试')),
-          ],
-        ),
-      );
-    }
-    if (inbox == null || inbox.unavailable.isEmpty) {
-      return null;
-    }
-    return FederationUnavailableBanner(
-      unavailable: inbox.unavailable,
-      localInstanceId: inbox.localInstanceId,
-      subject: '跨服收件箱',
-      onRetry: reload,
-    );
-  }
-
-  Widget? _buildFederatedInboxSection() {
-    final FederatedInboxResult? inbox = _federatedInbox;
-    if (inbox == null) {
-      return null;
-    }
-    final List<({FederatedOriginRequestsPage page, FederatedGroupRequest item})>
-    rows = <({FederatedOriginRequestsPage page, FederatedGroupRequest item})>[
-      for (final FederatedOriginRequestsPage page in inbox.pages)
-        for (final FederatedGroupRequest item in page.items)
-          (page: page, item: item),
-    ];
-    final bool hasPagination = inbox.pages.any(
-      (FederatedOriginRequestsPage p) => p.nextBeforeRequestId != null,
-    );
-    if (rows.isEmpty && !hasPagination) {
-      return null;
-    }
-    return Column(
-      key: const Key('federated-inbox-section'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Text(
-              '跨服收件箱',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: AppColors.ink,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.accentSoft,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '${rows.length}',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accentDeep,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        for (final entry in rows)
-          _FederatedInboxCard(
-            key: ValueKey<String>('fed-inbox-card-${entry.item.requestId}'),
-            request: entry.item,
-            origin: entry.page.origin,
-            localInstanceId: inbox.localInstanceId,
-            busy: _decidingFederatedRequests.contains(entry.item.requestId),
-            decidedResult: _decidedFederatedResults[entry.item.requestId],
-            onOpenGroupProfile: () => unawaited(
-              _openFederatedInboxGroup(entry.item.group, inbox.localInstanceId),
-            ),
-            onOpenGroupChat: () => unawaited(
-              _openFederatedGroupChat(
-                entry.item,
-                entry.page.origin,
-                inbox.localInstanceId,
-              ),
-            ),
-            onDecision: (String action) => unawaited(
-              _decideFederatedRequest(entry.item, entry.page.origin, action),
-            ),
-          ),
-        for (final FederatedOriginRequestsPage page in inbox.pages)
-          if (page.nextBeforeRequestId != null)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: OutlinedButton(
-                key: ValueKey<String>(
-                  'fed-inbox-more-${page.origin.instanceId}',
-                ),
-                onPressed:
-                    _loadingMoreFederatedOrigins.contains(
-                      page.origin.instanceId,
-                    )
-                    ? null
-                    : () => unawaited(_loadMoreFederatedOrigin(page)),
-                child: Text(
-                  _loadingMoreFederatedOrigins.contains(page.origin.instanceId)
-                      ? '正在加载 ${page.origin.displayLabel(inbox.localInstanceId)}…'
-                      : '加载更多跨服记录（${page.origin.displayLabel(inbox.localInstanceId)}）',
-                ),
-              ),
-            ),
-      ],
-    );
   }
 
   @override
@@ -971,187 +541,6 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       onLoadMore: loadMore,
       pendingCount: feed.loaded ? feed.pendingCount : null,
       unreadCount: feed.loaded ? feed.unreadCount : null,
-      topBanner: _buildFederatedBanner(),
-      extraSection: _buildFederatedInboxSection(),
-    );
-  }
-}
-
-class _FederatedInboxCard extends StatelessWidget {
-  const _FederatedInboxCard({
-    super.key,
-    required this.request,
-    required this.origin,
-    required this.localInstanceId,
-    this.busy = false,
-    this.decidedResult,
-    required this.onOpenGroupProfile,
-    required this.onOpenGroupChat,
-    required this.onDecision,
-  });
-
-  final FederatedGroupRequest request;
-  final FederatedOrigin origin;
-  final String localInstanceId;
-  final bool busy;
-  final FederatedEnrollmentResult? decidedResult;
-  final VoidCallback onOpenGroupProfile;
-  final VoidCallback onOpenGroupChat;
-  final ValueChanged<String> onDecision;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isApplication =
-        request.kind == FederatedGroupRequestKind.application;
-    final String kindLabel = isApplication ? '跨服入群申请' : '跨服入群邀请';
-    final String summary = isApplication
-        ? '来自实例 ${request.actor.instanceId.substring(0, 8)}… 的用户申请加入「${request.groupName}」'
-        : '「${request.groupName}」（${origin.displayLabel(localInstanceId)}）邀请你加入群聊';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    Text(
-                      kindLabel,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                    OriginBadgeChip(
-                      origin: origin,
-                      localInstanceId: localInstanceId,
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                request.createdAt,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  color: AppColors.inkMuted,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            summary,
-            style: const TextStyle(
-              fontSize: 13.5,
-              height: 1.45,
-              color: AppColors.ink,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'request_id ${request.requestId.substring(0, 8)}… · 群 ${request.group.groupId}',
-            style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
-          ),
-          if (decidedResult != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Container(
-              key: ValueKey<String>('fed-inbox-decided-${request.requestId}'),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: decidedResult!.state == FederatedEnrollmentState.accepted
-                    ? AppColors.successSurface
-                    : AppColors.accentSoft,
-                borderRadius: BorderRadius.circular(10),
-                border:
-                    decidedResult!.state == FederatedEnrollmentState.accepted
-                    ? Border.all(color: AppColors.successBorder)
-                    : null,
-              ),
-              child: Text(
-                decidedResult!.state == FederatedEnrollmentState.accepted
-                    ? (isApplication
-                          ? '已通过入群审批（request_id ${request.requestId.substring(0, 8)}…）'
-                          : '已接受跨服群聊邀请（可立即进入群聊）')
-                    : '已拒绝该跨服请求',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
-                  color:
-                      decidedResult!.state == FederatedEnrollmentState.accepted
-                      ? AppColors.success
-                      : AppColors.accentDeep,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 38),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-                onPressed: onOpenGroupProfile,
-                child: const Text('查看群资料'),
-              ),
-              if (decidedResult?.state == FederatedEnrollmentState.accepted)
-                FilledButton.tonal(
-                  key: ValueKey<String>(
-                    'fed-inbox-${request.requestId}-open-chat',
-                  ),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
-                  onPressed: onOpenGroupChat,
-                  child: const Text('进入跨服群聊'),
-                )
-              else if (decidedResult == null) ...<Widget>[
-                FilledButton(
-                  key: ValueKey<String>(
-                    'fed-inbox-${request.requestId}-accept',
-                  ),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
-                  onPressed: busy ? null : () => onDecision('accept'),
-                  child: Text(
-                    busy ? '处理中…' : (isApplication ? '同意入群' : '接受邀请'),
-                  ),
-                ),
-                OutlinedButton(
-                  key: ValueKey<String>(
-                    'fed-inbox-${request.requestId}-reject',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
-                  onPressed: busy ? null : () => onDecision('reject'),
-                  child: const Text('拒绝'),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1196,15 +585,33 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
       final MediaSource? avatarSource = _avatar == null
           ? null
           : MediaSource(bytes: _avatar!.bytes, path: _avatar!.path);
+      final bool app = widget.groups.api.application;
       final GroupProfile created = await widget.groups.createGroup(
         operationId: _operationId,
         name: name,
         description: description ?? '',
-        invitees: widget.invitees,
+        invitees: app ? const <String>[] : widget.invitees,
         avatar: avatarSource,
       );
       if (!mounted) {
         return;
+      }
+      String? invitationError;
+      if (app && widget.invitees.isNotEmpty) {
+        try {
+          await widget.groups.inviteToGroup(
+            conversation: created.conversation,
+            accounts: widget.invitees,
+          );
+        } catch (error) {
+          invitationError = error is AuthFailure ? error.message : '请重试邀请';
+        }
+      }
+      if (!mounted) return;
+      if (invitationError != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('群已创建，邀请发送失败：$invitationError')));
       }
       Navigator.of(context).pop(created);
     } on AuthFailure catch (failure) {
@@ -1295,7 +702,7 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
   final TextEditingController _controller = TextEditingController();
   bool _busy = false;
   String? _error;
-  FederatedGroupSearchResult? _searchResult;
+  List<GroupProfile> _results = const <GroupProfile>[];
 
   @override
   void dispose() {
@@ -1312,268 +719,36 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
     setState(() {
       _busy = true;
       _error = null;
+      _results = const <GroupProfile>[];
     });
     try {
-      final FederatedGroupSearchResult result = await widget.groups
-          .searchFederatedGroups(number);
-      if (!mounted) {
-        return;
-      }
-      if (result.match == FederatedGroupSearchMatch.none) {
-        setState(() {
-          _busy = false;
-          _searchResult = null;
-          _error = '未找到群号为 $number 的群';
-        });
-        return;
-      }
-      if (result.match == FederatedGroupSearchMatch.unique &&
-          result.profile != null) {
-        final FederatedLocatedGroup unique = result.profile!;
-        if (unique.origin.instanceId == result.localInstanceId) {
-          Navigator.of(context)
-              .pop(_FindGroupOutcome.localNumber(unique.groupNumber));
-        } else {
-          Navigator.of(context).pop(
-            _FindGroupOutcome.remote(
-              remoteGroup: unique.group,
-              localInstanceId: result.localInstanceId,
-              initialRemoteProfile: unique,
-            ),
-          );
-        }
+      final List<GroupProfile> results = await widget.groups.searchGroups(
+        number,
+      );
+      if (!mounted) return;
+      if (results.length == 1) {
+        Navigator.of(context).pop(results.single);
         return;
       }
       setState(() {
         _busy = false;
-        _searchResult = result;
+        _results = results;
+        if (results.isEmpty) _error = '未找到群号为 $number 的群';
       });
-    } on AuthFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      if (failure.status == 401) {
+    } catch (error) {
+      if (!mounted) return;
+      if (error is AuthFailure && error.status == 401) {
         widget.onSessionExpired?.call();
-        return;
-      }
-      if (failure.status == 404) {
-        await _lookupLocalFallback(number);
-        return;
       }
       setState(() {
         _busy = false;
-        _error = failure.message;
-      });
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _busy = false;
-        _error = '查找群失败，请重试';
+        _error = error is AuthFailure ? error.message : '查找群失败，请重试';
       });
     }
-  }
-
-  Future<void> _lookupLocalFallback(String number) async {
-    try {
-      final GroupProfile profile = await widget.groups.findGroup(number);
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pop(_FindGroupOutcome.local(profile));
-    } on AuthFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      if (failure.status == 401) {
-        widget.onSessionExpired?.call();
-        return;
-      }
-      setState(() {
-        _busy = false;
-        _error = failure.message;
-      });
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _busy = false;
-        _error = '查找群失败，请重试';
-      });
-    }
-  }
-
-  void _selectHit(FederatedGroupHit hit, String localInstanceId) {
-    if (hit.origin.instanceId == localInstanceId) {
-      Navigator.of(context).pop(_FindGroupOutcome.localNumber(hit.groupNumber));
-      return;
-    }
-    Navigator.of(context).pop(
-      _FindGroupOutcome.remote(
-        remoteGroup: hit.group,
-        localInstanceId: localInstanceId,
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final FederatedGroupSearchResult? result = _searchResult;
-    if (result != null) {
-      return Material(
-        color: AppColors.paper,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            AppBar(
-              title: Text('群号 ${_controller.text.trim()}'),
-              leading: IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _searchResult = null),
-              ),
-            ),
-            if (result.unavailable.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.sm,
-                  AppSpacing.md,
-                  0,
-                ),
-                child: FederationUnavailableBanner(
-                  unavailable: result.unavailable,
-                  localInstanceId: result.localInstanceId,
-                  subject: '群查找结果',
-                  onRetry: _busy ? null : _lookup,
-                ),
-              ),
-            Expanded(
-              child: result.matches.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.lg),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const Text(
-                              '当前可达服务器中未找到该群号',
-                              style: TextStyle(color: AppColors.inkMuted),
-                            ),
-                            const SizedBox(height: AppSpacing.md),
-                            OutlinedButton(
-                              onPressed: _busy ? null : _lookup,
-                              child: const Text('重试查找'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      children: <Widget>[
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                          child: Text(
-                            result.matches.length > 1
-                                ? '多个服务器命中了群号 ${result.matches.first.groupNumber}，请选择具体群查看资料：'
-                                : '已找到以下可达候选群，点击进入资料页再申请：',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.inkMuted,
-                            ),
-                          ),
-                        ),
-                        for (final FederatedGroupHit hit in result.matches)
-                          Card(
-                            key: ValueKey<String>(
-                              'group-hit-${hit.group.stableKey}',
-                            ),
-                            margin: const EdgeInsets.only(
-                              bottom: AppSpacing.sm,
-                            ),
-                            elevation: 0,
-                            color: AppColors.surface,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.card,
-                              ),
-                              side: const BorderSide(color: AppColors.border),
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.card,
-                              ),
-                              onTap: () =>
-                                  _selectHit(hit, result.localInstanceId),
-                              child: Padding(
-                                padding: const EdgeInsets.all(AppSpacing.md),
-                                child: Row(
-                                  children: <Widget>[
-                                    FederatedGroupAvatarBadge(
-                                      groups: widget.groups,
-                                      group: hit.group,
-                                      avatarVersion: hit.avatarVersion,
-                                      name: hit.name,
-                                      size: 46,
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Wrap(
-                                            spacing: 6,
-                                            runSpacing: 4,
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: <Widget>[
-                                              Text(
-                                                hit.name,
-                                                style: const TextStyle(
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: AppColors.ink,
-                                                ),
-                                              ),
-                                              OriginBadgeChip(
-                                                origin: hit.origin,
-                                                localInstanceId:
-                                                    result.localInstanceId,
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '群号 ${hit.groupNumber}',
-                                            style: const TextStyle(
-                                              fontSize: 12.5,
-                                              color: AppColors.inkMuted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const Icon(
-                                      Icons.chevron_right_rounded,
-                                      color: AppColors.inkMuted,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
-      );
-    }
     return Material(
       color: AppColors.paper,
       child: Column(
@@ -1589,7 +764,7 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 const Text(
-                  '只按完整 8 位群号查找（本服及直连服），群名不参与搜索。',
+                  '请输入完整的 8 位群号。',
                   style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
                 ),
                 const SizedBox(height: AppSpacing.sm),
@@ -1599,6 +774,11 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
                   enabled: !_busy,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: '8 位群号'),
+                  onChanged: (_) {
+                    if (_results.isNotEmpty) {
+                      setState(() => _results = const []);
+                    }
+                  },
                   onSubmitted: (_) => unawaited(_lookup()),
                 ),
                 if (_error != null) ...<Widget>[
@@ -1617,6 +797,25 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
               ],
             ),
           ),
+          if (_results.isNotEmpty)
+            Expanded(
+              child: ListView(
+                children: <Widget>[
+                  for (final GroupProfile result in _results)
+                    ListTile(
+                      key: ValueKey<String>(result.conversation.id),
+                      title: Text(result.name),
+                      subtitle: Text(
+                        result.description.isEmpty
+                            ? '群号 ${result.groupNumber}'
+                            : result.description,
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).pop(result),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -1628,6 +827,7 @@ enum _ProfileSubPage { details, edit, members }
 class _GroupProfileHost extends StatefulWidget {
   const _GroupProfileHost({
     required this.groupNumber,
+    this.conversation,
     required this.groups,
     required this.avatarPicker,
     this.initialProfile,
@@ -1639,6 +839,7 @@ class _GroupProfileHost extends StatefulWidget {
   });
 
   final String groupNumber;
+  final ConversationRef? conversation;
   final GroupProfile? initialProfile;
   final GroupService groups;
   final AvatarImagePicker avatarPicker;
@@ -1658,6 +859,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
   List<GroupMember> _members = <GroupMember>[];
   GroupMemberCounts? _memberCounts;
   bool _loading = true;
+  String? _viewerUserId;
   bool _membersLoading = false;
   String? _membersError;
   bool _membersFullyLoaded = false;
@@ -1695,9 +897,18 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       _error = null;
     });
     try {
-      final GroupProfile loaded = await widget.groups.findGroup(
-        widget.groupNumber,
-      );
+      final ChatService? chat = widget.chat;
+      final String? viewerUserId = chat?.api.application == true
+          ? await chat!.applicationUserId()
+          : null;
+      final ConversationRef? address =
+          widget.conversation ?? _group?.conversation;
+      final GroupProfile loaded = address == null
+          ? await widget.groups.findGroup(widget.groupNumber)
+          : await widget.groups.groupProfile(
+              address,
+              groupNumber: widget.groupNumber,
+            );
       if (!mounted || _profileLoadTicket != profileTicket) {
         return;
       }
@@ -1716,6 +927,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         try {
           final GroupAvatarImage image = await widget.groups.loadGroupAvatar(
             groupNumber: loaded.groupNumber,
+            conversation: loaded.conversation,
             avatarUrl: loaded.avatarUrl,
             thumb: true,
           );
@@ -1731,6 +943,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       }
       setState(() {
         _group = loaded;
+        _viewerUserId = viewerUserId;
         if (_avatarLoadTicket == avatarTicket) {
           _avatar = avatarBytes;
         }
@@ -1919,7 +1132,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       );
       counts ??= page.counts;
       members.addAll(page.items);
-      if (page.nextCursor == null || page.nextCursor!.compareTo(after) <= 0) {
+      if (page.nextCursor == null || page.nextCursor == after) {
         return (items: members, counts: counts);
       }
       after = page.nextCursor!;
@@ -1937,7 +1150,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       return;
     }
     Set<String> existingAccounts = <String>{
-      for (final GroupMember m in _members) m.account,
+      for (final GroupMember m in _members) m.identityKey,
     };
     if (existingAccounts.isEmpty || !_membersFullyLoaded) {
       try {
@@ -1945,7 +1158,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
           current.conversation,
         );
         existingAccounts = <String>{
-          for (final GroupMember m in loaded) m.account,
+          for (final GroupMember m in loaded) m.identityKey,
         };
       } catch (_) {
         // Proceed with server validation if preload fails.
@@ -1954,10 +1167,10 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     if (!mounted) {
       return;
     }
-    final GroupInviteSelection? picked = await openGroupInvitePicker(
+    final List<ChatUser>? picked = await openUserDirectoryPicker(
       context,
       chat: chat,
-      groups: widget.groups,
+      allowEmpty: false,
       profile: profile,
       excludedAccounts: existingAccounts,
       onSessionExpired: widget.onSessionExpired,
@@ -1967,24 +1180,11 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     }
     setState(() => _busy = true);
     try {
-      if (picked.localUsers.isNotEmpty) {
-        await widget.groups.inviteToGroup(
-          conversation: current.conversation,
-          accounts: picked.localUsers
-              .map((ChatUser u) => u.account)
-              .toList(growable: false),
-        );
-      }
-      for (final FederatedInviteTarget remote in picked.remoteUsers) {
-        await widget.groups.inviteFederatedUser(
-          group: FederatedGroupRef(
-            instanceId: remote.localInstanceId,
-            groupId: current.conversation.id,
-          ),
-          user: remote.card.user,
-        );
-      }
-      _snack('已向 ${picked.totalCount} 人发送邀请');
+      await widget.groups.inviteToGroup(
+        conversation: current.conversation,
+        accounts: picked.map((ChatUser user) => user.identityKey).toList(),
+      );
+      _snack('已向 ${picked.length} 人发送邀请');
     } on AuthFailure catch (failure) {
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
@@ -2019,7 +1219,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     try {
       final GroupProfile updated = await widget.groups.removeGroupMember(
         conversation: current.conversation,
-        account: member.account,
+        account: member.identityKey,
       );
       _profileLoadTicket += 1;
       _membersLoadTicket += 1;
@@ -2029,7 +1229,9 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         return;
       }
       if (!reducedMotion &&
-          _members.any((GroupMember m) => m.account == member.account)) {
+          _members.any(
+            (GroupMember m) => m.identityKey == member.identityKey,
+          )) {
         final Completer<void> collapsed = Completer<void>();
         _removeCollapseTimer?.cancel();
         _removeCollapseTimer = Timer(const Duration(milliseconds: 260), () {
@@ -2037,7 +1239,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
             collapsed.complete();
           }
         });
-        setState(() => _removingAccount = member.account);
+        setState(() => _removingAccount = member.identityKey);
         await collapsed.future;
         if (!mounted) {
           return;
@@ -2568,20 +1770,23 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                         final GroupMember member = _members[index];
                         final ChatUser user = ChatUser(
                           account: member.account,
+                          userId: member.userId,
+                          conversation: member.conversation,
                           username: member.username,
                           avatarUrl: member.avatarUrl,
                           avatarVersion: member.avatarVersion,
                           presence: member.presence,
                         );
                         final String? self = widget.chat?.selfAccount;
-                        final bool isSelf =
-                            self != null && self == member.account;
+                        final bool isSelf = member.userId != null
+                            ? _viewerUserId == member.userId
+                            : self != null && self == member.account;
                         final bool canRemove =
                             isOwner &&
                             !isSelf &&
                             member.role != GroupRole.owner;
                         final bool removing =
-                            _removingAccount == member.account;
+                            _removingAccount == member.identityKey;
                         final Widget row = Column(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
@@ -2614,7 +1819,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                                   if (canRemove)
                                     IconButton(
                                       key: ValueKey<String>(
-                                        'remove-member-${member.account}',
+                                        'remove-member-${member.identityKey}',
                                       ),
                                       tooltip: '移除成员',
                                       icon: const Icon(
@@ -2644,7 +1849,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
 
                         return _MemberAnimatedItem(
                           key: ValueKey<String>(
-                            'member-row-${member.account}-$_membersSubpageOpenEpoch',
+                            'member-row-${member.identityKey}-$_membersSubpageOpenEpoch',
                           ),
                           index: index,
                           removing: removing,

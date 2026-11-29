@@ -10,16 +10,20 @@ from bb_auth_contract.federation_chat import (
     FederatedGroupMessage,
     GroupGrant,
     GroupHistoryPage,
+    GroupInvitationAccess,
     GroupRoster,
 )
 from bb_auth_contract.federation_directory import RequestPage, UserRef
 from bb_auth_contract.federation_lifecycle import GroupDissolution
+from bb_auth_contract.group import GroupRequests
 
 from . import chat_media_gc, chat_store, groups, notices
 from .chat import fail, media_view
+from .chat_app_alerts import record_copied_group_alert, record_home_group_alerts
+from .chat_app_ids import group_address
 from .federation import payload_digest
-from .federation_directory_store import group_request
-from .federation_media import read_chunk
+from .federation_directory_store import group_request, record_group_request
+from .federation_media import read_chunk, stage_group_chunk, validate_presentation
 from .federation_tombstones import (
     require_local_user,
     require_remote_group,
@@ -165,7 +169,13 @@ def _legacy_segments(db, payload):
             # A native mention already carries the display text saved at send time.
             segments.append({"type": "text", "text": part["text"]})
         elif part["media_id"] in linked:
-            segments.append({"type": "media", "media": linked[part["media_id"]]})
+            segments.append(
+                {
+                    "type": "media",
+                    "media": linked[part["media_id"]],
+                    "markdown_source": part.get("markdown_source"),
+                }
+            )
         else:
             segments.append({"type": "text", "text": "[附件]"})
     return segments
@@ -194,6 +204,7 @@ def _legacy_message(db, local, row):
         kind="text" if kind == "body" else kind,
         text=text,
         reply_to=(payload.get("reply_to") or {}).get("message_id"),
+        body_format=payload.get("body_format"),
         segments=_legacy_segments(db, payload),
     )
 
@@ -203,6 +214,64 @@ class GroupChat:
         self.path = path
         self.clock = clock
         self.media_root = media_root
+
+    @staticmethod
+    def _invitation_access(db, local, group, viewer):
+        require_remote_user(db, viewer)
+        grant = _grant(db, local, group["conversation_id"], viewer)
+        role = None
+        if grant.active:
+            role = "owner" if _remote_owner(group, viewer) else "member"
+        return GroupInvitationAccess(
+            role=role,
+            can_invite=groups.can_invite(group, role),
+            allow_member_invites=bool(group["allow_member_invites"])
+            if role == "owner"
+            else None,
+        )
+
+    def invitation_access(self, local, body):
+        with connection(self.path) as db:
+            group = groups.by_id(db, body.group.group_id)
+            return self._invitation_access(db, local, group, body.viewer)
+
+    def invite(self, local, body, users):
+        now = chat_store.timestamp(self.clock)
+        with connection(self.path, write=True) as db:
+            group = groups.by_id(db, body.group.group_id)
+            if not self._invitation_access(db, local, group, body.viewer).can_invite:
+                fail(403, "forbidden")
+            inviter_name = db.execute(
+                """SELECT username FROM federation_group_members
+                   WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
+                (group["conversation_id"], *_ref_key(body.viewer)),
+            ).fetchone()[0]
+            ids = []
+            for user in users:
+                if user.instance_id == local:
+                    target = db.execute(
+                        "SELECT account FROM users WHERE federation_id=? AND deleted_at IS NULL",
+                        (user.user_id,),
+                    ).fetchone()
+                    if target is None:
+                        fail(404, "not_found")
+                    request_id = groups.start_request(
+                        db,
+                        group,
+                        target["account"],
+                        None,
+                        notices.INVITATION,
+                        now,
+                        inviter_name=inviter_name,
+                    )
+                    if request_id is not None:
+                        ids.append(request_id)
+                else:
+                    request = record_group_request(
+                        db, local, group, user, body.viewer, "invitation", now
+                    )
+                    ids.append(request.request_id)
+            return GroupRequests(request_ids=ids)
 
     def applications(self, local, body, owner):
         group_id = body.group.group_id
@@ -353,7 +422,7 @@ class GroupChat:
                 chat_media_gc.release(db)
         return GroupDissolution(group=body.group)
 
-    def send(self, local, body, *, expected_revision=None):
+    def send(self, local, body, *, expected_revision=None, generation="local"):
         group_id, viewer = body.group.group_id, body.viewer
         key = (group_id, *_ref_key(viewer), body.client_nonce)
         digest = payload_digest("group-message", body)
@@ -372,6 +441,16 @@ class GroupChat:
                 if prior["position"] <= grant.visible_after:
                     fail(404, "not_found")
                 return FederatedGroupMessage.model_validate_json(prior["payload"])
+            if (
+                viewer.instance_id == local
+                and db.execute(
+                    """SELECT 1 FROM operations
+                   WHERE account=(SELECT account FROM users WHERE federation_id=?)
+                   AND operation_id=?""",
+                    (viewer.user_id, body.client_nonce),
+                ).fetchone()
+            ):
+                fail(409, "conflict")
 
             reply_position = None
             if body.reply_to is not None:
@@ -380,13 +459,17 @@ class GroupChat:
                     fail(404, "not_found")
             for target in body.mentions:
                 _require_grant(db, local, group_id, target)
+            ids = validate_presentation(db, body, grant, generation)
+            presentation = body.presentation
             item = FederatedGroupMessage(
                 id=uuid4().hex,
                 position=chat_store.next_position(db, group_id),
                 created_at=chat_store.timestamp(self.clock),
                 author=viewer,
-                kind="text",
+                kind=presentation.kind if presentation else "text",
                 text=body.text,
+                body_format=presentation.body_format if presentation else None,
+                segments=presentation.segments if presentation else None,
                 reply_to=body.reply_to,
                 mentions=body.mentions,
             )
@@ -403,7 +486,20 @@ class GroupChat:
                     item.model_dump_json(),
                 ),
             )
+            db.executemany(
+                """UPDATE chat_app_peer_uploads SET message_id=?
+                   WHERE (group_id,user_instance,user_id,id)=(?,?,?,?)""",
+                ((item.id, group_id, *_ref_key(viewer), id) for id in ids),
+            )
+            record_home_group_alerts(db, local, body, item)
             return item
+
+    def media_stage(self, local, body, generation):
+        with connection(self.path, write=True) as db:
+            grant = _require_grant(db, local, body.group.group_id, body.viewer)
+            if grant.revision != body.membership_revision:
+                fail(409, "group_grant_changed")
+            return stage_group_chunk(db, body, generation, self.clock())
 
     def history(self, local, body):
         group_id = body.group.group_id
@@ -554,6 +650,30 @@ class GroupChat:
                 or not grant.active
             ):
                 db.execute(
+                    "DELETE FROM chat_app_alerts WHERE viewer_id=? AND conversation_id=?",
+                    (viewer.user_id, group_address(viewer.instance_id, group)),
+                )
+                if prior["active"] != grant.active:
+                    db.execute(
+                        "DELETE FROM chat_app_group_archive WHERE (viewer_id,group_instance,group_id)=(?,?,?)",
+                        scope,
+                    )
+                if prior["active"] and not grant.active:
+                    # The application may show exactly the viewer's previously
+                    # authenticated copy. The old live grant is still revoked below.
+                    db.execute(
+                        """INSERT INTO chat_app_group_archive
+                           SELECT * FROM federation_group_cache
+                           WHERE (viewer_id,group_instance,group_id)=(?,?,?)""",
+                        scope,
+                    )
+                    db.execute(
+                        """INSERT INTO chat_app_archive_media
+                           SELECT * FROM chat_app_group_media
+                           WHERE (viewer_id,group_instance,group_id)=(?,?,?)""",
+                        scope,
+                    )
+                db.execute(
                     "DELETE FROM federation_group_cache WHERE viewer_id=? AND group_instance=? AND group_id=?",
                     scope,
                 )
@@ -588,8 +708,13 @@ class GroupChat:
                     name,
                 ),
             )
-            db.executemany(
-                """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)
-                   ON CONFLICT(viewer_id,group_instance,group_id,position) DO NOTHING""",
-                ((*scope, item.position, item.model_dump_json()) for item in items),
-            )
+            inserted = []
+            for item in items:
+                if db.execute(
+                    """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)
+                       ON CONFLICT(viewer_id,group_instance,group_id,position) DO NOTHING""",
+                    (*scope, item.position, item.model_dump_json()),
+                ).rowcount:
+                    inserted.append(item)
+            for item in inserted:
+                record_copied_group_alert(db, viewer, group, item)

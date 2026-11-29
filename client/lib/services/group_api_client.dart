@@ -4,8 +4,6 @@ import 'dart:typed_data';
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
-import '../models/federation_chat_models.dart';
-import '../models/federation_directory_models.dart';
 import '../models/group_models.dart';
 import 'http_transport.dart';
 import 'profile_api_client.dart';
@@ -18,9 +16,13 @@ class GroupApiClient {
     required this.baseUri,
     this.timeout = const Duration(seconds: 15),
     this.transport,
+    this.application = false,
   });
 
   final Uri baseUri;
+  final bool application;
+
+  String get _groupPath => application ? '/chat/app/groups' : '/chat/groups';
   final Duration timeout;
   final HttpTransport? transport;
 
@@ -55,6 +57,31 @@ class GroupApiClient {
     '/chat/groups/find',
     token: token,
     payload: <String, dynamic>{'group_number': groupNumber},
+  );
+
+  Future<List<GroupProfile>> searchGroups({
+    required String token,
+    required String groupNumber,
+  }) async {
+    final Map<String, dynamic> json = await _postJson(
+      '/chat/app/groups/search',
+      token: token,
+      payload: <String, dynamic>{'group_number': groupNumber},
+    );
+    return _parse(() {
+      final Object? items = json['items'];
+      if (items is! List) throw const FormatException('invalid group search');
+      return items.map(GroupProfile.fromJson).toList(growable: false);
+    });
+  }
+
+  Future<GroupProfile> loadGroupProfile({
+    required String token,
+    required ConversationRef conversation,
+  }) => _postProfile(
+    '/chat/app/groups/profile',
+    token: token,
+    payload: <String, dynamic>{'conversation': conversation.toJson()},
   );
 
   Future<GroupProfile> updateGroup({
@@ -98,11 +125,14 @@ class GroupApiClient {
     bool includeCounts = false,
   }) async {
     final Map<String, dynamic> json = await _postJson(
-      '/chat/groups/members',
+      '$_groupPath/members',
       token: token,
       payload: <String, dynamic>{
         'conversation': conversation.toJson(),
-        'after_account': afterAccount,
+        if (application) ...<String, dynamic>{
+          if (afterAccount.isNotEmpty) 'cursor': afterAccount,
+        } else
+          'after_account': afterAccount,
         'limit': limit,
         if (includeCounts) 'include_counts': true,
       },
@@ -116,11 +146,11 @@ class GroupApiClient {
     required List<String> accounts,
   }) async {
     final Map<String, dynamic> json = await _postJson(
-      '/chat/groups/invite',
+      '$_groupPath/invite',
       token: token,
       payload: <String, dynamic>{
         'conversation': conversation.toJson(),
-        'accounts': accounts,
+        (application ? 'user_ids' : 'accounts'): accounts,
       },
     );
     return _parse(() => GroupRequestsResult.fromJson(json));
@@ -131,7 +161,7 @@ class GroupApiClient {
     required ConversationRef conversation,
   }) async {
     final Map<String, dynamic> json = await _postJson(
-      '/chat/groups/apply',
+      '$_groupPath/apply',
       token: token,
       payload: <String, dynamic>{'conversation': conversation.toJson()},
     );
@@ -142,7 +172,7 @@ class GroupApiClient {
     required String token,
     required ConversationRef conversation,
   }) => _postProfile(
-    '/chat/groups/leave',
+    '$_groupPath/leave',
     token: token,
     payload: <String, dynamic>{'conversation': conversation.toJson()},
   );
@@ -152,11 +182,11 @@ class GroupApiClient {
     required ConversationRef conversation,
     required String account,
   }) => _postProfile(
-    '/chat/groups/remove_member',
+    '$_groupPath/remove_member',
     token: token,
     payload: <String, dynamic>{
       'conversation': conversation.toJson(),
-      'account': account,
+      (application ? 'user_id' : 'account'): account,
     },
   );
 
@@ -164,7 +194,7 @@ class GroupApiClient {
     required String token,
     required ConversationRef conversation,
   }) => _postProfile(
-    '/chat/groups/dissolve',
+    '$_groupPath/dissolve',
     token: token,
     payload: <String, dynamic>{'conversation': conversation.toJson()},
   );
@@ -215,382 +245,6 @@ class GroupApiClient {
     return _parse(() => Notice.fromJson(json));
   }
 
-  Future<FederatedUserSearchResult> searchFederatedUsers({
-    required String token,
-    required String query,
-    int limit = 15,
-    String? instanceId,
-    String? afterAccount,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/users/search',
-      token: token,
-      payload: <String, dynamic>{
-        'query': query,
-        'limit': limit,
-        'instance_id': ?instanceId,
-        'after_account': ?afterAccount,
-      },
-    );
-    return _parse(() => FederatedUserSearchResult.fromJson(json));
-  }
-
-  Future<FederatedGroupSearchResult> searchFederatedGroups({
-    required String token,
-    required String groupNumber,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/search',
-      token: token,
-      payload: <String, dynamic>{'group_number': groupNumber},
-    );
-    return _parse(() => FederatedGroupSearchResult.fromJson(json));
-  }
-
-  Future<FederatedLocatedGroup> fetchFederatedGroupProfile({
-    required String token,
-    required FederatedGroupRef group,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/profile',
-      token: token,
-      payload: <String, dynamic>{'group': group.toJson()},
-    );
-    return _parse(() => FederatedLocatedGroup.fromJson(json));
-  }
-
-  Future<FederatedGroupAvatar> fetchFederatedGroupAvatar({
-    required String token,
-    required FederatedGroupRef group,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/avatar',
-      token: token,
-      payload: <String, dynamic>{'group': group.toJson()},
-    );
-    return _parse(() => FederatedGroupAvatar.fromJson(json));
-  }
-
-  Future<FederatedGroupRequest> inviteFederatedUser({
-    required String token,
-    required FederatedGroupRef group,
-    required FederatedUserRef user,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/invite',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'user': user.toJson(),
-      },
-    );
-    return _parse(() => FederatedGroupRequest.fromJson(json));
-  }
-
-  Future<FederatedGroupRequest> applyToFederatedGroup({
-    required String token,
-    required FederatedGroupRef group,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/apply',
-      token: token,
-      payload: <String, dynamic>{'group': group.toJson()},
-    );
-    return _parse(() => FederatedGroupRequest.fromJson(json));
-  }
-
-  Future<FederatedInboxResult> fetchFederatedInbox({
-    required String token,
-    String? instanceId,
-    int limit = 15,
-    String? beforeRequestId,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/inbox',
-      token: token,
-      payload: <String, dynamic>{
-        'instance_id': ?instanceId,
-        'limit': limit,
-        'before_request_id': ?beforeRequestId,
-      },
-    );
-    return _parse(() => FederatedInboxResult.fromJson(json));
-  }
-
-  Future<FederatedEnrollmentResult> decideFederatedGroupRequest({
-    required String token,
-    required FederatedGroupRef group,
-    required String requestId,
-    required bool accept,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/decide',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'request_id': requestId,
-        'accept': accept,
-      },
-    );
-    return _parse(() => FederatedEnrollmentResult.fromJson(json));
-  }
-
-  Future<FederatedGroupMessage> sendFederatedGroupMessage({
-    required String token,
-    required FederatedGroupRef group,
-    required String clientNonce,
-    required String text,
-    String? replyTo,
-    List<FederatedUserRef> mentions = const <FederatedUserRef>[],
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/send',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'client_nonce': clientNonce,
-        'text': text,
-        'reply_to': ?replyTo,
-        if (mentions.isNotEmpty)
-          'mentions': <Map<String, dynamic>>[
-            for (final FederatedUserRef ref in mentions) ref.toJson(),
-          ],
-      },
-    );
-    return _parse(() => FederatedGroupMessage.fromJson(json));
-  }
-
-  Future<FederatedGroupHistoryPage> fetchFederatedGroupHistory({
-    required String token,
-    required FederatedGroupRef group,
-    int? afterPosition,
-    int? beforePosition,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/history',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'after_position': ?afterPosition,
-        'before_position': ?beforePosition,
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedGroupHistoryPage.fromJson(json));
-  }
-
-  Future<FederatedGroupRoster> fetchFederatedGroupMembers({
-    required String token,
-    required FederatedGroupRef group,
-    FederatedUserRef? afterUser,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/members',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        if (afterUser != null) 'after_user': afterUser.toJson(),
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedGroupRoster.fromJson(json));
-  }
-
-  Future<FederatedGroupGrant> leaveFederatedGroup({
-    required String token,
-    required FederatedGroupRef group,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/leave',
-      token: token,
-      payload: <String, dynamic>{'group': group.toJson()},
-    );
-    return _parse(() => FederatedGroupGrant.fromJson(json));
-  }
-
-  Future<FederatedGroupGrant> removeFederatedGroupMember({
-    required String token,
-    required FederatedGroupRef group,
-    required FederatedUserRef user,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/remove',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'user': user.toJson(),
-      },
-    );
-    return _parse(() => FederatedGroupGrant.fromJson(json));
-  }
-
-  Future<FederatedDirectMessage> sendFederatedDirectMessage({
-    required String token,
-    required FederatedUserRef peer,
-    required String clientNonce,
-    required String text,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/direct/send',
-      token: token,
-      payload: <String, dynamic>{
-        'peer': peer.toJson(),
-        'client_nonce': clientNonce,
-        'text': text,
-      },
-    );
-    return _parse(() => FederatedDirectMessage.fromJson(json['message']));
-  }
-
-  Future<FederatedDirectHistoryPage> fetchFederatedDirectHistory({
-    required String token,
-    required FederatedUserRef peer,
-    int? beforePosition,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/direct/history',
-      token: token,
-      payload: <String, dynamic>{
-        'peer': peer.toJson(),
-        'before_position': ?beforePosition,
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedDirectHistoryPage.fromJson(json));
-  }
-
-  Future<FederatedDirectSessionPage> fetchFederatedDirectSessions({
-    required String token,
-    String? afterConversationId,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/direct/sessions',
-      token: token,
-      payload: <String, dynamic>{
-        'after_conversation_id': ?afterConversationId,
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedDirectSessionPage.fromJson(json));
-  }
-
-  Future<FederatedQueuedSend> enqueueFederatedOutbox({
-    required String token,
-    required String kind,
-    required Map<String, dynamic> message,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/outbox/enqueue',
-      token: token,
-      payload: <String, dynamic>{'kind': kind, 'message': message},
-      expectedStatuses: const <int>{HttpStatus.ok, HttpStatus.accepted},
-    );
-    return _parse(() => FederatedQueuedSend.fromJson(json));
-  }
-
-  Future<FederatedQueuePage> listFederatedOutbox({
-    required String token,
-    int afterSequence = 0,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/outbox/list',
-      token: token,
-      payload: <String, dynamic>{
-        'after_sequence': afterSequence,
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedQueuePage.fromJson(json));
-  }
-
-  Future<FederatedQueuedSend> cancelFederatedOutbox({
-    required String token,
-    required String id,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/outbox/cancel',
-      token: token,
-      payload: <String, dynamic>{'id': id},
-    );
-    return _parse(() => FederatedQueuedSend.fromJson(json));
-  }
-
-  Future<FederatedRemoteGroupPage> fetchFederatedRemoteGroupSessions({
-    required String token,
-    FederatedGroupRef? afterGroup,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/sessions',
-      token: token,
-      payload: <String, dynamic>{
-        if (afterGroup != null) 'after_group': afterGroup.toJson(),
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedRemoteGroupPage.fromJson(json));
-  }
-
-  Future<FederatedGroupHistoryPage> fetchFederatedCachedGroupHistory({
-    required String token,
-    required FederatedGroupRef group,
-    int? afterPosition,
-    int? beforePosition,
-    int limit = 20,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/cached-history',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'after_position': ?afterPosition,
-        'before_position': ?beforePosition,
-        'limit': limit,
-      },
-    );
-    return _parse(() => FederatedGroupHistoryPage.fromJson(json));
-  }
-
-  Future<FederatedPeerAccess> fetchFederatedPeerAccess({
-    required String token,
-    required String instanceId,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/peers/access',
-      token: token,
-      payload: <String, dynamic>{'instance_id': instanceId},
-    );
-    return _parse(() => FederatedPeerAccess.fromJson(json));
-  }
-
-  Future<FederatedGroupMediaChunk> fetchFederatedGroupMediaChunk({
-    required String token,
-    required FederatedGroupRef group,
-    required String messageId,
-    required String mediaId,
-    int offset = 0,
-  }) async {
-    final Map<String, dynamic> json = await _postJson(
-      '/chat/federation/groups/media',
-      token: token,
-      payload: <String, dynamic>{
-        'group': group.toJson(),
-        'message_id': messageId,
-        'media_id': mediaId,
-        'offset': offset,
-      },
-    );
-    return _parse(() => FederatedGroupMediaChunk.fromJson(json));
-  }
-
-  /// Fetches a group avatar from its server-issued [avatarUrl] with optional
-  /// `If-None-Match` and `?variant=thumb`. Rejects cross-origin URLs so a
-  /// session token can never leave the configured server.
   Future<AvatarFetch> fetchGroupAvatar({
     required String token,
     required String avatarUrl,

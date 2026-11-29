@@ -5,6 +5,8 @@
 /// `{"error": {code, message, fields:[{field, code, message}]}}` on failure.
 library;
 
+import 'send_capability.dart';
+
 /// One field-level validation reason returned by the server (HTTP 422).
 class AuthFieldError {
   const AuthFieldError({
@@ -69,6 +71,7 @@ class AuthFailure implements Exception {
     required this.message,
     this.fields = const <AuthFieldError>[],
     this.retryAfterSeconds,
+    this.sendCapability,
   });
 
   /// HTTP status returned to callers (401/422 pass through; 502/504 for an
@@ -80,6 +83,7 @@ class AuthFailure implements Exception {
 
   /// Server-provided Retry-After hint, in whole seconds, when present.
   final int? retryAfterSeconds;
+  final SendCapability? sendCapability;
 
   /// `{"error": {...}}` body shared by the server and the local control API.
   Map<String, dynamic> toEnvelope() => <String, dynamic>{

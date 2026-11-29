@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 logger = logging.getLogger(__name__)
 
 
@@ -108,6 +108,7 @@ def migrate(path: Path):
             (19, "019_management_profiles.sql"),
             (20, "020_account_deletion.sql"),
             (21, "021_federation_lifecycle.sql"),
+            (22, "022_chat_app_projection.sql"),
         ]:
             if version >= number or imported.get(number):
                 continue
@@ -231,12 +232,12 @@ def delete_session(path: Path, token_hash: str):
         db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
 
 
-def get_profile(path: Path, account: str):
+def get_profile(path: Path, account: str, *, identity_id: str | None = None):
     with connection(path) as db:
         return db.execute(
             """SELECT account,username,signature,avatar_path,avatar_version FROM users
-            WHERE account=? AND deleted_at IS NULL""",
-            (account,),
+            WHERE account=? AND deleted_at IS NULL AND (? IS NULL OR federation_id=?)""",
+            (account, identity_id, identity_id),
         ).fetchone()
 
 

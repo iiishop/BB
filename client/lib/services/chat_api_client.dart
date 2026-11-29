@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
+import '../models/send_capability.dart';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import '../models/mention_models.dart';
@@ -20,9 +21,11 @@ class ChatApiClient {
     this.timeout = const Duration(seconds: 15),
     this.mediaTimeout = const Duration(seconds: 120),
     this.transport,
+    this.application = false,
   });
 
   final Uri baseUri;
+  final bool application;
   final Duration timeout;
 
   /// Large media transfers get a longer bound than JSON calls.
@@ -53,15 +56,53 @@ class ChatApiClient {
     return value;
   }
 
+  Future<String> applicationUserId({required String token}) async {
+    final _RawResponse response = await _send(
+      'GET',
+      _query('/chat/app/me'),
+      token: token,
+    );
+    _requireSuccess(response, const <int>{200});
+    final Object? value = _decode(response.body)['user_id'];
+    if (value is! String || value.isEmpty) throw upstreamMalformed;
+    return value;
+  }
+
+  Future<UserPage> searchUsers({
+    required String token,
+    required String query,
+    String? cursor,
+    int limit = 100,
+  }) async {
+    final _RawResponse response = await _send(
+      'POST',
+      _query('/chat/app/users/search'),
+      token: token,
+      payload: <String, dynamic>{
+        'query': query,
+        'cursor': ?cursor,
+        'limit': limit,
+      },
+    );
+    _requireSuccess(response, const <int>{200});
+    return UserPage.fromJson(_decode(response.body));
+  }
+
   Future<UserPage> listUsers({
     required String token,
     String afterAccount = '',
     int limit = 50,
   }) async {
-    final Uri url = _query('/users', <String, String>{
-      'after_account': afterAccount,
-      if (limit != 50) 'limit': '$limit',
-    });
+    final Uri url = _query(
+      application ? '/chat/app/users' : '/users',
+      <String, String>{
+        if (application) ...<String, String>{
+          if (afterAccount.isNotEmpty) 'cursor': afterAccount,
+        } else
+          'after_account': afterAccount,
+        if (limit != 50) 'limit': '$limit',
+      },
+    );
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
     return UserPage.fromJson(_decode(response.body));
@@ -104,20 +145,21 @@ class ChatApiClient {
     required List<BodySendPart> content,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
-  }) => _sendMessageRequest(
-    token: token,
-    targetAccount: isValidGroupConversationId(targetAccount)
-        ? null
-        : targetAccount,
-    conversation: isValidGroupConversationId(targetAccount)
-        ? ConversationRef.group(targetAccount)
-        : null,
-    clientNonce: clientNonce,
-    content: content,
-    mentionedAccounts: mentionedAccounts,
-    replyToMessageId: replyToMessageId,
-    bodyFormat: 'markdown',
-  );
+  }) {
+    final bool referenced =
+        isValidGroupConversationId(targetAccount) ||
+        (application && targetAccount.startsWith('dm:'));
+    return _sendMessageRequest(
+      token: token,
+      targetAccount: referenced ? null : targetAccount,
+      conversation: referenced ? ConversationRef.parseId(targetAccount) : null,
+      clientNonce: clientNonce,
+      content: content,
+      mentionedAccounts: mentionedAccounts,
+      replyToMessageId: replyToMessageId,
+      bodyFormat: 'markdown',
+    );
+  }
 
   Future<ChatMessage> _sendMessageRequest({
     required String token,
@@ -152,7 +194,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query('/messages'),
+      _query('$_applicationPrefix/messages'),
       token: token,
       payload: <String, dynamic>{
         'target_account': ?targetAccount,
@@ -166,7 +208,10 @@ class ChatApiClient {
       },
     );
     _requireSuccess(response, const <int>{200});
-    return ChatMessage.fromJson(_decodeMessages(response));
+    return ChatMessage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   Future<ReplyPage<UnreadReply>> listUnreadReplies({
@@ -181,10 +226,7 @@ class ChatApiClient {
       'limit': limit,
     });
     try {
-      return ReplyPage.fromJson(
-        data,
-        UnreadReply.fromJson,
-      );
+      return ReplyPage.fromJson(data, UnreadReply.fromJson);
     } on FormatException {
       throw upstreamMalformed;
     }
@@ -202,10 +244,7 @@ class ChatApiClient {
       'limit': limit,
     });
     try {
-      return ReplyPage.fromJson(
-        data,
-        ReplyMessage.fromJson,
-      );
+      return ReplyPage.fromJson(data, ReplyMessage.fromJson);
     } on FormatException {
       throw upstreamMalformed;
     }
@@ -264,7 +303,7 @@ class ChatApiClient {
   }) async {
     final _RawResponse response = await _send(
       'POST',
-      _query('/messages/attachments'),
+      _query('$_applicationPrefix/messages/attachments'),
       token: token,
       payload: <String, dynamic>{
         'target_account': ?targetAccount,
@@ -275,7 +314,10 @@ class ChatApiClient {
       },
     );
     _requireSuccess(response, const <int>{200});
-    return ChatMessage.fromJson(_decodeMessages(response));
+    return ChatMessage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   /// One page of shared conversation history (`GET /chat/conversations/{id}/messages`).
@@ -298,7 +340,7 @@ class ChatApiClient {
       );
     }
     final Uri url = _query(
-      '/chat/conversations/${Uri.encodeComponent(conversation.id)}/messages',
+      '${application ? '/chat/app' : '/chat'}/conversations/${Uri.encodeComponent(conversation.id)}/messages',
       <String, String>{
         if (beforePosition != null)
           'before_position': '$beforePosition'
@@ -309,7 +351,10 @@ class ChatApiClient {
     );
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
-    return MessagePage.fromJson(_decodeMessages(response));
+    return MessagePage.fromJson(
+      _decodeMessages(response),
+      scope: application ? conversation : null,
+    );
   }
 
   /// Shared direct + active group conversations (`GET /chat/conversations`).
@@ -318,10 +363,13 @@ class ChatApiClient {
     String afterId = '',
     int limit = 50,
   }) async {
-    final Uri url = _query('/chat/conversations', <String, String>{
-      if (afterId.isNotEmpty) 'after_id': afterId,
-      if (limit != 50) 'limit': '$limit',
-    });
+    final Uri url = _query(
+      '${application ? '/chat/app' : '/chat'}/conversations',
+      <String, String>{
+        if (afterId.isNotEmpty) 'after_id': afterId,
+        if (limit != 50) 'limit': '$limit',
+      },
+    );
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
     return SharedConversationPage.fromJson(_decodeMessages(response));
@@ -352,7 +400,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertSummaryPath),
+      _query(application ? '/chat/app/alerts/summary' : alertSummaryPath),
       token: token,
       payload: <String, dynamic>{
         if (afterConversationId != null && afterConversationId.isNotEmpty)
@@ -388,7 +436,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertListPath),
+      _query(application ? '/chat/app/alerts/list' : alertListPath),
       token: token,
       payload: <String, dynamic>{
         'conversation_id': conversation.id,
@@ -419,7 +467,7 @@ class ChatApiClient {
     }
     final _RawResponse response = await _send(
       'POST',
-      _query(alertMarkSeenPath),
+      _query(application ? '/chat/app/alerts/mark_seen' : alertMarkSeenPath),
       token: token,
       payload: <String, dynamic>{
         'conversation_id': conversation.id,
@@ -529,7 +577,7 @@ class ChatApiClient {
   }) async {
     final _RawResponse response = await _send(
       'GET',
-      _query('/messages/${Uri.encodeComponent(messageId)}'),
+      _query('$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}'),
       token: token,
     );
     if (response.status == 404) {
@@ -549,7 +597,7 @@ class ChatApiClient {
     final _RawResponse response = await _send(
       'GET',
       _query(
-        '/messages/${Uri.encodeComponent(messageId)}/context',
+        '$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}/context',
         <String, String>{
           if (beforeLimit != 10) 'before_limit': '$beforeLimit',
           if (afterLimit != 10) 'after_limit': '$afterLimit',
@@ -661,7 +709,7 @@ class ChatApiClient {
 
     final _RawResponse response = await _sendRaw(
       'POST',
-      _query('/media'),
+      _query('$_applicationPrefix/media'),
       token: token,
       body: body.takeBytes(),
       contentType: ContentType(
@@ -690,7 +738,7 @@ class ChatApiClient {
     final response = await _http.send(
       'GET',
       _query(
-        '/media/${Uri.encodeComponent(mediaId)}',
+        '$_applicationPrefix/media/${Uri.encodeComponent(mediaId)}',
         variant == null || variant.isEmpty ? null : {'variant': variant},
       ),
       service: 'chat',
@@ -730,7 +778,9 @@ class ChatApiClient {
   }) async {
     final _RawResponse response = await _send(
       'GET',
-      _query('/media/${Uri.encodeComponent(mediaId)}/metadata'),
+      _query(
+        '$_applicationPrefix/media/${Uri.encodeComponent(mediaId)}/metadata',
+      ),
       token: token,
     );
     _requireSuccess(response, const <int>{200});
@@ -745,7 +795,7 @@ class ChatApiClient {
   }) async {
     final response = await _http.send(
       'GET',
-      _query('/media/${Uri.encodeComponent(mediaId)}'),
+      _query('$_applicationPrefix/media/${Uri.encodeComponent(mediaId)}'),
       service: 'chat',
       timeout: timeout,
       maxBytes: maxMediaResponseBytes,
@@ -838,6 +888,8 @@ class ChatApiClient {
   }
 
   // ------------------------------------------------------------- private ----
+
+  String get _applicationPrefix => application ? '/chat/app' : '';
 
   Uri _query(String path, [Map<String, String>? params]) {
     final Uri base = baseUri.resolve(path);
@@ -977,6 +1029,9 @@ class ChatApiClient {
               message: message,
               fields: fields,
               retryAfterSeconds: retryAfterSeconds,
+              sendCapability: SendCapability.parseOptional(
+                decoded['send_capability'],
+              ),
             );
           }
         }

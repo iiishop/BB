@@ -47,10 +47,15 @@ def require_owner(group, account):
         fail(403, "forbidden")
 
 
+def can_invite(group, role):
+    return role == "owner" or (role == "member" and bool(group["allow_member_invites"]))
+
+
 def require_inviter(db, group, account):
     active(group)
     chat_store.active_membership(db, account, group["conversation_id"])
-    if account != local_owner(group) and not group["allow_member_invites"]:
+    role = "owner" if account == local_owner(group) else "member"
+    if not can_invite(group, role):
         fail(403, "forbidden")
 
 
@@ -79,7 +84,7 @@ def profile(db, group, account):
         "avatar_version": group["avatar_version"] or avatars.default_version(number),
         "status": group["status"],
         "role": role,
-        "can_invite": role == "owner" or (role == "member" and allow),
+        "can_invite": can_invite(group, role),
         "allow_member_invites": allow if role == "owner" else None,
     }
 
@@ -118,9 +123,10 @@ def link(group):
     return ("group", group["group_number"])
 
 
-def start_request(db, group, account, initiator, kind, now):
+def start_request(db, group, account, initiator, kind, now, *, inviter_name=None):
     chat_store.require_active_account(db, account)
-    chat_store.require_active_account(db, initiator)
+    if inviter_name is None:
+        chat_store.require_active_account(db, initiator)
     conversation_id = group["conversation_id"]
     if db.execute(
         "SELECT 1 FROM chat_group_members WHERE conversation_id=? AND account=? AND active=1",
@@ -154,7 +160,8 @@ def start_request(db, group, account, initiator, kind, now):
     if kind == notices.INVITATION:
         recipient = account
         title = "入群邀请"
-        text = f"{username(db, initiator)} 邀请你加入「{group['name']}」"
+        name = inviter_name if inviter_name is not None else username(db, initiator)
+        text = f"{name} 邀请你加入「{group['name']}」"
     else:
         recipient = local_owner(group)
         if recipient is None:
@@ -422,7 +429,7 @@ def settle(db, account, body, now):
     notices.invalidate_for_request(db, request["id"], now)
 
     name = group["name"]
-    if invitation:
+    if invitation and row["initiator"] is not None:
         result = "接受" if accepted else "拒绝"
         text = f"{username(db, target)}{result}了你发出的「{name}」入群邀请"
         notices.insert(
@@ -434,7 +441,7 @@ def settle(db, account, body, now):
             now,
             link=link(group),
         )
-    else:
+    elif not invitation:
         application_result(db, group, row["initiator"], accepted, now)
     return notices.view(notices.get(db, account, row["id"]))
 
@@ -663,7 +670,7 @@ class Groups:
             return settle(db, account, body, chat_store.timestamp(self.clock))
 
 
-def install(app, service, current_session, no_query):
+def install(app, service, current_session, no_query, app_notices=None):
     auth = Depends(current_session)
     errors = {code: {"model": ErrorResponse} for code in (401, 403, 404, 409, 422, 503)}
 
@@ -671,7 +678,14 @@ def install(app, service, current_session, no_query):
         handler = getattr(service, name)
 
         def endpoint(body: request_model, response: Response, identity=auth):
-            result = handler(identity["account"], body)
+            account = identity["account"]
+            if app_notices is not None and name == "list_notices":
+                app_notices.discover(account)
+            if app_notices is not None and name == "execute_notice_action":
+                projected = app_notices.execute(account, body)
+                if projected is not None:
+                    return projected
+            result = handler(account, body)
             if has_profile:
                 response.headers[PROFILE_REVISION_HEADER] = result.pop(
                     "profile_revision"

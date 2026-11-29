@@ -177,7 +177,10 @@ class ChatOperationRecord {
               if (part is Map<String, dynamic> &&
                   part['type'] == 'mention' &&
                   part['account'] is String) {
-                return MentionSendPart(part['account'] as String);
+                return MentionSendPart(
+                  part['account'] as String,
+                  userId: part['user_id'] as String?,
+                );
               }
               return MessagePart.fromJson(part) ??
                   (throw const FormatException('invalid prepared body part'));
@@ -841,7 +844,7 @@ class ChatLedger {
       if (record.state == 'succeeded' &&
           (message == null ||
               message.senderAccount != account ||
-              (message.isGroup ? message.conversation!.id : message.targetAccount) != record.targetAccount ||
+              !message.matchesSendTarget(record.targetAccount) ||
               message.kind !=
                   (record.kind == 'attachment'
                       ? ChatMessageKind.attachment
@@ -1283,7 +1286,6 @@ class ChatLedger {
       }
 
       if (resolved == null) {
-
         resolved = _ensureConsumerLocked(
           account: account,
           consumerSession: consumerSession,
@@ -1498,7 +1500,6 @@ class ChatLedger {
       final Map<String, dynamic> consumption =
           (scopes[consumerId] as Map<String, dynamic>?) ?? <String, dynamic>{};
       if (throughPosition > _consumedLocked(account, consumerId, peerAccount)) {
-
         consumption[peerAccount] = throughPosition;
         scopes[consumerId] = consumption;
         await _flush();

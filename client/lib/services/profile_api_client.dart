@@ -32,13 +32,14 @@ class ProfileApiClient {
   ProfileApiClient({
     required this.baseUri,
     this.timeout = const Duration(seconds: 10),
-  });
+    HttpTransport? transport,
+  }) : _http = transport ?? HttpTransport(connectionTimeout: timeout);
 
   final Uri baseUri;
   final Duration timeout;
 
   /// Reused across calls so the TLS connection is not rebuilt per request.
-  late final HttpTransport _http = HttpTransport(connectionTimeout: timeout);
+  final HttpTransport _http;
 
   static const int maxJsonResponseBytes = 64 * 1024;
   static const int maxAvatarResponseBytes = 5 * 1024 * 1024;
@@ -60,6 +61,17 @@ class ProfileApiClient {
     );
     return _decodeProfile(response);
   }
+
+  Future<Profile> fetchDirectoryProfile({
+    required String token,
+    required String userId,
+  }) async => _decodeProfile(
+    await _send(
+      'GET',
+      '/chat/app/users/${Uri.encodeComponent(userId)}/profile',
+      token: token,
+    ),
+  );
 
   Future<Profile> patchProfile({
     required String token,
@@ -147,7 +159,23 @@ class ProfileApiClient {
     required String token,
     required String account,
     String? ifNoneMatch,
-  }) async {
+  }) => _fetchCover('/covers/$account', token, ifNoneMatch);
+
+  Future<CoverFetch> fetchDirectoryCover({
+    required String token,
+    required String userId,
+    String? ifNoneMatch,
+  }) => _fetchCover(
+    '/chat/app/users/${Uri.encodeComponent(userId)}/cover',
+    token,
+    ifNoneMatch,
+  );
+
+  Future<CoverFetch> _fetchCover(
+    String path,
+    String token,
+    String? ifNoneMatch,
+  ) async {
     final Map<String, String> extra = <String, String>{
       HttpHeaders.acceptHeader: 'image/png, image/jpeg, image/webp',
     };
@@ -156,7 +184,7 @@ class ProfileApiClient {
     }
     final _Response response = await _send(
       'GET',
-      '/covers/$account',
+      path,
       token: token,
       extraHeaders: extra,
       maxBytes: maxCoverResponseBytes,
@@ -221,14 +249,24 @@ class ProfileApiClient {
     required String account,
     String? ifNoneMatch,
     bool thumb = false,
+    String? avatarUrl,
   }) async {
     final Map<String, String> extra = <String, String>{};
     if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
       extra[HttpHeaders.ifNoneMatchHeader] = '"$ifNoneMatch"';
     }
+    final Uri resolved = baseUri.resolve(avatarUrl ?? '/avatars/$account.png');
+    if (resolved.origin != baseUri.origin || resolved.userInfo.isNotEmpty) {
+      throw upstreamMalformed;
+    }
+    final Uri target = thumb
+        ? resolved.replace(
+            queryParameters: {...resolved.queryParameters, 'variant': 'thumb'},
+          )
+        : resolved;
     final _Response response = await _send(
       'GET',
-      thumb ? '/avatars/$account.png?variant=thumb' : '/avatars/$account.png',
+      target.toString(),
       token: token,
       extraHeaders: extra,
       maxBytes: maxAvatarResponseBytes,

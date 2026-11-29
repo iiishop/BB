@@ -3,6 +3,7 @@
 /// Mirrors `server/contract/src/bb_auth_contract/group.py`.
 library;
 
+import 'send_capability.dart';
 import 'chat_models.dart';
 
 final RegExp opaqueIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,200}$');
@@ -82,6 +83,7 @@ class GroupProfile {
     this.canInvite = false,
     this.allowMemberInvites,
     this.revision,
+    this.sendCapability,
   });
 
   final ConversationRef conversation;
@@ -92,6 +94,7 @@ class GroupProfile {
   final String avatarVersion;
   final GroupStatus status;
   final GroupProfileRevision? revision;
+  final SendCapability? sendCapability;
 
   /// Viewer-relative role: null for non-members.
   final GroupRole? role;
@@ -164,6 +167,7 @@ class GroupProfile {
       canInvite: canInvite,
       allowMemberInvites: allowMemberInvites as bool?,
       revision: revision,
+      sendCapability: SendCapability.parseOptional(json['send_capability']),
     );
   }
 
@@ -266,6 +270,8 @@ class GroupMember {
     required this.avatarVersion,
     required this.presence,
     required this.role,
+    this.userId,
+    this.conversation,
   });
 
   final String account;
@@ -274,6 +280,9 @@ class GroupMember {
   final String avatarVersion;
   final Presence presence;
   final GroupRole role;
+  final String? userId;
+  final ConversationRef? conversation;
+  String get identityKey => userId ?? account;
 
   bool get isOwner => role == GroupRole.owner;
 
@@ -292,6 +301,10 @@ class GroupMember {
       avatarVersion: base.avatarVersion,
       presence: base.presence,
       role: role,
+      userId: json['user_id'] as String?,
+      conversation: json['conversation'] == null
+          ? null
+          : ConversationRef.fromJson(json['conversation']),
     );
   }
 
@@ -466,6 +479,13 @@ class NoticeLink {
   final String id;
 
   bool get isGroup => type == 'group' && isValidGroupNumber(id);
+
+  ConversationRef? get conversation {
+    final String value = id.replaceFirst('_', ':');
+    return type == 'conversation' && isValidGroupConversationId(value)
+        ? ConversationRef.group(value)
+        : null;
+  }
 
   factory NoticeLink.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {

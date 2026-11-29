@@ -1,5 +1,6 @@
-"""Run the Flutter lifecycle regression against the existing real A/B/C fixture."""
+"""Exercise application chat through Flutter and two real loopback BB listeners."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -13,11 +14,18 @@ from threading import Thread
 SERVER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER / "tests"))
 
+from test_chat_app import _chat, _joined, _send, _upload, app_nodes
 from test_federation import DOMAINS
-from test_federation_chat import _send
-from test_federation_directory import ACCOUNT, PASSWORD, SECOND, _call, _group, _login
-from test_federation_lifecycle import _delete, _enroll, _user
-from test_federation_recovery import recovery_nodes
+from test_federation_directory import (
+    ACCOUNT,
+    PASSWORD,
+    SECOND,
+    _call,
+    _group,
+    _login,
+    _pair,
+)
+from test_federation_recovery import _until
 
 
 @contextmanager
@@ -28,8 +36,8 @@ def controller(actions):
             if action is None:
                 self.send_error(404)
                 return
-            self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            action()
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            action(payload)
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", "2")
@@ -46,81 +54,153 @@ def controller(actions):
             worker.join()
 
 
-def main():
-    with (
-        TemporaryDirectory(prefix="bb-client-lifecycle-") as tmp,
-        recovery_nodes(Path(tmp)) as (nodes, life, apis, _, bindings, routes, _, _),
-    ):
-        a, b, _ = nodes
-        ap, bp, cp = apis
-        bid = bindings[1]["identity"]["instance_id"]
-        ah, bh, ch = [_login(api, ACCOUNT) for api in apis]
-        retired = _login(bp, SECOND)
-        peer = _user(ap, ah, bid, SECOND)
-        group = {
-            "instance_id": bid,
-            "group_id": _group(b, bp, bh, "30000001", "离线解散测试群"),
-        }
-        _enroll(bp, bh, ap, ah, group)
-        _enroll(bp, bh, cp, ch, group)
-        _send(bp, bh, group, "old-group-history")
-        direct = _call(
-            ap,
-            "/direct/send",
+def flutter(env, *tests):
+    return subprocess.run(
+        ["flutter", "test", "--no-pub", "--reporter", "expanded", *tests],
+        cwd=SERVER.parent / "client",
+        env={**os.environ, **env},
+        check=False,
+    ).returncode
+
+
+def directory_and_chat(root):
+    with app_nodes(root) as ((a, b), (ap, bp), _, _, _, _, _):
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        _group(a, ap, ah, "30000001", "同号甲群")
+        _group(b, bp, bh, "30000001", "同号乙群")
+        return flutter(
             {
-                "peer": peer,
-                "client_nonce": "old-direct-history",
-                "text": "old-direct-history",
+                "BB_LIVE_FEDERATION_A_URL": str(ap.base_url),
+                "BB_LIVE_FEDERATION_B_URL": str(bp.base_url),
+                "BB_LIVE_FEDERATION_SAME_ACCOUNT": ACCOUNT,
+                "BB_LIVE_FEDERATION_PASSWORD": PASSWORD,
+                "BB_LIVE_FEDERATION_COLLIDING_GROUP": "30000001",
             },
-            ah,
-        )["message"]
+            "test/live_federation_chat_e2e_test.dart",
+            "test/live_federation_directory_e2e_test.dart",
+        )
 
-        def retire_while_offline():
-            routes.pop(DOMAINS[0])
-            life[0].close()
-            _delete(bp, retired, SECOND)
-            _call(bp, "/groups/dissolve", {"group": group}, bh)
-            routes.pop(DOMAINS[1])
-            life[1].close()
-            life[0].enter_context(a.business())
-            routes[DOMAINS[0]] = a.port
 
-        def restore_origin():
-            life[1].enter_context(b.business())
-            routes[DOMAINS[1]] = b.port
+def recovery(root):
+    with app_nodes(root) as ((a, b), (ap, bp), (aa, ba), (ab, bb), routes, _, _):
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        _, home, _ = _joined(a, b, ap, bp, ah, bh)
+        data = bytes(range(251)) * 1500
+        media = _upload(bp, bh, home, data, "fixture.bin", "application/octet-stream")
+        _chat(
+            bp,
+            bh,
+            "/messages/attachments",
+            {
+                "conversation": home,
+                "client_nonce": "fixture-attachment",
+                "media_id": media["media_id"],
+            },
+        )
+        _until(
+            lambda: _chat(ap, ah, "/conversations")["items"],
+            lambda rows: any(
+                item["last_message"] and item["last_message"]["attachment"]
+                for item in rows
+            ),
+        )
+
+        def partition(payload):
+            if payload["down"]:
+                routes.pop(DOMAINS[1])
+            else:
+                routes[DOMAINS[1]] = b.port
+
+        def unpair(_):
+            a.write(aa, "/peers/unpair", {"instance_id": bb["identity"]["instance_id"]})
+
+        def repair(_):
+            _until(
+                lambda: _call(
+                    bp,
+                    "/peers/access",
+                    {"instance_id": ab["identity"]["instance_id"]},
+                    bh,
+                ),
+                lambda result: not result["paired"],
+            )
+            _pair(a, aa, b, ba, bb)
 
         with controller(
-            {"/retire": retire_while_offline, "/restore": restore_origin}
+            {"/partition_b": partition, "/unpair_ab": unpair, "/repair_ab": repair}
         ) as url:
-            fixture = {
-                "a_url": str(ap.base_url),
-                "control_url": url,
-                "account": ACCOUNT,
-                "password": PASSWORD,
-                "group": group,
-                "peer": peer,
-                "direct_id": direct["conversation_id"],
-            }
-            result = subprocess.run(
-                [
-                    "flutter",
-                    "test",
-                    "--no-pub",
-                    "--reporter",
-                    "expanded",
-                    "test/live_federation_recovery_media_e2e_test.dart",
-                    "--plain-name",
-                    "live A-B-C lifecycle: reopen after remote deletion",
-                ],
-                cwd=SERVER.parent / "client",
-                env={
-                    **os.environ,
-                    "BB_LIVE_LIFECYCLE_FIXTURE_JSON": json.dumps(fixture),
+            return flutter(
+                {
+                    "BB_LIVE_STAGE4_A_URL": str(ap.base_url),
+                    "BB_LIVE_STAGE4_CTRL_URL": url,
+                    "BB_LIVE_STAGE4_ACCOUNT": ACCOUNT,
+                    "BB_LIVE_STAGE4_PASSWORD": PASSWORD,
+                    "BB_LIVE_STAGE4_FIXTURE_JSON": json.dumps(
+                        {
+                            "bin_sha256": hashlib.sha256(data).hexdigest(),
+                            "bin_byte_size": len(data),
+                        }
+                    ),
                 },
-                check=False,
+                "test/live_federation_recovery_media_e2e_test.dart",
+                "--plain-name",
+                "partition and unpair preserve cached history and media",
             )
-            routes.clear()
-            return result.returncode
+
+
+def lifecycle(root):
+    with app_nodes(root) as ((a, b), (ap, bp), _, _, routes, _, _):
+        ah, bh, victim = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(bp, SECOND)
+        local, home, remote = _joined(a, b, ap, bp, ah, bh)
+        _chat(ap, ah, "/groups/dissolve", {"conversation": local})
+        message = _send(bp, bh, home, "old-group-history")
+        history = f"/conversations/{remote['id']}/messages"
+        assert _chat(ap, ah, history)["items"][0]["id"] == message["id"]
+        peer = next(
+            item
+            for item in _chat(ap, ah, "/users/search", {"query": SECOND})["items"]
+            if item["username"] == "第二用户b"
+        )
+        _send(ap, ah, peer["conversation"], "old-direct-history")
+
+        def retire(_):
+            routes.pop(DOMAINS[1])
+            response = bp.post(
+                "/me/account/delete", headers=victim, json={"confirm_account": SECOND}
+            )
+            assert response.status_code == 204, response.text
+            _chat(bp, bh, "/groups/dissolve", {"conversation": home})
+
+        def restore(_):
+            routes[DOMAINS[1]] = b.port
+
+        with controller({"/retire": retire, "/restore": restore}) as url:
+            return flutter(
+                {
+                    "BB_LIVE_LIFECYCLE_FIXTURE_JSON": json.dumps(
+                        {
+                            "a_url": str(ap.base_url),
+                            "control_url": url,
+                            "account": ACCOUNT,
+                            "password": PASSWORD,
+                            "group_number": "30000001",
+                            "peer_account": SECOND,
+                        }
+                    ),
+                },
+                "test/live_federation_recovery_media_e2e_test.dart",
+                "--plain-name",
+                "deletion sync invalidates open conversations",
+            )
+
+
+def main():
+    for run in (directory_and_chat, recovery, lifecycle):
+        with TemporaryDirectory(prefix="bb-client-chat-") as tmp:
+            result = run(Path(tmp))
+        if result:
+            return result
+    return 0
 
 
 if __name__ == "__main__":

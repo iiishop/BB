@@ -102,6 +102,8 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.selfAccount,
+    this.selfUserId,
+    this.senderAvatarKey,
     required this.peerUsername,
     required this.chat,
     required this.avatars,
@@ -131,6 +133,8 @@ class MessageBubble extends StatelessWidget {
 
   final ChatMessage message;
   final String selfAccount;
+  final String? selfUserId;
+  final String? senderAvatarKey;
   final String peerUsername;
   final ChatService chat;
 
@@ -224,7 +228,7 @@ class MessageBubble extends StatelessWidget {
   static Key swipeAffordanceKeyFor(String messageIdentity) =>
       ValueKey<String>('chat-bubble-swipe-$messageIdentity');
 
-  bool get mine => message.senderAccount == selfAccount;
+  bool get mine => message.isMine(selfAccount, selfUserId: selfUserId);
 
   @override
   Widget build(BuildContext context) {
@@ -324,6 +328,7 @@ class MessageBubble extends StatelessWidget {
                 quote: message.replyTo!,
                 mine: mine,
                 selfAccount: selfAccount,
+                selfUserId: selfUserId,
                 onTap: interactive && onTapQuote != null
                     ? () => onTapQuote!(message.replyTo!.messageId)
                     : null,
@@ -510,6 +515,7 @@ class MessageBubble extends StatelessWidget {
             quote: message.replyTo!,
             mine: mine,
             selfAccount: selfAccount,
+            selfUserId: selfUserId,
             onTap: interactive && onTapQuote != null
                 ? () => onTapQuote!(message.replyTo!.messageId)
                 : null,
@@ -632,7 +638,7 @@ class MessageBubble extends StatelessWidget {
     return _MessageAvatar(
       key: MessageBubble.avatarKeyFor(message.identity),
       avatars: avatars,
-      account: message.senderAccount,
+      account: senderAvatarKey ?? message.senderAccount,
       semanticLabel: isMine ? '我的头像' : '$peerUsername 的头像',
       onTap: !isMine && message.senderAccount.isNotEmpty ? onAvatarTap : null,
     );
@@ -923,6 +929,7 @@ class _BubbleReplyQuote extends StatelessWidget {
     required this.quote,
     required this.mine,
     required this.selfAccount,
+    this.selfUserId,
     this.onTap,
   });
 
@@ -930,11 +937,16 @@ class _BubbleReplyQuote extends StatelessWidget {
   final ReplyQuote quote;
   final bool mine;
   final String selfAccount;
+  final String? selfUserId;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final String author = replyQuoteAuthorLabel(quote, selfAccount);
+    final String author = replyQuoteAuthorLabel(
+      quote,
+      selfAccount,
+      selfUserId: selfUserId,
+    );
     final String preview = quote.preview.isEmpty ? '[消息]' : quote.preview;
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),

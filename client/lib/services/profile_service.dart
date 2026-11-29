@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'dart:typed_data';
 
+import '../models/chat_models.dart';
 import '../models/auth_models.dart';
 import '../models/profile_models.dart';
 import '../validation/profile_rules.dart';
@@ -17,6 +20,9 @@ import 'profile_api_client.dart';
 /// validation, cache revalidation and server calls.
 abstract class ProfileGateway {
   Future<Profile> loadProfile({String? account, AuthIdentity? captured});
+
+  Future<Profile> loadDirectoryProfile(ChatUser user);
+  Future<CoverImage> loadDirectoryCover(ChatUser user);
 
   /// Always revalidates with the server. Cached bytes are reused only on 304.
   /// `thumb: true` asks for the small derivative (lists, bubbles, rail).
@@ -164,6 +170,41 @@ class ProfileService implements ProfileGateway {
   }
 
   @override
+  Future<Profile> loadDirectoryProfile(ChatUser user) async {
+    final AuthIdentity? identity = auth.session.identity;
+    if (identity == null) throw unauthenticated;
+    final Profile profile = await api.fetchDirectoryProfile(
+      token: identity.token,
+      userId: user.userId!,
+    );
+    _ensureCurrent(identity);
+    return profile;
+  }
+
+  Future<Uint8List> loadDirectoryAvatar(ChatUser user) async {
+    final AuthIdentity? identity = auth.session.identity;
+    if (identity == null) throw unauthenticated;
+    if (user.avatarUrl.isEmpty) return Uint8List(0);
+    final String key =
+        'directory-${base64Url.encode(utf8.encode(user.identityKey))}';
+    final CachedAvatar? cached = await cache.read(key, thumb: true);
+    if (cached != null && cached.version == user.avatarVersion) {
+      _ensureCurrent(identity);
+      return cached.bytes;
+    }
+    final AvatarFetch response = await api.fetchAvatar(
+      token: identity.token,
+      account: user.account,
+      avatarUrl: user.avatarUrl,
+      thumb: true,
+    );
+    _ensureCurrent(identity);
+    await cache.write(key, response.bytes, response.version, thumb: true);
+    _ensureCurrent(identity);
+    return response.bytes;
+  }
+
+  @override
   Future<AvatarImage> loadAvatar({
     String? account,
     AuthIdentity? captured,
@@ -209,25 +250,47 @@ class ProfileService implements ProfileGateway {
   }
 
   @override
-  Future<CoverImage> loadCover({
+  Future<CoverImage> loadCover({String? account, AuthIdentity? captured}) =>
+      _loadCover(account: account, captured: captured);
+
+  @override
+  Future<CoverImage> loadDirectoryCover(ChatUser user) {
+    final AuthIdentity? identity = auth.session.identity;
+    if (identity == null) throw unauthenticated;
+    return _loadCover(
+      account: user.account,
+      captured: identity,
+      userId: user.userId!,
+    );
+  }
+
+  Future<CoverImage> _loadCover({
     String? account,
     AuthIdentity? captured,
+    String? userId,
   }) async {
     final String target = _account(account, captured);
     final String token = _token(captured);
-    final CachedAvatar? cached = await coverCache.read(target);
-    CoverFetch fetched = await api.fetchCover(
-      token: token,
-      account: target,
-      ifNoneMatch: cached?.version,
-    );
+    final String key = userId == null
+        ? target
+        : 'directory-${base64Url.encode(utf8.encode(userId))}';
+    Future<CoverFetch> fetch(String? version) => userId == null
+        ? api.fetchCover(token: token, account: target, ifNoneMatch: version)
+        : api.fetchDirectoryCover(
+            token: token,
+            userId: userId,
+            ifNoneMatch: version,
+          );
+    final CachedAvatar? cached = await coverCache.read(key);
+    _ensureCurrent(captured);
+    CoverFetch fetched = await fetch(cached?.version);
     _ensureCurrent(captured);
     if (fetched.notModified) {
-      final ({String mimeType, bool isDefault})? meta = _coverMeta[target];
+      final ({String mimeType, bool isDefault})? meta = _coverMeta[key];
       if (cached == null || meta == null) {
         // A 304 without the bytes or without the response metadata cannot be
         // materialized correctly; ask once for the full response.
-        fetched = await api.fetchCover(token: token, account: target);
+        fetched = await fetch(null);
         _ensureCurrent(captured);
       } else {
         return CoverImage(
@@ -243,11 +306,11 @@ class ProfileService implements ProfileGateway {
       throw upstreamMalformed;
     }
     _ensureCurrent(captured);
-    _coverMeta[target] = (
+    _coverMeta[key] = (
       mimeType: fetched.mimeType,
       isDefault: fetched.isDefault,
     );
-    await coverCache.write(target, fetched.bytes, fetched.version);
+    await coverCache.write(key, fetched.bytes, fetched.version);
     return CoverImage(
       account: target,
       bytes: fetched.bytes,

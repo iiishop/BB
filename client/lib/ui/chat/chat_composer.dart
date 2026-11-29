@@ -56,6 +56,21 @@ class ChatComposerController {
     _state?._clearReplyTarget();
   }
 
+  void discardConversationDraft() {
+    final _ChatComposerState? state = _state;
+    if (state == null || !state.mounted) return;
+    state._change(() {
+      state._controller.clear();
+      state._parts.clear();
+      state._attachments.clear();
+      state._pending.clear();
+      state._failed.clear();
+      state._replyTarget = null;
+      state._mentionController.clear();
+    });
+    state._persistDraft();
+  }
+
   Future<void> retryFailed(String operationId) async {
     final _ChatComposerState? state = _state;
     if (state == null || !state.mounted) {
@@ -84,6 +99,8 @@ class ChatComposer extends StatefulWidget {
     this.onReplyTargetChanged,
     this.controller,
     this.enabled = true,
+    this.onSendFailure,
+    this.selfUserId,
     this.clipboard = const PlatformClipboardMediaReader(),
     this.coverExtractor = defaultVideoCoverExtractor,
     this.conversation,
@@ -127,6 +144,8 @@ class ChatComposer extends StatefulWidget {
 
   final ChatComposerController? controller;
   final bool enabled;
+  final ValueChanged<AuthFailure>? onSendFailure;
+  final String? selfUserId;
   final ClipboardMediaReader clipboard;
 
   /// Product default is the real ffmpeg/platform extractor; the seam lets
@@ -164,6 +183,7 @@ class _ChatComposerState extends State<ChatComposer> {
         mentionsProvider: () => _mentionController,
         isGroupProvider: () => _isGroup,
       );
+  final TextEditingController _disabledInput = TextEditingController();
   final FocusNode _focus = FocusNode();
   final GroupMentionComposerController _mentionController =
       GroupMentionComposerController();
@@ -270,6 +290,14 @@ class _ChatComposerState extends State<ChatComposer> {
   @override
   void didUpdateWidget(covariant ChatComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled) {
+      if (!widget.enabled) _focus.unfocus();
+      if (_expanded) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _expanded) _focusPageRevision.value++;
+        });
+      }
+    }
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller?._detach(this);
       widget.controller?._attach(this);
@@ -307,6 +335,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _persistDraft();
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    _disabledInput.dispose();
     _mentionController.dispose();
     _focus.dispose();
     super.dispose();
@@ -342,6 +371,9 @@ class _ChatComposerState extends State<ChatComposer> {
     String? afterAccount;
     int? totalCount;
     try {
+      final String? selfUserId = widget.chat.api.application
+          ? await widget.chat.applicationUserId()
+          : null;
       while (true) {
         final GroupMemberPage page = await groups.listGroupMembers(
           conversation: conv,
@@ -364,7 +396,10 @@ class _ChatComposerState extends State<ChatComposer> {
       }
       final List<GroupMember> others = <GroupMember>[
         for (final GroupMember m in allMembers)
-          if (m.account != selfAccount) m,
+          if (m.userId == null
+              ? m.account != selfAccount
+              : m.userId != selfUserId)
+            m,
       ];
       _totalGroupMemberCount = totalCount ?? allMembers.length;
       _membersLoaded = true;
@@ -974,8 +1009,7 @@ class _ChatComposerState extends State<ChatComposer> {
         final end = span.label.endsWith(' ') ? span.end - 1 : span.end;
         if (end <= span.start) continue;
         if (literal.any(
-          (node) =>
-              node.start.offset < end && span.start < node.end.offset,
+          (node) => node.start.offset < end && span.start < node.end.offset,
         )) {
           continue;
         }
@@ -985,6 +1019,7 @@ class _ChatComposerState extends State<ChatComposer> {
         body.add(
           OutgoingMention(
             span.account,
+            userId: span.userId,
             displayText: part.text.substring(span.start, end),
           ),
         );
@@ -1074,7 +1109,7 @@ class _ChatComposerState extends State<ChatComposer> {
               operationSeed: seed,
             )
           : await widget.chat.sendComposed(
-              targetAccount: widget.peerAccount,
+              targetAccount: widget.conversation?.id ?? widget.peerAccount,
               body: body,
               markdown: true,
               attachments: outgoingAttachments,
@@ -1082,6 +1117,7 @@ class _ChatComposerState extends State<ChatComposer> {
               operationSeed: seed,
             );
     } on AuthFailure catch (failure) {
+      if (mounted) widget.onSendFailure?.call(failure);
       _markSeedFailed(seed, body, attachments, failure);
       _snack(failure.message);
     } catch (_) {
@@ -1119,6 +1155,9 @@ class _ChatComposerState extends State<ChatComposer> {
           SentOperation(operationId: outcome.operationId, message: message),
         );
       } else {
+        if (mounted && outcome.failure != null) {
+          widget.onSendFailure?.call(outcome.failure!);
+        }
         failedIds.add(outcome.operationId);
         failed.add(outcome);
       }
@@ -1209,7 +1248,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 operationId: operationId,
               )
             : await widget.chat.sendBody(
-                targetAccount: widget.peerAccount,
+                targetAccount: widget.conversation?.id ?? widget.peerAccount,
                 content: outcome.part!,
                 markdown: true,
                 replyToMessageId: replyToMessageId,
@@ -1224,13 +1263,14 @@ class _ChatComposerState extends State<ChatComposer> {
                 operationId: operationId,
               )
             : await widget.chat.sendAttachment(
-                targetAccount: widget.peerAccount,
+                targetAccount: widget.conversation?.id ?? widget.peerAccount,
                 attachment: outcome.attachment!,
                 replyToMessageId: replyToMessageId,
                 operationId: operationId,
               );
       }
     } catch (error) {
+      if (mounted && error is AuthFailure) widget.onSendFailure?.call(error);
       _change(() {
         _failed.add(
           error is AuthFailure
@@ -1248,6 +1288,9 @@ class _ChatComposerState extends State<ChatComposer> {
       _emitPending();
       _snack(error is AuthFailure ? error.message : '重试失败，请稍后再试');
       return;
+    }
+    if (mounted && retried?.failure != null) {
+      widget.onSendFailure?.call(retried!.failure!);
     }
     if (retried == null) {
       _change(() {
@@ -1545,7 +1588,7 @@ class _ChatComposerState extends State<ChatComposer> {
     );
     setState(() => _focusPage = page);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && page.isCurrent) _focus.requestFocus();
+      if (mounted && widget.enabled && page.isCurrent) _focus.requestFocus();
     });
     Future<void> showPage() async {
       await navigator.push(page);
@@ -1561,7 +1604,7 @@ class _ChatComposerState extends State<ChatComposer> {
         setState(() => _focusPage = null);
         if (hadFocus) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_expanded) _focus.requestFocus();
+            if (mounted && widget.enabled && !_expanded) _focus.requestFocus();
           });
         }
       }
@@ -1576,8 +1619,13 @@ class _ChatComposerState extends State<ChatComposer> {
         _attachments.isNotEmpty;
     final quote = _replyTarget;
     final latest = _showContext ? widget.latestMessage?.call() : null;
-    final latestAuthor =
-        latest?.senderAccount == widget.chat.session.user?.account
+    final latestIsMine =
+        latest?.isMine(
+          widget.chat.session.user?.account ?? '',
+          selfUserId: widget.selfUserId,
+        ) ??
+        false;
+    final latestAuthor = latestIsMine
         ? '我'
         : latest?.senderUsername ?? widget.conversationName ?? '';
 
@@ -1659,6 +1707,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                 author: replyQuoteAuthorLabel(
                                   quote,
                                   widget.chat.selfAccount,
+                                  selfUserId: widget.selfUserId,
                                 ),
                                 onCancel: _clearReplyTarget,
                               ),
@@ -1769,8 +1818,10 @@ class _ChatComposerState extends State<ChatComposer> {
         _attachments.isNotEmpty;
     final bool hasStaged = _parts.isNotEmpty || _attachments.isNotEmpty;
     final ReplyQuote? replyTarget = _replyTarget;
-    final String hint = replyTarget != null
-        ? '回复 ${replyQuoteAuthorLabel(replyTarget, widget.chat.selfAccount)}…'
+    final String hint = !widget.enabled
+        ? '无法发送消息'
+        : replyTarget != null
+        ? '回复 ${replyQuoteAuthorLabel(replyTarget, widget.chat.selfAccount, selfUserId: widget.selfUserId)}…'
         : _isGroup
         ? (_usesSendShortcut ? '输入消息… Enter 发送 · 输入 @ 点名' : '输入消息… 输入 @ 点名')
         : (_usesSendShortcut ? '输入消息… Enter 发送' : '输入消息…');
@@ -1812,6 +1863,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           author: replyQuoteAuthorLabel(
                             replyTarget,
                             widget.chat.selfAccount,
+                            selfUserId: widget.selfUserId,
                           ),
                           onCancel: _clearReplyTarget,
                         ),
@@ -1844,7 +1896,10 @@ class _ChatComposerState extends State<ChatComposer> {
                                   ),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
-                                    color: AppColors.surface,
+                                    color: widget.enabled
+                                        ? AppColors.surface
+                                        : Theme.of(context).disabledColor
+                                              .withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(22),
                                     border: Border.all(color: AppColors.border),
                                   ),
@@ -1852,7 +1907,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                     left: AppSpacing.md,
                                     right: AppSpacing.md + 44,
                                   ),
-                                  child: _compactPreview
+                                  child: _compactPreview && widget.enabled
                                       ? MarkdownFocusEditor(
                                           draft: _controller,
                                           focusNode: _focus,
@@ -1868,7 +1923,9 @@ class _ChatComposerState extends State<ChatComposer> {
                                         )
                                       : TextField(
                                           key: ChatComposer.inputKey,
-                                          controller: _controller,
+                                          controller: widget.enabled
+                                              ? _controller
+                                              : _disabledInput,
                                           focusNode: _focus,
                                           enabled:
                                               widget.enabled &&
@@ -2152,12 +2209,19 @@ class _CircleButton extends StatelessWidget {
       width: 44,
       height: 44,
       child: Material(
-        color: background,
-        shape: CircleBorder(side: BorderSide(color: border)),
+        color: onTap == null ? AppColors.paper : background,
+        shape: CircleBorder(
+          side: BorderSide(color: onTap == null ? AppColors.border : border),
+        ),
         child: InkWell(
+          canRequestFocus: onTap != null,
           customBorder: const CircleBorder(),
           onTap: onTap,
-          child: Icon(icon, size: 20, color: iconColor),
+          child: Icon(
+            icon,
+            size: 20,
+            color: onTap == null ? Theme.of(context).disabledColor : iconColor,
+          ),
         ),
       ),
     );

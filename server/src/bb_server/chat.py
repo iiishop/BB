@@ -155,7 +155,7 @@ def readable_media(db, mid, account, *, peer=None, group_id=None):
     return row
 
 
-def submit(path, account, body, clock, association=False):
+def submit(path, account, body, clock, association=False, *, local_id=None):
     with connection(path, write=True) as db:
         conversation_id, peer = chat_store.resolve_send(
             db, account, body.target_account, body.conversation
@@ -190,12 +190,27 @@ def submit(path, account, body, clock, association=False):
             return chat_queries.find_message(
                 db, account, prior["message_id"], association
             )[0]
+        if (
+            not peer
+            and local_id
+            and db.execute(
+                """SELECT 1 FROM federation_group_messages
+               WHERE group_id=? AND author_instance=? AND client_nonce=?
+               AND author_id=(SELECT federation_id FROM users WHERE account=?)""",
+                (conversation_id, local_id, body.client_nonce, account),
+            ).fetchone()
+        ):
+            fail(409, "conflict")
         ordered = list(chat_mentions.expand_selections(request.get("content", [])))
-        inline_accounts = {part["account"] for part in ordered if part["type"] == "mention"}
+        inline_accounts = {
+            part["account"] for part in ordered if part["type"] == "mention"
+        }
         if len(inline_accounts) > 100:
             fail(422, "validation_error")
         member_names = chat_mentions.member_names(
-            db, conversation_id, sorted(inline_accounts) or request.get("mentioned_accounts", [])
+            db,
+            conversation_id,
+            sorted(inline_accounts) or request.get("mentioned_accounts", []),
         )
         recipients = [member for member in member_names if member != account]
         scope = {"peer": peer} if peer else {"group_id": conversation_id}
@@ -258,7 +273,9 @@ def submit(path, account, body, clock, association=False):
             media_ids=media_ids,
         )
         if recipients:
-            chat_alerts.record_mentions(db, conversation_id, message["position"], recipients)
+            chat_alerts.record_mentions(
+                db, conversation_id, message["position"], recipients
+            )
         if body.reply_to_message_id is not None:
             chat_replies.record_reply(
                 db, conversation_id, message, original.get("sender_account")
@@ -302,13 +319,57 @@ def markdown_preview(value):
     value = re.sub(r"!?\[([^\[\]\n]*)\]\([^()\n]*\)", r"\1", value)
     for marker in ("`", "***", "___", "**", "__", "~~", "*", "_"):
         escaped = re.escape(marker)
-        value = re.sub(
-            rf"{escaped}([^\n{marker[0]}]+){escaped}", r"\1", value
-        )
+        value = re.sub(rf"{escaped}([^\n{marker[0]}]+){escaped}", r"\1", value)
     return " ".join(value.split())
 
 
-def install(app, path, directory, group_avatar_directory, current_session, clock):
+def validated_upload(file):
+    mime = file.content_type
+    if mime not in MIMES:
+        fail(415, "unsupported_media_type")
+    data = file.file.read(MAX_MEDIA + 1)
+    if not data or len(data) > MAX_MEDIA:
+        fail(413, "payload_too_large")
+    kind = MIMES[mime]
+    if kind == "image":
+        try:
+            with PILImage.open(io.BytesIO(data)) as image:
+                if (
+                    image.width * image.height > 16_000_000
+                    or image.format not in ("PNG", "JPEG", "WEBP")
+                    or PILImage.MIME[image.format] != mime
+                ):
+                    fail(415, "unsupported_media_type")
+                image.verify()
+        except (
+            UnidentifiedImageError,
+            OSError,
+            SyntaxError,
+            ValueError,
+            PILImage.DecompressionBombError,
+        ):
+            fail(415, "unsupported_media_type")
+    if (
+        (mime == "application/pdf" and not data.startswith(b"%PDF-"))
+        or (mime == "video/mp4" and data[4:8] != b"ftyp")
+        or (mime == "video/webm" and not data.startswith(b"\x1aE\xdf\xa3"))
+    ):
+        fail(415, "unsupported_media_type")
+    # Display metadata only; storage paths never contain supplied names.
+    filename = (
+        re.sub(
+            r"[\x00-\x1f\x7f]",
+            "_",
+            (file.filename or "file").replace("\\", "/").split("/")[-1],
+        )[:200]
+        or "file"
+    )
+    return kind, mime, filename, data
+
+
+def install(
+    app, path, directory, group_avatar_directory, current_session, clock, local_identity
+):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
 
@@ -334,13 +395,21 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
         },
     }
 
+    def submit_local(account, body, association):
+        local_id = (
+            local_identity()
+            if body.conversation and body.conversation.type == "group"
+            else None
+        )
+        return submit(path, account, body, clock, association, local_id=local_id)
+
     @app.post(
         "/messages",
         response_model=ChatMessage | AssociatedChatMessage,
         responses=association_responses,
     )
     def send(body: SendMessage, identity=identity_dep, association=association_dep):
-        return submit(path, identity["account"], body, clock, association)
+        return submit_local(identity["account"], body, association)
 
     @app.post(
         "/messages/attachments",
@@ -350,7 +419,7 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
     def attach(
         body: SendAttachment, identity=identity_dep, association=association_dep
     ):
-        return submit(path, identity["account"], body, clock, association)
+        return submit_local(identity["account"], body, association)
 
     @app.get(
         "/operations/{operation_id}",
@@ -642,46 +711,7 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
     ):
         if (target_account is None) == (conversation_id is None):
             fail(422, "validation_error")
-        mime = file.content_type
-        if mime not in MIMES:
-            fail(415, "unsupported_media_type")
-        data = file.file.read(MAX_MEDIA + 1)
-        if not data or len(data) > MAX_MEDIA:
-            fail(413, "payload_too_large")
-        kind = MIMES[mime]
-        if kind == "image":
-            try:
-                with PILImage.open(io.BytesIO(data)) as image:
-                    if (
-                        image.width * image.height > 16_000_000
-                        or image.format not in ("PNG", "JPEG", "WEBP")
-                        or PILImage.MIME[image.format] != mime
-                    ):
-                        fail(415, "unsupported_media_type")
-                    image.verify()
-            except (
-                UnidentifiedImageError,
-                OSError,
-                SyntaxError,
-                ValueError,
-                PILImage.DecompressionBombError,
-            ):
-                fail(415, "unsupported_media_type")
-        if (
-            (mime == "application/pdf" and not data.startswith(b"%PDF-"))
-            or (mime == "video/mp4" and data[4:8] != b"ftyp")
-            or (mime == "video/webm" and not data.startswith(b"\x1aE\xdf\xa3"))
-        ):
-            fail(415, "unsupported_media_type")
-        # Display metadata only; storage paths never contain supplied names.
-        filename = (
-            re.sub(
-                r"[\x00-\x1f\x7f]",
-                "_",
-                (file.filename or "file").replace("\\", "/").split("/")[-1],
-            )[:200]
-            or "file"
-        )
+        kind, mime, filename, data = validated_upload(file)
         mid = uuid.uuid4().hex
         directory.mkdir(parents=True, exist_ok=True)
         with connection(path, write=True) as db:
@@ -796,3 +826,5 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    return upload, metadata, download

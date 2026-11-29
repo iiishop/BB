@@ -7,6 +7,7 @@
 library;
 
 import 'conversation_models.dart';
+import 'send_capability.dart';
 
 export 'conversation_models.dart';
 
@@ -54,6 +55,7 @@ sealed class SystemMessageEvent {
     }
     return switch (json['type']) {
       'member.joined' => _parseMemberJoined(json),
+      'text' => const PlainSystemMessageEvent(),
       'group.renamed' => _parseGroupRenamed(json),
       _ => throw const FormatException('unsupported system event type'),
     };
@@ -76,6 +78,16 @@ sealed class SystemMessageEvent {
     }
     return GroupRenamedSystemEvent(oldName: oldName, newName: newName);
   }
+}
+
+class PlainSystemMessageEvent extends SystemMessageEvent {
+  const PlainSystemMessageEvent();
+
+  @override
+  String get type => 'text';
+
+  @override
+  Map<String, dynamic> toJson() => <String, dynamic>{'type': type};
 }
 
 class MemberJoinedSystemEvent extends SystemMessageEvent {
@@ -173,14 +185,16 @@ sealed class BodySendPart {
 
 /// An account selection in a send request. History contains its rendered text.
 class MentionSendPart extends BodySendPart {
-  const MentionSendPart(this.account);
+  const MentionSendPart(this.account, {this.userId});
 
   final String account;
+  final String? userId;
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
     'type': 'mention',
     'account': account,
+    'user_id': ?userId,
   };
 }
 
@@ -367,12 +381,14 @@ class ReplyQuote {
   const ReplyQuote({
     required this.messageId,
     required this.senderAccount,
+    this.senderId,
     required this.senderUsername,
     required this.preview,
   });
 
   final String messageId;
   final String? senderAccount;
+  final String? senderId;
   final String? senderUsername;
   final String preview;
 
@@ -397,6 +413,7 @@ class ReplyQuote {
     return ReplyQuote(
       messageId: messageId,
       senderAccount: senderAccount as String?,
+      senderId: json['sender_id'] as String?,
       senderUsername: senderUsername as String?,
       preview: preview,
     );
@@ -405,6 +422,7 @@ class ReplyQuote {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'message_id': messageId,
     'sender_account': senderAccount,
+    'sender_id': ?senderId,
     'sender_username': senderUsername,
     'preview': preview,
   };
@@ -529,6 +547,8 @@ class ChatMessage {
     required this.position,
     this.senderAccount = '',
     this.targetAccount = '',
+    this.senderId,
+    this.targetUserId,
     required this.createdAt,
     required this.kind,
     this.parts = const <MessagePart>[],
@@ -546,6 +566,9 @@ class ChatMessage {
   final int position;
   final String senderAccount;
   final String targetAccount;
+  final String? senderId;
+  final String? targetUserId;
+  String get senderKey => senderId ?? senderAccount;
   final DateTime createdAt;
   final ChatMessageKind kind;
   final List<MessagePart> parts;
@@ -575,6 +598,17 @@ class ChatMessage {
 
   ConversationRef resolveConversation(String selfAccount) =>
       conversation ?? ConversationRef.direct(senderAccount, targetAccount);
+
+  bool matchesSendTarget(String target) {
+    if (isGroup || target.startsWith('dm:')) {
+      if (conversation != null) return conversation!.id == target;
+      return isValidAccount(senderAccount) &&
+          isValidAccount(targetAccount) &&
+          senderAccount != targetAccount &&
+          ConversationRef.direct(senderAccount, targetAccount).id == target;
+    }
+    return targetAccount == target;
+  }
 
   void validateReader(
     String account, {
@@ -620,6 +654,8 @@ class ChatMessage {
       position: position,
       senderAccount: senderAccount,
       targetAccount: targetAccount,
+      senderId: senderId,
+      targetUserId: targetUserId,
       createdAt: createdAt,
       kind: kind,
       parts: parts,
@@ -634,12 +670,16 @@ class ChatMessage {
     );
   }
 
-  bool isMine(String selfAccount) => !isSystem && senderAccount == selfAccount;
+  bool isMine(String selfAccount, {String? selfUserId}) =>
+      !isSystem &&
+      (selfUserId != null && senderId != null
+          ? senderId == selfUserId
+          : senderAccount == selfAccount);
 
   bool isAttachmentKind(AttachmentKind kind) =>
       this.kind == ChatMessageKind.attachment && attachment?.kind == kind;
 
-  factory ChatMessage.fromJson(Object? json) {
+  factory ChatMessage.fromJson(Object? json, {ConversationRef? scope}) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('message must be an object');
     }
@@ -666,6 +706,13 @@ class ChatMessage {
     final DateTime timestamp = parsedTime.toUtc();
 
     final String? bodyFormat = parseBodyFormat(json, kind);
+    final Object? rawConversation = json['conversation'];
+    final ConversationRef? conversation = rawConversation == null
+        ? scope
+        : ConversationRef.fromJson(rawConversation);
+    if (scope != null && conversation != scope) {
+      throw const FormatException('message outside requested conversation');
+    }
 
     if (kind == ChatMessageKind.system) {
       if (json['mention_spans'] != null) {
@@ -677,9 +724,9 @@ class ChatMessage {
       if (json['reply_to'] != null) {
         throw const FormatException('system message cannot carry reply_to');
       }
-      final ConversationRef conversation = ConversationRef.fromJson(
-        json['conversation'],
-      );
+      if (conversation == null) {
+        throw const FormatException('system message missing conversation');
+      }
       final SystemMessageEvent system = SystemMessageEvent.fromJson(
         json['system'],
       );
@@ -699,20 +746,16 @@ class ChatMessage {
     }
 
     final Object? sender = json['sender_account'];
-    final Object? rawConversation = json['conversation'];
-    final ConversationRef? conversation = rawConversation == null
-        ? null
-        : ConversationRef.fromJson(rawConversation, requireGroup: true);
     final Object? senderUsername = json['sender_username'];
     final Object? target = json['target_account'];
     if (sender is! String) {
       throw const FormatException('message missing sender_account');
     }
-    if (conversation != null) {
-      if (senderUsername is! String) {
+    if (conversation?.isGroup == true) {
+      if (senderUsername is! String && json['sender_id'] == null) {
         throw const FormatException('group message missing sender_username');
       }
-    } else if (target is! String) {
+    } else if (target is! String && conversation == null) {
       throw const FormatException('message missing target_account');
     } else if (json['mention_spans'] != null) {
       throw const FormatException('direct message cannot carry mentions');
@@ -727,7 +770,9 @@ class ChatMessage {
       id: id,
       position: position,
       senderAccount: sender,
-      targetAccount: conversation != null ? '' : target as String,
+      targetAccount: target as String? ?? '',
+      senderId: json['sender_id'] as String?,
+      targetUserId: json['target_user_id'] as String?,
       createdAt: timestamp,
       kind: kind,
       parts: body.parts,
@@ -735,7 +780,7 @@ class ChatMessage {
       attachment: body.attachment,
       replyTo: replyTo,
       operationId: operationId as String?,
-      senderUsername: conversation != null ? senderUsername as String : null,
+      senderUsername: senderUsername as String?,
       conversation: conversation,
     );
   }
@@ -749,12 +794,14 @@ class UserPreview {
   const UserPreview({
     required this.id,
     required this.senderAccount,
+    this.senderId,
     required this.senderUsername,
     required this.previewBody,
   });
 
   final String id;
   final String senderAccount;
+  final String? senderId;
   final String senderUsername;
   final String previewBody;
 
@@ -775,6 +822,7 @@ class UserPreview {
     return UserPreview(
       id: id,
       senderAccount: sender,
+      senderId: json['sender_id'] as String?,
       senderUsername: name,
       previewBody: body,
     );
@@ -783,6 +831,7 @@ class UserPreview {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     'sender_account': senderAccount,
+    'sender_id': ?senderId,
     'sender_username': senderUsername,
     'preview_body': previewBody,
   };
@@ -796,11 +845,16 @@ class ChatUser {
     required this.avatarUrl,
     required this.avatarVersion,
     required this.presence,
+    this.userId,
+    this.conversation,
     this.lastContactAt,
     this.lastMessage,
   });
 
   final String account;
+  final String? userId;
+  final ConversationRef? conversation;
+  String get identityKey => userId ?? account;
   final String username;
   final String avatarUrl;
   final String avatarVersion;
@@ -828,6 +882,10 @@ class ChatUser {
         : null;
     return ChatUser(
       account: account,
+      userId: json['user_id'] as String?,
+      conversation: json['conversation'] == null
+          ? null
+          : ConversationRef.fromJson(json['conversation']),
       username: username,
       avatarUrl: avatarUrl,
       avatarVersion: avatarVersion,
@@ -841,6 +899,8 @@ class ChatUser {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'account': account,
+    'user_id': ?userId,
+    if (conversation != null) 'conversation': conversation!.toJson(),
     'username': username,
     'avatar_url': avatarUrl,
     'avatar_version': avatarVersion,
@@ -882,13 +942,15 @@ class MessagePage {
     required this.items,
     required this.nextPosition,
     required this.hasMore,
+    this.sendCapability,
   });
 
   final List<ChatMessage> items;
   final int nextPosition;
   final bool hasMore;
+  final SendCapability? sendCapability;
 
-  factory MessagePage.fromJson(Object? json) {
+  factory MessagePage.fromJson(Object? json, {ConversationRef? scope}) {
     if (json is! Map<String, dynamic> ||
         json['items'] is! List ||
         json['next_position'] is! int ||
@@ -897,10 +959,13 @@ class MessagePage {
     }
     return MessagePage(
       items: List<ChatMessage>.unmodifiable(
-        (json['items'] as List).map(ChatMessage.fromJson),
+        (json['items'] as List).map(
+          (item) => ChatMessage.fromJson(item, scope: scope),
+        ),
       ),
       nextPosition: json['next_position'] as int,
       hasMore: json['has_more'] as bool,
+      sendCapability: SendCapability.parseOptional(json['send_capability']),
     );
   }
 }
@@ -1017,7 +1082,7 @@ class MessageContextRecord {
     final Object? rawConversation = json['conversation'];
     final ConversationRef? conversation = rawConversation == null
         ? null
-        : ConversationRef.fromJson(rawConversation, requireGroup: true);
+        : ConversationRef.fromJson(rawConversation);
     if ((rawPeer == null && conversation == null) ||
         (rawPeer != null && rawPeer is! String)) {
       throw const FormatException('context target is invalid');
@@ -1692,6 +1757,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
       'position': message.position,
       'created_at': message.createdAt.toIso8601String(),
       'sender_account': message.senderAccount,
+      'sender_id': ?message.senderId,
       'sender_username': message.senderUsername ?? '',
       'conversation': message.conversation!.toJson(),
       'kind': message.kind.wire,
@@ -1710,6 +1776,11 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
     'position': message.position,
     'sender_account': message.senderAccount,
     'target_account': message.targetAccount,
+    'sender_id': ?message.senderId,
+    'target_user_id': ?message.targetUserId,
+    'sender_username': ?message.senderUsername,
+    if (message.conversation != null)
+      'conversation': message.conversation!.toJson(),
     'created_at': message.createdAt.toIso8601String(),
     'kind': message.kind.wire,
     'body_format': ?message.bodyFormat,
