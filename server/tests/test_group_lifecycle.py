@@ -16,7 +16,7 @@ from test_shared_chat import group_send, shared_list
 
 from bb_server.app import create_app
 from bb_server.avatars import default_version, identicon
-from bb_server.chat import AuthorizedGroupFile
+from bb_server.chat import AuthorizedChatFile
 from bb_server.storage import connection
 
 chat = test_chat.chat
@@ -885,14 +885,14 @@ def test_dissolve_racing_an_authorized_media_stream(chat, monkeypatch):
     )
 
     response_ready, resume = Event(), Event()
-    send = AuthorizedGroupFile.__call__
+    send = AuthorizedChatFile.__call__
 
     async def pause(response, *args):
         response_ready.set()
         assert await run_in_threadpool(resume.wait, 5)
         await send(response, *args)
 
-    monkeypatch.setattr(AuthorizedGroupFile, "__call__", pause)
+    monkeypatch.setattr(AuthorizedChatFile, "__call__", pause)
     endpoint = "/media/" + media_id
     with ThreadPoolExecutor(max_workers=1) as executor:
         inflight = executor.submit(api.get, endpoint, headers=member[1])

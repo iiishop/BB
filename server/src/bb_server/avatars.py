@@ -8,6 +8,7 @@ import os
 import re
 import uuid
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 from bb_auth_contract import ContractError
@@ -152,23 +153,40 @@ def write_avatar_files(directory: Path, png: bytes) -> tuple[str, str]:
     return name, version
 
 
-def replace_avatar(database: Path, directory: Path, account: str, png: bytes | None):
-    name = version = None
+@contextmanager
+def avatar_write(directory: Path):
+    """Clean up a staged avatar around the caller's database transaction."""
+    new = old = None
+
+    def stage(previous, png):
+        nonlocal old, new
+        old = previous
+        new, version = (
+            write_avatar_files(directory, png) if png is not None else (None, None)
+        )
+        return new, version
+
     try:
-        with connection(database, write=True) as db:
-            old = db.execute(
-                "SELECT avatar_path FROM users WHERE account=?", (account,)
-            ).fetchone()[0]
-            if png is not None:
-                name, version = write_avatar_files(directory, png)
-            db.execute(
-                "UPDATE users SET avatar_path=?,avatar_version=? WHERE account=?",
-                (name, version, account),
-            )
+        yield stage
     except BaseException:
-        remove_file(directory, name)
+        remove_file(directory, new)
         raise
     remove_file(directory, old)
+
+
+def replace_avatar(database: Path, directory: Path, account: str, png: bytes | None):
+    with avatar_write(directory) as stage, connection(database, write=True) as db:
+        old = db.execute(
+            "SELECT avatar_path FROM users WHERE account=? AND deleted_at IS NULL",
+            (account,),
+        ).fetchone()
+        if old is None:
+            raise ContractError(404, "not_found", "用户不存在")
+        name, version = stage(old[0], png)
+        db.execute(
+            "UPDATE users SET avatar_path=?,avatar_version=? WHERE account=?",
+            (name, version, account),
+        )
     return {
         "avatar_url": f"/avatars/{account}.png",
         "avatar_version": version or default_version(account),
@@ -187,7 +205,9 @@ def read_avatar(
         # Serialize file lookup/read with replacement so the old file cannot be
         # removed between the lookup and read, including across server workers.
         row = db.execute(
-            "SELECT avatar_path,avatar_version FROM users WHERE account=?", (account,)
+            """SELECT avatar_path,avatar_version FROM users
+            WHERE account=? AND deleted_at IS NULL""",
+            (account,),
         ).fetchone()
         if row is None:
             raise ContractError(404, "not_found", "用户不存在")
