@@ -22676,6 +22676,31 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$",
             "title": "Client Nonce"
           },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef"
+              }
+            ],
+            "title": "Target"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupSend"
+              },
+              {
+                "$ref": "#/components/schemas/DirectSend"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -22720,6 +22745,8 @@
           "id",
           "kind",
           "client_nonce",
+          "target",
+          "draft",
           "state",
           "error_code",
           "result"

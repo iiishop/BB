@@ -18,7 +18,7 @@ from .federation_chat import (
     PeerGroupSend,
     Position,
 )
-from .federation_directory import GroupRef
+from .federation_directory import GroupRef, UserRef
 
 DeliveryState = Literal[
     "pending", "sending", "uncertain", "confirmed", "cancelled", "failed"
@@ -46,6 +46,8 @@ class QueueId(FederationModel):
 class QueuedSend(QueueId):
     kind: Literal["group", "direct"]
     client_nonce: OperationId
+    target: GroupRef | UserRef
+    draft: GroupSend | DirectSend | None
     state: DeliveryState
     error_code: str | None
     result: DirectResult | FederatedGroupMessage | None

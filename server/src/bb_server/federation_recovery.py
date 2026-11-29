@@ -52,12 +52,23 @@ def _grant(row):
     )
 
 
-def _queued(row):
-    result_type = DirectResult if row["kind"] == "direct" else FederatedGroupMessage
+def _queued(row, *, draft_visible=True):
+    direct = row["kind"] == "direct"
+    result_type = DirectResult if direct else FederatedGroupMessage
+    draft_type = DirectSend if direct else GroupSend
+    target_type, target_field = (
+        (UserRef, "user_id") if direct else (GroupRef, "group_id")
+    )
     return QueuedSend(
         id=row["id"],
         kind=row["kind"],
         client_nonce=row["nonce"],
+        target=target_type.model_validate(
+            {"instance_id": row["target_instance"], target_field: row["target_id"]}
+        ),
+        draft=draft_type.model_validate_json(row["draft"])
+        if draft_visible and row["state"] == "pending" and row["draft"]
+        else None,
         state=row["state"],
         error_code=row["error_code"],
         result=result_type.model_validate_json(row["result"])
@@ -172,7 +183,22 @@ class Recovery:
                    ORDER BY sequence LIMIT ?""",
                 (viewer.user_id, body.after_sequence, body.limit + 1),
             ).fetchall()
-        items = [_queued(row) for row in rows[: body.limit]]
+        generations = {
+            target: self._generation(target)
+            for target in {
+                row["target_instance"]
+                for row in rows[: body.limit]
+                if row["state"] == "pending"
+            }
+        }
+        items = [
+            _queued(
+                row,
+                draft_visible=generations.get(row["target_instance"])
+                == row["generation"],
+            )
+            for row in rows[: body.limit]
+        ]
         return QueuePage(
             items=items,
             next_after_sequence=rows[len(items) - 1]["sequence"]
