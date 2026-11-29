@@ -23,22 +23,6 @@ class _PendingDirectSend {
   String errorMessage;
 }
 
-class _QueuedDirectView {
-  _QueuedDirectView({
-    required this.outboxId,
-    required this.clientNonce,
-    required this.text,
-    required this.state,
-    this.errorCode,
-  });
-
-  final String outboxId;
-  final String clientNonce;
-  final String text;
-  FederatedDeliveryState state;
-  String? errorCode;
-}
-
 /// Active cross-server 1:1 DM view backed by `/chat/federation/direct/*`,
 /// `/outbox/*`, and `/peers/access`.
 class FederatedDirectChatPage extends StatefulWidget {
@@ -77,8 +61,8 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   final TextEditingController _inputController = TextEditingController();
   final List<FederatedDirectMessage> _messages = <FederatedDirectMessage>[];
   final List<_PendingDirectSend> _pendingFailed = <_PendingDirectSend>[];
-  final Map<String, _QueuedDirectView> _queuedByNonce =
-      <String, _QueuedDirectView>{};
+  final Map<String, FederatedTrackedOutboxEntry> _queuedById =
+      <String, FederatedTrackedOutboxEntry>{};
 
   int? _nextBeforePosition;
   bool _loading = true;
@@ -127,23 +111,13 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   }
 
   void _restoreLocalDrafts() {
-    final List<Map<String, dynamic>> saved = widget.groups
+    final List<FederatedTrackedOutboxEntry> saved = widget.groups
         .outboxDraftsForTarget(
           kind: 'direct',
           targetStableKey: widget.peer.stableKey,
         );
-    for (final Map<String, dynamic> d in saved) {
-      final String? id = d['id'] as String?;
-      final String? nonce = d['client_nonce'] as String?;
-      final String? text = d['text'] as String?;
-      if (id != null && nonce != null && text != null) {
-        _queuedByNonce[nonce] = _QueuedDirectView(
-          outboxId: id,
-          clientNonce: nonce,
-          text: text,
-          state: FederatedDeliveryState.pending,
-        );
-      }
+    for (final FederatedTrackedOutboxEntry entry in saved) {
+      _queuedById[entry.id] = entry;
     }
   }
 
@@ -164,7 +138,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       _nextBeforePosition = null;
       _messages.clear();
       _pendingFailed.clear();
-      _queuedByNonce.clear();
+      _queuedById.clear();
       _inputController.clear();
     });
     widget.onMessagesChanged?.call();
@@ -201,87 +175,74 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       _paired = false;
       _inputController.clear();
       _pendingFailed.clear();
-      _queuedByNonce.clear();
+      _queuedById.clear();
     });
   }
 
   Future<void> _syncOutboxSafe() async {
+    if (!mounted || !_canSend) {
+      return;
+    }
+    final GroupService groups = widget.groups;
+    final String target = widget.peer.stableKey;
+    final identity = groups.session.identity;
     try {
-      int afterSeq = 0;
-      final Map<String, FederatedQueuedSend> seen =
-          <String, FederatedQueuedSend>{};
-      for (int p = 0; p < 15; p += 1) {
-        final FederatedQueuePage page = await widget.groups.listFederatedOutbox(
-          afterSequence: afterSeq,
-          limit: 20,
-        );
-        for (final FederatedQueuedSend item in page.items) {
-          seen[item.clientNonce] = item;
-        }
-        if (!page.hasMore || page.nextAfterSequence <= afterSeq) {
-          break;
-        }
-        afterSeq = page.nextAfterSequence;
-      }
-      if (!mounted || _peerDeleted) {
+      final FederatedOutboxSyncOutcome? outcome = await groups
+          .syncFederatedOutboxForTarget(
+            kind: 'direct',
+            targetStableKey: target,
+          );
+      if (!mounted ||
+          !_canSend ||
+          widget.groups != groups ||
+          widget.peer.stableKey != target ||
+          !groups.session.isCurrent(identity) ||
+          outcome == null) {
         return;
       }
-      bool addedConfirmed = false;
       setState(() {
-        for (final FederatedQueuedSend job in seen.values) {
-          if (job.kind != 'direct') {
-            continue;
+        _queuedById
+          ..clear()
+          ..addEntries(
+            outcome.activeEntries.map((entry) => MapEntry(entry.id, entry)),
+          );
+        for (final FederatedQueuedSend job in outcome.confirmedJobs) {
+          final message = job.resultDirectMessage;
+          if (message != null) {
+            _mergeMessages(<FederatedDirectMessage>[
+              message,
+            ], replaceWindow: false);
+            _pendingFailed.removeWhere(
+              (pending) => pending.clientNonce == job.clientNonce,
+            );
           }
-          final _QueuedDirectView? tracked = _queuedByNonce[job.clientNonce];
-          if (job.state == FederatedDeliveryState.confirmed &&
-              job.resultDirectMessage != null) {
-            final FederatedDirectMessage msg = job.resultDirectMessage!;
-            if (msg.sender == widget.peer || msg.recipient == widget.peer) {
-              _mergeMessages(<FederatedDirectMessage>[
-                msg,
-              ], replaceWindow: false);
-              _queuedByNonce.remove(job.clientNonce);
-              _pendingFailed.removeWhere(
-                (p) => p.clientNonce == job.clientNonce,
-              );
-              widget.groups.removeOutboxDraft(job.clientNonce);
-              addedConfirmed = true;
-            }
-          } else if (job.state == FederatedDeliveryState.cancelled) {
-            _queuedByNonce.remove(job.clientNonce);
-            widget.groups.removeOutboxDraft(job.clientNonce);
-          } else if (job.state == FederatedDeliveryState.failed) {
-            if (tracked != null) {
-              _queuedByNonce.remove(job.clientNonce);
-              widget.groups.removeOutboxDraft(job.clientNonce);
-              if (_paired &&
-                  !_pendingFailed.any(
-                    (f) => f.clientNonce == job.clientNonce,
-                  )) {
-                _pendingFailed.add(
-                  _PendingDirectSend(
-                    clientNonce: job.clientNonce,
-                    text: tracked.text,
-                    errorMessage: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
-                  ),
-                );
-              }
-            }
-          } else if (tracked != null) {
-            tracked.state = job.state;
-            tracked.errorCode = job.errorCode;
+        }
+        for (final FederatedTrackedOutboxEntry failed
+            in outcome.failedEntries) {
+          if (!_pendingFailed.any(
+            (pending) => pending.clientNonce == failed.clientNonce,
+          )) {
+            _pendingFailed.add(
+              _PendingDirectSend(
+                clientNonce: failed.clientNonce,
+                text: failed.text,
+                errorMessage: failed.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+              ),
+            );
           }
         }
       });
-      if (addedConfirmed) {
+      if (outcome.confirmedJobs.isNotEmpty) {
         widget.onMessagesChanged?.call();
       }
     } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
+      if (mounted &&
+          groups.session.isCurrent(identity) &&
+          failure.status == 401) {
         widget.onSessionExpired?.call();
       }
     } catch (_) {
-      // Keep current outbox UI intact when offline.
+      // The current queue stays visible if a refresh fails.
     }
   }
 
@@ -445,35 +406,24 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     );
   }
 
-  Future<void> _cancelQueued(_QueuedDirectView item) async {
+  Future<void> _cancelQueued(FederatedTrackedOutboxEntry item) async {
     try {
       final FederatedQueuedSend res = await widget.groups.cancelFederatedOutbox(
-        item.outboxId,
+        item.id,
       );
-      if (!mounted || _peerDeleted) {
+      if (!mounted || !_canSend) {
         return;
       }
-      setState(() {
-        if (res.state == FederatedDeliveryState.cancelled) {
-          _queuedByNonce.remove(item.clientNonce);
-          widget.groups.removeOutboxDraft(item.clientNonce);
-        } else if (res.state == FederatedDeliveryState.confirmed &&
-            res.resultDirectMessage != null) {
-          _mergeMessages(<FederatedDirectMessage>[
-            res.resultDirectMessage!,
-          ], replaceWindow: false);
-          _queuedByNonce.remove(item.clientNonce);
-          widget.groups.removeOutboxDraft(item.clientNonce);
-        } else {
-          item.state = res.state;
-        }
-      });
+      setState(() => _queuedById.remove(res.id));
     } on AuthFailure catch (failure) {
       if (!mounted || _peerDeleted) {
         return;
       }
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
+      } else if (failure.status == 409 || failure.status == 404) {
+        await _syncOutboxSafe();
+        _snack(failure.message);
       } else {
         _snack(failure.message);
       }
@@ -498,35 +448,33 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       if (!mounted) {
         return;
       }
-      if (_peerDeleted) {
-        widget.groups.removeOutboxDraft(clientNonce);
+      setState(() => _sending = false);
+      if (!_canSend) {
+        widget.groups.removeOutboxDraft(job.id);
+        return;
+      }
+      if (job.state == FederatedDeliveryState.failed) {
+        _recordPendingFailure(
+          clientNonce: clientNonce,
+          text: text,
+          message: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+          existingPending: existingPending,
+        );
         return;
       }
       setState(() {
         if (existingPending != null) {
           _pendingFailed.remove(existingPending);
         }
-        _sending = false;
-        if (job.state == FederatedDeliveryState.confirmed &&
-            job.resultDirectMessage != null) {
+        final message = job.resultDirectMessage;
+        if (message != null) {
           _mergeMessages(<FederatedDirectMessage>[
-            job.resultDirectMessage!,
+            message,
           ], replaceWindow: false);
-          _queuedByNonce.remove(clientNonce);
-          widget.groups.removeOutboxDraft(clientNonce);
           widget.onMessagesChanged?.call();
-        } else if (job.state == FederatedDeliveryState.cancelled) {
-          _queuedByNonce.remove(clientNonce);
-          widget.groups.removeOutboxDraft(clientNonce);
-        } else {
-          _queuedByNonce[clientNonce] = _QueuedDirectView(
-            outboxId: job.id,
-            clientNonce: clientNonce,
-            text: text,
-            state: job.state,
-            errorCode: job.errorCode,
-          );
         }
+        _queuedById.clear();
+        _restoreLocalDrafts();
       });
       await _syncOutboxSafe();
     } on AuthFailure catch (failure) {
@@ -608,7 +556,8 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
 
   @override
   Widget build(BuildContext context) {
-    final List<_QueuedDirectView> queuedList = _queuedByNonce.values.toList();
+    final List<FederatedTrackedOutboxEntry> queuedList = _queuedById.values
+        .toList();
     return Scaffold(
       backgroundColor: AppColors.paper,
       appBar: AppBar(
@@ -810,13 +759,12 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                       }
                       cursor -= _messages.length;
                       if (cursor < queuedList.length) {
-                        final _QueuedDirectView queued = queuedList[cursor];
+                        final FederatedTrackedOutboxEntry queued =
+                            queuedList[cursor];
                         return Align(
                           alignment: Alignment.centerRight,
                           child: Container(
-                            key: ValueKey<String>(
-                              'fed-dm-queued-${queued.outboxId}',
-                            ),
+                            key: ValueKey<String>('fed-dm-queued-${queued.id}'),
                             constraints: const BoxConstraints(maxWidth: 320),
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.all(12),
@@ -855,7 +803,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                                       const SizedBox(width: 8),
                                       TextButton(
                                         key: ValueKey<String>(
-                                          'fed-dm-cancel-${queued.outboxId}',
+                                          'fed-dm-cancel-${queued.id}',
                                         ),
                                         onPressed: () =>
                                             unawaited(_cancelQueued(queued)),
@@ -1015,26 +963,6 @@ class _PendingGroupSend {
   String errorMessage;
 }
 
-class _QueuedGroupView {
-  _QueuedGroupView({
-    required this.outboxId,
-    required this.clientNonce,
-    required this.text,
-    this.replyTo,
-    required this.mentions,
-    required this.state,
-    this.errorCode,
-  });
-
-  final String outboxId;
-  final String clientNonce;
-  final String text;
-  final String? replyTo;
-  final List<FederatedUserRef> mentions;
-  FederatedDeliveryState state;
-  String? errorCode;
-}
-
 /// Active cross-server group chat view backed by `/chat/federation/groups/*`,
 /// `/outbox/*`, `/groups/sessions`, `/groups/cached-history`, and `/groups/media`.
 class FederatedGroupChatPage extends StatefulWidget {
@@ -1080,8 +1008,8 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   final TextEditingController _inputController = TextEditingController();
   final List<FederatedGroupMessage> _messages = <FederatedGroupMessage>[];
   final List<_PendingGroupSend> _pendingFailed = <_PendingGroupSend>[];
-  final Map<String, _QueuedGroupView> _queuedByNonce =
-      <String, _QueuedGroupView>{};
+  final Map<String, FederatedTrackedOutboxEntry> _queuedById =
+      <String, FederatedTrackedOutboxEntry>{};
   final Map<String, FederatedGroupMember> _membersByKey =
       <String, FederatedGroupMember>{};
 
@@ -1101,6 +1029,8 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   String? _error;
   String? _resolvedLocalInstanceId;
   Timer? _pollTimer;
+
+  bool get _canQueue => !_revoked && _sendAccess.allowsInput;
 
   String? get _effectiveLocalInstanceId =>
       widget.localInstanceId ??
@@ -1160,27 +1090,13 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   void _restoreLocalDrafts() {
-    final List<Map<String, dynamic>> saved = widget.groups
+    final List<FederatedTrackedOutboxEntry> saved = widget.groups
         .outboxDraftsForTarget(
           kind: 'group',
           targetStableKey: widget.group.stableKey,
         );
-    for (final Map<String, dynamic> d in saved) {
-      final String? id = d['id'] as String?;
-      final String? nonce = d['client_nonce'] as String?;
-      final String? text = d['text'] as String?;
-      if (id != null && nonce != null && text != null) {
-        _queuedByNonce[nonce] = _QueuedGroupView(
-          outboxId: id,
-          clientNonce: nonce,
-          text: text,
-          replyTo: d['reply_to'] as String?,
-          mentions:
-              (d['mentions'] as List<FederatedUserRef>?) ??
-              const <FederatedUserRef>[],
-          state: FederatedDeliveryState.pending,
-        );
-      }
+    for (final FederatedTrackedOutboxEntry entry in saved) {
+      _queuedById[entry.id] = entry;
     }
   }
 
@@ -1195,7 +1111,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       _replyTarget = null;
       _selectedMentions.clear();
       _pendingFailed.clear();
-      _queuedByNonce.clear();
+      _queuedById.clear();
     });
   }
 
@@ -1286,77 +1202,63 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   }
 
   Future<void> _syncOutboxSafe() async {
+    if (!mounted || !_canQueue) {
+      return;
+    }
+    final GroupService groups = widget.groups;
+    final String target = widget.group.stableKey;
+    final identity = groups.session.identity;
     try {
-      int afterSeq = 0;
-      final Map<String, FederatedQueuedSend> seen =
-          <String, FederatedQueuedSend>{};
-      for (int p = 0; p < 15; p += 1) {
-        final FederatedQueuePage page = await widget.groups.listFederatedOutbox(
-          afterSequence: afterSeq,
-          limit: 20,
-        );
-        for (final FederatedQueuedSend item in page.items) {
-          seen[item.clientNonce] = item;
-        }
-        if (!page.hasMore || page.nextAfterSequence <= afterSeq) {
-          break;
-        }
-        afterSeq = page.nextAfterSequence;
-      }
-      if (!mounted) {
+      final FederatedOutboxSyncOutcome? outcome = await groups
+          .syncFederatedOutboxForTarget(kind: 'group', targetStableKey: target);
+      if (!mounted ||
+          !_canQueue ||
+          widget.groups != groups ||
+          widget.group.stableKey != target ||
+          !groups.session.isCurrent(identity) ||
+          outcome == null) {
         return;
       }
       setState(() {
-        for (final FederatedQueuedSend job in seen.values) {
-          if (job.kind != 'group') {
-            continue;
+        _queuedById
+          ..clear()
+          ..addEntries(
+            outcome.activeEntries.map((entry) => MapEntry(entry.id, entry)),
+          );
+        for (final FederatedQueuedSend job in outcome.confirmedJobs) {
+          final message = job.resultGroupMessage;
+          if (message != null) {
+            _upsertMessage(message);
+            _pendingFailed.removeWhere(
+              (pending) => pending.clientNonce == job.clientNonce,
+            );
           }
-          final _QueuedGroupView? tracked = _queuedByNonce[job.clientNonce];
-          if (job.state == FederatedDeliveryState.confirmed &&
-              job.resultGroupMessage != null) {
-            final FederatedGroupMessage msg = job.resultGroupMessage!;
-            if (tracked != null) {
-              _upsertMessage(msg);
-              _queuedByNonce.remove(job.clientNonce);
-              _pendingFailed.removeWhere(
-                (p) => p.clientNonce == job.clientNonce,
-              );
-              widget.groups.removeOutboxDraft(job.clientNonce);
-            }
-          } else if (job.state == FederatedDeliveryState.cancelled) {
-            _queuedByNonce.remove(job.clientNonce);
-            widget.groups.removeOutboxDraft(job.clientNonce);
-          } else if (job.state == FederatedDeliveryState.failed) {
-            if (tracked != null) {
-              _queuedByNonce.remove(job.clientNonce);
-              widget.groups.removeOutboxDraft(job.clientNonce);
-              if (_sendAccess.allowsInput &&
-                  !_pendingFailed.any(
-                    (f) => f.clientNonce == job.clientNonce,
-                  )) {
-                _pendingFailed.add(
-                  _PendingGroupSend(
-                    clientNonce: job.clientNonce,
-                    text: tracked.text,
-                    replyTo: tracked.replyTo,
-                    mentions: tracked.mentions,
-                    errorMessage: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
-                  ),
-                );
-              }
-            }
-          } else if (tracked != null) {
-            tracked.state = job.state;
-            tracked.errorCode = job.errorCode;
+        }
+        for (final FederatedTrackedOutboxEntry failed
+            in outcome.failedEntries) {
+          if (!_pendingFailed.any(
+            (pending) => pending.clientNonce == failed.clientNonce,
+          )) {
+            _pendingFailed.add(
+              _PendingGroupSend(
+                clientNonce: failed.clientNonce,
+                text: failed.text,
+                replyTo: failed.replyTo,
+                mentions: failed.mentions,
+                errorMessage: failed.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+              ),
+            );
           }
         }
       });
     } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
+      if (mounted &&
+          groups.session.isCurrent(identity) &&
+          failure.status == 401) {
         widget.onSessionExpired?.call();
       }
     } catch (_) {
-      // Quiet sync error keeps current queued view intact.
+      // The current queue stays visible if a refresh fails.
     }
   }
 
@@ -1397,6 +1299,9 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       return;
     }
     await _syncOutboxSafe();
+    if (!mounted || _revoked) {
+      return;
+    }
     if (_sendAccess == FederatedSendAccess.unpaired) {
       setState(() => _loading = false);
       return;
@@ -1530,7 +1435,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   Future<void> _pollNewer() async {
     await _refreshRemoteSessionAccessSafe();
     await _syncOutboxSafe();
-    if (_revoked || _sendAccess == FederatedSendAccess.unpaired) {
+    if (!mounted || _revoked || _sendAccess == FederatedSendAccess.unpaired) {
       return;
     }
     try {
@@ -1691,7 +1596,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       _loadingOlder = false;
       _messages.clear();
       _membersByKey.clear();
-      _queuedByNonce.clear();
+      _queuedById.clear();
       _pendingFailed.clear();
       _replyTarget = null;
       _selectedMentions.clear();
@@ -1743,33 +1648,24 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     );
   }
 
-  Future<void> _cancelQueued(_QueuedGroupView item) async {
+  Future<void> _cancelQueued(FederatedTrackedOutboxEntry item) async {
     try {
       final FederatedQueuedSend res = await widget.groups.cancelFederatedOutbox(
-        item.outboxId,
+        item.id,
       );
-      if (!mounted) {
+      if (!mounted || !_canQueue) {
         return;
       }
-      setState(() {
-        if (res.state == FederatedDeliveryState.cancelled) {
-          _queuedByNonce.remove(item.clientNonce);
-          widget.groups.removeOutboxDraft(item.clientNonce);
-        } else if (res.state == FederatedDeliveryState.confirmed &&
-            res.resultGroupMessage != null) {
-          _upsertMessage(res.resultGroupMessage!);
-          _queuedByNonce.remove(item.clientNonce);
-          widget.groups.removeOutboxDraft(item.clientNonce);
-        } else {
-          item.state = res.state;
-        }
-      });
+      setState(() => _queuedById.remove(res.id));
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
       }
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
+      } else if (failure.status == 409 || failure.status == 404) {
+        await _syncOutboxSafe();
+        _snack(failure.message);
       } else {
         _snack(failure.message);
       }
@@ -1798,30 +1694,32 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
       if (!mounted) {
         return;
       }
+      setState(() => _sending = false);
+      if (!_canQueue) {
+        widget.groups.removeOutboxDraft(job.id);
+        return;
+      }
+      if (job.state == FederatedDeliveryState.failed) {
+        _recordPendingFailure(
+          clientNonce: clientNonce,
+          text: text,
+          replyTo: replyTo,
+          mentions: mentions,
+          message: job.errorCode ?? '发送失败，可点击重试使用相同 nonce 重发',
+          existingPending: existingPending,
+        );
+        return;
+      }
       setState(() {
         if (existingPending != null) {
           _pendingFailed.remove(existingPending);
         }
-        _sending = false;
-        if (job.state == FederatedDeliveryState.confirmed &&
-            job.resultGroupMessage != null) {
-          _upsertMessage(job.resultGroupMessage!);
-          _queuedByNonce.remove(clientNonce);
-          widget.groups.removeOutboxDraft(clientNonce);
-        } else if (job.state == FederatedDeliveryState.cancelled) {
-          _queuedByNonce.remove(clientNonce);
-          widget.groups.removeOutboxDraft(clientNonce);
-        } else {
-          _queuedByNonce[clientNonce] = _QueuedGroupView(
-            outboxId: job.id,
-            clientNonce: clientNonce,
-            text: text,
-            replyTo: replyTo,
-            mentions: mentions,
-            state: job.state,
-            errorCode: job.errorCode,
-          );
+        final message = job.resultGroupMessage;
+        if (message != null) {
+          _upsertMessage(message);
         }
+        _queuedById.clear();
+        _restoreLocalDrafts();
       });
       await _syncOutboxSafe();
     } on AuthFailure catch (failure) {
@@ -2196,7 +2094,8 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
 
   @override
   Widget build(BuildContext context) {
-    final List<_QueuedGroupView> queuedList = _queuedByNonce.values.toList();
+    final List<FederatedTrackedOutboxEntry> queuedList = _queuedById.values
+        .toList();
     final bool canCompose = !_revoked && _sendAccess.allowsInput;
     return Scaffold(
       backgroundColor: AppColors.paper,
@@ -2612,11 +2511,10 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                       }
                       cursor -= _messages.length;
                       if (cursor < queuedList.length) {
-                        final _QueuedGroupView queued = queuedList[cursor];
+                        final FederatedTrackedOutboxEntry queued =
+                            queuedList[cursor];
                         return Container(
-                          key: ValueKey<String>(
-                            'fed-gm-queued-${queued.outboxId}',
-                          ),
+                          key: ValueKey<String>('fed-gm-queued-${queued.id}'),
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -2648,7 +2546,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
                                       FederatedDeliveryState.pending)
                                     TextButton(
                                       key: ValueKey<String>(
-                                        'fed-gm-cancel-${queued.outboxId}',
+                                        'fed-gm-cancel-${queued.id}',
                                       ),
                                       onPressed: () =>
                                           unawaited(_cancelQueued(queued)),

@@ -601,12 +601,58 @@ enum FederatedSendAccess {
   }
 }
 
+class FederatedOutboxDraft {
+  const FederatedOutboxDraft({
+    required this.text,
+    this.replyTo,
+    this.mentions = const <FederatedUserRef>[],
+  });
+
+  final String text;
+  final String? replyTo;
+  final List<FederatedUserRef> mentions;
+
+  factory FederatedOutboxDraft.fromJson(
+    Object? json, {
+    required String kind,
+    required String clientNonce,
+    required String targetStableKey,
+  }) {
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('outbox draft must be an object');
+    }
+    final String draftTarget = kind == 'direct'
+        ? FederatedUserRef.fromJson(json['peer']).stableKey
+        : FederatedGroupRef.fromJson(json['group']).stableKey;
+    if (json['client_nonce'] != clientNonce || draftTarget != targetStableKey) {
+      throw const FormatException('outbox draft does not match its job');
+    }
+    final String text = _requireNonEmptyString(json['text'], 'text');
+    if (kind == 'direct') {
+      return FederatedOutboxDraft(text: text);
+    }
+    final Object? rawMentions = json['mentions'];
+    if (rawMentions is! List<dynamic>) {
+      throw const FormatException('outbox group mentions must be a list');
+    }
+    return FederatedOutboxDraft(
+      text: text,
+      replyTo: _optionalNonEmptyString(json['reply_to'], 'reply_to'),
+      mentions: List<FederatedUserRef>.unmodifiable(
+        rawMentions.map(FederatedUserRef.fromJson),
+      ),
+    );
+  }
+}
+
 class FederatedQueuedSend {
   const FederatedQueuedSend({
     required this.id,
     required this.kind,
     required this.clientNonce,
+    required this.targetStableKey,
     required this.state,
+    this.draft,
     this.errorCode,
     this.resultDirectMessage,
     this.resultGroupMessage,
@@ -615,10 +661,15 @@ class FederatedQueuedSend {
   final String id;
   final String kind; // 'group' | 'direct'
   final String clientNonce;
+  final String targetStableKey;
+  final FederatedOutboxDraft? draft;
   final FederatedDeliveryState state;
   final String? errorCode;
   final FederatedDirectMessage? resultDirectMessage;
   final FederatedGroupMessage? resultGroupMessage;
+
+  bool matchesTarget({required String kind, required String targetStableKey}) =>
+      this.kind == kind && this.targetStableKey == targetStableKey;
 
   factory FederatedQueuedSend.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -632,6 +683,22 @@ class FederatedQueuedSend {
     if (kind != 'group' && kind != 'direct') {
       throw const FormatException('queued send kind invalid');
     }
+    final String targetKey = kind == 'direct'
+        ? FederatedUserRef.fromJson(json['target']).stableKey
+        : FederatedGroupRef.fromJson(json['target']).stableKey;
+    final String nonce = _requireNonEmptyString(
+      json['client_nonce'],
+      'client_nonce',
+    );
+    final Object? rawDraft = json['draft'];
+    final FederatedOutboxDraft? draft = rawDraft == null
+        ? null
+        : FederatedOutboxDraft.fromJson(
+            rawDraft,
+            kind: kind,
+            clientNonce: nonce,
+            targetStableKey: targetKey,
+          );
     final Object? rawResult = json['result'];
     FederatedDirectMessage? directResult;
     FederatedGroupMessage? groupResult;
@@ -648,7 +715,9 @@ class FederatedQueuedSend {
     return FederatedQueuedSend(
       id: id,
       kind: kind,
-      clientNonce: _requireNonEmptyString(json['client_nonce'], 'client_nonce'),
+      clientNonce: nonce,
+      targetStableKey: targetKey,
+      draft: draft,
       state: FederatedDeliveryState.fromWire(json['state']),
       errorCode: json['error_code'] is String
           ? json['error_code'] as String
@@ -657,6 +726,42 @@ class FederatedQueuedSend {
       resultGroupMessage: groupResult,
     );
   }
+}
+
+class FederatedTrackedOutboxEntry {
+  const FederatedTrackedOutboxEntry({
+    required this.id,
+    required this.kind,
+    required this.targetStableKey,
+    required this.clientNonce,
+    required this.text,
+    required this.state,
+    this.replyTo,
+    this.mentions = const <FederatedUserRef>[],
+    this.errorCode,
+  });
+
+  final String id;
+  final String kind;
+  final String targetStableKey;
+  final String clientNonce;
+  final String text;
+  final String? replyTo;
+  final List<FederatedUserRef> mentions;
+  final FederatedDeliveryState state;
+  final String? errorCode;
+}
+
+class FederatedOutboxSyncOutcome {
+  const FederatedOutboxSyncOutcome({
+    required this.activeEntries,
+    required this.confirmedJobs,
+    required this.failedEntries,
+  });
+
+  final List<FederatedTrackedOutboxEntry> activeEntries;
+  final List<FederatedQueuedSend> confirmedJobs;
+  final List<FederatedTrackedOutboxEntry> failedEntries;
 }
 
 class FederatedQueuePage {

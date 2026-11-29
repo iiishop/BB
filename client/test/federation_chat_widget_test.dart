@@ -338,6 +338,7 @@ class _Stage3MockServer {
       final String kind = body!['kind'] as String;
       final Map<String, dynamic> msgPayload =
           body['message'] as Map<String, dynamic>;
+      final Object? target = msgPayload[kind == 'direct' ? 'peer' : 'group'];
       final String clientNonce = msgPayload['client_nonce'] as String;
       if (kind == 'direct') {
         directSendCalls.add(msgPayload);
@@ -378,6 +379,7 @@ class _Stage3MockServer {
 
       for (final Map<String, dynamic> existing in outboxJobs) {
         if (existing['kind'] == kind &&
+            jsonEncode(existing['target']) == jsonEncode(target) &&
             existing['client_nonce'] == clientNonce) {
           await _json(request, 202, existing);
           return;
@@ -388,23 +390,24 @@ class _Stage3MockServer {
       final String id = _outboxSeq.toString().padLeft(32, '0');
       final bool pending = queueNextAsPending;
       queueNextAsPending = false;
-      final Map<String, dynamic> sendObj = pending
-          ? <String, dynamic>{
-              'id': id,
-              'kind': kind,
-              'client_nonce': clientNonce,
-              'state': 'pending',
-              'error_code': null,
-              'result': null,
-            }
-          : <String, dynamic>{
-              'id': id,
-              'kind': kind,
-              'client_nonce': clientNonce,
-              'state': 'confirmed',
-              'error_code': null,
-              'result': _confirmOutboxPayload(kind, msgPayload),
-            };
+      final Map<String, dynamic> sendObj = <String, dynamic>{
+        'id': id,
+        'kind': kind,
+        'client_nonce': clientNonce,
+        'target': target,
+        'draft': pending
+            ? <String, dynamic>{
+                if (kind == 'group') ...<String, dynamic>{
+                  'reply_to': null,
+                  'mentions': <Object>[],
+                },
+                ...msgPayload,
+              }
+            : null,
+        'state': pending ? 'pending' : 'confirmed',
+        'error_code': null,
+        'result': pending ? null : _confirmOutboxPayload(kind, msgPayload),
+      };
       _outboxPayloadById[id] = msgPayload;
       outboxJobs.add(sendObj);
       await _json(request, 202, sendObj);
@@ -419,9 +422,8 @@ class _Stage3MockServer {
             final Map<String, dynamic> payload =
                 _outboxPayloadById[job['id'] as String]!;
             outboxJobs[i] = <String, dynamic>{
-              'id': job['id'],
-              'kind': job['kind'],
-              'client_nonce': job['client_nonce'],
+              ...job,
+              'draft': null,
               'state': 'confirmed',
               'error_code': null,
               'result': _confirmOutboxPayload(job['kind'] as String, payload),
@@ -443,6 +445,7 @@ class _Stage3MockServer {
         if (outboxJobs[i]['id'] == targetId) {
           outboxJobs[i] = <String, dynamic>{
             ...outboxJobs[i],
+            'draft': null,
             'state': 'cancelled',
           };
           await _json(request, 200, outboxJobs[i]);
@@ -1063,6 +1066,78 @@ void main() {
         await _settle(tester, rounds: 4);
       },
     );
+
+    for (final bool direct in <bool>[true, false]) {
+      testWidgets(
+        'Stage 4 ${direct ? 'direct' : 'group'} outbox survives client reopen',
+        (WidgetTester tester) async {
+          await tester.binding.setSurfaceSize(const Size(390, 844));
+          final GroupService reopened = GroupService(
+            api: groups.api,
+            session: groups.session,
+            avatarCache: AvatarCache(),
+          );
+          const FederatedGroupRef group = FederatedGroupRef(
+            instanceId: _peerBInstanceId,
+            groupId: _remoteGroupId,
+          );
+          const String text = '重开后取消';
+          Future<FederatedQueuedSend> enqueue({required bool decoy}) {
+            server.queueNextAsPending = true;
+            return direct
+                ? groups.enqueueFederatedDirectOutbox(
+                    peer: decoy
+                        ? const FederatedUserRef(
+                            instanceId: _peerBInstanceId,
+                            userId: 'b0000000000000000000000000000002',
+                          )
+                        : _remotePeer,
+                    clientNonce: 'cold',
+                    text: decoy ? '另一会话' : text,
+                  )
+                : groups.enqueueFederatedGroupOutbox(
+                    group: decoy
+                        ? const FederatedGroupRef(
+                            instanceId: _peerBInstanceId,
+                            groupId: 'group:cccccccccccccccccccccccccccccccc',
+                          )
+                        : group,
+                    clientNonce: 'cold',
+                    text: decoy ? '另一会话' : text,
+                  );
+          }
+
+          final FederatedQueuedSend? job = await tester.runAsync(() async {
+            await enqueue(decoy: true);
+            return enqueue(decoy: false);
+          });
+          expect(job!.state, FederatedDeliveryState.pending);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: direct
+                  ? FederatedDirectChatPage(groups: reopened, peer: _remotePeer)
+                  : FederatedGroupChatPage(
+                      groups: reopened,
+                      group: group,
+                      name: '潮汐自习室',
+                      localInstanceId: _localInstanceId,
+                    ),
+            ),
+          );
+          await _settle(tester);
+          expect(find.text(text), findsOneWidget);
+          expect(find.text('另一会话'), findsNothing);
+          await tester.tap(find.text('取消排队'));
+          await _settle(tester);
+          expect(server.outboxCancelCalls.single['id'], job.id);
+          expect(find.text(text), findsNothing);
+          expect(server.outboxJobs.first['state'], 'pending');
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _settle(tester, rounds: 4);
+        },
+      );
+    }
 
     testWidgets(
       'Stage 4 outbox queues (202), cancels pending without duplicate, and confirms on sync',
