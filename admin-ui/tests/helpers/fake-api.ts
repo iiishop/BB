@@ -6,9 +6,15 @@ import type {
   AdminTask,
   CurrentTask,
   CurrentUpdate,
+  FederationBindingEvents,
+  FederationStatus,
+  InstanceBinding,
+  PeerQueueCounts,
+  PeerSelector,
   HomeMetrics,
   ManualVerification,
   PublicConfig,
+  SignedInvitation,
   UpdateCheck,
   UpdatePlan,
   UpdateTask,
@@ -86,6 +92,42 @@ export function makePlan(overrides: Partial<ActionPlan> = {}): ActionPlan {
   };
 }
 
+export function makeInstanceBinding(overrides: Partial<InstanceBinding> = {}): InstanceBinding {
+  return {
+    identity: {
+      instance_id: '1'.repeat(64),
+      public_key: '2'.repeat(64),
+    },
+    domain: 'alpha.bb.test',
+    revision: 1,
+    ...overrides,
+  };
+}
+
+export function makeFederationStatus(overrides: Partial<FederationStatus> = {}): FederationStatus {
+  const binding = makeInstanceBinding();
+  return {
+    identity: binding.identity,
+    binding,
+    peers: [],
+    ...overrides,
+  };
+}
+
+export function makeSignedInvitation(overrides: Partial<SignedInvitation> = {}): SignedInvitation {
+  const issuer = makeInstanceBinding();
+  return {
+    payload: {
+      invite_id: '3'.repeat(64),
+      issuer,
+      recipient_id: '4'.repeat(64),
+      expires_at: 4_102_444_800,
+    },
+    signature: '5'.repeat(128),
+    ...overrides,
+  };
+}
+
 export class FakeApi implements AdminApi {
   private configSnapshot = CONFIG;
   sessionResult: () => Promise<AdminSession> = async () => SESSION;
@@ -111,6 +153,36 @@ export class FakeApi implements AdminApi {
   }));
   authorizeResult: () => Promise<AdminTask> = async () =>
     makeTask({ seq: 2, stage: 'verifying', classification: 'running', allowed_actions: [] });
+  federationStatusResult: () => Promise<FederationStatus> = async () => makeFederationStatus();
+  federationEventsResult: (
+    afterSequence: number,
+    limit: number,
+  ) => Promise<FederationBindingEvents> = async (afterSequence) => ({
+    items: [],
+    next_after_sequence: afterSequence,
+    has_more: false,
+  });
+  bindFederationResult: (expectedRevision: number, domain: string) => Promise<InstanceBinding> =
+    async (expectedRevision, domain) =>
+      makeInstanceBinding({ domain, revision: expectedRevision + 1 });
+  inviteFederationResult: () => Promise<SignedInvitation> = async () => makeSignedInvitation();
+  confirmFederationResult: () => Promise<InstanceBinding> = async () =>
+    makeInstanceBinding({
+      identity: { instance_id: '6'.repeat(64), public_key: '7'.repeat(64) },
+      domain: 'beta.bb.test',
+      revision: 1,
+    });
+  refreshFederationResult: (domain: string, instanceId: string) => Promise<InstanceBinding> =
+    async (domain, instanceId) =>
+      makeInstanceBinding({
+        identity: { instance_id: instanceId, public_key: '7'.repeat(64) },
+        domain,
+        revision: 2,
+      });
+  federationQueueCountsResult: () => Promise<PeerQueueCounts> = async () => ({ peers: [] });
+  unpairFederationResult: (instanceId: string) => Promise<PeerSelector> = async (instanceId) => ({
+    instance_id: instanceId,
+  });
 
   calls = {
     login: [] as unknown[][],
@@ -125,6 +197,14 @@ export class FakeApi implements AdminApi {
     currentTask: 0,
     authorizeTask: [] as unknown[][],
     subscribeTask: [] as unknown[][],
+    getFederationStatus: 0,
+    getFederationEvents: [] as unknown[][],
+    bindFederationDomain: [] as unknown[][],
+    inviteFederationPeer: [] as unknown[][],
+    confirmFederationInvitation: [] as unknown[][],
+    refreshFederationPeer: [] as unknown[][],
+    getFederationQueueCounts: 0,
+    unpairFederationPeer: [] as unknown[][],
   };
 
   lastStream: { taskId: string; afterSeq: number; handlers: TaskStreamHandlers } | null = null;
@@ -204,5 +284,47 @@ export class FakeApi implements AdminApi {
     return () => {
       this.streamClose();
     };
+  });
+
+  getFederationStatus = vi.fn(async () => {
+    this.calls.getFederationStatus += 1;
+    return this.federationStatusResult();
+  });
+
+  getFederationEvents = vi.fn(async (afterSequence = 0, limit = 50) => {
+    this.calls.getFederationEvents.push([afterSequence, limit]);
+    return this.federationEventsResult(afterSequence, limit);
+  });
+
+  bindFederationDomain = vi.fn(async (expectedRevision: number, domain: string) => {
+    this.calls.bindFederationDomain.push([expectedRevision, domain]);
+    return this.bindFederationResult(expectedRevision, domain);
+  });
+
+  inviteFederationPeer = vi.fn(async (domain: string, instanceId: string) => {
+    this.calls.inviteFederationPeer.push([domain, instanceId]);
+    return this.inviteFederationResult();
+  });
+
+  confirmFederationInvitation = vi.fn(
+    async (invitation: SignedInvitation, issuerDomain?: string | null) => {
+      this.calls.confirmFederationInvitation.push([invitation, issuerDomain]);
+      return this.confirmFederationResult();
+    },
+  );
+
+  refreshFederationPeer = vi.fn(async (domain: string, instanceId: string) => {
+    this.calls.refreshFederationPeer.push([domain, instanceId]);
+    return this.refreshFederationResult(domain, instanceId);
+  });
+
+  getFederationQueueCounts = vi.fn(async () => {
+    this.calls.getFederationQueueCounts += 1;
+    return this.federationQueueCountsResult();
+  });
+
+  unpairFederationPeer = vi.fn(async (instanceId: string) => {
+    this.calls.unpairFederationPeer.push([instanceId]);
+    return this.unpairFederationResult(instanceId);
   });
 }

@@ -102,7 +102,7 @@ def create_group_conversation(db, owner, group_number, name, description, create
 def set_group_membership(db, conversation_id, account, active, occurred_at):
     """Persist a membership epoch and publish its cache/sync boundary once."""
     group = db.execute(
-        """SELECT g.owner,g.status,c.last_position FROM chat_groups g
+        """SELECT g.owner,g.status,g.federation_owner_instance,c.last_position FROM chat_groups g
         JOIN chat_conversations c ON c.id=g.conversation_id WHERE g.conversation_id=?""",
         (conversation_id,),
     ).fetchone()
@@ -112,7 +112,12 @@ def set_group_membership(db, conversation_id, account, active, occurred_at):
         raise ContractError(409, "group_unavailable", "group_unavailable")
     if active:
         require_active_account(db, account)
-    if not active and account == group["owner"] and group["status"] == "active":
+    if (
+        not active
+        and account == group["owner"]
+        and group["status"] == "active"
+        and group["federation_owner_instance"] is None
+    ):
         raise ContractError(403, "forbidden", "forbidden")
     prior = db.execute(
         "SELECT * FROM chat_group_members WHERE conversation_id=? AND account=?",
@@ -144,14 +149,18 @@ def set_group_membership(db, conversation_id, account, active, occurred_at):
     return True
 
 
-def append_entry(
-    db, conversation_id, fields, created_at, *, direct_accounts=None, media_ids=()
-):
-    position = db.execute(
+def next_position(db, conversation_id):
+    return db.execute(
         """UPDATE chat_conversations SET last_position=last_position+1
         WHERE id=? RETURNING last_position""",
         (conversation_id,),
     ).fetchone()[0]
+
+
+def append_entry(
+    db, conversation_id, fields, created_at, *, direct_accounts=None, media_ids=()
+):
+    position = next_position(db, conversation_id)
     item = {
         "id": uuid.uuid4().hex,
         "position": position,

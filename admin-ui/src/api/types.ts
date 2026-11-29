@@ -1,4 +1,4 @@
-// Wire types mirrored from server/contract/admin-openapi.json.
+// Wire types mirrored from server/contract/admin-openapi.json (contract 1.3.0).
 // tests/wire-contract.test.ts fails if these drift from the machine contract.
 // Do not add frontend-only semantics here; server DTOs are authoritative.
 
@@ -229,6 +229,79 @@ export interface ApiErrorBody {
 /** Request body for the stage B authorization-resume seam (B/C addendum). */
 export interface TaskAuthorizationRequest {
   management_token: string;
+}
+
+export interface InstanceIdentity {
+  instance_id: string;
+  public_key: string;
+}
+
+export interface InstanceBinding {
+  identity: InstanceIdentity;
+  domain: string;
+  revision: number;
+}
+
+export interface FederationStatus {
+  identity: InstanceIdentity;
+  binding: InstanceBinding | null;
+  peers: InstanceBinding[];
+}
+
+export type FederationBindingEventKind = 'peer_rebound' | 'peer_identity_conflict';
+
+export interface FederationBindingEvent {
+  sequence: number;
+  kind: FederationBindingEventKind;
+  recorded_at: number;
+  previous: InstanceBinding;
+  observed: InstanceBinding;
+}
+
+export interface FederationBindingEvents {
+  items: FederationBindingEvent[];
+  next_after_sequence: number;
+  has_more: boolean;
+}
+
+export interface BindDomain {
+  domain: string;
+  expected_revision: number;
+}
+
+export interface PeerEndpoint {
+  domain: string;
+  instance_id: string;
+}
+
+export interface PeerSelector {
+  instance_id: string;
+}
+
+export interface PeerQueueCount {
+  instance_id: string;
+  queued_count: number;
+}
+
+export interface PeerQueueCounts {
+  peers: PeerQueueCount[];
+}
+
+export interface Invitation {
+  invite_id: string;
+  issuer: InstanceBinding;
+  recipient_id: string;
+  expires_at: number;
+}
+
+export interface SignedInvitation {
+  payload: Invitation;
+  signature: string;
+}
+
+export interface ConfirmInvitation {
+  invitation: SignedInvitation;
+  issuer_domain?: string | null;
 }
 
 export function isTerminalTask(task: AdminTask): boolean {

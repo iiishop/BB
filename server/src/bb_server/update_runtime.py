@@ -54,6 +54,7 @@ class UpdateRuntime:
             database,
             avatars,
             media,
+            self.data.federation,
             *self.data.sidecars,
         )
         if any(
@@ -301,7 +302,7 @@ class UpdateRuntime:
 
     def _stop_child(self):
         if self.child:
-            # The management profile routes can access the same DB and files.
+            # Management profile and federation routes can access the same databases.
             # Drain those operations before stopping the child and taking its snapshot.
             with self.business_access:
                 self.business_draining = True

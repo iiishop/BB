@@ -67,6 +67,8 @@ class NotificationCenter extends StatefulWidget {
     this.onLoadMore,
     this.pendingCount,
     this.unreadCount,
+    this.topBanner,
+    this.extraSection,
   });
 
   final List<NotificationEntry> entries;
@@ -80,6 +82,8 @@ class NotificationCenter extends StatefulWidget {
   final VoidCallback? onLoadMore;
   final int? pendingCount;
   final int? unreadCount;
+  final Widget? topBanner;
+  final Widget? extraSection;
 
   static const Key loadMoreKey = Key('notifications-load-more');
   static Key entryKey(String id) => ValueKey('notification-$id');
@@ -441,6 +445,10 @@ class _NotificationCenterState extends State<NotificationCenter> {
                         unreadCount: unreadCount,
                       ),
                       SizedBox(height: isNarrow ? 22 : 26),
+                      if (showSummary && widget.topBanner != null) ...<Widget>[
+                        widget.topBanner!,
+                        const SizedBox(height: 18),
+                      ],
                       _buildBody(
                         context,
                         viewportHeight: constraints.maxHeight,
@@ -581,6 +589,18 @@ class _NotificationCenterState extends State<NotificationCenter> {
         widget.hasMore || widget.loadingMore || widget.loadMoreError != null;
 
     if (entries.isEmpty && totalPendingCount == 0) {
+      if (widget.extraSection != null) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            widget.extraSection!,
+            if (showFooter) ...<Widget>[
+              const SizedBox(height: 16),
+              _buildLoadMoreFooter(context),
+            ],
+          ],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -653,6 +673,10 @@ class _NotificationCenterState extends State<NotificationCenter> {
             const SizedBox(height: 16),
             _buildLoadMoreFooter(context),
           ],
+          if (widget.extraSection != null) ...<Widget>[
+            const SizedBox(height: 28),
+            widget.extraSection!,
+          ],
         ],
       );
     }
@@ -689,6 +713,10 @@ class _NotificationCenterState extends State<NotificationCenter> {
         if (showFooter && !deferredPending) ...<Widget>[
           const SizedBox(height: 16),
           _buildLoadMoreFooter(context),
+        ],
+        if (widget.extraSection != null) ...<Widget>[
+          const SizedBox(height: 28),
+          widget.extraSection!,
         ],
       ],
     );

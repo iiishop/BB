@@ -2,7 +2,15 @@
 
 from bb_auth_contract import ContractError
 
-from . import avatars, chat_media_gc, chat_store, covers, groups, notices
+from . import (
+    avatars,
+    chat_media_gc,
+    chat_store,
+    covers,
+    federation_tombstones,
+    groups,
+    notices,
+)
 from .storage import connection
 
 
@@ -21,7 +29,7 @@ def delete_account(path, avatar_directory, account, clock, *, session_digest=Non
         ):
             raise ContractError(401, "unauthenticated", "请重新登录")
         user = db.execute(
-            "SELECT username,avatar_path,deleted_at FROM users WHERE account=?",
+            "SELECT username,avatar_path,deleted_at,federation_id FROM users WHERE account=?",
             (account,),
         ).fetchone()
         if user is None:
@@ -31,16 +39,12 @@ def delete_account(path, avatar_directory, account, clock, *, session_digest=Non
 
         now = chat_store.timestamp(clock)
         owned = db.execute(
-            """SELECT * FROM chat_groups WHERE owner=? AND status='active'
+            """SELECT * FROM chat_groups WHERE owner=? AND status='active' AND federation_owner_instance IS NULL
             ORDER BY group_number""",
             (account,),
         ).fetchall()
         for group in owned:
-            heir = groups.successor(db, group)
-            if heir is None:
-                groups.dissolve(db, group, user["username"], now)
-            else:
-                groups.transfer_ownership(db, group, heir, now)
+            groups.end_ownership(db, group, user["username"], now)
 
         memberships = db.execute(
             """SELECT conversation_id FROM chat_group_members
@@ -67,5 +71,6 @@ def delete_account(path, avatar_directory, account, clock, *, session_digest=Non
             signature=NULL,avatar_path=NULL,avatar_version=NULL WHERE account=?""",
             (now, account),
         )
+        federation_tombstones.account_deleted(db, user["federation_id"])
         chat_media_gc.release(db)
         stage_avatar(user["avatar_path"], None)

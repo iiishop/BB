@@ -13,6 +13,7 @@ from threading import Event
 import httpx
 import pytest
 from bb_auth_contract.admin import COOKIE, PREFIX
+from bb_auth_contract.federation import ADMIN_PREFIX as FEDERATION
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_admin_http import free_port
@@ -103,7 +104,12 @@ def open_admin(installation):
         time.time,
     )
     app = create_admin_app(
-        admin_db, port=9001, update_runtime=runtime, business_profiles=profiles
+        admin_db,
+        port=9001,
+        update_runtime=runtime,
+        business_profiles=profiles,
+        business_database=profiles.path,
+        business_port=int(settings["BB_PORT"]),
     )
     return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 50000))
 
@@ -302,6 +308,7 @@ def test_profile_edit_drains_before_snapshot_and_survives_rollback(
     with open_admin(installation) as admin, business_client(installation) as business:
         headers = login(admin)
         status(admin, lambda s, _: s["running_sha"] == base, installation)
+        federation_before = admin.get(FEDERATION).raise_for_status().json()
         recorded = record(business)
         alice = recorded[0]
         users_path = PREFIX + "/users"
@@ -312,7 +319,10 @@ def test_profile_edit_drains_before_snapshot_and_survives_rollback(
         assert startup in code
         source.write_text(
             code.replace(
-                startup, "        raise RuntimeError('Synthetic startup failure')", 1
+                startup,
+                "        federation.store.path.write_bytes(b'Failed state conversion')\n"
+                "        raise RuntimeError('Synthetic startup failure')",
+                1,
             )
         )
         target = commit(remote, "Synthetic startup fault")
@@ -351,12 +361,18 @@ def test_profile_edit_drains_before_snapshot_and_survives_rollback(
                 )
                 assert rejected.status_code == 503
                 assert rejected.json()["error"]["code"] == "business_unavailable"
+                federation_during = admin.get(FEDERATION)
+                assert federation_during.status_code == 503
+                assert (
+                    federation_during.json()["error"]["code"] == "business_unavailable"
+                )
             finally:
                 finish_edit.set()
                 cutover.set()
                 start_candidate.set()
 
         assert terminal(admin, installation)["task"]["state"] == "rolled_back"
+        assert admin.get(FEDERATION).raise_for_status().json() == federation_before
         profiles = admin.get(users_path).raise_for_status().json()["items"]
         assert (
             next(user for user in profiles if user["account"] == alice[0])["username"]
@@ -506,17 +522,17 @@ def test_failed_update_recovers_config_sessions_and_received_data(
         cookie = admin.cookies.get(COOKIE)
         if failure == "migration":
             source = remote / "server/src/bb_server/storage.py"
+            code = source.read_text()
+            version = f"SCHEMA_VERSION = {SCHEMA_VERSION}"
+            migration_list_end = "        ]:\n"
+            assert code.count(version) == code.count(migration_list_end) == 1
             source.write_text(
-                source.read_text()
-                .replace(
-                    f"SCHEMA_VERSION = {SCHEMA_VERSION}",
-                    f"SCHEMA_VERSION = {SCHEMA_VERSION + 1}",
-                    1,
-                )
-                .replace(
-                    "        ]:\n            if version >= number:",
+                code.replace(
+                    version, f"SCHEMA_VERSION = {SCHEMA_VERSION + 1}", 1
+                ).replace(
+                    migration_list_end,
                     f'            ({SCHEMA_VERSION + 1}, "isolated_failure.sql"),\n'
-                    "        ]:\n            if version >= number:",
+                    + migration_list_end,
                     1,
                 )
             )

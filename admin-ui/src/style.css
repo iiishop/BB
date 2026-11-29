@@ -1100,6 +1100,7 @@ code,
 
   .nav {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     margin-left: auto;
   }

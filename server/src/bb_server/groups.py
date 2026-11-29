@@ -17,7 +17,7 @@ from bb_auth_contract.group import (
 )
 from fastapi import Depends, Response
 
-from . import avatars, chat_media_gc, chat_store, notices
+from . import avatars, chat_media_gc, chat_store, federation_tombstones, notices
 from .chat import fail
 from .chat_queries import directory_rows, group_member_counts, user_card
 from .storage import connection
@@ -38,8 +38,19 @@ def active(group):
         fail(409, "group_unavailable")
 
 
+def local_owner(group):
+    return group["owner"] if group["federation_owner_instance"] is None else None
+
+
 def require_owner(group, account):
-    if group["owner"] != account:
+    if local_owner(group) != account:
+        fail(403, "forbidden")
+
+
+def require_inviter(db, group, account):
+    active(group)
+    chat_store.active_membership(db, account, group["conversation_id"])
+    if account != local_owner(group) and not group["allow_member_invites"]:
         fail(403, "forbidden")
 
 
@@ -51,7 +62,7 @@ def profile(db, group, account):
     ).fetchone()
     role = None
     if group["status"] == "active" and membership and membership["active"]:
-        role = "owner" if group["owner"] == account else "member"
+        role = "owner" if local_owner(group) == account else "member"
     number = group["group_number"]
     allow = bool(group["allow_member_invites"])
     # Membership is viewer-relative. Neither another user's membership changes
@@ -124,19 +135,30 @@ def start_request(db, group, account, initiator, kind, now):
     request_id = prior[0] if prior else uuid.uuid4().hex
     if prior is None:
         db.execute(
-            "INSERT INTO chat_group_join_requests VALUES (?,?,?,'pending')",
+            """INSERT INTO chat_group_join_requests(id,conversation_id,account,state)
+               VALUES (?,?,?,'pending')""",
             (request_id, conversation_id, account),
         )
-    elif db.execute(
-        "SELECT 1 FROM bb_notices WHERE request_id=? AND kind=?", (request_id, kind)
-    ).fetchone():
+    if kind == notices.APPLICATION:
+        db.execute(
+            "UPDATE chat_group_join_requests SET application_at=coalesce(application_at,?) WHERE id=?",
+            (now, request_id),
+        )
+    if (
+        prior is not None
+        and db.execute(
+            "SELECT 1 FROM bb_notices WHERE request_id=? AND kind=?", (request_id, kind)
+        ).fetchone()
+    ):
         return request_id
     if kind == notices.INVITATION:
         recipient = account
         title = "入群邀请"
         text = f"{username(db, initiator)} 邀请你加入「{group['name']}」"
     else:
-        recipient = group["owner"]
+        recipient = local_owner(group)
+        if recipient is None:
+            return request_id
         title = "入群申请"
         text = f"{username(db, account)} 申请加入「{group['name']}」"
     notices.insert(
@@ -255,37 +277,68 @@ def dissolve(db, group, actor_name, now):
             link=link(group),
         )
     db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
+    federation_tombstones.group_dissolved(db, group)
     return True
 
 
 def successor(db, group):
-    row = db.execute(
-        """SELECT m.account FROM chat_group_members m JOIN users u USING(account)
-        WHERE m.conversation_id=? AND m.account!=? AND m.active=1 AND u.deleted_at IS NULL
-        ORDER BY m.history_through, (
-            SELECT MIN(e.event_id) FROM events e
-            WHERE e.active=1 AND e.conversation_id=m.conversation_id
-            AND e.account=m.account AND e.membership_revision=m.membership_revision
-        ), m.account LIMIT 1""",
-        (group["conversation_id"], group["owner"]),
+    return db.execute(
+        """SELECT * FROM (
+            SELECT NULL AS instance_id,u.federation_id AS user_id,m.account,u.username,
+                m.history_through AS position,
+                (SELECT min(e.event_id) FROM events e
+                 WHERE e.active=1 AND e.conversation_id=m.conversation_id
+                 AND e.account=m.account AND e.membership_revision=m.membership_revision) AS event,
+                0 AS join_order
+            FROM chat_group_members m JOIN users u USING(account)
+            WHERE m.conversation_id=? AND m.account!=? AND m.active=1 AND u.deleted_at IS NULL
+            UNION ALL
+            SELECT user_instance,user_id,account,username,visible_after,joined_after_event,join_order
+            FROM federation_group_members WHERE group_id=? AND active=1
+        ) ORDER BY position,event,join_order,account,instance_id,user_id LIMIT 1""",
+        (group["conversation_id"], group["owner"], group["conversation_id"]),
     ).fetchone()
-    return row["account"] if row is not None else None
 
 
-def transfer_ownership(db, group, new_owner, now):
+def transfer_notice(group_name, number, account, name):
+    return f"「{group_name}」（群号 {number}）的新群主是 {name}（BB 号 {account}）"
+
+
+def transfer_ownership(db, group, heir, now):
     """Advance the owner while retaining the creator and member history epochs."""
-    conversation_id = group["conversation_id"]
     active(group)
-    chat_store.active_membership(db, new_owner, conversation_id)
-    successor_name = username(db, new_owner)
-    changed = db.execute(
-        """UPDATE chat_groups SET owner=?,profile_revision=profile_revision+1
-        WHERE conversation_id=? AND owner=? AND owner!=? AND status='active'""",
-        (new_owner, conversation_id, group["owner"], new_owner),
-    ).rowcount
-    if not changed:
-        return
+    conversation_id = group["conversation_id"]
+    new_owner = heir["account"] if heir["instance_id"] is None else None
+    if new_owner is not None:
+        chat_store.active_membership(db, new_owner, conversation_id)
+    db.execute(
+        """UPDATE chat_groups
+           SET owner=coalesce(?,owner),federation_owner_instance=?,
+               federation_owner_user_id=?,profile_revision=profile_revision+1
+           WHERE conversation_id=?""",
+        (
+            new_owner,
+            heir["instance_id"],
+            heir["user_id"] if new_owner is None else None,
+            conversation_id,
+        ),
+    )
     notices.forward_group_applications(db, group, new_owner, now)
+    if new_owner is not None and group["federation_owner_instance"] is not None:
+        # Reissue native applications made during a remote owner's tenure.
+        for (applicant,) in db.execute(
+            """SELECT account FROM chat_group_join_requests
+               WHERE conversation_id=? AND state='pending' AND application_at IS NOT NULL""",
+            (conversation_id,),
+        ):
+            start_request(
+                db,
+                by_id(db, conversation_id),
+                applicant,
+                applicant,
+                notices.APPLICATION,
+                now,
+            )
     recipients = db.execute(
         """SELECT m.account FROM chat_group_members m JOIN users u USING(account)
         WHERE m.conversation_id=? AND m.active=1 AND m.account!=? AND u.deleted_at IS NULL
@@ -298,11 +351,47 @@ def transfer_ownership(db, group, new_owner, now):
             recipient,
             "group_owner_transferred",
             "群主已变更",
-            f"「{group['name']}」（群号 {group['group_number']}）的新群主是 {successor_name}（BB 号 {new_owner}）",
+            transfer_notice(
+                group["name"], group["group_number"], heir["account"], heir["username"]
+            ),
             now,
             link=link(group),
             initiator=new_owner,
         )
+    federation_tombstones.group_transferred(db, group, heir)
+
+
+def end_ownership(db, group, actor_name, now):
+    heir = successor(db, group)
+    if heir is None:
+        return dissolve(db, group, actor_name, now)
+    transfer_ownership(db, group, heir, now)
+    return False
+
+
+def join_member(db, conversation_id, target, now):
+    if chat_store.set_group_membership(db, conversation_id, target, True, now):
+        display = username(db, target)
+        chat_store.append_system_message(
+            db,
+            conversation_id,
+            {"type": "member.joined", "account": target, "username": display},
+            f"{display} 加入了群聊",
+            now,
+        )
+
+
+def application_result(db, group, account, accepted, now):
+    result = "同意" if accepted else "拒绝"
+    notices.insert(
+        db,
+        account,
+        "group_join_result",
+        "入群结果",
+        f"群主{result}了你的「{group['name']}」入群申请",
+        now,
+        link=link(group),
+    )
 
 
 def settle(db, account, body, now):
@@ -318,22 +407,13 @@ def settle(db, account, body, now):
     group = by_id(db, conversation_id)
     active(group)
     invitation = row["kind"] == notices.INVITATION
-    if account != (request["account"] if invitation else group["owner"]):
+    if account != (request["account"] if invitation else local_owner(group)):
         fail(403, "forbidden")
 
     accepted = body.action_id != "reject"
     target = request["account"]
-    if accepted and chat_store.set_group_membership(
-        db, conversation_id, target, True, now
-    ):
-        display = username(db, target)
-        chat_store.append_system_message(
-            db,
-            conversation_id,
-            {"type": "member.joined", "account": target, "username": display},
-            f"{display} 加入了群聊",
-            now,
-        )
+    if accepted:
+        join_member(db, conversation_id, target, now)
     db.execute(
         "UPDATE chat_group_join_requests SET state=? WHERE id=?",
         ("accepted" if accepted else "rejected", request["id"]),
@@ -345,18 +425,17 @@ def settle(db, account, body, now):
     if invitation:
         result = "接受" if accepted else "拒绝"
         text = f"{username(db, target)}{result}了你发出的「{name}」入群邀请"
+        notices.insert(
+            db,
+            row["initiator"],
+            "group_join_result",
+            "入群结果",
+            text,
+            now,
+            link=link(group),
+        )
     else:
-        result = "同意" if accepted else "拒绝"
-        text = f"群主{result}了你的「{name}」入群申请"
-    notices.insert(
-        db,
-        row["initiator"],
-        "group_join_result",
-        "入群结果",
-        text,
-        now,
-        link=link(group),
-    )
+        application_result(db, group, row["initiator"], accepted, now)
     return notices.view(notices.get(db, account, row["id"]))
 
 
@@ -455,7 +534,7 @@ class Groups:
         conversation_id = body.conversation.id
         with connection(self.path) as db:
             chat_store.active_membership(db, account, conversation_id)
-            owner = by_id(db, conversation_id)["owner"]
+            owner = local_owner(by_id(db, conversation_id))
             now = self.clock()
             rows = directory_rows(
                 db,
@@ -485,10 +564,7 @@ class Groups:
         conversation_id = body.conversation.id
         with connection(self.path, write=True) as db:
             group = by_id(db, conversation_id)
-            active(group)
-            chat_store.active_membership(db, account, conversation_id)
-            if account != group["owner"] and not group["allow_member_invites"]:
-                fail(403, "forbidden")
+            require_inviter(db, group, account)
             return invite(
                 db, group, account, body.accounts, chat_store.timestamp(self.clock)
             )
@@ -519,12 +595,15 @@ class Groups:
             if prior is None:
                 chat_store.missing()
             now = chat_store.timestamp(self.clock)
-            if chat_store.set_group_membership(
-                db, conversation_id, account, False, now
+            if (
+                chat_store.set_group_membership(
+                    db, conversation_id, account, False, now
+                )
+                and local_owner(group) is not None
             ):
                 notices.insert(
                     db,
-                    group["owner"],
+                    local_owner(group),
                     "group_member_left",
                     "成员退出",
                     f"{username(db, account)} 退出了「{group['name']}」",

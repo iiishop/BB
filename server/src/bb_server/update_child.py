@@ -85,6 +85,7 @@ def main():
                 os.environ.get("BB_SESSION_MAINTENANCE_SECONDS", "5")
             ),
         )
+        app.state.federation_admitted = live.is_set
         server = Server(
             uvicorn.Config(
                 gate,

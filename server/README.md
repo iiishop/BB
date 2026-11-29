@@ -7,7 +7,7 @@ uv sync --project server --locked
 BB_DATABASE_PATH=./local-data/auth.db BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media BB_HOST=127.0.0.1 BB_PORT=8000 uv run --project server --locked bb-server
 ```
 
-Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=16` 记录当前版本。遇到更高版本拒绝启动。
+Windows Git Bash 同样使用上述命令。以上五个环境变量均必填，不自动加载 `.env`。服务启动时事务性应用 `src/bb_server/migrations/` 中的迁移，以 SQLite `user_version=21` 记录当前版本。遇到更高版本拒绝启动。
 
 | 接口 | 成功响应 | 失败 |
 | --- | --- | --- |
@@ -93,6 +93,24 @@ uv run --project server --locked pytest server/tests/test_admin.py server/tests/
 uv run --project server --locked python -m bb_server.export_admin_openapi server/contract/admin-openapi.json
 ```
 
+## 实例互联（DEA-541 第一阶段）
+
+`bb-server` 首次启动时生成持久 Ed25519 身份。与业务库同目录的 `<数据库文件名>.federation.db` 保存身份、域名绑定和直接伙伴。未绑定域名时可照常使用单服功能。Linux 上该文件以 0600 创建，Windows 部署应使用仅服务运行用户可读取的目录。备份和恢复时停止业务与管理进程，将该文件和对应业务库一起备份或还原。新实例须使用独立文件；把同一份备份用于两台运行中的服务器会复制身份。丢失此文件后生成的新密钥代表一个新实例。
+
+先按上节设置并启动 `bb-server` 和 `bb-admin`。对于 Tunnel 或 VPS 反向代理，将对外 HTTPS 443 转发至业务端口和原始路径，管理端口留在本机。部署者设置 DNS、证书及代理；互联绑定不需要 Cloudflare Token。操作、请求体和故障恢复约定见 [实例互联合约](contract/federation-v1.md)。
+
+阶段②的直连目录、完整归属引用、群资料与跨服请求入口见 [实例目录与跨服入群请求](contract/federation-directory-v1.md)。
+
+阶段③的入群决定、群主服授权与历史、成员区间和直连私聊见 [跨服聊天与群主服授权](contract/federation-chat-v1.md)。
+
+阶段④的发送队列、逐用户补收和冷启动回读见 [跨服断线恢复](contract/federation-recovery-v1.md)。
+
+主动解除后保留已获准的历史，重新配对使用新代际。见 [主动解除与重新配对](contract/federation-unpair-v1.md)。
+
+群主服既有附件的分块读取及设备缓存见 [跨服群媒体](contract/federation-media-v1.md)。
+
+跨服注销、群主继任、群解散和离线删除同步见 [跨服生命周期](contract/federation-lifecycle-v1.md)。
+
 ## 管理员手动更新业务服务（DEA-539）
 
 普通的独立 `bb-server`／`bb-admin` 启动方式下，更新页会显示未启用。要启用，先正常停止要交由管理进程启动的业务监听，并保证数据库、头像及媒体目录只由该监听写入。再以普通用户从稳定的服务端管理检出启动 `bb-admin`。首次启动请提供已经选定的完整 main SHA，后续启动使用已经记录的版本。所有目录示例均应指向本机私有存储。
@@ -108,4 +126,4 @@ BB_UPDATE_DIRECTORY=./local-update BB_UPDATE_INITIAL_SHA=YOUR_40_CHARACTER_MAIN_
 
 把示例中的 SHA 占位符换成实际值再运行。需要本机 `git` 和 `uv`，首次准备版本需要访问固定的 GitHub 仓库及锁定依赖来源。启用时由此管理进程在配置的 IP 和端口启动业务子进程。安装隔离在 `BB_UPDATE_DIRECTORY`，业务数据库和文件保持原有路径。管理端启动后可以查看检查结果，选定的目标只在管理员确认后部署。
 
-重部署需要短时停止业务请求及足够空间复制 SQLite、头像和媒体。切换失败会在恢复旧进程前还原停写快照。管理配置与会话留在独立管理数据库。若状态为 `recovery_required`，检查本机磁盘与监听、查看私有更新目录的 `business.log` 并重新启动同一管理进程，以继续从持久化阶段恢复。切勿在恢复完成前删除更新目录或启动另一个业务写入者。接口及恢复阶段详见 `docs/contracts/dea539-server-update.md`。
+重部署需要短时停止业务请求及足够空间复制 SQLite、头像和媒体。快照包含已有的实例身份与互联状态库。切换失败会在恢复旧进程前还原停写快照，候选在开始接收请求前暂停对外互联任务。管理配置与会话留在独立管理数据库。若状态为 `recovery_required`，检查本机磁盘与监听、查看私有更新目录的 `business.log` 并重新启动同一管理进程，以继续从持久化阶段恢复。切勿在恢复完成前删除更新目录或启动另一个业务写入者。接口及恢复阶段详见 `docs/contracts/dea539-server-update.md`。

@@ -61,15 +61,14 @@ def test_v4_upgrade_rollback_retains_posts_chat_and_accounts(tmp_path, monkeypat
         assert db.execute(
             "SELECT id, conversation_id, position, sender, created_at, payload FROM messages"
         ).fetchone() == ("m", "dm:12345678:12345678", 1, "12345678", "time", "payload")
-        assert all(
-            db.execute(statement).fetchall() == before[table]
-            for table, statement in (
-                (
-                    "users",
-                    "SELECT account,username,password,signature,avatar_path,avatar_version FROM users",
-                ),
-                ("space_posts", "SELECT * FROM space_posts"),
-            )
+        assert (
+            db.execute(
+                "SELECT account,username,password,signature,avatar_path,avatar_version FROM users"
+            ).fetchall()
+            == before["users"]
+        )
+        assert (
+            db.execute("SELECT * FROM space_posts").fetchall() == before["space_posts"]
         )
         assert db.execute("SELECT * FROM space_follows").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError):

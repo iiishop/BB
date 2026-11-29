@@ -34,6 +34,7 @@ from bb_server.admin_profiles import (
     register_profile_routes,
 )
 from bb_server.admin_storage import AdminStore, unauthenticated
+from bb_server.federation import Federation, register_federation_admin
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
@@ -183,6 +184,9 @@ def create_admin_app(
     public_runtime=None,
     update_runtime=None,
     ui_directory=None,
+    business_database=None,
+    business_port=None,
+    federation_https=None,
     business_profiles: AdminProfiles | None = None,
     business_database_path: Path | None = None,
 ):
@@ -206,7 +210,7 @@ def create_admin_app(
     async def lifespan(app):
         await run_in_threadpool(store.migrate)
         await run_in_threadpool(public_store.migrate)
-        sampler = HomeMetricsSampler(business_database_path)
+        sampler = HomeMetricsSampler(business_database_path or business_database)
         app.state.home_metrics = await run_in_threadpool(sampler.sample)
         if public_runtime:
             await run_in_threadpool(public_runtime.start)
@@ -304,12 +308,21 @@ def create_admin_app(
         store.logout(request.state.admin_token, request.headers.get("x-csrf-token", ""))
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
+    business_access = update_runtime.live_business if update_runtime else None
+    register_federation_admin(
+        app,
+        Federation(business_database, clock, federation_https)
+        if business_database is not None
+        else None,
+        business_port,
+        business_access=business_access,
+    )
     register_update_routes(app, store, update_runtime)
     register_profile_routes(
         app,
         store,
         business_profiles,
-        business_access=update_runtime.live_business if update_runtime else None,
+        business_access=business_access,
     )
     register_public_routes(
         app,

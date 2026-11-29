@@ -5,7 +5,7 @@ import uvicorn
 from bb_server.app import create_app
 
 
-def main():
+def main(*, federation_https=None):
     # Required values keep machine-specific paths and listening addresses out of source.
     database = os.environ["BB_DATABASE_PATH"]
     avatars = os.environ["BB_AVATAR_DIRECTORY"]
@@ -20,6 +20,7 @@ def main():
             avatars,
             media_directory=os.environ["BB_MEDIA_DIRECTORY"],
             maintenance_interval=interval,
+            federation_https=federation_https,
         ),
         host=host,
         port=port,

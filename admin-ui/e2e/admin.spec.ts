@@ -428,10 +428,11 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   await page.getByLabel('密码', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
-  await expect(page.locator('nav .nav__link')).toHaveCount(3);
+  await expect(page.locator('nav .nav__link')).toHaveCount(4);
   await expect(page.locator('nav .nav__link').nth(0)).toHaveText('Home');
   await expect(page.locator('nav .nav__link').nth(1)).toHaveText('配置');
   await expect(page.locator('nav .nav__link').nth(2)).toHaveText('用户与群组');
+  await expect(page.locator('nav .nav__link').nth(3)).toHaveText('跨服互联');
   await shot('04-home');
   await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('管理概览 / Overview')).toBeVisible();

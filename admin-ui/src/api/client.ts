@@ -8,12 +8,21 @@ import type {
   AdminTask,
   AdminUser,
   ApiErrorBody,
+  BindDomain,
+  ConfirmInvitation,
   CurrentTask,
   CurrentUpdate,
   ErrorField,
+  FederationBindingEvents,
+  FederationStatus,
+  InstanceBinding,
+  PeerEndpoint,
+  PeerQueueCounts,
+  PeerSelector,
   HomeMetrics,
   ManualVerification,
   PublicConfig,
+  SignedInvitation,
   UpdateCheck,
   UpdatePlan,
   UpdateTask,
@@ -43,6 +52,10 @@ export class AdminApiError extends Error {
 
   get isStageBUnavailable(): boolean {
     return this.status === 501 && this.code === 'stage_b_not_implemented';
+  }
+
+  get isInstanceUnavailable(): boolean {
+    return this.status === 503 && this.code === 'instance_unavailable';
   }
 }
 
@@ -82,6 +95,31 @@ export function buildPlanExecutionBody(
   };
 }
 
+export function buildBindDomainBody(expectedRevision: number, domain: string): BindDomain {
+  return {
+    domain,
+    expected_revision: expectedRevision,
+  };
+}
+
+export function buildPeerEndpointBody(domain: string, instanceId: string): PeerEndpoint {
+  return {
+    domain,
+    instance_id: instanceId,
+  };
+}
+
+export function buildConfirmInvitationBody(
+  invitation: SignedInvitation,
+  issuerDomain?: string | null,
+): ConfirmInvitation {
+  const trimmed = issuerDomain?.trim();
+  return {
+    invitation,
+    ...(trimmed ? { issuer_domain: trimmed } : {}),
+  };
+}
+
 export type TaskStreamHandlers = {
   onTask: (task: AdminTask) => void;
   onStateChange?: (state: 'connecting' | 'open' | 'error') => void;
@@ -110,6 +148,17 @@ export interface AdminApi {
   executeUpdate(plan: UpdatePlan): Promise<UpdateTask>;
   authorizeTask(taskId: string, managementToken: string): Promise<AdminTask>;
   subscribeTask(taskId: string, afterSeq: number, handlers: TaskStreamHandlers): () => void;
+  getFederationStatus(): Promise<FederationStatus>;
+  getFederationEvents(afterSequence?: number, limit?: number): Promise<FederationBindingEvents>;
+  getFederationQueueCounts(): Promise<PeerQueueCounts>;
+  bindFederationDomain(expectedRevision: number, domain: string): Promise<InstanceBinding>;
+  inviteFederationPeer(domain: string, instanceId: string): Promise<SignedInvitation>;
+  confirmFederationInvitation(
+    invitation: SignedInvitation,
+    issuerDomain?: string | null,
+  ): Promise<InstanceBinding>;
+  refreshFederationPeer(domain: string, instanceId: string): Promise<InstanceBinding>;
+  unpairFederationPeer(instanceId: string): Promise<PeerSelector>;
 }
 
 const BASE = '/admin/api';
@@ -143,7 +192,10 @@ async function parseError(response: Response): Promise<AdminApiError> {
  * Client for the local management origin. The bearer is an HttpOnly cookie and
  * the CSRF token stays in memory; nothing is written to web storage.
  */
-export function createAdminApi(getCsrf: () => string | null) {
+export function createAdminApi(
+  getCsrf: () => string | null,
+  fetchImpl?: typeof fetch,
+) {
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? 'GET';
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -152,7 +204,8 @@ export function createAdminApi(getCsrf: () => string | null) {
       headers['X-BB-Admin'] = '1';
       if (options.csrf) headers['X-CSRF-Token'] = options.csrf;
     }
-    const response = await fetch(BASE + path, {
+    const doFetch = fetchImpl ?? globalThis.fetch;
+    const response = await doFetch(BASE + path, {
       method,
       headers,
       credentials: 'same-origin',
@@ -262,6 +315,47 @@ export function createAdminApi(getCsrf: () => string | null) {
         source.close();
       };
     },
+    getFederationStatus: () => request<FederationStatus>('/federation'),
+    getFederationEvents: (afterSequence = 0, limit = 50) => {
+      const normalizedAfter = Math.max(0, Math.floor(afterSequence));
+      const normalizedLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+      const params = new URLSearchParams({
+        after_sequence: String(normalizedAfter),
+        limit: String(normalizedLimit),
+      });
+      return request<FederationBindingEvents>(`/federation/events?${params.toString()}`);
+    },
+    bindFederationDomain: (expectedRevision, domain) =>
+      request<InstanceBinding>('/federation/binding', {
+        method: 'PUT',
+        body: buildBindDomainBody(expectedRevision, domain),
+        csrf: getCsrf(),
+      }),
+    inviteFederationPeer: (domain, instanceId) =>
+      request<SignedInvitation>('/federation/invitations', {
+        method: 'POST',
+        body: buildPeerEndpointBody(domain, instanceId),
+        csrf: getCsrf(),
+      }),
+    confirmFederationInvitation: (invitation, issuerDomain) =>
+      request<InstanceBinding>('/federation/confirm', {
+        method: 'POST',
+        body: buildConfirmInvitationBody(invitation, issuerDomain),
+        csrf: getCsrf(),
+      }),
+    refreshFederationPeer: (domain, instanceId) =>
+      request<InstanceBinding>('/federation/peers/refresh', {
+        method: 'POST',
+        body: buildPeerEndpointBody(domain, instanceId),
+        csrf: getCsrf(),
+      }),
+    getFederationQueueCounts: () => request<PeerQueueCounts>('/federation/queue-counts'),
+    unpairFederationPeer: (instanceId) =>
+      request<PeerSelector>('/federation/peers/unpair', {
+        method: 'POST',
+        body: { instance_id: instanceId },
+        csrf: getCsrf(),
+      }),
   };
 
   return {

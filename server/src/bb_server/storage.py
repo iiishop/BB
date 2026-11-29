@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 21
 logger = logging.getLogger(__name__)
 
 
@@ -78,6 +78,14 @@ def migrate(path: Path):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise RuntimeError("Database schema is newer than this server")
+        # Standalone DEA-538 used versions 15/16 for different migrations.
+        # Detect that layout by columns before replaying the federation steps.
+        imported = {}
+        if version in (15, 16):
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+            if "federation_id" not in columns:
+                version = 14
+                imported = {19: "registered_at" in columns, 20: "deleted_at" in columns}
         for number, filename in [
             (1, "001_auth.sql"),
             (2, "002_profile.sql"),
@@ -93,10 +101,15 @@ def migrate(path: Path):
             (12, "012_chat_alerts.sql"),
             (13, "013_chat_replies.sql"),
             (14, "014_notice_changes.sql"),
-            (15, "015_management_profiles.sql"),
-            (16, "016_account_deletion.sql"),
+            (15, "015_federation_directory.sql"),
+            (16, "016_federation_chat.sql"),
+            (17, "017_federation_recovery.sql"),
+            (18, "018_federation_pair_generation.sql"),
+            (19, "019_management_profiles.sql"),
+            (20, "020_account_deletion.sql"),
+            (21, "021_federation_lifecycle.sql"),
         ]:
-            if version >= number:
+            if version >= number or imported.get(number):
                 continue
             if number == 8:
                 # Rebuild the auxiliary alias index from the surviving source
@@ -110,10 +123,17 @@ def migrate(path: Path):
             sql = (Path(__file__).parent / "migrations" / filename).read_text(
                 encoding="utf-8"
             )
-            # execute each statement in the current transaction; executescript commits first.
-            for statement in sql.split(";"):
-                if statement.strip():
-                    db.execute(statement)
+            # executescript commits first. SQLite's parser keeps trigger bodies
+            # together while each complete statement stays in this transaction.
+            fragments = sql.split(";")
+            pending = ""
+            for fragment in fragments[:-1]:
+                pending += fragment + ";"
+                if sqlite3.complete_statement(pending):
+                    db.execute(pending)
+                    pending = ""
+            if (pending + fragments[-1]).strip():
+                db.execute(pending + fragments[-1])
             db.execute(f"PRAGMA user_version={number}")
 
 
