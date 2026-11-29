@@ -12,6 +12,7 @@ import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/profile/profile_artwork.dart';
 import 'package:bb_client/ui/profile/profile_details.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/application_chat_fixture.dart';
@@ -146,10 +147,11 @@ void main() {
   });
 
   testWidgets(
-    'both groups use the same row and history; capability changes in place',
+    'read-only group reason stays below the header while history scrolls',
     (tester) async {
       fixture = ApplicationChatFixture();
       fixture.disabled[appOtherGroup] = 'unpaired';
+      fixture.historySize = 24;
       await mountList(tester);
       final Finder local = find.byKey(UsersListView.groupRowKey(appLocalGroup));
       final Finder other = find.byKey(UsersListView.groupRowKey(appOtherGroup));
@@ -160,19 +162,60 @@ void main() {
       expect(find.text(appStatusText), findsNothing);
       await tester.tap(other);
       await tester.pumpAndSettle();
-      expect(find.text('今晚七点见'), findsOneWidget);
+      expect(find.text('今晚七点见'), findsWidgets);
       expect(find.text(appStatusText), findsOneWidget);
       expect(composerEnabled(tester), isFalse);
+      final Finder banner = find.byKey(ChatPage.sendDisabledReasonKey);
+      final Finder history = find.byKey(ChatPage.listKey);
+      final Finder input = find.byKey(ChatComposer.inputKey);
+      final Finder attach = find.byKey(ChatComposer.attachMenuKey);
+      final Finder send = find.byKey(ChatComposer.sendKey);
+      final TextField field = tester.widget(input);
+      expect(field.enabled, isFalse);
+      expect(field.decoration?.hintText, '无法发送消息');
+      expect(field.focusNode?.canRequestFocus, isFalse);
+      final Rect bannerRect = tester.getRect(banner);
+      expect(bannerRect.top, tester.getBottomLeft(find.byType(ChatHeader)).dy);
       expect(
-        tester.widget<TextField>(find.byKey(ChatComposer.inputKey)).enabled,
-        isFalse,
+        bannerRect.bottom,
+        lessThanOrEqualTo(tester.getTopLeft(history).dy),
+      );
+      final ScrollableState scroll = tester.state(
+        find.descendant(of: history, matching: find.byType(Scrollable)).first,
+      );
+      final double offset = scroll.position.pixels;
+      await tester.drag(history, const Offset(0, 350));
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, lessThan(offset));
+      expect(tester.getRect(banner), bannerRect);
+      await tester.tap(input);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(field.focusNode?.hasFocus, isFalse);
+      for (final Finder button in [attach, send]) {
+        final InkWell ink = tester.widget(
+          find.descendant(of: button, matching: find.byType(InkWell)),
+        );
+        final Icon icon = tester.widget(
+          find.descendant(of: button, matching: find.byType(Icon)),
+        );
+        expect(ink.onTap, isNull);
+        expect(ink.canRequestFocus, isFalse);
+        expect(icon.color, Theme.of(tester.element(button)).disabledColor);
+      }
+      await tester.tap(attach, warnIfMissed: false);
+      await tester.tap(send, warnIfMissed: false);
+      expect(find.byKey(ChatComposer.attachSheetKey), findsNothing);
+      expect(
+        fixture.requests.where((r) => r.url.path == '/chat/app/messages'),
+        isEmpty,
       );
 
-      fixture.disabled[appOtherGroup] = 'unreachable';
+      fixture.disabled[appOtherGroup] = 'not_member';
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      expect(find.text('暂时无法连接，请稍后重试。'), findsOneWidget);
-      expect(find.text('今晚七点见'), findsOneWidget);
+      expect(find.text('你已不在群内，暂时无法发送消息。'), findsOneWidget);
+      expect(find.text('今晚七点见'), findsWidgets);
       expect(composerEnabled(tester), isFalse);
 
       fixture.disabled[appOtherGroup] = 'an_unknown_future_reason';
@@ -186,13 +229,65 @@ void main() {
       await tester.pumpAndSettle();
       expect(composerEnabled(tester), isTrue);
       expect(find.text('该会话暂时无法发送消息。'), findsNothing);
+
+      await tester.enterText(input, '状态变化前的草稿');
+      expect(tester.widget<TextField>(input).focusNode?.hasFocus, isTrue);
+      fixture.disabled[appOtherGroup] = 'unpaired';
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).focusNode?.hasFocus, isFalse);
+      expect(tester.widget<TextField>(input).controller?.text, isEmpty);
+      expect(find.text('无法发送消息'), findsOneWidget);
+      fixture.disabled.remove(appOtherGroup);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller?.text, '状态变化前的草稿');
+
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(other, findsOneWidget);
       await tester.tap(local);
       await tester.pumpAndSettle();
-      expect(find.text('今晚七点见'), findsOneWidget);
+      expect(find.text('今晚七点见'), findsWidgets);
       expect(composerEnabled(tester), isTrue);
+    },
+  );
+
+  testWidgets(
+    'unavailable group sends retry normally with the original nonce',
+    (tester) async {
+      fixture = ApplicationChatFixture();
+      fixture.unavailable.add(appOtherGroup);
+      await mountList(tester);
+      await tester.tap(find.byKey(UsersListView.groupRowKey(appOtherGroup)));
+      await tester.pumpAndSettle();
+      final Finder input = find.byKey(ChatComposer.inputKey);
+      expect(tester.widget<TextField>(input).enabled, isTrue);
+      expect(find.byKey(ChatPage.sendDisabledReasonKey), findsNothing);
+      const String original = '断线时的消息';
+      await tester.enterText(input, original);
+      await tester.tap(find.byKey(ChatComposer.sendKey));
+      await tester.pumpAndSettle();
+      final Finder retry = find.text('未发送 · 点按重试');
+      expect(retry, findsOneWidget);
+      expect(find.text(original), findsOneWidget);
+      expect(tester.widget<TextField>(input).enabled, isTrue);
+      expect(find.byKey(ChatPage.sendDisabledReasonKey), findsNothing);
+      await tester.enterText(input, '下一条草稿');
+
+      fixture.unavailable.remove(appOtherGroup);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      final Iterable<Map<String, dynamic>> attempts = fixture.requests
+          .where((r) => r.url.path == '/chat/app/messages')
+          .map((r) => r.body);
+      expect(attempts, hasLength(2));
+      expect(attempts.last, attempts.first);
+      expect(attempts.first['client_nonce'], isA<String>());
+      expect(attempts.first['conversation'], fixture.reference(appOtherGroup));
+      expect(retry, findsNothing);
+      expect(find.text(original), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller?.text, '下一条草稿');
     },
   );
 

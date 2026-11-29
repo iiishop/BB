@@ -90,6 +90,17 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
   await capture('groups-list');
   await capture('local-group-row', crop: tester.getRect(local));
   await capture('other-group-row', crop: tester.getRect(other));
+
+  fixture.otherGroupTranscript = const [
+    (text: '今晚七点见', mine: false),
+    (text: '好，我带那本《潮汐笔记》。', mine: true),
+    (
+      text: '群里刚进了两位新朋友，到时候一起聊聊最近在读什么。我这两周在读一本讲海岸灯塔的小书，里面有一段写守塔人夜里听风，很有意思。',
+      mine: false,
+    ),
+    (text: '收到，我先去占座。', mine: true),
+  ];
+  fixture.historySize = fixture.otherGroupTranscript.length;
   await tester.tap(other);
   await tester.pumpAndSettle();
   expect(find.text(appStatusText), findsOneWidget);
@@ -98,12 +109,50 @@ Future<void> runApplicationChatProbe(WidgetTester tester) async {
     tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
     isFalse,
   );
-  await capture('group-readonly');
+  final Finder banner = find.byKey(ChatPage.sendDisabledReasonKey);
+  final Finder input = find.byKey(ChatComposer.inputKey);
+  for (final Size size in [const Size(390, 780), const Size(1100, 820)]) {
+    tester.view.physicalSize = size;
+    await tester.pumpAndSettle();
+    expect(banner, findsOneWidget);
+    final TextField field = tester.widget(input);
+    expect(field.decoration?.hintText, '无法发送消息');
+    expect(field.focusNode?.canRequestFocus, isFalse);
+    await capture('readonly-${size.width.toInt()}');
+  }
+
+  fixture.disabled.remove(appOtherGroup);
+  fixture.unavailable.add(appOtherGroup);
+  await tester.pump(const Duration(seconds: 3));
+  await tester.pumpAndSettle();
+  expect(banner, findsNothing);
+  expect(tester.widget<TextField>(input).enabled, isTrue);
+  const String failedText = '我到了，在靠窗那桌。';
+  await tester.enterText(input, failedText);
+  await tester.tap(find.byKey(ChatComposer.sendKey));
+  await tester.pumpAndSettle();
+  final Finder retry = find.text('未发送 · 点按重试');
+  expect(retry, findsOneWidget);
+  for (final Size size in [const Size(1100, 820), const Size(390, 780)]) {
+    tester.view.physicalSize = size;
+    await tester.pumpAndSettle();
+    expect(retry, findsOneWidget);
+    expect(tester.widget<TextField>(input).enabled, isTrue);
+    await capture('retry-${size.width.toInt()}');
+  }
+  fixture.unavailable.remove(appOtherGroup);
+  await tester.tap(retry);
+  await tester.pumpAndSettle();
+  expect(retry, findsNothing);
+  expect(find.text(failedText), findsOneWidget);
+
+  tester.view.physicalSize = const Size(900, 720);
+  await tester.pumpAndSettle();
   await tester.pageBack();
   await tester.pumpAndSettle();
   await tester.tap(local);
   await tester.pumpAndSettle();
-  expect(find.text('今晚七点见'), findsOneWidget);
+  expect(find.text('今晚七点见'), findsWidgets);
   expect(
     tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
     isTrue,

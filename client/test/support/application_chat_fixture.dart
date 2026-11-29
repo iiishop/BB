@@ -71,12 +71,14 @@ class ApplicationChatFixture extends HttpTransport {
   final bool latestDirectMine;
   final bool includeSameNumberLocal;
   final Map<String, String> disabled = <String, String>{};
+  final Set<String> unavailable = <String>{};
   final Set<String> gone = <String>{};
   final List<({String method, Uri url, Map<String, dynamic> body})> requests =
       [];
   bool denyNextSend = false;
   bool noticeApproved = false;
   int historySize = 1;
+  List<({String text, bool mine})> otherGroupTranscript = const [];
   bool mediaUnavailable = false;
   final List<String> mediaUploads = <String>[];
   static const mediaId = 'app-media-one';
@@ -102,7 +104,7 @@ class ApplicationChatFixture extends HttpTransport {
       'message': switch (reason) {
         null => null,
         'unpaired' => appStatusText,
-        'unreachable' => '暂时无法连接，请稍后重试。',
+        'not_member' => '你已不在群内，暂时无法发送消息。',
         _ => '该会话暂时无法发送消息。',
       },
     };
@@ -329,10 +331,18 @@ class ApplicationChatFixture extends HttpTransport {
       final List<int> page = newest
           ? positions.reversed.take(63).toList().reversed.toList()
           : positions.take(63).toList();
+      final transcript = id == appOtherGroup ? otherGroupTranscript : const [];
       return _json({
         'items': [
           for (final int p in page)
-            message(id, position: p, mine: id == appDirect && latestDirectMine),
+            message(
+              id,
+              position: p,
+              mine: transcript.isEmpty
+                  ? id == appDirect && latestDirectMine
+                  : transcript[p - 1].mine,
+              text: transcript.isEmpty ? null : transcript[p - 1].text,
+            ),
         ],
         'next_position': page.isEmpty ? after : page.last,
         'has_more': positions.length > page.length,
@@ -358,8 +368,24 @@ class ApplicationChatFixture extends HttpTransport {
           'send_capability': capability(id),
         }, status: 409);
       }
+      if (unavailable.contains(id)) {
+        return _json({
+          'error': {
+            'code': 'upstream_unavailable',
+            'message': '暂时无法连接，请稍后重试。',
+            'fields': [],
+          },
+        }, status: 503);
+      }
       return _json(
-        message(id, position: historySize + 1, mine: true, text: '已发送'),
+        message(
+          id,
+          position: historySize + 1,
+          mine: true,
+          text: id == appDirect
+              ? '已发送'
+              : (json['content'] as List).first['text'] as String?,
+        ),
       );
     }
     if (method == 'POST' && path == '/chat/app/groups/search') {
