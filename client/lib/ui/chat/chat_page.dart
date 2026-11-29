@@ -163,6 +163,7 @@ class ChatPage extends StatefulWidget {
   static const double headerHeight = ChatHeader.headerHeight;
   static const double headerAvatarSize = ChatHeader.headerAvatarSize;
   static const Key keyboardBodyKey = Key('chat-keyboard-body');
+  static const Key sendDisabledReasonKey = Key('chat-send-disabled-reason');
   static const Key mediaTransitionKey = Key('chat-media-transition');
   static const Key alertJumpKey = FloatingAlertJumpButton.buttonKey;
 
@@ -2942,6 +2943,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         (alerts != null && alertConv != null && !_revoked)
         ? alerts.unreadAlertMessageCountFor(alertConv.id)
         : 0;
+    final String? readOnlyMessage = switch (_effectiveSendCapability) {
+      SendCapability(canSend: false, :final message) => message,
+      _ => null,
+    };
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -2978,6 +2983,41 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: Column(
           children: <Widget>[
+            if (_isGroup && readOnlyMessage != null)
+              Semantics(
+                key: ChatPage.sendDisabledReasonKey,
+                liveRegion: true,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: AppColors.warningSurface,
+                    border: Border(
+                      bottom: BorderSide(color: AppColors.warningBorder),
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          readOnlyMessage,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: AppColors.warning),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Expanded(
               child: LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints box) {
@@ -3024,15 +3064,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 },
               ),
             ),
-            if (_effectiveSendCapability case SendCapability(
-              canSend: false,
-              message: final String reason,
-            ))
+            if (!_isGroup && readOnlyMessage != null)
               Semantics(
                 liveRegion: true,
                 child: ChatSystemEntry(
-                  key: const Key('chat-send-disabled-reason'),
-                  text: reason,
+                  key: ChatPage.sendDisabledReasonKey,
+                  text: readOnlyMessage,
                 ),
               ),
             ChatComposer(

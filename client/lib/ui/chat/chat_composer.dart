@@ -183,6 +183,7 @@ class _ChatComposerState extends State<ChatComposer> {
         mentionsProvider: () => _mentionController,
         isGroupProvider: () => _isGroup,
       );
+  final TextEditingController _disabledInput = TextEditingController();
   final FocusNode _focus = FocusNode();
   final GroupMentionComposerController _mentionController =
       GroupMentionComposerController();
@@ -289,6 +290,14 @@ class _ChatComposerState extends State<ChatComposer> {
   @override
   void didUpdateWidget(covariant ChatComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled) {
+      if (!widget.enabled) _focus.unfocus();
+      if (_expanded) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _expanded) _focusPageRevision.value++;
+        });
+      }
+    }
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller?._detach(this);
       widget.controller?._attach(this);
@@ -326,6 +335,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _persistDraft();
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    _disabledInput.dispose();
     _mentionController.dispose();
     _focus.dispose();
     super.dispose();
@@ -999,8 +1009,7 @@ class _ChatComposerState extends State<ChatComposer> {
         final end = span.label.endsWith(' ') ? span.end - 1 : span.end;
         if (end <= span.start) continue;
         if (literal.any(
-          (node) =>
-              node.start.offset < end && span.start < node.end.offset,
+          (node) => node.start.offset < end && span.start < node.end.offset,
         )) {
           continue;
         }
@@ -1579,7 +1588,7 @@ class _ChatComposerState extends State<ChatComposer> {
     );
     setState(() => _focusPage = page);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && page.isCurrent) _focus.requestFocus();
+      if (mounted && widget.enabled && page.isCurrent) _focus.requestFocus();
     });
     Future<void> showPage() async {
       await navigator.push(page);
@@ -1595,7 +1604,7 @@ class _ChatComposerState extends State<ChatComposer> {
         setState(() => _focusPage = null);
         if (hadFocus) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_expanded) _focus.requestFocus();
+            if (mounted && widget.enabled && !_expanded) _focus.requestFocus();
           });
         }
       }
@@ -1809,7 +1818,9 @@ class _ChatComposerState extends State<ChatComposer> {
         _attachments.isNotEmpty;
     final bool hasStaged = _parts.isNotEmpty || _attachments.isNotEmpty;
     final ReplyQuote? replyTarget = _replyTarget;
-    final String hint = replyTarget != null
+    final String hint = !widget.enabled
+        ? '无法发送消息'
+        : replyTarget != null
         ? '回复 ${replyQuoteAuthorLabel(replyTarget, widget.chat.selfAccount, selfUserId: widget.selfUserId)}…'
         : _isGroup
         ? (_usesSendShortcut ? '输入消息… Enter 发送 · 输入 @ 点名' : '输入消息… 输入 @ 点名')
@@ -1896,7 +1907,7 @@ class _ChatComposerState extends State<ChatComposer> {
                                     left: AppSpacing.md,
                                     right: AppSpacing.md + 44,
                                   ),
-                                  child: _compactPreview
+                                  child: _compactPreview && widget.enabled
                                       ? MarkdownFocusEditor(
                                           draft: _controller,
                                           focusNode: _focus,
@@ -1912,7 +1923,9 @@ class _ChatComposerState extends State<ChatComposer> {
                                         )
                                       : TextField(
                                           key: ChatComposer.inputKey,
-                                          controller: _controller,
+                                          controller: widget.enabled
+                                              ? _controller
+                                              : _disabledInput,
                                           focusNode: _focus,
                                           enabled:
                                               widget.enabled &&
@@ -2196,12 +2209,19 @@ class _CircleButton extends StatelessWidget {
       width: 44,
       height: 44,
       child: Material(
-        color: background,
-        shape: CircleBorder(side: BorderSide(color: border)),
+        color: onTap == null ? AppColors.paper : background,
+        shape: CircleBorder(
+          side: BorderSide(color: onTap == null ? AppColors.border : border),
+        ),
         child: InkWell(
+          canRequestFocus: onTap != null,
           customBorder: const CircleBorder(),
           onTap: onTap,
-          child: Icon(icon, size: 20, color: iconColor),
+          child: Icon(
+            icon,
+            size: 20,
+            color: onTap == null ? Theme.of(context).disabledColor : iconColor,
+          ),
         ),
       ),
     );
