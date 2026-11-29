@@ -65,11 +65,13 @@ void main() {
 
     await control(controller!, '/partition_b', {'down': true});
     try {
-      final MessagePage offline = await waitFor(() async {
-        final MessagePage page = await read();
-        return page.sendCapability?.reason == 'unreachable' ? page : null;
-      });
-      expect(offline.items, isNotEmpty);
+      final MessagePage offline = await read();
+      expect(offline.sendCapability?.canSend, isTrue);
+      expect(offline.sendCapability?.reason, isNull);
+      expect(
+        offline.items.map((m) => m.id),
+        containsAll(before.map((m) => m.id)),
+      );
       expect(
         (await client.conversations()).map((item) => item.conversation),
         contains(address),
@@ -78,8 +80,9 @@ void main() {
         send(),
         throwsA(
           isA<AuthFailure>()
-              .having((e) => e.status, 'status', 409)
-              .having((e) => e.sendCapability?.reason, 'reason', 'unreachable'),
+              .having((e) => e.status, 'status', 503)
+              .having((e) => e.code, 'code', 'upstream_unavailable')
+              .having((e) => e.sendCapability, 'send capability', isNull),
         ),
       );
       final cached = await client.shared.loadScopedMediaBytes(
@@ -102,9 +105,6 @@ void main() {
       await control(controller, '/partition_b', {'down': false});
     }
 
-    await waitFor(
-      () async => (await read()).sendCapability?.canSend == true ? true : null,
-    );
     final ChatMessage committed = await send();
     final ChatMessage replay = await send();
     expect(replay.id, committed.id);
@@ -128,19 +128,18 @@ void main() {
           content: const [TextPart('must not send')],
         ),
         throwsA(
-          isA<AuthFailure>().having(
-            (e) => e.sendCapability?.reason,
-            'reason',
-            'unpaired',
-          ),
+          isA<AuthFailure>()
+              .having((e) => e.status, 'status', 409)
+              .having((e) => e.code, 'code', 'send_unavailable')
+              .having((e) => e.sendCapability?.reason, 'reason', 'unpaired'),
         ),
       );
     } finally {
       await control(controller, '/repair_ab');
     }
-    await waitFor(
-      () async => (await read()).sendCapability?.canSend == true ? true : null,
-    );
+    final MessagePage repaired = await read();
+    expect(repaired.sendCapability?.canSend, isTrue);
+    expect(repaired.items.map((m) => m.id), contains(committed.id));
   }, skip: url == null || controller == null);
 
   final String? lifecycle = env['BB_LIVE_LIFECYCLE_FIXTURE_JSON'];
