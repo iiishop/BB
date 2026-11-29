@@ -1610,8 +1610,13 @@ class _ChatComposerState extends State<ChatComposer> {
         _attachments.isNotEmpty;
     final quote = _replyTarget;
     final latest = _showContext ? widget.latestMessage?.call() : null;
-    final latestAuthor =
-        latest?.senderAccount == widget.chat.session.user?.account
+    final latestIsMine =
+        latest?.isMine(
+          widget.chat.session.user?.account ?? '',
+          selfUserId: widget.selfUserId,
+        ) ??
+        false;
+    final latestAuthor = latestIsMine
         ? '我'
         : latest?.senderUsername ?? widget.conversationName ?? '';
 

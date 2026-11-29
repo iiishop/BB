@@ -232,12 +232,12 @@ def delete_session(path: Path, token_hash: str):
         db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
 
 
-def get_profile(path: Path, account: str):
+def get_profile(path: Path, account: str, *, identity_id: str | None = None):
     with connection(path) as db:
         return db.execute(
             """SELECT account,username,signature,avatar_path,avatar_version FROM users
-            WHERE account=? AND deleted_at IS NULL""",
-            (account,),
+            WHERE account=? AND deleted_at IS NULL AND (? IS NULL OR federation_id=?)""",
+            (account, identity_id, identity_id),
         ).fetchone()
 
 

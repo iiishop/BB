@@ -4,24 +4,38 @@ import 'dart:typed_data';
 
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/auth_api_client.dart';
+import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/http_transport.dart';
+import 'package:bb_client/services/profile_api_client.dart';
+import 'package:bb_client/services/profile_service.dart';
+
+import 'avatar_fixtures.dart';
 
 const appLocalGroup = 'group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const appOtherGroup = 'group:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const appDirect =
     'dm:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
 const appSelfAccount = '10000001';
-const appSelfId = 'user-self';
-const appOtherUser = 'user-other';
+const appSelfId =
+    '1111111111111111111111111111111111111111111111111111111111111111';
+const appOtherUser =
+    '2222222222222222222222222222222222222222222222222222222222222222';
+const appLocalUser =
+    '3333333333333333333333333333333333333333333333333333333333333333';
+const appLocalDirect = 'dm:10000001:10000002';
 const appStatusText = '当前连接已解除，暂时无法发送消息。';
 
 class ApplicationChatFixture extends HttpTransport {
-  ApplicationChatFixture() {
+  ApplicationChatFixture({
+    this.latestDirectMine = false,
+    this.includeSameNumberLocal = false,
+  }) {
     final AuthSession session = AuthSession()
       ..establish(
         token: 'test-token',
@@ -40,12 +54,22 @@ class ApplicationChatFixture extends HttpTransport {
       session: session,
       access: chat.sharedConversations.access,
     );
+    profile = ProfileService(
+      api: ProfileApiClient(baseUri: base, transport: this),
+      auth: AuthService(
+        api: AuthApiClient(baseUri: base),
+        session: session,
+      ),
+    );
   }
 
   late final ChatService chat;
   late final GroupService groups;
+  late final ProfileService profile;
   SharedConversationService get shared => chat.sharedConversations;
 
+  final bool latestDirectMine;
+  final bool includeSameNumberLocal;
   final Map<String, String> disabled = <String, String>{};
   final Set<String> gone = <String>{};
   final List<({String method, Uri url, Map<String, dynamic> body})> requests =
@@ -104,13 +128,21 @@ class ApplicationChatFixture extends HttpTransport {
   };
 
   Map<String, dynamic> user(String id) => {
-    'account': appSelfAccount,
+    'account': id != appSelfId && includeSameNumberLocal
+        ? '10000002'
+        : appSelfAccount,
     'user_id': id,
-    'username': id == appSelfId ? 'Viewer' : '同号联系人',
+    'username': switch (id) {
+      appSelfId => 'Viewer',
+      appLocalUser => '本机联系人',
+      _ => '同号联系人',
+    },
     'avatar_url': '',
     'avatar_version': '',
     'presence': 'offline',
-    'conversation': id == appSelfId ? null : reference(appDirect),
+    'conversation': id == appSelfId
+        ? null
+        : reference(id == appLocalUser ? appLocalDirect : appDirect),
   };
 
   Map<String, dynamic> message(
@@ -131,9 +163,10 @@ class ApplicationChatFixture extends HttpTransport {
     'sender_account': appSelfAccount,
     'sender_id': mine ? appSelfId : appOtherUser,
     'sender_username': mine ? 'Viewer' : '林麦',
-    if (id == appDirect) 'target_account': appSelfAccount,
+    if (id == appDirect || id == appLocalDirect)
+      'target_account': includeSameNumberLocal ? '10000002' : appSelfAccount,
     if (id == appDirect) 'target_user_id': mine ? appOtherUser : appSelfId,
-    if (id != appDirect) 'conversation': reference(id),
+    if (id != appDirect && id != appLocalDirect) 'conversation': reference(id),
     'content': [
       {'type': 'text', 'text': text ?? '今晚七点见'},
     ],
@@ -205,9 +238,52 @@ class ApplicationChatFixture extends HttpTransport {
     }
     if (method == 'GET' && path == '/chat/app/users') {
       return _json({
-        'items': [user(appOtherUser)],
+        'items': [
+          if (includeSameNumberLocal) user(appLocalUser),
+          user(appOtherUser),
+        ],
         'next_cursor': null,
       });
+    }
+    final List<String> segments = url.pathSegments;
+    if (method == 'GET' &&
+        segments.length == 5 &&
+        segments[0] == 'chat' &&
+        segments[1] == 'app' &&
+        segments[2] == 'users') {
+      final String userId = segments[3];
+      if (userId != appLocalUser && userId != appOtherUser) {
+        throw StateError('Unexpected profile user ID: $userId');
+      }
+      final bool local = userId == appLocalUser;
+      if (segments.last == 'profile') {
+        final card = user(userId);
+        return _json({
+          'account': card['account'],
+          'username': card['username'],
+          'avatar_url': card['avatar_url'],
+          'avatar_version': card['avatar_version'],
+          'signature': local ? '我是二号成员' : null,
+        });
+      }
+      if (segments.last == 'cover') {
+        final String tag = local ? '"custom-cover"' : '"default-cover"';
+        final String? previous = headers[HttpHeaders.ifNoneMatchHeader];
+        if (previous != null && previous != tag) {
+          throw StateError('Cover ETag was shared across user IDs');
+        }
+        return TransportResponse(
+          previous == tag ? 304 : 200,
+          previous == tag
+              ? Uint8List(0)
+              : (local ? peerReplacedAvatar : peerIdenticon),
+          {
+            HttpHeaders.contentTypeHeader: 'image/png',
+            HttpHeaders.etagHeader: tag,
+            'x-bb-cover-default': local ? 'false' : 'true',
+          },
+        );
+      }
     }
     if (method == 'POST' && path == '/chat/app/users/search') {
       if (json['query'] is! String || json['query'] == '') {
@@ -227,7 +303,6 @@ class ApplicationChatFixture extends HttpTransport {
         'next_cursor': null,
       });
     }
-    final List<String> segments = url.pathSegments;
     if (method == 'GET' &&
         segments.length == 5 &&
         segments[0] == 'chat' &&
@@ -255,7 +330,10 @@ class ApplicationChatFixture extends HttpTransport {
           ? positions.reversed.take(63).toList().reversed.toList()
           : positions.take(63).toList();
       return _json({
-        'items': [for (final int p in page) message(id, position: p)],
+        'items': [
+          for (final int p in page)
+            message(id, position: p, mine: id == appDirect && latestDirectMine),
+        ],
         'next_position': page.isEmpty ? after : page.last,
         'has_more': positions.length > page.length,
         'send_capability': capability(id),

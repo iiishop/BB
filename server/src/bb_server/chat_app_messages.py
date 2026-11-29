@@ -890,10 +890,12 @@ class AppMessages:
         ]
         merged.sort(key=lambda item: item[0])
         result = []
+        people = []
         for address, kind, row in merged[:limit]:
             if kind == "local":
                 if "peer_account" in row:
                     card = self.chat._viewer(local, row["peer_account"])
+                    people.append(card)
                     display = self.directory.display_card(card, local)
                     row.update(
                         last_message=self.native_message(viewer, row["last_message"]),
@@ -975,6 +977,7 @@ class AppMessages:
                         "send_capability": profile["send_capability"],
                     }
                 )
+        self.directory.remember_people(people)
         more = len(merged) > limit or native["next_cursor"] is not None
         return {"items": result, "next_cursor": merged[limit - 1][0] if more else None}
 

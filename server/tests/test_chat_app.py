@@ -6,6 +6,7 @@ from argon2 import PasswordHasher
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import ACCOUNT, PASSWORD, SECOND, _group, _login, _pair
 from test_federation_recovery import _until
+from test_profile_cover import encode, numbered_cover, upload
 
 from bb_server.storage import connection
 
@@ -215,6 +216,15 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
     with app_nodes(tmp_path) as (_, api, _, _, _, _, _):
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        # The profile also opens from a pre-existing chat before any directory query.
+        native_direct = {
+            "type": "direct",
+            "id": f"dm:{min(ACCOUNT, SECOND)}:{max(ACCOUNT, SECOND)}",
+        }
+        _send(ap, ah, native_direct, "existing-native-chat")
+        (native_item,) = _list(ap, ah)
+        native_profile = _chat(ap, ah, f"/users/{native_item['peer_user_id']}/profile")
+        assert native_profile["account"] == SECOND
         me = _chat(ap, ah, "/me")["user_id"]
         local = _chat(ap, a2, "/users/search", {"query": ACCOUNT, "limit": 1})
         assert local["next_cursor"]
@@ -257,6 +267,46 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
             if row["conversation"] == peer["conversation"]
         )
         assert contact["last_message"]["sender_id"] == me
+
+        signature = "本机同号联系人的签名"
+        assert (
+            ap.patch(
+                "/me/profile", headers=ah, json={"signature": signature}
+            ).status_code
+            == 200
+        )
+        assert upload(ap, ah, encode(numbered_cover(546))).status_code == 200
+        own_path = PREFIX + f"/users/{me}"
+        peer_path = PREFIX + f"/users/{peer['user_id']}"
+
+        # A different authenticated viewer selects both contacts by returned ID.
+        assert _request(ap, a2, own_path + "/profile")["signature"] == signature
+        remote_profile = _request(ap, a2, peer_path + "/profile")
+        assert remote_profile["account"] == ACCOUNT
+        assert remote_profile["username"] == peer["username"]
+        assert remote_profile["signature"] is None
+        assert remote_profile["avatar_url"] == ""
+        native_cover = ap.get(f"/covers/{ACCOUNT}", headers=a2)
+        scoped_cover = ap.get(own_path + "/cover", headers=a2)
+        remote_cover = ap.get(peer_path + "/cover", headers=a2)
+        assert native_cover.status_code == scoped_cover.status_code == 200
+        assert scoped_cover.headers["x-bb-cover-default"] == "false"
+        assert scoped_cover.content == native_cover.content
+        assert remote_cover.status_code == 200
+        assert remote_cover.headers["x-bb-cover-default"] == "true"
+        assert remote_cover.content != native_cover.content
+        assert (
+            ap.get(
+                own_path + "/cover",
+                headers={**a2, "If-None-Match": scoped_cover.headers["etag"]},
+            ).status_code
+            == 304
+        )
+        assert ap.get(own_path + "/profile").status_code == 401
+        assert ap.get(own_path + "/cover").status_code == 401
+        unknown_path = PREFIX + f"/users/{'0' * 64}"
+        _request(ap, a2, unknown_path + "/profile", status=404)
+        assert ap.get(unknown_path + "/cover", headers=a2).status_code == 404
 
 
 def _upload(api, auth, conversation, data, filename, mime):

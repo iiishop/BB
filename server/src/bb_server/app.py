@@ -21,6 +21,8 @@ from bb_auth_contract import (
     structural_error,
     validate_rules,
 )
+from bb_auth_contract.chat_app import PREFIX as CHAT_APP_PREFIX
+from bb_auth_contract.chat_app import AppUserProfile, UserId
 from bb_auth_contract.cover import (
     DEFAULT_HEADER,
     MAX_COVER_BYTES,
@@ -73,7 +75,7 @@ from bb_server.avatars import (
 )
 from bb_server.chat_app_directory import AppDirectory
 from bb_server.chat_app_notices import AppNotices
-from bb_server.covers import read_cover, replace_cover
+from bb_server.covers import Display, default_cover, read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
 from bb_server.storage import (
@@ -337,8 +339,8 @@ def create_app(
             .replace("+00:00", "Z")
         )
 
-    def profile_body(account: str):
-        row = get_profile(path, account)
+    def profile_body(account: str, *, identity_id: str | None = None):
+        row = get_profile(path, account, identity_id=identity_id)
         if row is None:
             raise ContractError(404, "not_found", "用户不存在")
         return ProfileResponse(
@@ -458,28 +460,31 @@ def create_app(
         "ETag": {"schema": {"type": "string"}},
         DEFAULT_HEADER: {"schema": {"type": "string", "enum": ["true", "false"]}},
     }
+    cover_responses = {
+        **protected_errors,
+        200: {
+            "headers": cover_headers,
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in MIME_TYPES
+            },
+        },
+        304: {"description": "ETag matched", "headers": cover_headers},
+    }
 
     @app.get(
         READ_PATH,
         response_class=Response,
-        responses={
-            **protected_errors,
-            200: {
-                "headers": cover_headers,
-                "content": {
-                    mime: {"schema": {"type": "string", "format": "binary"}}
-                    for mime in MIME_TYPES
-                },
-            },
-            304: {"description": "ETag matched", "headers": cover_headers},
-        },
+        responses=cover_responses,
     )
     def cover(
         account: Annotated[str, ApiPath(pattern=r"^[1-9][0-9]{7}$")],
         identity: Identity,
         if_none_match: Annotated[str | None, Header()] = None,
     ):
-        display = read_cover(path, account)
+        return cover_response(read_cover(path, account), if_none_match)
+
+    def cover_response(display: Display, if_none_match: str | None):
         etag = '"' + display.version + '"'
         headers = {
             "ETag": etag,
@@ -512,6 +517,46 @@ def create_app(
     recovery = federation_recovery.Recovery(cross_chat)
     native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
     app_directory = AppDirectory(cross_chat, recovery, native_groups)
+
+    @app.get(
+        CHAT_APP_PREFIX + "/users/{user_id}/profile",
+        response_model=AppUserProfile,
+        responses=protected_errors,
+    )
+    def chat_user_profile(user_id: UserId, identity: Identity):
+        viewer = app_directory.viewer(identity["account"])
+        card = app_directory.selected_user(viewer, user_id)
+        if card.user.instance_id == viewer.user.instance_id:
+            return profile_body(
+                card.account, identity_id=card.user.user_id
+            ).model_dump()
+        return AppUserProfile(
+            account=card.account,
+            username=card.username,
+            signature=None,
+            avatar_url="",
+            avatar_version=default_version(card.account),
+        )
+
+    @app.get(
+        CHAT_APP_PREFIX + "/users/{user_id}/cover",
+        response_class=Response,
+        responses=cover_responses,
+    )
+    def chat_user_cover(
+        user_id: UserId,
+        identity: Identity,
+        if_none_match: Annotated[str | None, Header()] = None,
+    ):
+        viewer = app_directory.viewer(identity["account"])
+        card = app_directory.selected_user(viewer, user_id)
+        display = (
+            read_cover(path, card.account, identity_id=card.user.user_id)
+            if card.user.instance_id == viewer.user.instance_id
+            else default_cover()
+        )
+        return cover_response(display, if_none_match)
+
     app_notices = AppNotices(app_directory)
     groups.install(app, native_groups, current_session, no_query, app_notices)
     federation_directory.install(app, directory, current_session, no_query)

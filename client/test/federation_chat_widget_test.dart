@@ -5,13 +5,17 @@ import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/services/outgoing_part.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
+import 'package:bb_client/ui/chat/chat_header.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
+import 'package:bb_client/ui/profile/profile_artwork.dart';
+import 'package:bb_client/ui/profile/profile_details.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/application_chat_fixture.dart';
+import 'support/avatar_fixtures.dart';
 import 'support/fake_profile_gateway.dart';
 
 void main() {
@@ -29,6 +33,7 @@ void main() {
   Future<void> mountList(
     WidgetTester tester, {
     void Function(List<ChatMessage>)? onGroupMessagesChanged,
+    bool withProfileService = false,
   }) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
@@ -43,14 +48,14 @@ void main() {
               chat: fixture.chat,
               groups: fixture.groups,
               shared: fixture.shared,
-              profile: profile,
+              profile: withProfileService ? fixture.profile : profile,
               onOpenChat: (user) => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => ChatPage(
                     peer: user,
                     chat: fixture.chat,
                     shared: fixture.shared,
-                    profile: profile,
+                    profile: withProfileService ? fixture.profile : profile,
                   ),
                 ),
               ),
@@ -76,6 +81,69 @@ void main() {
 
   bool composerEnabled(WidgetTester tester) =>
       tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled;
+
+  for (final bool mine in [false, true]) {
+    testWidgets(
+      'full-screen context uses sender identity when numbers match (mine=$mine)',
+      (tester) async {
+        fixture = ApplicationChatFixture(latestDirectMine: mine);
+        await mountList(tester);
+        await tester.tap(find.byKey(UsersListView.rowKey(appOtherUser)));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MessageBubble>(find.byType(MessageBubble)).mine,
+          mine,
+        );
+        await tester.tap(find.byKey(ChatComposer.expandKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ChatComposer.contextKey));
+        await tester.pumpAndSettle();
+        expect(find.text(mine ? '我\n今晚七点见' : '林麦\n今晚七点见'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('chat header opens the selected same-number profile and cover', (
+    tester,
+  ) async {
+    fixture = ApplicationChatFixture(includeSameNumberLocal: true);
+    await mountList(tester, withProfileService: true);
+
+    for (final String userId in [appLocalUser, appOtherUser, appLocalUser]) {
+      final bool local = userId == appLocalUser;
+      await tester.tap(find.byKey(UsersListView.rowKey(userId)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ChatHeader.headerProfileKey));
+      await tester.pumpAndSettle();
+
+      final Finder panel = find.byType(PersonProfilePanel);
+      expect(panel, findsOneWidget);
+      expect(find.text('BB号 10000002'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.text(local ? '本机联系人' : '同号联系人'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('我是二号成员'), local ? findsOneWidget : findsNothing);
+      final ProfileSeaCover cover = tester.widget(
+        find.descendant(of: panel, matching: find.byType(ProfileSeaCover)),
+      );
+      expect(cover.imageBytes, local ? peerReplacedAvatar : peerIdenticon);
+      expect(
+        fixture.requests
+            .where((r) => r.url.path.startsWith('/chat/app/users/$userId/'))
+            .map((r) => r.url.pathSegments.last),
+        containsAll(['profile', 'cover']),
+      );
+
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  });
 
   testWidgets(
     'both groups use the same row and history; capability changes in place',

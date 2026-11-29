@@ -210,13 +210,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
     try {
       final Profile profile = user == null
           ? await gateway.loadProfile(account: targetAccount)
-          : Profile(
-              account: user.account,
-              username: user.username,
-              signature: null,
-              avatarUrl: user.avatarUrl,
-              avatarVersion: user.avatarVersion,
-            );
+          : await gateway.loadDirectoryProfile(user);
       if (!mounted ||
           generation != _profileGeneration ||
           targetAccount != widget.account ||
@@ -252,7 +246,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
         _profile = profile;
         _avatar = avatar?.isEmpty == true ? null : avatar;
         _loading = false;
-        _coverLoading = user == null;
+        _coverLoading = true;
         _error = null;
       });
       if (MediaQuery.disableAnimationsOf(context)) {
@@ -260,9 +254,9 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
       } else {
         unawaited(_entrance.forward(from: 0));
       }
-      if (user == null) {
-        unawaited(_loadCover(targetAccount: targetAccount, gateway: gateway));
-      }
+      unawaited(
+        _loadCover(targetAccount: targetAccount, gateway: gateway, user: user),
+      );
     } catch (error) {
       if (!mounted ||
           generation != _profileGeneration ||
@@ -280,6 +274,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
   Future<void> _loadCover({
     required String targetAccount,
     required ProfileGateway gateway,
+    required ChatUser? user,
   }) async {
     final int generation = ++_coverGeneration;
     if (mounted &&
@@ -289,7 +284,9 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
       setState(() => _coverLoading = true);
     }
     try {
-      final CoverImage cover = await gateway.loadCover(account: targetAccount);
+      final CoverImage cover = user == null
+          ? await gateway.loadCover(account: targetAccount)
+          : await gateway.loadDirectoryCover(user);
       if (!mounted ||
           generation != _coverGeneration ||
           targetAccount != widget.account ||

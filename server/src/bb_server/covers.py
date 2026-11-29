@@ -37,15 +37,16 @@ def default_cover() -> Display:
     return Display(data, "image/png", _version(data), is_default=True)
 
 
-def read_cover(path: Path, account: str) -> Display:
+def read_cover(path: Path, account: str, *, identity_id: str | None = None) -> Display:
     with connection(path) as db:
         row = db.execute(
             """SELECT COALESCE(c.display, c.source) AS data, c.mime_type, c.version
                FROM users u
                LEFT JOIN account_covers a ON a.account=u.account
                LEFT JOIN profile_covers c ON c.id=a.cover_id
-               WHERE u.account=? AND u.deleted_at IS NULL""",
-            (account,),
+               WHERE u.account=? AND u.deleted_at IS NULL
+                 AND (? IS NULL OR u.federation_id=?)""",
+            (account, identity_id, identity_id),
         ).fetchone()
     if row is None:
         raise ContractError(404, "not_found", "用户不存在")

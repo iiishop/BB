@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from . import chat, chat_alerts, chat_query, group
 from .chat_association import AssociatedGroupMessage, AssociatedMessage
 from .conversation import CONVERSATION_PATTERN
+from .profile import ProfileResponse
 from .wire import Wire
 
 PREFIX = "/chat/app"
@@ -17,6 +18,10 @@ UserId = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 class UserIdentity(Wire):
     user_id: UserId
+
+
+class AppUserProfile(ProfileResponse):
+    avatar_url: str = Field(pattern=r"^(?:/avatars/[1-9][0-9]{7}\.png)?$")
 
 
 class SendCapability(Wire):

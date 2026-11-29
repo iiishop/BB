@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:bb_client/models/auth_models.dart';
+import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/models/profile_models.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_source.dart';
@@ -66,6 +67,24 @@ class FakeProfileGateway implements ProfileGateway {
     final String target = account ?? profile.account;
     return profiles[target] ?? profile;
   }
+
+  @override
+  Future<Profile> loadDirectoryProfile(ChatUser user) async => Profile(
+    account: user.account,
+    username: user.username,
+    signature: null,
+    avatarUrl: user.avatarUrl,
+    avatarVersion: user.avatarVersion,
+  );
+
+  @override
+  Future<CoverImage> loadDirectoryCover(ChatUser user) async => CoverImage(
+    account: user.account,
+    bytes: Uint8List(0),
+    version: '',
+    mimeType: 'image/png',
+    isDefault: true,
+  );
 
   @override
   Future<AvatarImage> loadAvatar({
