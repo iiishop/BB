@@ -21,6 +21,7 @@ from bb_auth_contract.admin import (
     AdminGroupPage,
     AdminUserEdit,
     AdminUserPage,
+    HomeMetrics,
 )
 from bb_auth_contract.chat import SendMessage
 from bb_auth_contract.group import PROFILE_REVISION_HEADER, REMOTE
@@ -92,18 +93,21 @@ def cli_environment(tmp_path):
 
 
 def test_real_cli_initialization_restart_and_tunnel_target(tmp_path):
+    metrics_path = PREFIX + "/home-metrics"
     env, admin_url, business_url = cli_environment(tmp_path)
     headers = {"origin": admin_url, "x-bb-admin": "1"}
     new_password = "Synthetic-Admin-Pass-123!"
     with running("bb-server", env, business_url, tmp_path / "business.log") as business:
         with running("bb-admin", env, admin_url, tmp_path / "admin.log") as admin:
             assert admin.get(PREFIX + "/session").status_code == 401
+            assert admin.get(metrics_path).status_code == 401
             # Simulate Tunnel requests on the ONLY eligible public target: business port.
             for path in (
                 "/admin",
                 PREFIX + "/session",
                 PREFIX + "/login",
                 PREFIX + "/public-config",
+                metrics_path,
             ):
                 assert (
                     business.get(
@@ -133,6 +137,11 @@ def test_real_cli_initialization_restart_and_tunnel_target(tmp_path):
             old_cookie = admin.cookies.get(COOKIE)
             headers["x-csrf-token"] = login.json()["csrf_token"]
             assert admin.get(PREFIX + "/public-config").status_code == 403
+            metrics_before_password_change = admin.get(metrics_path)
+            assert metrics_before_password_change.status_code == 403
+            assert metrics_before_password_change.json()["error"]["code"] == (
+                "password_change_required"
+            )
             changed = admin.post(
                 PREFIX + "/password",
                 json={"old_password": "admin", "new_password": new_password},
@@ -162,6 +171,22 @@ def test_real_cli_initialization_restart_and_tunnel_target(tmp_path):
             assert login.status_code == 200
             assert login.json()["must_change_password"] is False
             assert restarted.get(PREFIX + "/public-config").status_code == 200
+            metrics = restarted.get(metrics_path)
+            assert metrics.status_code == 200
+            assert metrics.headers["cache-control"] == "no-store"
+            assert (
+                HomeMetrics.model_validate_json(metrics.content).storage.status
+                == "available"
+            )
+            for header, value, error in (
+                ("host", "example.test", "local_management_only"),
+                ("x-forwarded-for", "127.0.0.1", "local_management_only"),
+                ("origin", "http://example.test", "origin_rejected"),
+                ("sec-fetch-site", "cross-site", "origin_rejected"),
+            ):
+                denied = restarted.get(metrics_path, headers={header: value})
+                assert denied.status_code == 403
+                assert denied.json()["error"]["code"] == error
             headers["x-csrf-token"] = login.json()["csrf_token"]
             token = restarted.cookies.get(COOKIE)
             assert (
@@ -171,6 +196,12 @@ def test_real_cli_initialization_restart_and_tunnel_target(tmp_path):
             assert (
                 restarted.get(
                     PREFIX + "/session", headers={"cookie": f"{COOKIE}={token}"}
+                ).status_code
+                == 401
+            )
+            assert (
+                restarted.get(
+                    metrics_path, headers={"cookie": f"{COOKIE}={token}"}
                 ).status_code
                 == 401
             )

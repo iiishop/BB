@@ -7,10 +7,16 @@ import {
   CLASSIFICATION_LABELS,
   STAGE_LABELS,
 } from '../src/lib/labels';
+import { HOME_METRICS } from './helpers/fake-api';
 
 interface Schema {
   required?: string[];
-  properties?: Record<string, { enum?: string[]; format?: string; items?: { enum?: string[] } }>;
+  properties?: Record<string, {
+    const?: string;
+    enum?: string[];
+    format?: string;
+    items?: { enum?: string[] };
+  }>;
 }
 
 interface OperationParameter {
@@ -21,6 +27,8 @@ interface OperationParameter {
 }
 
 interface Operation {
+  security?: Array<Record<string, string[]>>;
+  responses?: Record<string, { content?: { 'application/json'?: { schema?: { $ref?: string } } } }>;
   'x-implementation-stage'?: string;
   parameters?: OperationParameter[];
 }
@@ -70,7 +78,7 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(stages.get('POST /admin/api/federation/invitations')).toBe('A');
     expect(stages.get('POST /admin/api/federation/confirm')).toBe('A');
     expect(stages.get('POST /admin/api/federation/peers/refresh')).toBe('A');
-    expect(contract['x-bb-admin-contract']).toBe('1.1.0');
+    expect(contract['x-bb-admin-contract']).toBe('1.2.0');
   });
 
   it('enforces Origin, X-BB-Admin and X-CSRF-Token headers on federation mutations', () => {
@@ -203,6 +211,24 @@ describe('management wire contract (server/contract/admin-openapi.json)', () => 
     expect(sorted(schema('FederationBindingEvent').properties?.kind?.enum ?? [])).toEqual(
       sorted(['peer_rebound', 'peer_identity_conflict']),
     );
+  });
+
+  it('matches the authenticated Home read and sample fixtures to OpenAPI', () => {
+    const operation = contract.paths['/admin/api/home-metrics']?.get;
+    expect(operation?.security).toEqual([{ AdminCookie: [] }]);
+    expect(operation?.responses?.['200']?.content?.['application/json']?.schema?.$ref)
+      .toBe('#/components/schemas/HomeMetrics');
+    expect(sorted(schema('HomeMetrics').required ?? [])).toEqual(sorted(Object.keys(HOME_METRICS)));
+    for (const [name, sample, statuses] of [
+      ['NetworkSample', HOME_METRICS.network, ['available', 'unavailable', 'warming_up']],
+      ['StorageSample', HOME_METRICS.storage, ['available', 'unavailable']],
+    ] as const) {
+      const definition = schema(name);
+      expect(sorted(definition.required ?? [])).toEqual(sorted(Object.keys(sample)));
+      expect(definition.properties?.scope?.const).toBe(sample.scope);
+      expect(definition.properties?.sampled_at?.format).toBe('date-time');
+      expect(sorted(definition.properties?.status?.enum ?? [])).toEqual(sorted(statuses));
+    }
   });
 
   it('keeps classification, stage, action and check vocabularies identical', () => {

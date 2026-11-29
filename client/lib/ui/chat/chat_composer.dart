@@ -10,7 +10,6 @@ import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
-import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
@@ -446,7 +445,8 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   void _persistDraft() {
-    final bool hasText = _controller.text.trim().isNotEmpty;
+    final TextEditingValue editor = _controller.value;
+    final bool hasText = editor.text.trim().isNotEmpty;
     if (mounted && hasText != _hadText) {
       _hadText = hasText;
       // The send affordance follows "is there anything sendable" without a
@@ -460,14 +460,14 @@ class _ChatComposerState extends State<ChatComposer> {
       _draftSession,
       _draftAccount,
       ChatDraft(
-        text: stored?.text ?? _controller.text,
+        text: stored?.text ?? editor.text,
         parts: stored?.parts ?? List<ChatDraftPart>.of(_parts),
         attachments:
             stored?.attachments ?? List<ChatDraftAttachment>.of(_attachments),
         replyTarget: mounted ? _replyTarget : stored?.replyTarget,
         mentionSpans:
             stored?.mentionSpans ??
-            List<MentionSpan>.of(_mentionController.spans),
+            List<MentionSpan>.of(_mentionSpansFor(editor)),
         pending: [
           if (stored != null)
             ...stored.pending.where(
@@ -869,19 +869,42 @@ class _ChatComposerState extends State<ChatComposer> {
 
   bool get _usesSendShortcut => _isDesktop;
 
-  List<String> _collectMentionedAccounts() => <String>{
-    for (final ChatDraftPart part in _parts) ...part.mentionedAccounts,
-  }.take(mentionMaxRecipients).toList(growable: false);
+  List<MentionSpan> _mentionSpansFor(TextEditingValue editor) {
+    // The picker waits for the IME to commit. Saving can happen mid-composition
+    // and must use spans that match the exact editor snapshot being saved.
+    return GroupMentionComposerController.reconcileSpans(
+      oldValue: _lastControllerValue,
+      newValue: editor,
+      spans: _mentionController.spans,
+    );
+  }
 
   void _commitCurrentText() {
-    final String text = _controller.text.trim();
+    final TextEditingValue editor = _controller.value;
+    final String raw = editor.text;
+    final String text = raw.trim();
     if (text.isNotEmpty) {
+      final int leadingTrim = raw.length - raw.trimLeft().length;
+      final mentions = <MessageMention>[];
+      if (_isGroup) {
+        for (final MentionSpan span in _mentionSpansFor(editor)) {
+          // The picker inserts one trailing space after the selected name.
+          // Keep that separator in the surrounding text, outside the binding.
+          final int start = span.start - leadingTrim;
+          final int end = span.end - 1 - leadingTrim;
+          if (start >= 0 && end > start && end <= text.length) {
+            mentions.add(
+              MessageMention(account: span.account, start: start, end: end),
+            );
+          }
+        }
+      }
       _parts.add(
         ChatDraftPart(
-          OutgoingText(text),
-          mentionedAccounts: _isGroup
-              ? _mentionController.uniqueMentionedAccounts
-              : const <String>[],
+          OutgoingText(
+            text,
+            mentions: List<MessageMention>.unmodifiable(mentions),
+          ),
         ),
       );
     }
@@ -898,9 +921,6 @@ class _ChatComposerState extends State<ChatComposer> {
     if (_parts.isEmpty && _attachments.isEmpty) {
       return;
     }
-    final List<String> mentionedAccounts = _isGroup
-        ? _collectMentionedAccounts()
-        : const <String>[];
     final List<ChatDraftPart> parts = List<ChatDraftPart>.of(_parts);
     final List<ChatDraftAttachment> attachments = List<ChatDraftAttachment>.of(
       _attachments,
@@ -942,7 +962,6 @@ class _ChatComposerState extends State<ChatComposer> {
           ? await widget.shared!.sendGroupComposed(
               conversation: widget.conversation!,
               body: body,
-              mentionedAccounts: mentionedAccounts,
               attachments: outgoingAttachments,
               replyToMessageId: replyToMessageId,
               operationSeed: seed,
@@ -956,7 +975,7 @@ class _ChatComposerState extends State<ChatComposer> {
             );
       _applyResult(result);
     } on AuthFailure catch (failure) {
-      _markSeedFailed(seed, parts, attachments, failure, mentionedAccounts);
+      _markSeedFailed(seed, parts, attachments, failure);
       _snack(failure.message);
     } catch (_) {
       _markSeedFailed(
@@ -968,7 +987,6 @@ class _ChatComposerState extends State<ChatComposer> {
           code: 'send_failed',
           message: '发送失败，请稍后重试',
         ),
-        mentionedAccounts,
       );
       _snack('发送失败，请稍后重试');
     }
@@ -1019,9 +1037,8 @@ class _ChatComposerState extends State<ChatComposer> {
     String seed,
     List<ChatDraftPart> parts,
     List<ChatDraftAttachment> attachments,
-    AuthFailure failure, [
-    List<String> mentionedAccounts = const <String>[],
-  ]) {
+    AuthFailure failure,
+  ) {
     final List<SendOutcome> failed = <SendOutcome>[
       if (parts.isNotEmpty)
         SendOutcome(
@@ -1030,7 +1047,6 @@ class _ChatComposerState extends State<ChatComposer> {
           part: <OutgoingPart>[
             for (final ChatDraftPart part in parts) part.part,
           ],
-          mentionedAccounts: mentionedAccounts,
         ),
       for (int i = 0; i < attachments.length; i += 1)
         SendOutcome(

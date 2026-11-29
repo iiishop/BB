@@ -190,11 +190,10 @@ def submit(path, account, body, clock, association=False):
             return chat_queries.find_message(
                 db, account, prior["message_id"], association
             )[0]
-        inline_accounts = {
-            part["account"]
-            for part in request.get("content", [])
-            if part["type"] == "mention"
-        }
+        ordered = list(chat_mentions.expand_selections(request.get("content", [])))
+        inline_accounts = {part["account"] for part in ordered if part["type"] == "mention"}
+        if len(inline_accounts) > 100:
+            fail(422, "validation_error")
         mention_accounts = (
             sorted(inline_accounts) if inline_accounts else request.get("mentioned_accounts", [])
         )
@@ -229,7 +228,9 @@ def submit(path, account, body, clock, association=False):
         if isinstance(body, SendMessage):
             content = request["content"]
             if inline_accounts:
-                content = chat_mentions.render_inline(content, member_names)
+                content, fields["mention_spans"] = chat_mentions.render_inline(
+                    ordered, member_names
+                )
             fields.update(kind="body", content=content)
             for part in content:
                 if part["type"] == "image":
