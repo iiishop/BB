@@ -157,8 +157,8 @@ FFmpeg（`ffmpeg/ffmpeg.exe`，LGPL-2.1+，仅内部解码组件 + zlib；应用
   ClipData content URI 图片/视频。图片进入正文，视频（真实封面）与音频/PDF/ZIP/其他普通文件
   进入独立附件；多文件保持剪贴板顺序进入附件组（图片按序进入正文）、可逐项删除、不自动发送。文件不存在/是文件夹/为空/
   超过 32 MiB 时给出可见提示，不静默丢弃；未知类型以 `application/octet-stream` 走契约的
-  `other`。webm/mp4 按容器真实轨道分类：只有音轨的“音频版 webm/mp4”不会进入视频封面流程，
-  以普通文件 `other` 发送；容器无法解析时保持原 magic 分类。iOS 无本轮 runner，未接入。
+  `other`。自动识别 MP4、WebM 时会检查容器和视频轨道。只有音轨、容器无法解析或仅文件名
+  带视频扩展名时，以普通文件 `other` 发送。iOS 无本轮 runner，未接入。
 - **在线播放**：附件到达只取封面；点击播放时才启动 `127.0.0.1` 随机 token 的 loopback 流代理，
   按播放器 Range 向带 Bearer 的 `/media/{id}` 透传，不预下载原文件。Android/iOS 用
   `VideoPlayerController.networkUrl` 在线播放；桌面把流 URL 交给系统播放器并保留“停止/取消”

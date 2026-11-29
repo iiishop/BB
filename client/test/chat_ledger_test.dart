@@ -254,13 +254,7 @@ void main() {
     );
   });
 
-  test('sniffing and filename helpers reject traversal display names', () {
-    expect(
-      sniffMime(
-        Uint8List.fromList(<int>[0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]),
-      ),
-      'video/mp4',
-    );
+  test('filename helper rejects traversal display names', () {
     expect(sanitizeFilename('../../a/b\\.txt'), isNot(contains('/')));
     expect(sanitizeFilename(''), 'attachment');
   });
