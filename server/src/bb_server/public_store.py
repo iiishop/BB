@@ -6,7 +6,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from bb_auth_contract import ContractError
-from bb_auth_contract.admin import ActionPlan, AdminTask, PublicConfig
+from bb_auth_contract.admin import (
+    ActionPlan,
+    AdminTask,
+    ManualVerification,
+    PublicConfig,
+)
 
 from bb_server.storage import connection
 
@@ -29,24 +34,27 @@ class PublicStore:
 
     def migrate(self):
         with connection(self.path, write=True) as db:
-            if db.execute(
+            exists = db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name='public_schema'"
-            ).fetchone():
-                if (
-                    db.execute("SELECT version FROM public_schema").fetchall()[0][0]
-                    != 1
-                ):
-                    raise RuntimeError("Unsupported public management schema")
-                return
-            sql = (Path(__file__).parent / "migrations/public_001.sql").read_text(
-                encoding="utf-8"
             )
-            for statement in sql.split(";"):
-                if statement.strip():
-                    db.execute(statement)
-            db.execute(
-                "INSERT INTO public_config VALUES(1, ?, 0, NULL, NULL)", (str(uuid4()),)
-            )
+            if not exists.fetchone():
+                self._migrate(db, "public_001.sql")
+                db.execute(
+                    "INSERT INTO public_config VALUES(1, ?, 0, NULL, NULL)",
+                    (str(uuid4()),),
+                )
+            version = db.execute("SELECT version FROM public_schema").fetchone()[0]
+            if version == 1:
+                self._migrate(db, "public_002.sql")
+            elif version != 2:
+                raise RuntimeError("Unsupported public management schema")
+
+    @staticmethod
+    def _migrate(db, name):
+        sql = (Path(__file__).parent / "migrations" / name).read_text(encoding="utf-8")
+        for statement in sql.split(";"):
+            if statement.strip():
+                db.execute(statement)
 
     @staticmethod
     def _config(db):
@@ -63,6 +71,49 @@ class PublicStore:
                 version=row["version"],
                 domain=row["domain"],
                 active=json.loads(row["active"]) if row["active"] else None,
+            )
+
+    def manual_verification(self, target):
+        with connection(self.path) as db:
+            config = self._config(db)
+            result = db.execute(
+                "SELECT status, checked_at FROM public_verification "
+                "WHERE config_version=? AND business_target=?",
+                (config["version"], target),
+            ).fetchone()
+            return ManualVerification(
+                config_version=config["version"],
+                domain=config["domain"],
+                status=result["status"] if result else "not_checked",
+                checked_at=result["checked_at"] if result else None,
+            )
+
+    def verification_domain(self, version, *, auth):
+        with connection(self.path) as db:
+            auth(db)
+            config = self._config(db)
+            if config["version"] != version:
+                raise conflict()
+            if config["domain"] is None:
+                raise ContractError(409, "domain_not_configured", "请先保存公网域名")
+            return config["domain"]
+
+    def record_verification(self, version, target, status, *, auth):
+        with connection(self.path, write=True) as db:
+            auth(db)
+            config = self._config(db)
+            if config["version"] != version:
+                raise conflict()
+            checked_at = self.clock()
+            db.execute(
+                "INSERT OR REPLACE INTO public_verification VALUES(?,?,?,?)",
+                (version, target, status, checked_at),
+            )
+            return ManualVerification(
+                config_version=version,
+                domain=config["domain"],
+                status=status,
+                checked_at=checked_at,
             )
 
     @staticmethod
@@ -138,6 +189,7 @@ class PublicStore:
                 "UPDATE public_config SET version=version+1, domain=? WHERE id=1",
                 (body.domain,),
             )
+            db.execute("DELETE FROM public_verification")
             # Historical plans remain immutable; version comparison invalidates them.
         return self.config()
 

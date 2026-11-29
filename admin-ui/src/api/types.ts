@@ -1,4 +1,4 @@
-// Wire types mirrored from server/contract/admin-openapi.json (contract 1.0.0).
+// Wire types mirrored from server/contract/admin-openapi.json.
 // tests/wire-contract.test.ts fails if these drift from the machine contract.
 // Do not add frontend-only semantics here; server DTOs are authoritative.
 
@@ -50,6 +50,67 @@ export interface AdminSession {
   expires_at: number;
 }
 
+export interface AdminAvatar {
+  avatar_url: string;
+  avatar_version: string;
+}
+
+export interface AdminUser extends AdminAvatar {
+  account: string;
+  username: string;
+  registered_at: string | null;
+  last_spoke_at: string | null;
+}
+
+export interface AdminGroup extends AdminAvatar {
+  group_number: string;
+  name: string;
+  creator: { account: string; username: string };
+  created_at: string;
+  last_spoke_at: string | null;
+  status: 'active' | 'dissolved';
+}
+
+export interface AdminGroupMember extends AdminAvatar {
+  account: string;
+  username: string;
+  role: 'owner' | 'member';
+}
+
+export interface AdminProfilePage<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export type AdminAvatarMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export interface AdminAvatarEdit {
+  avatar?: { base64: string; mime_type: AdminAvatarMime };
+  reset_avatar?: boolean;
+}
+
+export interface NetworkSample {
+  scope: 'host_network_interfaces';
+  status: 'warming_up' | 'available' | 'unavailable';
+  sampled_at: string;
+  window_seconds: number | null;
+  receive_bytes_per_second: number | null;
+  send_bytes_per_second: number | null;
+}
+
+export interface StorageSample {
+  scope: 'business_data_volume';
+  status: 'available' | 'unavailable';
+  sampled_at: string;
+  used_bytes: number | null;
+  available_bytes: number | null;
+}
+
+export interface HomeMetrics {
+  network: NetworkSample;
+  storage: StorageSample;
+}
+
 export interface ActiveConfig {
   domain: string;
   verified_at: number;
@@ -61,6 +122,13 @@ export interface PublicConfig {
   version: number;
   domain: string | null;
   active: ActiveConfig | null;
+}
+
+export interface ManualVerification {
+  config_version: number;
+  domain: string | null;
+  status: 'not_checked' | 'reachable' | 'target_mismatch' | 'failed';
+  checked_at: number | null;
 }
 
 export interface CheckResult {

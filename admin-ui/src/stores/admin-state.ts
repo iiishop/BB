@@ -11,6 +11,8 @@ import {
   type ActionPlan,
   type AdminSession,
   type AdminTask,
+  type HomeMetrics,
+  type ManualVerification,
   type PublicConfig,
 } from '../api/types';
 
@@ -27,6 +29,7 @@ export type BusyAction =
   | 'password'
   | 'logout'
   | 'save'
+  | 'verification'
   | 'probe'
   | 'plan'
   | 'execute'
@@ -67,6 +70,9 @@ export function createAdminState(
   const session = ref<AdminSession | null>(null);
   const config = ref<PublicConfig | null>(null);
   const domainDraft = ref<string | null>(null);
+  const verification = ref<ManualVerification | null>(null);
+  const verificationLoading = ref(false);
+  const verificationError = ref<string | null>(null);
   const task = ref<AdminTask | null>(null);
   const plan = ref<ActionPlan | null>(null);
   const error = ref<string | null>(null);
@@ -88,6 +94,7 @@ export function createAdminState(
   // the newer task or close its stream. Task ids alone are not an ordering rule.
   let taskEpoch = 0;
   let taskReadSerial = 0;
+  let verificationReadSerial = 0;
   let streamSerial = 0;
   let sessionEpoch = 0;
   let busySerial = 0;
@@ -149,12 +156,20 @@ export function createAdminState(
     }
   }
 
+  function clearVerification() {
+    verificationReadSerial += 1;
+    verification.value = null;
+    verificationLoading.value = false;
+    verificationError.value = null;
+  }
+
   function clearSession(noticeText?: string) {
     applySession(null);
     closeTaskStream();
     executeKeys.clear();
     config.value = null;
     domainDraft.value = null;
+    clearVerification();
     task.value = null;
     plan.value = null;
     authorizationPrompt.value = false;
@@ -170,6 +185,10 @@ export function createAdminState(
   function handleUnauthorized() {
     clearSession('管理会话已失效，请重新登录。');
     unauthorizedHandler.value?.();
+  }
+
+  function expireSession(snapshot: AdminSession | null) {
+    if (snapshot && session.value === snapshot) handleUnauthorized();
   }
 
   function handleError(cause: unknown, fallback?: string) {
@@ -206,6 +225,7 @@ export function createAdminState(
       }
       return 'same';
     }
+    clearVerification();
     config.value = next;
     configState.value = 'ready';
     if (domainDraft.value !== null && domainDraft.value === next.domain) {
@@ -344,6 +364,22 @@ export function createAdminState(
     }
   }
 
+  async function loadHomeMetrics(signal: AbortSignal): Promise<HomeMetrics | null> {
+    if (!session.value || session.value.must_change_password) return null;
+    const epoch = sessionEpoch;
+    try {
+      const metrics = await api.getHomeMetrics(signal);
+      return sessionStillCurrent(epoch) && !signal.aborted ? metrics : null;
+    } catch (cause) {
+      if (!sessionStillCurrent(epoch) || signal.aborted) return null;
+      if (cause instanceof AdminApiError && cause.isUnauthenticated) {
+        handleUnauthorized();
+        return null;
+      }
+      throw cause;
+    }
+  }
+
   async function loadConfig(): Promise<void> {
     const epoch = sessionEpoch;
     configState.value = 'loading';
@@ -357,6 +393,7 @@ export function createAdminState(
       if (!sessionStillCurrent(epoch)) return;
       if (cause instanceof AdminApiError && cause.isStageBUnavailable) {
         stageBUnavailable.value = true;
+        clearVerification();
         config.value = null;
         configState.value = 'unavailable';
         return;
@@ -368,6 +405,76 @@ export function createAdminState(
       }
       handleError(cause, '读取公网配置失败。');
       configState.value = 'error';
+      return;
+    }
+    await loadManualVerification();
+  }
+
+  function ownsVerification(epoch: number, version: number): boolean {
+    return sessionStillCurrent(epoch) && config.value?.version === version;
+  }
+
+  async function loadManualVerification(): Promise<void> {
+    const current = config.value;
+    if (!current?.domain) return;
+    const epoch = sessionEpoch;
+    const request = ++verificationReadSerial;
+    const ownsRead = () =>
+      ownsVerification(epoch, current.version) && request === verificationReadSerial;
+    verificationLoading.value = true;
+    verificationError.value = null;
+    try {
+      const next = await api.getManualVerification();
+      if (!ownsRead()) return;
+      if (next.config_version === current.version && next.domain === current.domain) {
+        verification.value = next;
+      } else {
+        verificationError.value = '域名配置已更新，请刷新当前状态。';
+      }
+    } catch (cause) {
+      if (!ownsRead()) return;
+      if (cause instanceof AdminApiError && cause.isUnauthenticated) {
+        handleUnauthorized();
+        return;
+      }
+      verificationError.value = '无法读取上次公网检查结果，请刷新当前状态。';
+    } finally {
+      if (ownsRead()) verificationLoading.value = false;
+    }
+  }
+
+  async function runManualVerification(): Promise<void> {
+    const current = config.value;
+    if (!session.value || !current?.domain || draftDirty.value || busy.value !== null) return;
+    const epoch = sessionEpoch;
+    verificationError.value = null;
+    const busyToken = beginBusy('verification');
+    try {
+      const next = await api.runManualVerification(current.version);
+      if (!ownsVerification(epoch, current.version)) return;
+      if (next.config_version === current.version && next.domain === current.domain) {
+        // A read that began before this result arrived may still carry the old snapshot.
+        verificationReadSerial += 1;
+        verificationLoading.value = false;
+        verificationError.value = null;
+        if ((next.checked_at ?? -Infinity) >= (verification.value?.checked_at ?? -Infinity)) {
+          verification.value = next;
+        }
+      }
+    } catch (cause) {
+      if (!ownsVerification(epoch, current.version)) return;
+      if (cause instanceof AdminApiError && cause.isUnauthenticated) {
+        handleUnauthorized();
+        return;
+      }
+      verificationError.value =
+        cause instanceof AdminApiError && cause.code === 'verification_busy'
+          ? '已有公网检查正在进行，请稍后刷新当前状态。'
+          : cause instanceof AdminApiError && cause.status === 409
+            ? '域名配置已更新，请刷新当前状态。'
+            : '无法运行公网检查，请重试。';
+    } finally {
+      endBusy(busyToken);
     }
   }
 
@@ -447,7 +554,7 @@ export function createAdminState(
       domainDraft.value = null;
       notice.value = hadPlan
         ? '域名已保存为草稿，原确认计划已失效；请重新探测并确认后才会生效。'
-        : '域名已保存为草稿；需要重新探测、计划并确认后才会生效。';
+        : '域名已保存为草稿，可以开始公网检查。';
       return true;
     } catch (cause) {
       if (!sessionStillCurrent(epoch)) return false;
@@ -682,6 +789,9 @@ export function createAdminState(
     session,
     config,
     domainDraft,
+    verification,
+    verificationLoading,
+    verificationError,
     draftDirty,
     taskVersionStale,
     task,
@@ -705,12 +815,14 @@ export function createAdminState(
     login,
     changePassword,
     logout,
+    loadHomeMetrics,
     loadConfig,
     loadCurrentTask,
     refreshWorkspace,
     setDomainDraft,
     discardDomainDraft,
     saveDomain,
+    runManualVerification,
     startProbe,
     requestPlan,
     cancelPlan,
@@ -720,6 +832,7 @@ export function createAdminState(
     closeAuthorizationPrompt,
     authorizeTask,
     setUnauthorizedHandler,
+    expireSession,
     closeTaskStream,
     reset,
   };

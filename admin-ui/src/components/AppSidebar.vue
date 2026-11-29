@@ -31,6 +31,10 @@ async function signOut() {
         <span class="nav__dot" aria-hidden="true"></span>
         配置
       </RouterLink>
+      <RouterLink class="nav__link" :to="{ name: 'profiles' }">
+        <span class="nav__dot" aria-hidden="true"></span>
+        用户与群组
+      </RouterLink>
     </nav>
 
     <div class="sidebar__footer">

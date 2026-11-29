@@ -9,12 +9,36 @@
 复用群成员页的账号、昵称、头像。编辑器在原光标处插入可读文字，独立跟踪选中的账号。
 `POST /messages` 的群正文支持 `{type: "mention", account}`。目标账号须仍为本群有效成员，
 否则整条发送返回 `422 validation_error`。服务器在发送事务内取与群成员列表相同的显示名，
-将昵称里的换行替换为空格，并在遇到图片前将连续文字和提及拼成一个文字 part。历史显示发送时
+将昵称里的换行替换为空格。普通正文在遇到图片前将连续文字和提及拼为一个文字 part。
+Markdown 正文保留有序提及 part，见 [聊天 Markdown 契约](chat-markdown.md)。历史显示发送时
 的名字与顺序，图片保留在原位置。消息与按账号去重的提醒一起提交，自我提及沿用现有免提醒规则。
 同一 nonce 重试必须保留有序输入（包括账号与位置），提交成功的消息原样重放。
 
-手动点选客户端继续使用原有的文字与可选 `mentioned_accounts: string[]`，最多 100 个唯一账号。
-服务端拒绝同时传入行内提及和非空账号列表。已有消息和原 nonce 保留兼容。
+普通群正文的文字 part 可提交 `mentions: [{start, end, account}]`。范围是该
+part 原文字的 UTF-16 半开区间，按位置递增且不重叠。服务端按选区与有序 `mention` part
+共用账号校验和昵称快照，保留周围普通文字。两种逐处写法都不能与非空的旧
+`mentioned_accounts: string[]` 同时提交。最多 100 个唯一提及账号。旧客户端的账号列表
+仍用于提醒，已有消息和原 nonce 保留兼容。
+
+## DEA-528 群消息读回
+
+普通消息随图文正文保存可选的 `mention_spans`。每项的 `part_index` 是回执
+`content` 中从零开始的文字 part 下标，`start` 和 `end` 是该段发送时正文中的 UTF-16
+半开区间。下例前两处是同名账号，第三处是手打文字。表情占两个 UTF-16 单元。
+
+```json
+{
+  "content": [{"type": "text", "text": "🙂 @小林 / @小林 / @小林"}],
+  "mention_spans": [
+    {"part_index": 0, "start": 3, "end": 6, "account": "10000002"},
+    {"part_index": 0, "start": 9, "end": 12, "account": "10000003"}
+  ]
+}
+```
+
+发送回执、重试、操作查询、群历史、单条消息、上下文和提醒明细均可读回。旧消息和仅含
+普通文字的正文省略该字段。Dart 从现有 `TextPart.mentions` 取每处绑定，历史显示取原正
+文片段。
 
 ## Flutter/Dart 到服务端
 
@@ -26,7 +50,7 @@
 | `/chat/alerts/summary` | `{after_conversation_id?, limit?}` | `{items: [{conversation_id, display_name, unread_mention_count, unread_reply_count, latest_alert}], next_cursor}` |
 | `/chat/alerts/list` | `{conversation_id, before_position?, limit?}` | `{items: [alert], next_cursor}` |
 | `/chat/alerts/mark_seen` | `{conversation_id, message_ids}` | `{unread_mention_count, unread_reply_count}` |
-| `/chat/mentions/list` | `{conversation_id, before_position?, limit?}` | `{items: [{message_id, position, sender_account, sender_username, created_at, content}], next_cursor}` |
+| `/chat/mentions/list` | `{conversation_id, before_position?, limit?}` | `{items: [{message_id, position, sender_account, sender_username, created_at, content, mention_spans?}], next_cursor}` |
 
 `alert` 为 `{message_id, position, mention, reply}`。同一条同时是回复和 @ 时，
 两类计数各增一，跳转列表仍只有一条。此时一个按钮可使用回复文案。汇总昵称为群名或
@@ -94,5 +118,6 @@ identity/result 回执。两个查询工具没有读状态副作用。可视确�
 `SharedConversationService` 提供 `listAlertSummary`、`listConversationAlerts`、
 `markConversationAlertsSeen` 和 `listGroupMentions`。调用方可传入捕获的 `AuthIdentity` 来约束
 批量可视确认只在原账号下提交。群聊发送使用 `ChatService.sendBody` 或
-`ChatService.sendComposed`，`targetAccount` 使用群会话 ID，`mentionedAccounts` 传所选账号。
-失败重试时保留原 operation ID 和同一账号集合。
+`ChatService.sendComposed`，`targetAccount` 使用群会话 ID。编辑器把已点选范围交给
+`OutgoingText.mentions`，MCP 继续用有序 `OutgoingMention`。失败重试保留原 operation ID
+和原正文、选区及账号。

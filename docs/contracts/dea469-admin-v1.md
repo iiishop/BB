@@ -1,8 +1,8 @@
 ## Scope and version
 
-DEA-469 execution specification v1, management contract 1.1.0. Stage B extends stage A `8a9936547e96aae70d5f7d951030160c020f4ca9` and the B/C authorization addendum. The original main baseline is `58c748a8254d4f1c7ed5cd5d0cce5962b1696db9`. Forge owns management identity and all configuration/task persistence. Orion owns integration; Muse consumes this contract. No business, client or DSH identity changes.
+DEA-469 execution specification v1. Stage B extends stage A `8a9936547e96aae70d5f7d951030160c020f4ca9` and the B/C authorization addendum. The original main baseline is `58c748a8254d4f1c7ed5cd5d0cce5962b1696db9`. Forge owns management identity and all configuration/task persistence. Orion owns integration; Muse consumes this contract. No business, client or DSH identity changes.
 
-The machine-readable contract is `server/contract/admin-openapi.json`, generated from the pure DTOs in `server/contract/src/bb_auth_contract/admin.py` and the management routes in `server/src/bb_server/admin.py`. Do not hand-edit the JSON or create separate frontend wire definitions with different semantics. The snapshot test detects drift. Export with:
+The current machine-readable contract is `server/contract/admin-openapi.json` (1.3.0 with DEA-537 Home metrics and DEA-536 manual verification), generated from the pure DTOs in `server/contract/src/bb_auth_contract/admin.py` and the management routes in `server/src/bb_server/admin.py`. Do not hand-edit the JSON or create separate frontend wire definitions with different semantics. The snapshot test detects drift. Export with:
 
 ```bash
 uv run --project server --locked python -m bb_server.export_admin_openapi server/contract/admin-openapi.json
@@ -36,9 +36,12 @@ All paths below are under `/admin/api`; exact field types are in the snapshot.
 | --- | --- | --- |
 | A | POST `/login` | `{username,password}` → session/CSRF and cookie; no previous session required |
 | A | GET `/session` | session/CSRF, `must_change_password`, absolute Unix `expires_at` |
+| DEA-537 | GET `/home-metrics` | recent host interface rates and business database volume usage |
 | A | POST `/password` | `{old_password,new_password}` → 204; revoke all sessions and clear cookie |
 | A | POST `/logout` | JSON `{}` → 204; revoke current session and clear cookie |
 | B | GET / PUT `/public-config` | read/save domain draft with `expected_version`; response keeps `active` separate |
+| B | GET `/public-config/verification` | latest manual verification for the current saved domain and local business target |
+| B | POST `/public-config/verification` | verify the current saved domain with `{expected_version}` and return the completed snapshot |
 | B | POST `/probes` | read-only probe, `expected_version`, UUID `idempotency_key`, optional write-only management token → 202 task |
 | B | POST `/plans` | version, completed `probe_task_id`, allowed action → 201 immutable confirmation plan |
 | B | POST `/executions` | exact plan id/digest/version, UUID idempotency key, `confirmed=true`, optional write-only management token → 202 task |
@@ -49,11 +52,21 @@ All paths below are under `/admin/api`; exact field types are in the snapshot.
 
 Common error envelope remains `{error:{code,message,fields:[]}}`. Unauthenticated/expired/revoked or ordinary BB bearer/cookie: 401. Initial password restriction, old password failure, CSRF/source/cross-origin: 403 with distinct codes. Draft/plan/idempotency conflicts: 409 (B). Missing task: 404 (B). Invalid fields/domain: 422. Oversized body: 413. Non-JSON mutation: 415. Budget: 429. Storage: 503 (`storage_busy`, `storage_io_error`, `storage_unavailable`) with `Retry-After: 1`. Missing static build assets return 404; management SPA navigation falls back to its index, never for `/admin/api/*`. Login is the sole unauthenticated API exception; it never accepts a BB identity.
 
+## Home metrics (DEA-537)
+
+The management process refreshes the in-memory snapshot about once per second. The network sample aggregates cumulative receive and send octet deltas across OS-reported interfaces, including loopback and virtual interfaces where reported. It covers the interfaces visible to the management process and can count the same traffic at multiple interfaces. Linux uses `/proc/net/dev` and Windows uses the IP Helper interface table. Rates are in bytes per second over the returned monotonic `window_seconds`. The first valid reading, a change in interfaces, a counter reset or a gap over five seconds starts a new window. `warming_up` or `unavailable` has null rates and interval. [Windows IP Helper reference](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2)
+
+Storage measures the filesystem containing the resolved `BB_DATABASE_PATH`, including other data on that volume. Used and available bytes come from filesystem capacity statistics. An inaccessible or missing database directory returns null byte counts with `unavailable`. Each section reports its own UTC sample time and status. Source unavailability still returns HTTP 200 for a valid administrator session so the page can display the other source. The sampler only reads counters and capacity metadata, and the response contains aggregate values, status, scope and timestamps.
+
 ## State and recovery contract for B
 
 This is the implemented B recovery contract. External integrations are exercised with explicit substitutes unless evidence says otherwise; implementation does not imply real cloud or privileged platform acceptance.
 
 The singleton configuration starts at version 0 with null draft and null active configuration. `PUT public-config` compares `expected_version` inside a write transaction, updates the normalized dedicated ASCII subdomain, increments version and invalidates outstanding plans. Domain field validation rejects URL syntax, IP literals, ports, wildcards and malformed labels. This syntax validator is not SSRF protection: B additionally resolves/rechecks addresses, rejects non-public ranges/redirects/rebinding and verifies the current instance using a random short-lived non-cacheable challenge. Saving a draft does not change `active`. Only successful instance verification can commit active domain/tunnel/instance/verified timestamp. Saving while an external execute task owns the singleton target returns 409; a superseded read-only probe cannot publish a valid plan.
+
+DEA-536 adds a separate manual HTTPS check for the domain saved via `PUT /public-config` or already in the management database. The GET and POST response is `{config_version, domain, status, checked_at}`. `domain` is null before a domain is saved. `status` is `not_checked`, `reachable` (local and public proofs match), `target_mismatch` (public HTTP response lacks the expected proof, including a redirect), or `failed` (e.g. rejected DNS, TLS, timeout, or local listener failure). `checked_at` is Unix seconds at completion and is null for `not_checked`. Blank configuration, stale version and a concurrent manual check return 409. Saving any domain version clears the previous result and a result for a superseded version cannot commit. The latest completed check survives a restart with the same business target. The routes require the local admin session and POST requires the ordinary mutation headers and `{expected_version}` only. This check does not read Cloudflare credentials, create a managed task, change `active`, or modify external resources. Managed probe/authorization/plan/execute endpoints retain their existing contract.
+
+Both verification paths use one five-second network deadline for DNS, the fixed local BB business listener and one public HTTPS connection. Any non-public DNS answer rejects the hostname. HTTPS connects to the resolved numeric address on port 443 and validates TLS using the saved hostname. The check does not follow redirects, honors only the random challenge path and accepts at most 1024 response body bytes. Management results persist in `public_schema=2`; upgrade preserves the existing identity, domain, active configuration and managed task history.
 
 `POST probes` may read fixed executable/version/service status and explicitly authorized cloud resources. No installation, service registration/start, DNS/Tunnel creation/deletion or personal credential discovery is permitted. Installation, service, connection, authorization, route and instance checks are separate typed results. Classification is `passed`, `failed`, `unknown`, `not_applicable` or pending/running. Unreadable/unauthorized is `unknown`, not missing. Token runtime mode does not require cert.pem. DNS resolution alone cannot grant account authority. `allowed_actions` determines the single capsule's action, not a frontend inference from HTTP 200.
 

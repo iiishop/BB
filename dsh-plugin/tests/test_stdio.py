@@ -149,7 +149,10 @@ async def test_quoted_reply_tools_use_guarded_stdio_without_read_acknowledgement
             assert "Authorization" not in self.headers
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             parsed = request.model_validate(payload).model_dump(exclude_none=True)
-            expected = request.model_validate(fixtures["inputs"][name])
+            expected_input = dict(fixtures["inputs"][name])
+            if name == "send_reply":
+                expected_input["body_format"] = "markdown"
+            expected = request.model_validate(expected_input)
             assert parsed == expected.model_dump(exclude_none=True)
             calls.append(name)
             body = response.model_validate(fixtures["outputs"][name]).model_dump()

@@ -1,18 +1,26 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import type { ActionPlan, AdminTask } from '../src/api/types';
+import type { ActionPlan, AdminTask, ManualVerification } from '../src/api/types';
 
 const INITIAL_PASSWORD = 'admin';
 const NEW_PASSWORD = 'Muse-Admin-Pass-2026';
 const TASK_ID = '33333333-3333-4333-8333-333333333333';
 const DOMAIN = 'bb.muse-preview.test';
 const CHANGED_DOMAIN = 'bb.muse-preview-2.test';
+const CHECKED_AT = 1_800_000_000;
+const MANUAL_OUTCOMES = [
+  ['reachable', '已确认当前 BB 实例'],
+  ['target_mismatch', '目标不符'],
+  ['failed', '无法验证公网入口'],
+] as const;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type MockState = {
   version: number;
   domain: string | null;
+  manualChecks: number;
+  manualStatus: ManualVerification['status'];
   currentTask: AdminTask | null;
   plans: number;
   executions: number;
@@ -105,7 +113,23 @@ async function installMockStageB(page: Page, state: MockState) {
       }
       state.version += 1;
       state.domain = body.domain;
+      state.manualStatus = 'not_checked';
       return json(route, 200, { version: state.version, domain: state.domain, active: null });
+    }
+
+    if (path === '/admin/api/public-config/verification') {
+      if (method === 'POST') {
+        expect(request.postDataJSON()).toEqual({ expected_version: state.version });
+        expect(request.headers()['x-bb-admin']).toBe('1');
+        expect(request.headers()['x-csrf-token']).toBeTruthy();
+        state.manualStatus = MANUAL_OUTCOMES[state.manualChecks++][0];
+      }
+      return json(route, 200, {
+        config_version: state.version,
+        domain: state.domain,
+        status: state.manualStatus,
+        checked_at: state.manualStatus === 'not_checked' ? null : CHECKED_AT,
+      } satisfies ManualVerification);
     }
 
     if (path === '/admin/api/probes' && method === 'POST') {
@@ -290,9 +314,10 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.getByLabel('密码', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
-  await expect(page.locator('nav .nav__link')).toHaveCount(2);
+  await expect(page.locator('nav .nav__link')).toHaveCount(3);
   await expect(page.locator('nav .nav__link').nth(0)).toHaveText('Home');
   await expect(page.locator('nav .nav__link').nth(1)).toHaveText('配置');
+  await expect(page.locator('nav .nav__link').nth(2)).toHaveText('用户与群组');
   await shot('04-home');
   await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('管理概览 / Overview')).toBeVisible();
@@ -308,7 +333,7 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   expect(realConfigResponse.status()).toBe(200);
   await expect(page.getByText('阶段 B 尚未接通')).toHaveCount(0);
   await expect(page.getByText('配置版本 v0').first()).toBeVisible();
-  await expect(page.getByText('尚未生效').first()).toBeVisible();
+  await expect(page.getByText('托管尚未生效', { exact: true })).toBeVisible();
   await shot('05-config-real-backend');
 
   // Refresh restores the real session and the live configuration view.
@@ -343,6 +368,8 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   const mock: MockState = {
     version: 3,
     domain: null,
+    manualChecks: 0,
+    manualStatus: 'not_checked',
     currentTask: null,
     plans: 0,
     executions: 0,
@@ -357,6 +384,9 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.reload();
   await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
   await expect(page.getByText('阶段 B 尚未接通')).toHaveCount(0);
+  const manual = page.getByRole('region', { name: '手工域名检查' });
+  const checkEntrance = manual.getByRole('button', { name: '检查公网入口' });
+  await expect(checkEntrance).toBeDisabled();
 
   // Draft save vs active configuration.
   const domainInput = page.locator('input[placeholder="bb.example.com"]');
@@ -364,7 +394,22 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.getByRole('button', { name: '保存域名草稿' }).click();
   await expect(page.getByText('草稿已保存')).toBeVisible();
   expect(mock.version).toBe(4);
-  await expect(page.getByText('尚未生效')).toBeVisible();
+  await expect(page.getByText('托管尚未生效', { exact: true })).toBeVisible();
+
+  for (const [status, label] of MANUAL_OUTCOMES) {
+    await checkEntrance.click();
+    await expect(manual).toContainText(label);
+    await expect(manual.locator('time')).toHaveAttribute('datetime', new Date(CHECKED_AT * 1000).toISOString());
+    if (status === 'reachable') await shot('05-manual-verification');
+  }
+  expect(mock.manualChecks).toBe(3);
+  await expect(page.getByText('托管尚未生效', { exact: true })).toBeVisible();
+  expect(mock.probes).toBe(0);
+  expect(mock.authorizations).toBe(0);
+  await page.reload();
+  await expect(manual).toContainText('无法验证公网入口');
+  await expect(manual.locator('time')).toBeVisible();
+  expect(mock.manualChecks).toBe(3);
 
   // Probe → single capsule in awaiting_authorization.
   await page.getByRole('button', { name: '开始只读探测' }).click();
@@ -467,6 +512,8 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await page.getByRole('button', { name: '保存域名草稿' }).click();
   await expect(page.getByText('域名已保存为草稿')).toBeVisible();
   expect(mock.version).toBe(5);
+  await expect(manual).toContainText('尚未检查');
+  await expect(manual.locator('time')).toHaveCount(0);
   await expect(page.getByText(/该任务属于配置 v4/)).toBeVisible();
   await expect(page.getByRole('button', { name: '验证公网实例' })).toBeDisabled();
   await page.getByRole('button', { name: '重新只读探测' }).click();
@@ -493,6 +540,8 @@ test('DEA-469 admin UI: real backend config, then stage B contract preview @real
   await shot('11-mobile-home');
   await page.goto('/admin/config');
   await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
+  await expect(manual).toContainText(CHANGED_DOMAIN);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await shot('12-mobile-config');
 
   // Real logout still works against the real stage A app.

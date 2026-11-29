@@ -30,7 +30,7 @@ const section = computed(() => {
   <div v-else-if="bare" class="auth-frame">
     <RouterView v-if="authRoute" />
   </div>
-  <div v-else class="shell">
+  <div v-else class="shell" :class="{ 'shell--profiles': route.name === 'profiles' }">
     <AppSidebar />
     <main class="main">
       <header v-if="section" class="workspace-top">

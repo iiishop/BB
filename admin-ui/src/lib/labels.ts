@@ -2,6 +2,7 @@ import type {
   Action,
   AdminTask,
   Classification,
+  ManualVerification,
   TaskStage,
 } from '../api/types';
 
@@ -45,6 +46,13 @@ export const CHECK_LABELS = {
   route: 'DNS 路由',
   instance: '实例验证',
 } as const;
+
+export const MANUAL_VERIFICATION_STATUS = {
+  not_checked: { label: '尚未检查', tone: 'unknown' },
+  reachable: { label: '可达 · 已确认当前 BB 实例', tone: 'passed' },
+  target_mismatch: { label: '目标不符', tone: 'failed' },
+  failed: { label: '无法验证公网入口', tone: 'failed' },
+} satisfies Record<ManualVerification['status'], { label: string; tone: string }>;
 
 const PLAN_ACTIONS: readonly Action[] = [
   'install',

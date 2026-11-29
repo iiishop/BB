@@ -83,7 +83,7 @@ void main() {
     );
 
     const String first = 'First line';
-    const String four = '$first Second line Third line Fourth line';
+    const String four = '$first SecondLine ThirdLine FourthLine';
     const String five = '$four\nFifth line';
     const String overflow = '$five\nSixth line\nSeventh line\nEighth line';
 

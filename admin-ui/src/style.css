@@ -1044,7 +1044,7 @@ code,
 
 .home-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
 
@@ -1054,6 +1054,7 @@ code,
   border: var(--line-width) solid var(--border-strong);
   background: var(--surface);
   display: grid;
+  align-content: start;
   gap: 8px;
 }
 
@@ -1065,6 +1066,14 @@ code,
   color: var(--ink-muted);
   font-size: 14px;
   line-height: 1.55;
+}
+
+:where(.home-tile) .kv {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.home-tile .kv dd {
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Responsive ---------- */

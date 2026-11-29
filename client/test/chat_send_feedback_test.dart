@@ -84,6 +84,7 @@ class _CommitThenFailService extends FakeChatService {
 
   @override
   Future<ComposedSendResult> sendComposed({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
@@ -92,6 +93,7 @@ class _CommitThenFailService extends FakeChatService {
     String? replyToMessageId,
   }) async {
     committed = await super.sendComposed(
+      markdown: markdown,
       targetAccount: targetAccount,
       body: body,
       attachments: attachments,
@@ -134,6 +136,7 @@ class _CommitThenFailService extends FakeChatService {
 
   @override
   Future<SendOutcome> sendBody({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> content,
     List<String> mentionedAccounts = const <String>[],
@@ -151,6 +154,7 @@ class _CommitThenFailService extends FakeChatService {
       );
     }
     return super.sendBody(
+      markdown: markdown,
       targetAccount: targetAccount,
       content: content,
       mentionedAccounts: mentionedAccounts,
@@ -254,6 +258,7 @@ class _TwoLookupService extends FakeChatService {
 
   @override
   Future<ComposedSendResult> sendComposed({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
@@ -270,6 +275,7 @@ class _TwoLookupService extends FakeChatService {
 
   @override
   Future<SendOutcome> sendBody({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> content,
     List<String> mentionedAccounts = const <String>[],
@@ -331,6 +337,7 @@ class _PendingThenCommittedService extends FakeChatService {
 
   @override
   Future<ComposedSendResult> sendComposed({
+    bool markdown = false,
     required String targetAccount,
     required List<OutgoingPart> body,
     required List<OutgoingAttachment> attachments,
@@ -349,6 +356,7 @@ class _PendingThenCommittedService extends FakeChatService {
 
   Future<void> acceptLater() async {
     final ComposedSendResult result = await super.sendComposed(
+      markdown: true,
       targetAccount: _bob.account,
       body: body!,
       attachments: const <OutgoingAttachment>[],

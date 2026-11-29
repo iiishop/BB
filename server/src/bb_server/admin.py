@@ -1,10 +1,12 @@
 """Local management ASGI app. Never mount this on the business app."""
 
+import asyncio
 import ipaddress
+import re
 import secrets
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from bb_auth_contract import ContractError, ErrorResponse, structural_error
@@ -14,6 +16,7 @@ from bb_auth_contract.admin import (
     SESSION_SECONDS,
     AdminLogin,
     AdminSession,
+    HomeMetrics,
     PasswordChange,
 )
 from fastapi import FastAPI, Request, Response
@@ -23,10 +26,19 @@ from starlette.datastructures import Headers
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
+from bb_server.admin_metrics import SAMPLE_INTERVAL_SECONDS, HomeMetricsSampler
+from bb_server.admin_profiles import (
+    GROUPS,
+    USERS,
+    AdminProfiles,
+    register_profile_routes,
+)
 from bb_server.admin_storage import AdminStore, unauthenticated
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
+
+PROFILE_EDIT_PATH = re.compile(rf"(?:{USERS}|{GROUPS})/[1-9][0-9]{{7}}")
 
 
 def error_response(error):
@@ -119,13 +131,19 @@ class LocalManagementBoundary:
                 raise ContractError(415, "json_required", "管理请求必须为 JSON")
             # Bound actual streamed bytes as well as Content-Length, before JSON parsing.
             if unsafe:
+                body_limit = 16 * 1024
+                if scope["method"] == "PATCH" and PROFILE_EDIT_PATH.fullmatch(
+                    scope["path"]
+                ):
+                    # A 5 MiB image expands to about 6.67 MiB in base64.
+                    body_limit = 7 * 1024 * 1024
                 body = bytearray()
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
                     body.extend(message.get("body", b""))
-                    if len(body) > 16 * 1024:
+                    if len(body) > body_limit:
                         raise ContractError(413, "payload_too_large", "管理请求体过大")
                     if not message.get("more_body", False):
                         break
@@ -163,6 +181,8 @@ def create_admin_app(
     clock=time.time,
     public_runtime=None,
     ui_directory=None,
+    business_profiles: AdminProfiles | None = None,
+    business_database_path: Path | None = None,
 ):
     if not 1 <= port <= 65535:
         raise ValueError("BB_ADMIN_PORT must be between 1 and 65535")
@@ -175,21 +195,32 @@ def create_admin_app(
     if public_store.path.resolve() != Path(database_path).resolve():
         raise ValueError("Management runtime database mismatch")
 
+    async def refresh_home_metrics(app, sampler):
+        while True:
+            await asyncio.sleep(SAMPLE_INTERVAL_SECONDS)
+            app.state.home_metrics = await run_in_threadpool(sampler.sample)
+
     @asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(store.migrate)
         await run_in_threadpool(public_store.migrate)
+        sampler = HomeMetricsSampler(business_database_path)
+        app.state.home_metrics = await run_in_threadpool(sampler.sample)
         if public_runtime:
             await run_in_threadpool(public_runtime.start)
+        metrics_task = asyncio.create_task(refresh_home_metrics(app, sampler))
         try:
             yield
         finally:
+            metrics_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await metrics_task
             if public_runtime:
                 await run_in_threadpool(public_runtime.close)
 
     app = FastAPI(
         title="BB Local Management",
-        version="1.1.0",
+        version="1.3.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -236,6 +267,20 @@ def create_admin_app(
     def session(request: Request):
         return request.state.admin_session
 
+    @app.get(
+        PREFIX + "/home-metrics",
+        response_model=HomeMetrics,
+        openapi_extra={"x-implementation-stage": "DEA-537"},
+        description=(
+            "Network rates aggregate the interfaces visible to the local server, "
+            "including loopback and virtual interfaces. Storage is for the entire "
+            "filesystem containing the configured business database. Metrics without "
+            "an available sample carry null values."
+        ),
+    )
+    async def home_metrics():
+        return app.state.home_metrics
+
     @app.post(PREFIX + "/password", status_code=204)
     def password(body: PasswordChange, request: Request, response: Response):
         store.change_password(
@@ -251,6 +296,7 @@ def create_admin_app(
         store.logout(request.state.admin_token, request.headers.get("x-csrf-token", ""))
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
+    register_profile_routes(app, store, business_profiles)
     register_public_routes(
         app,
         store,
@@ -265,7 +311,7 @@ def create_admin_app(
         schema = original_openapi()
         if schema.get("x-bb-admin-contract"):
             return schema
-        schema["x-bb-admin-contract"] = "1.1.0"
+        schema["x-bb-admin-contract"] = app.version
         schema["components"]["securitySchemes"] = {
             "AdminCookie": {"type": "apiKey", "in": "cookie", "name": COOKIE}
         }

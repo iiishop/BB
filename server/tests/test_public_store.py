@@ -49,6 +49,34 @@ def execution(store):
     return plan, request
 
 
+def test_v1_upgrade_preserves_saved_domain_and_managed_task(tmp_path):
+    path = tmp_path / "admin.db"
+
+    def clock():
+        return 1000
+
+    AdminStore(path, clock).migrate()
+    instance = str(uuid4())
+    with connection(path, write=True) as db:
+        PublicStore._migrate(db, "public_001.sql")
+        db.execute(
+            "INSERT INTO public_config VALUES(1, ?, 1, 'bb.example.com', NULL)",
+            (instance,),
+        )
+    store = PublicStore(path, clock)
+    existing = store.admit(kind="probe", version=1, key=uuid4())
+    store.migrate()
+    store.migrate()
+    assert store.identity() == instance
+    assert store.current() == existing
+    assert store.manual_verification("business").model_dump() == {
+        "config_version": 1,
+        "domain": "bb.example.com",
+        "status": "not_checked",
+        "checked_at": None,
+    }
+
+
 def test_atomic_admission_deduplicates_reconnect_and_parallel_clicks(store):
     _, body = execution(store)
     with ThreadPoolExecutor(max_workers=6) as pool:

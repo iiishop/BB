@@ -1393,6 +1393,7 @@ class SharedConversationService {
     required String operationId,
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
+    bool markdown = false,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1415,15 +1416,21 @@ class SharedConversationService {
       validateMentionAccounts(frozenMentions, isGroup: true);
       final ChatService? sender = durableChat;
       if (sender != null &&
-          (frozenMentions.isNotEmpty ||
+          (markdown ||
+              frozenMentions.isNotEmpty ||
               replyToMessageId != null ||
-              content.any((part) => part is OutgoingMention))) {
+              content.any(
+                (part) =>
+                    part is OutgoingMention ||
+                    (part is OutgoingText && part.mentions.isNotEmpty),
+              ))) {
         final SendOutcome outcome = await sender.sendBody(
           targetAccount: conversation.id,
           content: content,
           mentionedAccounts: frozenMentions,
           replyToMessageId: replyToMessageId,
           operationId: operationId,
+          markdown: markdown,
         );
         _requireIdentity(identity);
         return outcome;
@@ -1432,7 +1439,7 @@ class SharedConversationService {
       for (final OutgoingPart part in content) {
         if (part is OutgoingText) {
           if (part.text.isNotEmpty) {
-            wireParts.add(TextPart(part.text));
+            wireParts.add(part.toWirePart(null));
           }
         } else if (part is OutgoingImage) {
           final Attachment uploaded = await uploadConversationMedia(
@@ -1542,6 +1549,7 @@ class SharedConversationService {
     List<String> mentionedAccounts = const <String>[],
     String? replyToMessageId,
     String? operationSeed,
+    bool markdown = false,
     AuthIdentity? captured,
   }) => InstallSafetyGate.instance.protect(() async {
     final AuthIdentity identity = _requireIdentity(captured);
@@ -1559,6 +1567,7 @@ class SharedConversationService {
         replyToMessageId: replyToMessageId,
         operationId: '$seed-b',
         mentionedAccounts: mentionedAccounts,
+        markdown: markdown,
         captured: identity,
       );
     }

@@ -43,6 +43,7 @@ class ReplyMessage {
     required this.createdAt,
     required this.kind,
     this.parts = const <MessagePart>[],
+    this.bodyFormat,
     this.attachment,
     this.replyTo,
   });
@@ -54,6 +55,7 @@ class ReplyMessage {
   final DateTime createdAt;
   final ChatMessageKind kind;
   final List<MessagePart> parts;
+  final String? bodyFormat;
   final Attachment? attachment;
   final ReplyQuote? replyTo;
 
@@ -94,6 +96,7 @@ class ReplyMessage {
       createdAt: parsedTime.toUtc(),
       kind: kind,
       parts: body.parts,
+      bodyFormat: parseBodyFormat(json, kind),
       attachment: body.attachment,
       replyTo: replyTo,
     );
@@ -106,6 +109,8 @@ class ReplyMessage {
     'sender_username': senderUsername,
     'created_at': createdAt.toUtc().toIso8601String(),
     'kind': kind.wire,
+    'body_format': ?bodyFormat,
+    ...messageMentionFields(parts),
     'content': kind == ChatMessageKind.body
         ? parts.map((MessagePart part) => part.toJson()).toList()
         : null,

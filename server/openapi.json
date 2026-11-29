@@ -230,6 +230,82 @@
         ]
       }
     },
+    "/me/account/delete": {
+      "post": {
+        "summary": "Close Account",
+        "operationId": "close_account_me_account_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAccountDeletion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/auth/heartbeat": {
       "post": {
         "summary": "Beat",
@@ -8854,6 +8930,18 @@
       },
       "AssociatedGroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8889,12 +8977,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -8945,6 +9037,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -8962,6 +9070,18 @@
       },
       "AssociatedMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -8997,12 +9117,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -9758,6 +9882,59 @@
           "post_id"
         ],
         "title": "Comments"
+      },
+      "ComposerText": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MentionRange"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions",
+            "description": "Ordered selections in the source text. The server resolves their display names."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "ComposerText"
+      },
+      "ConfirmAccountDeletion": {
+        "properties": {
+          "confirm_account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Confirm Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm_account"
+        ],
+        "title": "ConfirmAccountDeletion"
       },
       "Context": {
         "properties": {
@@ -10792,6 +10969,18 @@
       },
       "GroupMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10827,12 +11016,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -10871,6 +11064,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -11137,6 +11346,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,
@@ -11384,6 +11606,18 @@
       },
       "MentionMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "message_id": {
             "type": "string",
             "maxLength": 200,
@@ -11418,18 +11652,38 @@
                 },
                 {
                   "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                },
+                {
+                  "$ref": "#/components/schemas/RenderedMention"
                 }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
                   "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                  "mention": "#/components/schemas/RenderedMention",
                   "text": "#/components/schemas/RenderedText"
                 }
               }
             },
             "type": "array",
             "title": "Content"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -11510,8 +11764,49 @@
         ],
         "title": "MentionQuery"
       },
+      "MentionRange": {
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start",
+            "description": "Inclusive UTF-16 offset within the text part."
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "End",
+            "description": "Exclusive UTF-16 offset within the text part."
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "account"
+        ],
+        "title": "MentionRange"
+      },
       "Message": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11547,12 +11842,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -11700,6 +11999,42 @@
           "items"
         ],
         "title": "MessageContext"
+      },
+      "MessageMentionSpan": {
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start",
+            "description": "Inclusive UTF-16 offset within the text part."
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "End",
+            "description": "Exclusive UTF-16 offset within the text part."
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account"
+          },
+          "part_index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Part Index",
+            "description": "Zero-based index of the rendered text part."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "account",
+          "part_index"
+        ],
+        "title": "MessageMentionSpan"
       },
       "MessagePage": {
         "properties": {
@@ -13193,6 +13528,34 @@
         ],
         "title": "RemoteGroupUpdate"
       },
+      "RenderedMention": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "mention",
+            "title": "Type"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "description": "Eight-digit account of a current group member."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "account",
+          "text"
+        ],
+        "title": "RenderedMention"
+      },
       "RenderedText": {
         "properties": {
           "type": {
@@ -13216,6 +13579,18 @@
       },
       "ReplyMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -13251,12 +13626,16 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
                     }
                   ],
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
                       "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
                   }
@@ -13292,6 +13671,22 @@
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "type": "array",
+                "minItems": 1,
+                "description": "Ordered, non-overlapping bindings in rendered body text."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mention Spans"
           }
         },
         "additionalProperties": false,
@@ -13407,6 +13802,18 @@
       },
       "SendMessage": {
         "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
           "target_account": {
             "anyOf": [
               {
@@ -13450,7 +13857,7 @@
             "items": {
               "oneOf": [
                 {
-                  "$ref": "#/components/schemas/Text"
+                  "$ref": "#/components/schemas/ComposerText"
                 },
                 {
                   "$ref": "#/components/schemas/Image-Input"
@@ -13464,7 +13871,7 @@
                 "mapping": {
                   "image": "#/components/schemas/Image-Input",
                   "mention": "#/components/schemas/InlineMention",
-                  "text": "#/components/schemas/Text"
+                  "text": "#/components/schemas/ComposerText"
                 }
               }
             },
@@ -13636,28 +14043,6 @@
           "text"
         ],
         "title": "SystemMessage"
-      },
-      "Text": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "text",
-            "title": "Type"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Text"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "type",
-          "text"
-        ],
-        "title": "Text"
       },
       "UnreadAlert": {
         "properties": {
@@ -14086,6 +14471,19 @@
           "media_id": {
             "type": "string",
             "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           }
         },
         "additionalProperties": false,

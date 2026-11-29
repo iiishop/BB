@@ -5,6 +5,8 @@ import type {
   AdminSession,
   AdminTask,
   CurrentTask,
+  HomeMetrics,
+  ManualVerification,
   PublicConfig,
 } from '../../src/api/types';
 
@@ -19,6 +21,24 @@ export const CONFIG: PublicConfig = {
   version: 3,
   domain: 'bb.example.com',
   active: null,
+};
+
+export const HOME_METRICS: HomeMetrics = {
+  network: {
+    scope: 'host_network_interfaces',
+    status: 'available',
+    sampled_at: '2026-11-28T20:30:15Z',
+    window_seconds: 4.25,
+    receive_bytes_per_second: 0,
+    send_bytes_per_second: 1234.5,
+  },
+  storage: {
+    scope: 'business_data_volume',
+    status: 'available',
+    sampled_at: '2026-11-28T20:30:16Z',
+    used_bytes: 1_234_567_890,
+    available_bytes: 0,
+  },
 };
 
 export function makeTask(overrides: Partial<AdminTask> = {}): AdminTask {
@@ -56,8 +76,10 @@ export function makePlan(overrides: Partial<ActionPlan> = {}): ActionPlan {
 }
 
 export class FakeApi implements AdminApi {
+  private configSnapshot = CONFIG;
   sessionResult: () => Promise<AdminSession> = async () => SESSION;
   loginResult: () => Promise<AdminSession> = async () => SESSION;
+  homeMetricsResult: () => Promise<HomeMetrics> = async () => HOME_METRICS;
   configResult: () => Promise<PublicConfig> = async () => CONFIG;
   saveResult: (version: number, domain: string) => Promise<PublicConfig> = async (version, domain) => ({
     version: version + 1,
@@ -107,15 +129,30 @@ export class FakeApi implements AdminApi {
     this.calls.logout += 1;
   });
 
+  getHomeMetrics = vi.fn(async (_signal: AbortSignal) => this.homeMetricsResult());
+
   getPublicConfig = vi.fn(async () => {
     this.calls.getPublicConfig += 1;
-    return this.configResult();
+    this.configSnapshot = await this.configResult();
+    return this.configSnapshot;
   });
 
   savePublicConfig = vi.fn(async (expectedVersion: number, domain: string) => {
     this.calls.savePublicConfig.push([expectedVersion, domain]);
     return this.saveResult(expectedVersion, domain);
   });
+
+  getManualVerification = vi.fn(async (): Promise<ManualVerification> => {
+    const config = this.configSnapshot;
+    return { config_version: config.version, domain: config.domain, status: 'not_checked', checked_at: null };
+  });
+
+  runManualVerification = vi.fn(async (expectedVersion: number): Promise<ManualVerification> => ({
+    config_version: expectedVersion,
+    domain: this.configSnapshot.domain,
+    status: 'reachable',
+    checked_at: 1_800_000_000,
+  }));
 
   startProbe = vi.fn(async (version: number, key: string, token?: string) => {
     this.calls.startProbe.push([version, key, token]);

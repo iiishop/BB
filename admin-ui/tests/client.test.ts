@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminApiError, createAdminApi } from '../src/api/client';
-import { makeTask } from './helpers/fake-api';
+import { HOME_METRICS, makeTask } from './helpers/fake-api';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -44,6 +44,23 @@ describe('management API client', () => {
     expect(init.body).toBe(JSON.stringify({ old_password: 'old-password', new_password: 'new-password-value' }));
   });
 
+  it('reads Home metrics using the authenticated same-origin GET with cancellation', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(HOME_METRICS));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createAdminApi(() => 'csrf-value');
+    const { signal } = new AbortController();
+
+    await expect(api.getHomeMetrics(signal)).resolves.toEqual(HOME_METRICS);
+    expect(fetchMock).toHaveBeenCalledWith('/admin/api/home-metrics', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: undefined,
+      signal,
+    });
+  });
+
   it('submits a write-only token to the authorization resume seam', async () => {
     const task = makeTask({ stage: 'verifying', classification: 'running' });
     const fetchMock = vi.fn(async () => jsonResponse(task, 202));
@@ -55,6 +72,30 @@ describe('management API client', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`/admin/api/tasks/${task.task_id}/authorization`);
     expect(init.body).toBe(JSON.stringify({ management_token: 'management-secret' }));
+  });
+
+  it('uses the existing management headers and sends only the saved version for a manual check', async () => {
+    const snapshot = {
+      config_version: 3, domain: 'bb.example.com', status: 'target_mismatch', checked_at: 1_800_000_000,
+    };
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jsonResponse(snapshot));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createAdminApi(() => 'csrf-value');
+
+    await expect(api.getManualVerification()).resolves.toEqual(snapshot);
+    await expect(api.runManualVerification(3)).resolves.toEqual(snapshot);
+
+    const [[getUrl, getInit], [postUrl, postInit]] = fetchMock.mock.calls;
+    expect(getUrl).toBe('/admin/api/public-config/verification');
+    expect(getInit).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+    expect(getInit.body).toBeUndefined();
+    expect(postUrl).toBe(getUrl);
+    expect(postInit).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-BB-Admin': '1', 'X-CSRF-Token': 'csrf-value' },
+    });
+    expect(JSON.parse(String(postInit.body))).toEqual({ expected_version: 3 });
   });
 
   it('maps structured errors and the stage B 501', async () => {

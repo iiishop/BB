@@ -83,8 +83,8 @@ MIMES = {
 }
 
 
-class AuthorizedGroupFile(FileResponse):
-    """Pin the file while the membership snapshot still protects its path."""
+class AuthorizedChatFile(FileResponse):
+    """Open the authorized file while the chat transaction protects its path."""
 
     def __init__(self, path, **kwargs):
         self.file = path.open("rb")
@@ -100,7 +100,7 @@ class AuthorizedGroupFile(FileResponse):
 
     async def __call__(self, scope, receive, send):
         # The ASGI server must stream the authorized handle rather than reopen
-        # the name after a concurrent dissolve has unlinked it.
+        # the name after a concurrent dissolution or deletion has unlinked it.
         extensions = dict(scope.get("extensions", {}))
         extensions.pop("http.response.pathsend", None)
         try:
@@ -136,6 +136,7 @@ def readable_media(db, mid, account, *, peer=None, group_id=None):
             or (peer and peer not in participants)
         ):
             fail(404, "not_found")
+        chat_store.direct_peer(db, account, direct_id(row["owner"], row["peer"]))
     else:
         if peer or (group_id and row["group_id"] != group_id):
             fail(404, "not_found")
@@ -189,18 +190,14 @@ def submit(path, account, body, clock, association=False):
             return chat_queries.find_message(
                 db, account, prior["message_id"], association
             )[0]
-        inline_accounts = {
-            part["account"]
-            for part in request.get("content", [])
-            if part["type"] == "mention"
-        }
-        mention_accounts = (
-            sorted(inline_accounts) if inline_accounts else request.get("mentioned_accounts", [])
-        )
+        ordered = list(chat_mentions.expand_selections(request.get("content", [])))
+        inline_accounts = {part["account"] for part in ordered if part["type"] == "mention"}
+        if len(inline_accounts) > 100:
+            fail(422, "validation_error")
         member_names = chat_mentions.member_names(
-            db, conversation_id, mention_accounts
+            db, conversation_id, sorted(inline_accounts) or request.get("mentioned_accounts", [])
         )
-        recipients = [recipient for recipient in mention_accounts if recipient != account]
+        recipients = [member for member in member_names if member != account]
         scope = {"peer": peer} if peer else {"group_id": conversation_id}
         created_at = chat_store.timestamp(clock)
         fields = {"sender_account": account, "content": None, "attachment": None}
@@ -227,8 +224,15 @@ def submit(path, account, body, clock, association=False):
         media_ids = []
         if isinstance(body, SendMessage):
             content = request["content"]
+            if body.body_format is not None:
+                fields["body_format"] = body.body_format
             if inline_accounts:
-                content = chat_mentions.render_inline(content, member_names)
+                if body.body_format == "markdown":
+                    content = chat_mentions.render_markdown(ordered, member_names)
+                else:
+                    content, fields["mention_spans"] = chat_mentions.render_inline(
+                        ordered, member_names
+                    )
             fields.update(kind="body", content=content)
             for part in content:
                 if part["type"] == "image":
@@ -270,9 +274,14 @@ def preview(message):
     if message["kind"] == "system":
         value = message["text"]
     elif message["kind"] == "body":
+        markdown = message.get("body_format") == "markdown"
+        image_label = " [图片] " if markdown else "[图片]"
         value = "".join(
-            p["text"] if p["type"] == "text" else "[图片]" for p in message["content"]
+            image_label if part["type"] == "image" else part["text"]
+            for part in message["content"]
         )
+        if markdown:
+            value = markdown_preview(value)
     else:
         media = message["attachment"]
         value = {"video": "[视频]", "audio": "[音频]"}.get(
@@ -280,6 +289,23 @@ def preview(message):
         ) + media["filename"]
     clusters = regex.findall(r"\X", value)
     return "".join(clusters[:20]) + ("…" if len(clusters) > 20 else "")
+
+
+def markdown_preview(value):
+    """Flatten visible labels for the length-limited list and reply preview."""
+    value = re.sub(r"(?m)^ {0,3}(?:`{3,}|~{3,})[^\n]*", "", value)
+    value = re.sub(
+        r"(?m)^ {0,3}(?:#{1,6}[ \t]+|>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)",
+        "",
+        value,
+    )
+    value = re.sub(r"!?\[([^\[\]\n]*)\]\([^()\n]*\)", r"\1", value)
+    for marker in ("`", "***", "___", "**", "__", "~~", "*", "_"):
+        escaped = re.escape(marker)
+        value = re.sub(
+            rf"{escaped}([^\n{marker[0]}]+){escaped}", r"\1", value
+        )
+    return " ".join(value.split())
 
 
 def install(app, path, directory, group_avatar_directory, current_session, clock):
@@ -738,17 +764,13 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
         variant: Annotated[MediaVariant, Query()] = "original",
         identity=identity_dep,
     ):
-        with connection(path) as db:
-            row = readable_media(db, media_id, identity["account"])
-        if row["group_id"] is None:
-            return download_file(row, request, variant, FileResponse)
         # The writer lock also serializes file lookup with GC on databases
         # opened in WAL mode. Release it as soon as the authorized file is open.
         with connection(path, write=True) as db:
             row = readable_media(db, media_id, identity["account"])
-            return download_file(row, request, variant, AuthorizedGroupFile)
+            return download_file(row, request, variant)
 
-    def download_file(row, request, variant, response_type):
+    def download_file(row, request, variant):
         if variant == "thumb":
             if row["kind"] != "image":
                 fail(415, "unsupported_media_type")
@@ -762,8 +784,10 @@ def install(app, path, directory, group_avatar_directory, current_session, clock
             }
             if etag_matches(request.headers.get("if-none-match"), etag):
                 return Response(status_code=304, headers=headers)
-            return response_type(derivative, media_type=THUMB_MIME, headers=headers)
-        return response_type(
+            return AuthorizedChatFile(
+                derivative, media_type=THUMB_MIME, headers=headers
+            )
+        return AuthorizedChatFile(
             directory / row["id"],
             media_type=row["mime"],
             filename=row["filename"],
