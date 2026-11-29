@@ -1013,11 +1013,7 @@ class GroupService {
       return page;
     } on AuthFailure catch (failure) {
       if (failure.status == 404) {
-        forgetFederatedGroup(group);
-        await federatedMediaCache.purgeGroup(
-          account: identity.account,
-          group: group,
-        );
+        await _discardFederatedGroup(group, identity);
       }
       rethrow;
     }
@@ -1044,11 +1040,7 @@ class GroupService {
       return roster;
     } on AuthFailure catch (failure) {
       if (failure.status == 404) {
-        forgetFederatedGroup(group);
-        await federatedMediaCache.purgeGroup(
-          account: identity.account,
-          group: group,
-        );
+        await _discardFederatedGroup(group, identity);
       }
       rethrow;
     }
@@ -1154,6 +1146,24 @@ class GroupService {
         );
     _ensureCurrent(identity);
     return page;
+  }
+
+  Future<void> _discardFederatedGroup(
+    FederatedGroupRef group,
+    AuthIdentity identity,
+  ) async {
+    _ensureCurrent(identity);
+    forgetFederatedGroup(group);
+    clearOutboxDraftsForTarget(
+      kind: 'group',
+      targetStableKey: group.stableKey,
+      account: identity.account,
+    );
+    _knownGroupGrants[identity.account]?.remove(group.stableKey);
+    await federatedMediaCache.purgeGroup(
+      account: identity.account,
+      group: group,
+    );
   }
 
   Future<void> _recordAndCheckGrant({
@@ -1375,14 +1385,49 @@ class GroupService {
     for (final FederatedRemoteGroupSession sessionItem in page.items) {
       if (!sessionItem.grant.active ||
           sessionItem.sendAccess == FederatedSendAccess.notMember) {
-        forgetFederatedGroup(sessionItem.group);
-        await federatedMediaCache.purgeGroup(
-          account: identity.account,
-          group: sessionItem.group,
-        );
+        await _discardFederatedGroup(sessionItem.group, identity);
       }
     }
     return page;
+  }
+
+  /// Revalidate previously authorized remote bookmarks missing from a complete
+  /// session list. A newly accepted invitation may not have a cached grant yet.
+  Future<void> reconcileFederatedGroupBookmarks(
+    Set<String> listedKeys, {
+    AuthIdentity? captured,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(captured);
+    final String? localInstance = cachedLocalInstanceId(
+      account: identity.account,
+    );
+    if (localInstance == null) {
+      return;
+    }
+    final Map<String, FederatedGroupGrant>? grants =
+        _knownGroupGrants[identity.account];
+    for (final FederatedGroupBookmark bookmark in knownFederatedGroups(
+      account: identity.account,
+    )) {
+      final FederatedGroupRef group = bookmark.group;
+      if (group.instanceId == localInstance ||
+          listedKeys.contains(group.stableKey) ||
+          grants?[group.stableKey]?.active != true) {
+        continue;
+      }
+      try {
+        await fetchFederatedCachedGroupHistory(
+          group: group,
+          limit: 1,
+          captured: identity,
+        );
+      } on AuthFailure catch (failure) {
+        if (failure.status == 401) {
+          rethrow;
+        }
+        // A local 404 already removed the group. Transient errors keep the bookmark.
+      }
+    }
   }
 
   Future<FederatedGroupHistoryPage> fetchFederatedCachedGroupHistory({
@@ -1417,11 +1462,7 @@ class GroupService {
       return page;
     } on AuthFailure catch (failure) {
       if (failure.status == 404) {
-        forgetFederatedGroup(group);
-        await federatedMediaCache.purgeGroup(
-          account: identity.account,
-          group: group,
-        );
+        await _discardFederatedGroup(group, identity);
       }
       rethrow;
     }

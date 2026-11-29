@@ -9,7 +9,7 @@
 - `POST /chat/federation/groups/members` 的 `role=owner` 和稳定 `user` 引用表示继任者。通过 `POST /chat/federation/groups/applications`（`group`、可选 `before_request_id`、`limit`）读取该群的待审批请求，使用既有 `/groups/decide` 和 `/groups/remove` 处理。归属服上的群主仍可继续使用既有单服审批和移出入口。非群主在按群查询、审批、移出或解散时返回 403。
 - 群主注销由群归属服选最早仍在群的成员继任。所有者可属于另一实例，群的存储和权限决定均留在原归属服。成员可读区间、消息顺序及历史作者引用保持原值。离开后再加入以本次成员资格开始的位置和顺序参与比较。升级前的远端成员记录缺少与本地成员的精确先后信息，同一消息位置按本地历史先序及远端首次记录顺序确定。当前候选开始记录同位置下的加入顺序。
 - 通知复用 `POST /chat/notices/list` 与既有 `/events`，类型为 `group_owner_transferred` 和 `group_dissolved`。远程通知用正文识别群，省略仅适用于本服群号的链接。同一删除或继任记录在通知、清除与游标提交后重复返回时只应用一次。
-- 接收删除后，注销用户对应的跨服私聊从 `/direct/sessions` 消失，`/direct/history` 返回 404。解散群从 `/groups/sessions` 消失，`/groups/cached-history`、实时群历史及媒体读取返回 404。相关草稿和已确认队列回执一并移除。离线期间只能看到本机此前有权读取且还未收到删除的副本，重新连通后自动收敛。设备已有文件的清理由设备侧消费者负责。
+- 接收删除后，注销用户对应的跨服私聊从 `/direct/sessions` 消失，`/direct/history` 返回 `404 federation_peer_deleted`，对应发送或排队重试也返回该错误。客户端清除已打开私聊的消息和草稿。空会话仍返回 `404 not_found`。解散群从 `/groups/sessions` 消失，`/groups/cached-history`、实时群历史及媒体读取返回 404。相关草稿和已确认队列回执一并移除。离线期间只能看到本机此前有权读取且还未收到删除的副本，重新连通后自动收敛。设备已有文件的清理由设备侧消费者负责。
 
 ## 伙伴同步
 

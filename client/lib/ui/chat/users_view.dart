@@ -11,6 +11,7 @@ import '../../models/federation_chat_models.dart';
 import '../../models/federation_directory_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
+import '../../services/auth_session.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
@@ -458,19 +459,31 @@ class _UsersListViewState extends State<UsersListView> {
       return const <FederatedRemoteGroupSession>[];
     }
     try {
+      final AuthIdentity? identity = groups.session.identity;
       final List<FederatedRemoteGroupSession> sessions =
           <FederatedRemoteGroupSession>[];
       final Set<String> seen = <String>{};
       FederatedGroupRef? cursor;
       for (int pageIndex = 0; pageIndex < 25; pageIndex += 1) {
         final FederatedRemoteGroupPage page = await groups
-            .fetchFederatedRemoteGroupSessions(afterGroup: cursor, limit: 20);
+            .fetchFederatedRemoteGroupSessions(
+              afterGroup: cursor,
+              limit: 20,
+              captured: identity,
+            );
         for (final FederatedRemoteGroupSession item in page.items) {
           if (seen.add(item.group.stableKey)) {
             sessions.add(item);
           }
         }
-        if (page.nextAfterGroup == null || page.items.isEmpty) {
+        if (page.nextAfterGroup == null) {
+          await groups.reconcileFederatedGroupBookmarks(
+            seen,
+            captured: identity,
+          );
+          break;
+        }
+        if (page.items.isEmpty) {
           break;
         }
         cursor = page.nextAfterGroup;

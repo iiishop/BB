@@ -140,6 +140,7 @@ class DirectChat:
     def history(self, viewer, body):
         sid = conversation_id(viewer, body.peer)
         with connection(self.path) as db:
+            require_remote_user(db, body.peer)
             if not db.execute(
                 "SELECT 1 FROM federation_direct_sessions WHERE id=? AND local_user_id=?",
                 (sid, viewer.user_id),

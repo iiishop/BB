@@ -1,5 +1,6 @@
 """Durable origin events and local write fences, in the business database."""
 
+from bb_auth_contract import ContractError
 from bb_auth_contract.federation_lifecycle import (
     AccountDeleted,
     GroupDissolved,
@@ -28,7 +29,7 @@ def require_remote_user(db, user):
         "SELECT 1 FROM federation_retired_users WHERE instance_id=? AND user_id=?",
         (user.instance_id, user.user_id),
     ).fetchone():
-        missing()
+        raise ContractError(404, "federation_peer_deleted", "对方账号已注销")
 
 
 def require_remote_group(db, group):

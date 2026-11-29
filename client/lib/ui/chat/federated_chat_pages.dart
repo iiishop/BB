@@ -87,6 +87,9 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   bool _paired = true;
   String? _error;
   Timer? _pollTimer;
+  bool _peerDeleted = false;
+
+  bool get _canSend => _paired && !_peerDeleted;
 
   FederatedDirectChatSelection? get _knownPeer =>
       widget.groups.lookupKnownFederatedPeer(widget.peer);
@@ -110,7 +113,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     _restoreLocalDrafts();
     unawaited(_loadLatest());
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted && !_loading && !_loadingOlder) {
+      if (mounted && !_loading && !_loadingOlder && !_peerDeleted) {
         unawaited(_loadLatest(silent: true));
       }
     });
@@ -144,11 +147,35 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     }
   }
 
+  bool _applyDeletedPeer(AuthFailure failure) {
+    if (failure.code != 'federation_peer_deleted') {
+      return false;
+    }
+    widget.groups.clearOutboxDraftsForTarget(
+      kind: 'direct',
+      targetStableKey: widget.peer.stableKey,
+    );
+    setState(() {
+      _peerDeleted = true;
+      _loading = false;
+      _loadingOlder = false;
+      _sending = false;
+      _error = null;
+      _nextBeforePosition = null;
+      _messages.clear();
+      _pendingFailed.clear();
+      _queuedByNonce.clear();
+      _inputController.clear();
+    });
+    widget.onMessagesChanged?.call();
+    return true;
+  }
+
   Future<void> _refreshPeerAccessSafe() async {
     try {
       final FederatedPeerAccess access = await widget.groups
           .fetchFederatedPeerAccess(widget.peer.instanceId);
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       if (!access.paired) {
@@ -196,7 +223,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         }
         afterSeq = page.nextAfterSequence;
       }
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       bool addedConfirmed = false;
@@ -259,6 +286,9 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   }
 
   Future<void> _loadLatest({bool silent = false}) async {
+    if (_peerDeleted) {
+      return;
+    }
     if (!silent) {
       setState(() {
         _loading = true;
@@ -270,7 +300,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
     try {
       final FederatedDirectHistoryPage page = await widget.groups
           .fetchFederatedDirectHistory(peer: widget.peer, limit: 20);
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() {
@@ -280,7 +310,10 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         _error = null;
       });
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
+        return;
+      }
+      if (_applyDeletedPeer(failure)) {
         return;
       }
       if (failure.status == 401) {
@@ -302,7 +335,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         });
       }
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       if (!silent || _messages.isEmpty) {
@@ -327,7 +360,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
             beforePosition: cursor,
             limit: 20,
           );
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() {
@@ -336,17 +369,20 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         _loadingOlder = false;
       });
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() => _loadingOlder = false);
+      if (_applyDeletedPeer(failure)) {
+        return;
+      }
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
       } else {
         _snack(failure.message);
       }
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() => _loadingOlder = false);
@@ -382,7 +418,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   }
 
   Future<void> _sendNew() async {
-    if (!_paired || _sending) {
+    if (!_canSend || _sending) {
       return;
     }
     final String text = _inputController.text.trim();
@@ -399,7 +435,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
   }
 
   Future<void> _retryFailed(_PendingDirectSend failed) async {
-    if (!_paired || _sending) {
+    if (!_canSend || _sending) {
       return;
     }
     await _dispatchEnqueue(
@@ -414,7 +450,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       final FederatedQueuedSend res = await widget.groups.cancelFederatedOutbox(
         item.outboxId,
       );
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() {
@@ -433,7 +469,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         }
       });
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       if (failure.status == 401) {
@@ -460,6 +496,10 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
             text: text,
           );
       if (!mounted) {
+        return;
+      }
+      if (_peerDeleted) {
+        widget.groups.removeOutboxDraft(clientNonce);
         return;
       }
       setState(() {
@@ -490,10 +530,13 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       });
       await _syncOutboxSafe();
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() => _sending = false);
+      if (_applyDeletedPeer(failure)) {
+        return;
+      }
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
         return;
@@ -510,7 +553,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
         existingPending: existingPending,
       );
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || _peerDeleted) {
         return;
       }
       setState(() => _sending = false);
@@ -630,7 +673,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
       ),
       body: Column(
         children: <Widget>[
-          if (!_paired)
+          if (!_paired && !_peerDeleted)
             Container(
               key: FederatedDirectChatPage.unpairedBannerKey,
               width: double.infinity,
@@ -676,7 +719,9 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                     child: Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       child: Text(
-                        _paired
+                        _peerDeleted
+                            ? '对方账号已注销'
+                            : _paired
                             ? '还没有跨服私聊消息，发送第一条消息后即可建立双方会话。'
                             : '双方已解除跨服互联，当前无历史消息。',
                         key: FederatedDirectChatPage.emptyKey,
@@ -868,7 +913,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
                                     key: ValueKey<String>(
                                       'fed-dm-retry-${failed.clientNonce}',
                                     ),
-                                    onPressed: _sending || !_paired
+                                    onPressed: _sending || !_canSend
                                         ? null
                                         : () => unawaited(_retryFailed(failed)),
                                     child: const Text('重试发送'),
@@ -885,7 +930,7 @@ class _FederatedDirectChatPageState extends State<FederatedDirectChatPage> {
           _DirectComposer(
             controller: _inputController,
             sending: _sending,
-            enabled: _paired,
+            enabled: _canSend,
             onSend: _sendNew,
           ),
         ],

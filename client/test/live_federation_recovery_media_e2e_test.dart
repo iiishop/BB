@@ -609,4 +609,162 @@ void main() {
     },
     skip: !enabled,
   );
+
+  final String? lifecycleFixture =
+      Platform.environment['BB_LIVE_LIFECYCLE_FIXTURE_JSON'];
+  testWidgets('live A-B-C lifecycle: reopen after remote deletion', (
+    WidgetTester tester,
+  ) async {
+    final Map<String, dynamic> fixture =
+        jsonDecode(lifecycleFixture!) as Map<String, dynamic>;
+    final Uri control = Uri.parse(fixture['control_url'] as String);
+    final FederatedGroupRef group = FederatedGroupRef.fromJson(
+      fixture['group'],
+    );
+    final FederatedUserRef peer = FederatedUserRef.fromJson(fixture['peer']);
+    final Finder groupRow = find.byKey(
+      ValueKey<String>('fed-group-bookmark-${group.stableKey}'),
+    );
+    final Finder directRow = find.byKey(
+      ValueKey<String>('fed-direct-session-${fixture['direct_id']}'),
+    );
+    Future<_LiveClientHarness> login() => _LiveClientHarness.login(
+      baseUri: Uri.parse(fixture['a_url'] as String),
+      account: fixture['account'] as String,
+      password: fixture['password'] as String,
+    );
+    final _LiveClientHarness device = (await tester.runAsync(login))!;
+    addTearDown(device.dispose);
+
+    Future<void> home(_LiveClientHarness client, String key) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey<String>(key),
+          theme: buildAppTheme(),
+          home: HomeView(
+            user: client.user,
+            profile: client.profile,
+            auth: client.auth,
+            heartbeat: client.heartbeat,
+            chat: client.chat,
+            groups: client.groups,
+            shared: client.shared,
+            onSignedOut: (_) {},
+            onSessionExpired: () {},
+          ),
+        ),
+      );
+      await _settle(tester, rounds: 24);
+    }
+
+    await home(device, 'lifecycle-first-home');
+    expect(groupRow, findsOneWidget);
+    expect(directRow, findsOneWidget);
+    await tester.tap(groupRow);
+    await _settle(tester, rounds: 24);
+    expect(find.text('old-group-history'), findsOneWidget);
+    expect(device.groups.knownFederatedGroups().single.group, group);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => _ctrlPost(control, '/retire'));
+    await home(device, 'lifecycle-offline-reopen');
+    expect(groupRow, findsOneWidget);
+    expect(directRow, findsOneWidget);
+    final FederatedGroupHistoryPage offline = (await tester.runAsync(
+      () => device.groups.fetchFederatedCachedGroupHistory(group: group),
+    ))!;
+    expect(
+      offline.items.map((FederatedGroupMessage row) => row.text),
+      contains('old-group-history'),
+    );
+    await tester.tap(directRow);
+    await _settle(tester, rounds: 24);
+    expect(find.text('old-direct-history'), findsOneWidget);
+    final FederatedQueuedSend draft = (await tester.runAsync(
+      () => device.groups.enqueueFederatedDirectOutbox(
+        peer: peer,
+        clientNonce: 'retired-retry',
+        text: 'deleted-draft',
+      ),
+    ))!;
+    expect(draft.state, FederatedDeliveryState.pending);
+
+    await tester.runAsync(() async {
+      await _ctrlPost(control, '/restore');
+      for (int i = 0; i < 100; i += 1) {
+        final direct = await device.groups.fetchFederatedDirectSessions();
+        final groupPage = await device.groups
+            .fetchFederatedRemoteGroupSessions();
+        if (direct.items.isEmpty && groupPage.items.isEmpty) {
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      fail('deletion did not converge on the reopened client');
+    });
+    await tester.tap(find.byKey(FederatedDirectChatPage.refreshKey));
+    await _settle(tester, rounds: 24);
+    expect(find.text('old-direct-history'), findsNothing);
+    expect(find.text('对方账号已注销'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(FederatedDirectChatPage.inputKey))
+          .enabled,
+      isFalse,
+    );
+    expect(
+      device.groups.outboxDraftsForTarget(
+        kind: 'direct',
+        targetStableKey: peer.stableKey,
+      ),
+      isEmpty,
+    );
+
+    await tester.pageBack();
+    await _settle(tester, rounds: 24);
+    expect(directRow, findsNothing);
+    expect(groupRow, findsNothing);
+
+    await tester.runAsync(() async {
+      final rejected = throwsA(
+        isA<AuthFailure>().having(
+          (AuthFailure value) => value.status,
+          'status',
+          404,
+        ),
+      );
+      await expectLater(
+        device.groups.fetchFederatedCachedGroupHistory(group: group),
+        rejected,
+      );
+      for (int attempt = 0; attempt < 2; attempt += 1) {
+        await expectLater(
+          device.groups.enqueueFederatedDirectOutbox(
+            peer: peer,
+            clientNonce: 'retired-retry',
+            text: 'deleted-draft',
+          ),
+          rejected,
+        );
+        await expectLater(
+          device.groups.enqueueFederatedGroupOutbox(
+            group: group,
+            clientNonce: 'dissolved-retry',
+            text: 'deleted-group-draft',
+          ),
+          rejected,
+        );
+      }
+      expect((await device.groups.listFederatedOutbox()).items, isEmpty);
+    });
+
+    final _LiveClientHarness reopened = (await tester.runAsync(login))!;
+    addTearDown(reopened.dispose);
+    await home(reopened, 'lifecycle-clean-reopen');
+    expect(directRow, findsNothing);
+    expect(groupRow, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester, rounds: 4);
+    await tester.pump(const Duration(seconds: 7));
+  }, skip: lifecycleFixture == null);
 }
