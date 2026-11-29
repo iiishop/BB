@@ -13,7 +13,7 @@ from bb_auth_contract import ContractError
 from bb_server.public_challenge import InstanceVerifier
 from bb_server.public_cloud import Cloudflare, PublicFailure, identifier, unknown
 from bb_server.public_platform import PlatformAdapter, check
-from bb_server.public_store import PublicStore
+from bb_server.public_store import PublicStore, conflict, fingerprint
 
 
 class PublicRuntime:
@@ -34,6 +34,14 @@ class PublicRuntime:
         self.target = f"http://127.0.0.1:{business_port}"
         self.adapter = adapter or PlatformAdapter(str(path) + ".private")
         self.verifier = verifier or InstanceVerifier(challenge_directory, business_port)
+        proof_directory = getattr(self.verifier, "directory", None)
+        self.manual_target = fingerprint(
+            [
+                str(Path(proof_directory).resolve()) if proof_directory else None,
+                business_port,
+            ]
+        )
+        self.manual_lock = threading.Lock()
         self.cloud_factory = cloud_factory
         self.credentials = {}
         self.mutex = threading.RLock()
@@ -41,6 +49,33 @@ class PublicRuntime:
         self.stop = threading.Event()
         self.executor = None
         self.lock_file = None
+
+    def manual_verification(self):
+        return self.store.manual_verification(self.manual_target)
+
+    def verify_manually(self, version, *, auth):
+        if not self.manual_lock.acquire(blocking=False):
+            raise conflict("verification_busy")
+        try:
+            domain = self.store.verification_domain(version, auth=auth)
+            try:
+                self.verifier.verify(domain, distinguish_failures=True)
+            except PublicFailure as error:
+                status = (
+                    "target_mismatch"
+                    if error.code == "public_target_mismatch"
+                    else "failed"
+                )
+            except OSError:
+                # The verifier can fail while creating or cleaning up the local proof.
+                status = "failed"
+            else:
+                status = "reachable"
+            return self.store.record_verification(
+                version, self.manual_target, status, auth=auth
+            )
+        finally:
+            self.manual_lock.release()
 
     def start(self):
         # The OS releases this lock on a crash; no expiring lease may overlap an old worker.

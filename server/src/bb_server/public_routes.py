@@ -13,6 +13,8 @@ from bb_auth_contract.admin import (
     AdminTask,
     CurrentTask,
     DraftSave,
+    ManualVerification,
+    ManualVerificationStart,
     PlanCreate,
     PlanExecute,
     ProbeStart,
@@ -63,6 +65,22 @@ def register_public_routes(app, identity, store, runtime, ui_directory):
     )
     def config_save(body: DraftSave, request: Request):
         return store.save(body, auth=guard(request))
+
+    @app.get(
+        PREFIX + "/public-config/verification",
+        response_model=ManualVerification,
+        openapi_extra=implemented,
+    )
+    def manual_verification_get():
+        return worker().manual_verification()
+
+    @app.post(
+        PREFIX + "/public-config/verification",
+        response_model=ManualVerification,
+        openapi_extra=implemented,
+    )
+    def manual_verification_run(body: ManualVerificationStart, request: Request):
+        return worker().verify_manually(body.expected_version, auth=guard(request))
 
     @app.post(
         PREFIX + "/probes",

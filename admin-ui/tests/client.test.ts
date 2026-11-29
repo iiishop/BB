@@ -74,6 +74,30 @@ describe('management API client', () => {
     expect(init.body).toBe(JSON.stringify({ management_token: 'management-secret' }));
   });
 
+  it('uses the existing management headers and sends only the saved version for a manual check', async () => {
+    const snapshot = {
+      config_version: 3, domain: 'bb.example.com', status: 'target_mismatch', checked_at: 1_800_000_000,
+    };
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jsonResponse(snapshot));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createAdminApi(() => 'csrf-value');
+
+    await expect(api.getManualVerification()).resolves.toEqual(snapshot);
+    await expect(api.runManualVerification(3)).resolves.toEqual(snapshot);
+
+    const [[getUrl, getInit], [postUrl, postInit]] = fetchMock.mock.calls;
+    expect(getUrl).toBe('/admin/api/public-config/verification');
+    expect(getInit).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+    expect(getInit.body).toBeUndefined();
+    expect(postUrl).toBe(getUrl);
+    expect(postInit).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-BB-Admin': '1', 'X-CSRF-Token': 'csrf-value' },
+    });
+    expect(JSON.parse(String(postInit.body))).toEqual({ expected_version: 3 });
+  });
+
   it('maps structured errors and the stage B 501', async () => {
     vi.stubGlobal(
       'fetch',

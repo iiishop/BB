@@ -124,6 +124,13 @@ export interface PublicConfig {
   active: ActiveConfig | null;
 }
 
+export interface ManualVerification {
+  config_version: number;
+  domain: string | null;
+  status: 'not_checked' | 'reachable' | 'target_mismatch' | 'failed';
+  checked_at: number | null;
+}
+
 export interface CheckResult {
   check: CheckKind;
   classification: Classification;
