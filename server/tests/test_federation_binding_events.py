@@ -95,7 +95,7 @@ def _events(api, **query):
 def test_binding_events_cover_closed_management_and_restart(tmp_path):
     alpha, beta, _, moved = DOMAINS
     with ingress(tmp_path) as (port, ca, routes, _), ExitStack() as stack:
-        a, b, c = [Node(tmp_path, label, port, ca) for label in ("a", "b", "c")]
+        a, b, c = Node.cluster(tmp_path, ("a", "b", "c"), port, ca)
         routes.update({alpha: a.port, beta: b.port, moved: a.port})
         stack.enter_context(a.business())
         stack.enter_context(c.business())

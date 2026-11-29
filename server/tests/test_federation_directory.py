@@ -70,7 +70,7 @@ def _items(result):
 
 def test_one_hop_directory_and_group_request_ownership(tmp_path):
     with ingress(tmp_path) as (port, ca, routes, drops), ExitStack() as stack:
-        nodes = [Node(tmp_path, name, port, ca) for name in ("a", "b", "c")]
+        nodes = Node.cluster(tmp_path, ("a", "b", "c"), port, ca)
         routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
         businesses = [stack.enter_context(node.business()) for node in nodes]
         admins = [stack.enter_context(node.admin()) for node in nodes]

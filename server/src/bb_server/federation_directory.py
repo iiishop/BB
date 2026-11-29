@@ -253,7 +253,6 @@ class Directory:
                     if any(
                         item.user != viewer
                         or item.group.instance_id != origin.instance_id
-                        or item.actor.instance_id != origin.instance_id
                         or item.kind != "invitation"
                         for item in page.items
                     ):

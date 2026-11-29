@@ -306,7 +306,14 @@ class AppDirectory:
         return self.group_profile(viewer, ref, refresh=True, include_revision=True)
 
     def group_profile(
-        self, viewer, ref, *, profile=None, refresh=False, include_revision=False
+        self,
+        viewer,
+        ref,
+        *,
+        profile=None,
+        refresh=False,
+        include_revision=False,
+        include_invite_access=False,
     ):
         local = viewer.user.instance_id
         access = self.group_access(viewer, ref)
@@ -340,12 +347,23 @@ class AppDirectory:
         grant = access.grant
         if profile is None and grant is None:
             fail(404, "not_found")
-        role = "member" if grant and grant["active"] else None
-        if role and refresh and access.capability["can_send"]:
-            for member in self.roster(viewer, ref):
-                if member.user == viewer.user:
-                    role = member.role
-                    break
+        policy = {
+            "role": "member" if grant and grant["active"] else None,
+            "can_invite": False,
+            "allow_member_invites": None,
+        }
+        if (
+            (refresh or include_invite_access)
+            and profile
+            and access.capability["reason"] != "dissolved"
+        ):
+            try:
+                policy = self.chat.group_invitation_access(
+                    viewer.user, ref
+                ).model_dump()
+            except ContractError as error:
+                if error.status not in (403, 404, 409, 502, 503, 504):
+                    raise
         return {
             "conversation": chat_store.group_ref(id),
             "group_number": profile.group_number if profile else "10000000",
@@ -359,9 +377,7 @@ class AppDirectory:
             "status": "dissolved"
             if access.capability["reason"] == "dissolved"
             else "active",
-            "role": role,
-            "can_invite": False,
-            "allow_member_invites": None,
+            **policy,
             "send_capability": access.capability,
         }
 
@@ -383,7 +399,9 @@ class AppDirectory:
             profiles.append(profile)
         return {
             "items": [
-                self.group_profile(viewer, item.group, profile=item)
+                self.group_profile(
+                    viewer, item.group, profile=item, include_invite_access=True
+                )
                 for item in profiles
             ]
         }
@@ -435,13 +453,15 @@ class AppDirectory:
         contacts = [
             self.selected_user(viewer, id) for id in dict.fromkeys(body.user_ids)
         ]
+        if ref.instance_id != viewer.user.instance_id:
+            return self.chat.group_invite(
+                viewer.user, ref, [card.user for card in contacts]
+            ).model_dump()
         local, remote = [], []
         for card in contacts:
             (local if card.user.instance_id == ref.instance_id else remote).append(card)
         native_ids = []
         if local:
-            if ref.instance_id != viewer.user.instance_id:
-                fail(403, "forbidden")
             native_ids = self.native.invite_to_group(
                 account,
                 GroupInvite(

@@ -18,6 +18,7 @@ from bb_auth_contract.federation_chat import (
     PeerDirectSend,
     PeerEnrollmentDecision,
     PeerGroupHistory,
+    PeerGroupInvitations,
     PeerGroupMembers,
     PeerGroupSend,
 )
@@ -187,6 +188,18 @@ class FederationChat:
             local, "group-members", PeerGroupMembers(**body.model_dump(), viewer=viewer)
         )
 
+    def group_invitation_access(self, viewer, group):
+        return self._call(
+            group.instance_id,
+            "group-invitation-access",
+            GroupViewer(group=group, viewer=viewer),
+        )
+
+    def group_invite(self, viewer, group, users):
+        request = PeerGroupInvitations(group=group, viewer=viewer, users=users)
+        # A successful response is bound to the signed request by PeerExchange.
+        return self._call(group.instance_id, "group-invite", request)
+
     def group_media(self, account, body):
         local = self._local()
         viewer = self._viewer(local, account).user
@@ -351,6 +364,21 @@ class FederationChat:
             return self.group.decide(local, body, owner=body.actor.user, card=card)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "group-invitation-access":
+            return self.group.invitation_access(local, body)
+        if operation == "group-invite":
+            if not self.group.invitation_access(local, body).can_invite:
+                fail(403, "forbidden")
+            users = {
+                (user.instance_id, user.user_id): user for user in body.users
+            }.values()
+            for user in users:
+                if user.instance_id != local:
+                    self.directory.lookup_user(self._peer(user.instance_id), user)
+            # The lookup can cross an unpair or a policy update before commit.
+            if self.federation.store.generation(sender) != generation:
+                fail(409, "pairing_changed")
+            return self.group.invite(local, body, users)
         if operation == "group-dissolve":
             return self.group.dissolve(local, body)
         if operation == "group-applications":

@@ -10,17 +10,19 @@ from bb_auth_contract.federation_chat import (
     FederatedGroupMessage,
     GroupGrant,
     GroupHistoryPage,
+    GroupInvitationAccess,
     GroupRoster,
 )
 from bb_auth_contract.federation_directory import RequestPage, UserRef
 from bb_auth_contract.federation_lifecycle import GroupDissolution
+from bb_auth_contract.group import GroupRequests
 
 from . import chat_media_gc, chat_store, groups, notices
 from .chat import fail, media_view
 from .chat_app_alerts import record_copied_group_alert, record_home_group_alerts
 from .chat_app_ids import group_address
 from .federation import payload_digest
-from .federation_directory_store import group_request
+from .federation_directory_store import group_request, record_group_request
 from .federation_media import read_chunk, stage_group_chunk, validate_presentation
 from .federation_tombstones import (
     require_local_user,
@@ -212,6 +214,64 @@ class GroupChat:
         self.path = path
         self.clock = clock
         self.media_root = media_root
+
+    @staticmethod
+    def _invitation_access(db, local, group, viewer):
+        require_remote_user(db, viewer)
+        grant = _grant(db, local, group["conversation_id"], viewer)
+        role = None
+        if grant.active:
+            role = "owner" if _remote_owner(group, viewer) else "member"
+        return GroupInvitationAccess(
+            role=role,
+            can_invite=groups.can_invite(group, role),
+            allow_member_invites=bool(group["allow_member_invites"])
+            if role == "owner"
+            else None,
+        )
+
+    def invitation_access(self, local, body):
+        with connection(self.path) as db:
+            group = groups.by_id(db, body.group.group_id)
+            return self._invitation_access(db, local, group, body.viewer)
+
+    def invite(self, local, body, users):
+        now = chat_store.timestamp(self.clock)
+        with connection(self.path, write=True) as db:
+            group = groups.by_id(db, body.group.group_id)
+            if not self._invitation_access(db, local, group, body.viewer).can_invite:
+                fail(403, "forbidden")
+            inviter_name = db.execute(
+                """SELECT username FROM federation_group_members
+                   WHERE group_id=? AND user_instance=? AND user_id=? AND active=1""",
+                (group["conversation_id"], *_ref_key(body.viewer)),
+            ).fetchone()[0]
+            ids = []
+            for user in users:
+                if user.instance_id == local:
+                    target = db.execute(
+                        "SELECT account FROM users WHERE federation_id=? AND deleted_at IS NULL",
+                        (user.user_id,),
+                    ).fetchone()
+                    if target is None:
+                        fail(404, "not_found")
+                    request_id = groups.start_request(
+                        db,
+                        group,
+                        target["account"],
+                        None,
+                        notices.INVITATION,
+                        now,
+                        inviter_name=inviter_name,
+                    )
+                    if request_id is not None:
+                        ids.append(request_id)
+                else:
+                    request = record_group_request(
+                        db, local, group, user, body.viewer, "invitation", now
+                    )
+                    ids.append(request.request_id)
+            return GroupRequests(request_ids=ids)
 
     def applications(self, local, body, owner):
         group_id = body.group.group_id

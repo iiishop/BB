@@ -24,6 +24,7 @@ from .federation_media import (
     PeerDirectMedia,
     PeerGroupMedia,
 )
+from .group import GroupRequests
 
 PEER_PREFIX = PUBLIC_PREFIX + "/chat"
 BODY_LIMIT = 16 * 1024
@@ -49,6 +50,16 @@ class PeerEnrollmentDecision(EnrollmentDecision):
 
 class GroupViewer(FederatedGroupTarget):
     viewer: UserRef
+
+
+class GroupInvitationAccess(FederationModel):
+    role: Literal["owner", "member"] | None
+    can_invite: bool
+    allow_member_invites: bool | None
+
+
+class PeerGroupInvitations(GroupViewer):
+    users: list[UserRef] = Field(min_length=1, max_length=100)
 
 
 class GroupGrant(FederationModel):
@@ -233,6 +244,8 @@ PEER = {
     "group-history": (PeerGroupHistory, GroupHistoryPage),
     "group-members": (PeerGroupMembers, GroupRoster),
     "group-leave": (GroupViewer, GroupGrant),
+    "group-invitation-access": (GroupViewer, GroupInvitationAccess),
+    "group-invite": (PeerGroupInvitations, GroupRequests),
     "group-media": (PeerGroupMedia, FederationMediaChunk),
     "group-media-stage": (GroupMediaStage, GroupMediaStaged),
     "direct-send": (PeerDirectSend, DirectResult),

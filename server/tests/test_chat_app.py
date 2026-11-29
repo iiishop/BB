@@ -15,7 +15,7 @@ PREFIX = "/chat/app"
 @contextmanager
 def app_nodes(tmp_path):
     with ingress(tmp_path) as (port, ca, routes, drops), ExitStack() as stack:
-        a, b = [Node(tmp_path, label, port, ca) for label in ("a", "b")]
+        a, b = Node.cluster(tmp_path, ("a", "b"), port, ca)
         nodes = (a, b)
         routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
         business = [stack.enter_context(ExitStack()) for _ in nodes]
@@ -604,3 +604,123 @@ def test_application_preserves_native_revocation(tmp_path):
             == "not_member"
         )
         assert all(row["conversation"] != ref for row in _list(ap, a2))
+
+
+def test_application_group_invitation_policy_is_enforced_at_group_home(tmp_path):
+    with app_nodes(tmp_path) as (nodes, api, _, _, _, _, _):
+        a, b = nodes
+        ap, bp = api
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        a2, b2 = _login(ap, SECOND), _login(bp, SECOND)
+        third = "10000003"
+        for node, username in ((a, "第三用户a"), (b, "第三用户b")):
+            with connection(node.database, write=True) as db:
+                db.execute(
+                    """INSERT INTO users(account,username,password)
+                       SELECT ?,?,password FROM users WHERE account=?""",
+                    (third, username, ACCOUNT),
+                )
+        a3, b3 = _login(ap, third), _login(bp, third)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+
+        def notices(api, auth, kind):
+            page = _request(api, auth, "/chat/notices/list", {"filter": "pending"})
+            return [row for row in page["items"] if row["type"] == kind]
+
+        def act(api, auth, notice, action):
+            return _request(
+                api,
+                auth,
+                "/chat/notices/execute_action",
+                {"notification_id": notice["id"], "action_id": action},
+            )
+
+        _chat(bp, b2, "/groups/apply", {"conversation": home})
+        (application,) = notices(bp, bh, "group_application")
+        assert act(bp, bh, application, "approve")["state"] == "processed"
+
+        def permission(api, auth, ref):
+            profile = _chat(api, auth, "/groups/profile", {"conversation": ref})
+            assert profile["role"] == "member"
+            assert profile["allow_member_invites"] is None
+            return profile["can_invite"]
+
+        def setting(enabled):
+            _request(
+                bp,
+                bh,
+                "/chat/groups/update",
+                {"conversation": home, "allow_member_invites": enabled},
+            )
+
+        def account_id(api, auth, query, name):
+            return next(
+                row["user_id"]
+                for row in _chat(api, auth, "/users/search", {"query": query})["items"]
+                if row["username"] == name
+            )
+
+        setting(True)
+        assert permission(bp, b2, home) is True
+        assert permission(ap, ah, remote) is True
+        assert not _chat(ap, a2, "/groups/profile", {"conversation": remote})[
+            "can_invite"
+        ]
+
+        a2_on_a = account_id(ap, ah, SECOND, "第二用户a")
+        b3_on_a = account_id(ap, ah, third, "第三用户b")
+        b3_for_outsider = account_id(ap, a2, third, "第三用户b")
+        assert b3_for_outsider == b3_on_a
+        denied = _chat(
+            ap,
+            a2,
+            "/groups/invite",
+            {"conversation": remote, "user_ids": [b3_for_outsider]},
+            status=403,
+        )
+        assert denied["error"]["code"] == "forbidden"
+        assert not notices(bp, b3, "group_invitation")
+
+        remote_invite = {"conversation": remote, "user_ids": [a2_on_a, b3_on_a]}
+        sent = _chat(ap, ah, "/groups/invite", remote_invite)
+        assert len(set(sent["request_ids"])) == 2
+        assert _chat(ap, ah, "/groups/invite", remote_invite) == sent
+        a2_on_b = account_id(bp, b2, SECOND, "第二用户a")
+        same_invitation = _chat(
+            bp,
+            b2,
+            "/groups/invite",
+            {
+                "conversation": home,
+                "user_ids": [a2_on_b],
+            },
+        )
+        assert same_invitation["request_ids"] == sent["request_ids"][:1]
+
+        a3_on_b = account_id(bp, b2, third, "第三用户a")
+        local_invite = {"conversation": home, "user_ids": [a3_on_b]}
+        assert len(_chat(bp, b2, "/groups/invite", local_invite)["request_ids"]) == 1
+
+        (away_notice,) = notices(ap, a2, "group_invitation")
+        (home_notice,) = notices(bp, b3, "group_invitation")
+        (local_inviter_notice,) = notices(ap, a3, "group_invitation")
+        assert "同号用户a" in away_notice["text"]
+        assert "同号用户a" in home_notice["text"]
+        assert "第二用户b" in local_inviter_notice["text"]
+        assert act(ap, a2, away_notice, "accept")["state"] == "processed"
+        assert act(bp, b3, home_notice, "accept")["state"] == "processed"
+        assert act(ap, a3, local_inviter_notice, "accept")["state"] == "processed"
+        assert any(item["conversation"] == remote for item in _list(ap, a2))
+        assert any(item["conversation"] == home for item in _list(bp, b3))
+        assert any(item["conversation"] == remote for item in _list(ap, a3))
+
+        setting(False)
+        assert permission(bp, b2, home) is False
+        assert permission(ap, ah, remote) is False
+        for instance, actor, draft in ((ap, ah, remote_invite), (bp, b2, local_invite)):
+            denied = _chat(instance, actor, "/groups/invite", draft, status=403)
+            assert denied["error"]["code"] == "forbidden"
+        owner = _chat(bp, bh, "/groups/profile", {"conversation": home})
+        assert owner["can_invite"] and owner["allow_member_invites"] is False
+        assert not notices(ap, a2, "group_invitation")
+        assert not notices(bp, b3, "group_invitation")

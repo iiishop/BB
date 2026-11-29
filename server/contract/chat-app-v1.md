@@ -45,6 +45,8 @@ JSON POST inputs and outputs use the existing group DTO field names unless speci
 | POST /chat/app/groups/leave | `conversation` | GroupProfile, including `send_capability`. |
 | POST /chat/app/groups/dissolve | `conversation` | GroupProfile, including `send_capability`. |
 
+The group home evaluates `can_invite` with the current membership and the owner's member-invitation setting. Only the owner sees `allow_member_invites`. An invite rechecks the same policy at commit and uses the ordinary group invitation notice. The existing direct pairing requirement between the group home and an invitee's home still applies.
+
 Group creation and profile updates retain `/chat/groups/create` and `/chat/groups/update` with their current strictly typed requests. Use each profile or row's avatar URL as returned. A missing avatar URL is represented as the empty string.
 
 Applications and invitations are ordinary `group_application` and `group_invitation` notices in `POST /chat/notices/list` and use the existing `mark_read`, `execute_action`, and notice event routes. The optional existing number-based link is complemented by `link:{type:"conversation",id:"group_…"}` for projected groups. Map that link to a group conversation by replacing the first underscore with a colon. Messages and pending snapshots are exposed only to the authenticated viewer allowed to read them.

@@ -58,7 +58,7 @@ def _send(api, auth, group, nonce, *, status=200, **fields):
 
 def test_group_home_and_bilateral_direct_chat(tmp_path):
     with ingress(tmp_path) as (port, ca, routes, drops), ExitStack() as stack:
-        nodes = [Node(tmp_path, label, port, ca) for label in ("a", "b", "c")]
+        nodes = Node.cluster(tmp_path, ("a", "b", "c"), port, ca)
         routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
         ap, bp, cp = [stack.enter_context(node.business()) for node in nodes]
         aa, ba, ca = [stack.enter_context(node.admin()) for node in nodes]
