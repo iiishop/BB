@@ -153,6 +153,52 @@ void main() {
     expect(badSource.status, 422, reason: '${badSource.body}');
   });
 
+  test(
+    'unsupported video MIME sends a generic attachment without a cover',
+    () async {
+      final response = await _post(
+        address,
+        '/v2/chat/send_attachment',
+        <String, dynamic>{
+          ...body('unknown-video'),
+          'source': <String, dynamic>{
+            ...source(),
+            'mime_type': 'video/x-matroska',
+            'filename': 'probe.mkv',
+          },
+        },
+        owner: owner,
+      );
+      expect(response.status, 200, reason: '${response.body}');
+      final message = response.body['result'] as Map<String, dynamic>;
+      final attachment = message['attachment'] as Map<String, dynamic>;
+      expect(attachment['media_type'], 'other');
+      expect(attachment['mime_type'], 'application/octet-stream');
+      expect(attachment['filename'], 'probe.mkv');
+      expect(attachment['cover_media_id'], isNull);
+    },
+  );
+
+  test('supported video MIME still requires a cover', () async {
+    for (final format in ['mp4', 'webm']) {
+      final response = await _post(
+        address,
+        '/v2/chat/send_attachment',
+        <String, dynamic>{
+          ...body('missing-cover-$format'),
+          'source': <String, dynamic>{
+            ...source(),
+            'mime_type': 'video/$format',
+            'filename': 'probe.$format',
+          },
+        },
+        owner: owner,
+      );
+      expect(response.status, 422, reason: '${response.body}');
+      expect(response.body['error']['code'], 'validation_error');
+    }
+  });
+
   test('the removed v1 attachment route is not callable', () async {
     final Map<String, dynamic> v1Body = <String, dynamic>{
       'target_account': _peer,

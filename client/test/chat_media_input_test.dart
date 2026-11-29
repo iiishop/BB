@@ -163,6 +163,31 @@ void main() {
     expect(sniffMime(videoWebmBytes, 'clip.webm'), 'video/webm');
   });
 
+  test('ordinary filenames use generic MIME unless the type is known', () {
+    final bytes = Uint8List.fromList('## Attachment only'.codeUnits);
+    for (final filename in [
+      'file.md',
+      'file.csv',
+      'file.json',
+      'file.zip',
+      'file.log',
+      'file',
+    ]) {
+      expect(sniffMime(bytes, filename), 'application/octet-stream');
+    }
+    expect(sniffMime(bytes, 'file.txt'), 'text/plain');
+  });
+
+  test('an EBML DocType other than WebM stays a generic file', () {
+    final bytes = Uint8List.fromList([
+      0x1A, 0x45, 0xDF, 0xA3, 0x8B, // EBML header and size
+      0x42, 0x82, 0x88, // DocType and size
+      ...'matroska'.codeUnits,
+    ]);
+    expect(sniffMime(bytes, 'file.mkv'), 'application/octet-stream');
+    expect(attachmentKindForMime('video/x-matroska'), AttachmentKind.other);
+  });
+
   test('audio-only webm is a generic attachment, not a cover-less video', () {
     expect(hasVideoTrackInContainer(audioOnlyWebmBytes), isFalse);
     expect(

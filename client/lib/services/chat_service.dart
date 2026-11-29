@@ -2446,7 +2446,7 @@ class ChatService {
         filename = media.filename;
         mimeType = media.mimeType;
       }
-      if (mimeType.startsWith('video/')) {
+      if (attachmentKindForMime(mimeType) == AttachmentKind.video) {
         if (coverId == null || coverId.isEmpty) {
           final ResolvedMedia? cover = await _resolveCover(attachment, media);
           if (cover == null) {
@@ -2464,6 +2464,8 @@ class ChatService {
             throw staleIdentity;
           }
         }
+      } else if (mimeType.startsWith('video/')) {
+        mimeType = 'application/octet-stream';
       }
       final Attachment uploaded = await _uploadChatMedia(
         token: token,
