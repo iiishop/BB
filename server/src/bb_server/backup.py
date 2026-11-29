@@ -18,7 +18,7 @@ def backup(source: Path, destination: Path):
             try:
                 reader.backup(writer)
                 if writer.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise RuntimeError("Backup integrity check failed")
+                    raise sqlite3.DatabaseError("Backup integrity check failed")
             finally:
                 writer.close()
         finally:

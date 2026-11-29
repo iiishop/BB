@@ -94,6 +94,53 @@ describe('StatusCapsule', () => {
 });
 
 describe('ConfirmPlanDialog', () => {
+  const update = { runningSha: 'a'.repeat(40), targetSha: 'b'.repeat(40) };
+
+  it('identifies the exact update and requires a fresh acknowledgement on reopen', async () => {
+    const wrapper = mount(ConfirmPlanDialog, {
+      props: { update, busy: null },
+      global,
+      attachTo: document.body,
+    });
+    try {
+      expect(wrapper.get('[role="dialog"]').text()).toContain('确认服务端更新');
+      expect(wrapper.text()).toContain(update.runningSha);
+      expect(wrapper.text()).toContain(update.targetSha);
+      expect(wrapper.text()).toContain('重启');
+      expect(wrapper.find('input[type="password"]').exists()).toBe(false);
+
+      const confirm = buttonByText(wrapper, '确认并更新')!;
+      expect(confirm.attributes('disabled')).toBeDefined();
+      await confirm.trigger('click');
+      await wrapper.get('input[type="checkbox"]').setValue(true);
+      await buttonByText(wrapper, '取消')!.trigger('click');
+      expect(wrapper.emitted('cancel')).toHaveLength(1);
+      expect(wrapper.emitted('confirm')).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+
+    const reopened = mount(ConfirmPlanDialog, {
+      props: { update, busy: null },
+      global,
+      attachTo: document.body,
+    });
+    try {
+      expect(buttonByText(reopened, '确认并更新')?.attributes('disabled')).toBeDefined();
+      await reopened.get('input[type="checkbox"]').setValue(true);
+      const confirm = buttonByText(reopened, '确认并更新')!.element as HTMLButtonElement;
+      confirm.click();
+      confirm.click();
+      expect(reopened.emitted('confirm')).toHaveLength(1);
+      await reopened.setProps({ busy: 'execute' });
+      expect(buttonByText(reopened, '正在提交')?.attributes('disabled')).toBeDefined();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(reopened.emitted('cancel')).toBeUndefined();
+    } finally {
+      reopened.unmount();
+    }
+  });
+
   it('lists domain, target, resources, scope and risks, and requires explicit acknowledgement', async () => {
     const plan = makePlan();
     const wrapper = mount(ConfirmPlanDialog, {

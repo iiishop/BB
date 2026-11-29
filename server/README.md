@@ -110,3 +110,20 @@ uv run --project server --locked python -m bb_server.export_admin_openapi server
 群主服既有附件的分块读取及设备缓存见 [跨服群媒体](contract/federation-media-v1.md)。
 
 跨服注销、群主继任、群解散和离线删除同步见 [跨服生命周期](contract/federation-lifecycle-v1.md)。
+
+## 管理员手动更新业务服务（DEA-539）
+
+普通的独立 `bb-server`／`bb-admin` 启动方式下，更新页会显示未启用。要启用，先正常停止要交由管理进程启动的业务监听，并保证数据库、头像及媒体目录只由该监听写入。再以普通用户从稳定的服务端管理检出启动 `bb-admin`。首次启动请提供已经选定的完整 main SHA，后续启动使用已经记录的版本。所有目录示例均应指向本机私有存储。
+
+```bash
+BB_DATABASE_PATH=./local-data/auth.db \
+BB_AVATAR_DIRECTORY=./local-data/avatars BB_MEDIA_DIRECTORY=./local-data/media \
+BB_HOST=127.0.0.1 BB_PORT=8000 BB_ADMIN_PORT=9001 \
+BB_ADMIN_DATABASE_PATH=./local-admin/admin.db \
+BB_UPDATE_DIRECTORY=./local-update BB_UPDATE_INITIAL_SHA=YOUR_40_CHARACTER_MAIN_SHA \
+  uv run --project server --locked bb-admin
+```
+
+把示例中的 SHA 占位符换成实际值再运行。需要本机 `git` 和 `uv`，首次准备版本需要访问固定的 GitHub 仓库及锁定依赖来源。启用时由此管理进程在配置的 IP 和端口启动业务子进程。安装隔离在 `BB_UPDATE_DIRECTORY`，业务数据库和文件保持原有路径。管理端启动后可以查看检查结果，选定的目标只在管理员确认后部署。
+
+重部署需要短时停止业务请求及足够空间复制 SQLite、头像和媒体。快照包含已有的实例身份与互联状态库。切换失败会在恢复旧进程前还原停写快照，候选在开始接收请求前暂停对外互联任务。管理配置与会话留在独立管理数据库。若状态为 `recovery_required`，检查本机磁盘与监听、查看私有更新目录的 `business.log` 并重新启动同一管理进程，以继续从持久化阶段恢复。切勿在恢复完成前删除更新目录或启动另一个业务写入者。接口及恢复阶段详见 `docs/contracts/dea539-server-update.md`。

@@ -11,6 +11,7 @@ from bb_server.admin_profiles import AdminProfiles
 from bb_server.federation_store import FederationStore
 from bb_server.public_challenge import directory_for
 from bb_server.public_runtime import PublicRuntime
+from bb_server.update_runtime import UpdateRuntime
 
 
 def is_elevated():
@@ -60,6 +61,7 @@ def main(*, federation_https=None):
             business_database=business_database,
             business_port=business_port,
             federation_https=federation_https,
+            update_runtime=UpdateRuntime.configured(database),
             business_profiles=profiles,
         ),
         host="127.0.0.1",

@@ -1,5 +1,6 @@
 """Business profiles on the management origin, backed by the live BB database."""
 
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated
 
@@ -224,13 +225,17 @@ class AdminProfiles:
                 chat_media_gc.release(db)
 
 
-def register_profile_routes(app, identity, profiles):
+def register_profile_routes(app, identity, configured_profiles, *, business_access=None):
+    access = business_access or nullcontext
+
+    @contextmanager
     def service():
-        if profiles is None:
+        if configured_profiles is None:
             raise ContractError(
                 503, "profiles_unconfigured", "请为管理入口配置 BB 业务数据库及头像目录"
             )
-        return profiles
+        with access():
+            yield configured_profiles
 
     pagination = Annotated[AdminProfilePageQuery, Query()]
     errors = {404: {"model": ErrorResponse}}
@@ -246,11 +251,13 @@ def register_profile_routes(app, identity, profiles):
 
     @app.get(USERS, response_model=AdminUserPage)
     def list_users(query: pagination):
-        return service().users(query)
+        with service() as profiles:
+            return profiles.users(query)
 
     @app.get(GROUPS, response_model=AdminGroupPage)
     def list_groups(query: pagination):
-        return service().groups(query)
+        with service() as profiles:
+            return profiles.groups(query)
 
     @app.get(
         GROUPS + "/{group_number}/members",
@@ -258,32 +265,35 @@ def register_profile_routes(app, identity, profiles):
         responses=errors,
     )
     def list_members(group_number: GroupNumber, query: pagination):
-        return service().members(group_number, query)
+        with service() as profiles:
+            return profiles.members(group_number, query)
 
     @app.patch(USERS + "/{account}", response_model=AdminUser, responses=errors)
     def edit_user(account: Account, body: AdminUserEdit, request: Request):
-        profiles = service()
-        png = groups.decode_avatar(body.avatar) if body.avatar is not None else None
-        with identity.profile_edit(
-            request.state.admin_token, request.headers["x-csrf-token"]
-        ):
-            return profiles.edit_user(account, body, png)
+        with service() as profiles:
+            png = groups.decode_avatar(body.avatar) if body.avatar is not None else None
+            with identity.profile_edit(
+                request.state.admin_token, request.headers["x-csrf-token"]
+            ):
+                return profiles.edit_user(account, body, png)
 
     @app.patch(GROUPS + "/{group_number}", response_model=AdminGroup, responses=errors)
     def edit_group(group_number: GroupNumber, body: AdminGroupEdit, request: Request):
-        profiles = service()
-        png = groups.decode_avatar(body.avatar) if body.avatar is not None else None
-        with identity.profile_edit(
-            request.state.admin_token, request.headers["x-csrf-token"]
-        ):
-            return profiles.edit_group(group_number, body, png)
+        with service() as profiles:
+            png = groups.decode_avatar(body.avatar) if body.avatar is not None else None
+            with identity.profile_edit(
+                request.state.admin_token, request.headers["x-csrf-token"]
+            ):
+                return profiles.edit_group(group_number, body, png)
 
     @app.post(USERS + "/{account}/delete", status_code=204, responses=errors)
     def delete_user(account: Account, body: ConfirmAccountDeletion, request: Request):
         require_confirmation("confirm_account", body.confirm_account, account)
-        profiles = service()
-        with identity.profile_edit(
-            request.state.admin_token, request.headers["x-csrf-token"]
+        with (
+            service() as profiles,
+            identity.profile_edit(
+                request.state.admin_token, request.headers["x-csrf-token"]
+            ),
         ):
             profiles.delete_user(account)
         return Response(status_code=204)
@@ -295,9 +305,11 @@ def register_profile_routes(app, identity, profiles):
         require_confirmation(
             "confirm_group_number", body.confirm_group_number, group_number
         )
-        profiles = service()
-        with identity.profile_edit(
-            request.state.admin_token, request.headers["x-csrf-token"]
+        with (
+            service() as profiles,
+            identity.profile_edit(
+                request.state.admin_token, request.headers["x-csrf-token"]
+            ),
         ):
             profiles.dissolve_group(group_number)
         return Response(status_code=204)
@@ -306,7 +318,8 @@ def register_profile_routes(app, identity, profiles):
         USERS + "/{account}/avatar", response_class=Response, responses=image_response
     )
     def user_avatar(account: Account):
-        data, _, mime = service().user_avatar(account)
+        with service() as profiles:
+            data, _, mime = profiles.user_avatar(account)
         return Response(data, media_type=mime)
 
     @app.get(
@@ -315,5 +328,6 @@ def register_profile_routes(app, identity, profiles):
         responses=image_response,
     )
     def group_avatar(group_number: GroupNumber):
-        data, _, mime = service().group_avatar(group_number)
+        with service() as profiles:
+            data, _, mime = profiles.group_avatar(group_number)
         return Response(data, media_type=mime)

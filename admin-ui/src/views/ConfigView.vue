@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { Action, Classification } from '../api/types';
 import ConfirmPlanDialog from '../components/ConfirmPlanDialog.vue';
+import ServerUpdateCard from '../components/ServerUpdateCard.vue';
 import StatusCapsule from '../components/StatusCapsule.vue';
 import TokenPromptDialog from '../components/TokenPromptDialog.vue';
 import { CHECK_LABELS, CLASSIFICATION_LABELS, MANUAL_VERIFICATION_STATUS } from '../lib/labels';
@@ -413,6 +414,8 @@ async function onAuthorize(managementToken: string) {
         </section>
       </template>
     </section>
+
+    <ServerUpdateCard />
 
     <p class="muted small">
       共享状态由服务端持有：页面刷新、双击与事件流断线都不会新建任务。管理凭据只在本机内存中提交，不写入浏览器存储。

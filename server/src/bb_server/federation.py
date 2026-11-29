@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import secrets
 import socket
+from contextlib import nullcontext
 from secrets import token_hex
 
 from bb_auth_contract import ContractError, ErrorResponse
@@ -34,7 +35,7 @@ from bb_auth_contract.federation import (
 )
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import Query, Response
+from fastapi import Depends, Query, Response
 from pydantic import ValidationError
 
 from bb_server.federation_store import (
@@ -449,15 +450,20 @@ def register_federation_public(app, federation):
         return federation.receive_revocation(body)
 
 
-def register_federation_admin(app, federation, business_port):
+def register_federation_admin(app, federation, business_port, *, business_access=None):
+    access = business_access or nullcontext
+
     def service():
         if federation is None:
             raise ContractError(503, "instance_unavailable", "请先启动业务服务")
-        return federation
+        with access():
+            yield federation
+
+    instance = Depends(service)
 
     @app.get(ADMIN_PREFIX, response_model=FederationStatus)
-    def federation_status():
-        return service().store.status()
+    def federation_status(federation=instance):
+        return federation.store.status()
 
     @app.get(
         ADMIN_PREFIX + "/events",
@@ -467,47 +473,48 @@ def register_federation_admin(app, federation, business_port):
     def federation_binding_events(
         after_sequence: int = Query(0, ge=0, le=9007199254740991),
         limit: int = Query(50, ge=1, le=100),
+        federation=instance,
     ):
-        return service().store.binding_events(after_sequence, limit)
+        return federation.store.binding_events(after_sequence, limit)
 
     @app.put(
         ADMIN_PREFIX + "/binding", response_model=InstanceBinding, responses=_ERRORS
     )
-    def bind_federation_domain(body: BindDomain):
-        return service().bind(body, business_port)
+    def bind_federation_domain(body: BindDomain, federation=instance):
+        return federation.bind(body, business_port)
 
     @app.post(
         ADMIN_PREFIX + "/invitations",
         response_model=Signed[Invitation],
         responses=_ERRORS,
     )
-    def invite_federation_peer(body: PeerEndpoint):
-        return service().invite(body)
+    def invite_federation_peer(body: PeerEndpoint, federation=instance):
+        return federation.invite(body)
 
     @app.post(
         ADMIN_PREFIX + "/confirm", response_model=InstanceBinding, responses=_ERRORS
     )
-    def confirm_federation_invitation(body: ConfirmInvitation):
-        return service().confirm(body)
+    def confirm_federation_invitation(body: ConfirmInvitation, federation=instance):
+        return federation.confirm(body)
 
     @app.post(
         ADMIN_PREFIX + "/peers/refresh",
         response_model=InstanceBinding,
         responses=_ERRORS,
     )
-    def refresh_federation_peer(body: PeerEndpoint):
-        return service().refresh_peer(body)
+    def refresh_federation_peer(body: PeerEndpoint, federation=instance):
+        return federation.refresh_peer(body)
 
     @app.post(
         ADMIN_PREFIX + "/peers/unpair", response_model=PeerSelector, responses=_ERRORS
     )
-    def unpair_federation_peer(body: PeerSelector):
-        return service().unpair(body)
+    def unpair_federation_peer(body: PeerSelector, federation=instance):
+        return federation.unpair(body)
 
     @app.get(
         ADMIN_PREFIX + "/queue-counts",
         response_model=PeerQueueCounts,
         responses=_ERRORS,
     )
-    def federation_queue_counts():
-        return service().queue_counts()
+    def federation_queue_counts(federation=instance):
+        return federation.queue_counts()

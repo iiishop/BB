@@ -131,6 +131,7 @@ def create_app(
             storage_failure(error)
         cleanup_sessions(path, clock())
         stop = asyncio.Event()
+        federation_admitted = getattr(app.state, "federation_admitted", lambda: True)
 
         async def maintain():
             while not stop.is_set():
@@ -154,6 +155,8 @@ def create_app(
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
                 except TimeoutError:
+                    if not federation_admitted():
+                        continue
                     try:
                         await run_in_threadpool(federation.send_pending_revocation)
                         await run_in_threadpool(federation.send_pending_notice)
@@ -165,6 +168,8 @@ def create_app(
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=maintenance_interval)
                 except TimeoutError:
+                    if not federation_admitted():
+                        continue
                     for step in steps:
                         try:
                             await run_in_threadpool(step)

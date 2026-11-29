@@ -38,6 +38,7 @@ from bb_server.federation import Federation, register_federation_admin
 from bb_server.public_routes import register_public_routes
 from bb_server.public_store import PublicStore
 from bb_server.storage_errors import storage_failure
+from bb_server.update_routes import register_update_routes
 
 PROFILE_EDIT_PATH = re.compile(rf"(?:{USERS}|{GROUPS})/[1-9][0-9]{{7}}")
 
@@ -181,6 +182,7 @@ def create_admin_app(
     port: int,
     clock=time.time,
     public_runtime=None,
+    update_runtime=None,
     ui_directory=None,
     business_database=None,
     business_port=None,
@@ -214,7 +216,13 @@ def create_admin_app(
             await run_in_threadpool(public_runtime.start)
         metrics_task = asyncio.create_task(refresh_home_metrics(app, sampler))
         try:
-            yield
+            if update_runtime:
+                await run_in_threadpool(update_runtime.start)
+            try:
+                yield
+            finally:
+                if update_runtime:
+                    await run_in_threadpool(update_runtime.close)
         finally:
             metrics_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -300,14 +308,22 @@ def create_admin_app(
         store.logout(request.state.admin_token, request.headers.get("x-csrf-token", ""))
         response.delete_cookie(COOKIE, path="/admin", httponly=True, samesite="strict")
 
+    business_access = update_runtime.live_business if update_runtime else None
     register_federation_admin(
         app,
         Federation(business_database, clock, federation_https)
         if business_database is not None
         else None,
         business_port,
+        business_access=business_access,
     )
-    register_profile_routes(app, store, business_profiles)
+    register_update_routes(app, store, update_runtime)
+    register_profile_routes(
+        app,
+        store,
+        business_profiles,
+        business_access=business_access,
+    )
     register_public_routes(
         app,
         store,

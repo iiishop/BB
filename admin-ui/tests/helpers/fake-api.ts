@@ -5,6 +5,7 @@ import type {
   AdminSession,
   AdminTask,
   CurrentTask,
+  CurrentUpdate,
   FederationBindingEvents,
   FederationStatus,
   InstanceBinding,
@@ -14,6 +15,9 @@ import type {
   ManualVerification,
   PublicConfig,
   SignedInvitation,
+  UpdateCheck,
+  UpdatePlan,
+  UpdateTask,
 } from '../../src/api/types';
 
 export const SESSION: AdminSession = {
@@ -45,6 +49,13 @@ export const HOME_METRICS: HomeMetrics = {
     used_bytes: 1_234_567_890,
     available_bytes: 0,
   },
+};
+
+export const UPDATE_PLAN: UpdatePlan = {
+  plan_id: '55555555-5555-4555-8555-555555555555',
+  running_sha: 'a'.repeat(40),
+  target_sha: 'b'.repeat(40),
+  expires_at: 4_102_444_800,
 };
 
 export function makeTask(overrides: Partial<AdminTask> = {}): AdminTask {
@@ -132,6 +143,14 @@ export class FakeApi implements AdminApi {
   planResult: () => Promise<ActionPlan> = async () => makePlan();
   executeResult: () => Promise<AdminTask> = async () => makeTask({ kind: 'execute', stage: 'queued', classification: 'pending', allowed_actions: [] });
   currentResult: () => Promise<CurrentTask> = async () => ({ task: null });
+  currentUpdate = vi.fn(async (): Promise<CurrentUpdate> => ({ running_sha: null, task: null }));
+  checkUpdate = vi.fn(async (): Promise<UpdateCheck> => ({
+    state: 'unavailable', running_sha: null, main_sha: null, plan: null,
+  }));
+  executeUpdate = vi.fn(async (plan: UpdatePlan): Promise<UpdateTask> => ({
+    plan_id: plan.plan_id, from_sha: plan.running_sha, target_sha: plan.target_sha,
+    state: 'queued', issue_code: null,
+  }));
   authorizeResult: () => Promise<AdminTask> = async () =>
     makeTask({ seq: 2, stage: 'verifying', classification: 'running', allowed_actions: [] });
   federationStatusResult: () => Promise<FederationStatus> = async () => makeFederationStatus();
