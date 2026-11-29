@@ -1017,7 +1017,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   FederatedGroupGrant? _grant;
   FederatedGroupMessage? _replyTarget;
   final List<FederatedGroupMember> _selectedMentions = <FederatedGroupMember>[];
-  FederatedSendAccess _sendAccess = FederatedSendAccess.available;
+  FederatedSendAccess _sendAccess = FederatedSendAccess.checking;
 
   int _historyThrough = 0;
   int? _nextCachedAfter;
@@ -1033,6 +1033,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   String? _error;
   String? _resolvedLocalInstanceId;
   Timer? _pollTimer;
+  Future<void>? _remoteSessionRefresh;
 
   bool get _canQueue => !_revoked && _sendAccess.allowsInput;
 
@@ -1128,49 +1129,52 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     });
   }
 
-  Future<void> _refreshRemoteSessionAccessSafe() async {
+  Future<void> _refreshRemoteSessionAccessSafe() =>
+      _remoteSessionRefresh ??= _refreshRemoteSessionAccess().whenComplete(() {
+        _remoteSessionRefresh = null;
+      });
+
+  Future<void> _refreshRemoteSessionAccess() async {
     if (!_isRemoteGroupHost) {
       return;
     }
     try {
-      FederatedGroupRef? cursor;
-      for (int i = 0; i < 20; i += 1) {
-        final FederatedRemoteGroupPage page = await widget.groups
-            .fetchFederatedRemoteGroupSessions(afterGroup: cursor, limit: 20);
-        for (final FederatedRemoteGroupSession item in page.items) {
-          if (item.group == widget.group) {
-            if (!mounted) {
-              return;
-            }
-            if (!item.grant.active ||
-                item.sendAccess == FederatedSendAccess.notMember) {
-              _markRevoked();
-              return;
-            }
-            if (item.sendAccess == FederatedSendAccess.unpaired) {
-              _applyUnpaired();
-              return;
-            }
-            setState(() {
-              _sendAccess = item.sendAccess;
-              if (item.sendAccess == FederatedSendAccess.offline) {
-                _hostOffline = true;
-              }
-            });
+      await for (final List<FederatedRemoteGroupSession> page
+          in widget.groups.federatedRemoteGroupSessionPages()) {
+        if (!mounted || _revoked) {
+          return;
+        }
+        for (final FederatedRemoteGroupSession item in page) {
+          if (item.group != widget.group) {
+            continue;
+          }
+          if (!item.grant.active ||
+              item.sendAccess == FederatedSendAccess.notMember) {
+            _markRevoked();
             return;
           }
+          if (item.sendAccess == FederatedSendAccess.unpaired) {
+            _applyUnpaired();
+            return;
+          }
+          setState(() {
+            _sendAccess = item.sendAccess;
+            if (item.sendAccess == FederatedSendAccess.offline) {
+              _hostOffline = true;
+            }
+          });
+          return;
         }
-        if (page.nextAfterGroup == null || page.items.isEmpty) {
-          break;
-        }
-        cursor = page.nextAfterGroup;
       }
     } on AuthFailure catch (failure) {
-      if (failure.status == 401) {
+      if (mounted && failure.status == 401) {
         widget.onSessionExpired?.call();
       }
     } catch (_) {
-      // Optional metadata refresh failure falls back cleanly.
+      // Live history can still confirm access after a failed session lookup.
+    }
+    if (mounted && !_revoked && _sendAccess.allowsInput) {
+      setState(() => _sendAccess = FederatedSendAccess.checking);
     }
   }
 
@@ -1503,7 +1507,12 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     try {
       await _loadForwardHistory();
       await _refreshRoster();
-      if (mounted && _hostOffline) {
+      if (mounted &&
+          !_revoked &&
+          _sendAccess != FederatedSendAccess.unpaired &&
+          (_hostOffline ||
+              _sendAccess == FederatedSendAccess.offline ||
+              _sendAccess == FederatedSendAccess.checking)) {
         setState(() {
           _hostOffline = false;
           if (_sendAccess == FederatedSendAccess.offline ||

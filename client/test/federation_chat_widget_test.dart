@@ -21,6 +21,7 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/profile_api_client.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/ui/chat/federated_chat_pages.dart';
+import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/profile/federated_directory_ui.dart';
 import 'package:bb_client/ui/profile/group_profile_host.dart';
@@ -92,6 +93,13 @@ class _Stage3MockServer {
   int groupGrantRevision = 1;
   bool removeSelfAsRemoteOwnerTest = false;
   String activeAccount = '10000401';
+
+  final List<FederatedGroupRef> remoteGroupSessions = <FederatedGroupRef>[
+    const FederatedGroupRef(
+      instanceId: _peerBInstanceId,
+      groupId: _remoteGroupId,
+    ),
+  ];
 
   final Map<String, ({String mimeType, String filename, Uint8List bytes})>
   mediaBlobs =
@@ -465,24 +473,36 @@ class _Stage3MockServer {
       return;
     }
     if (path == '/chat/federation/groups/sessions') {
+      final Object? after = body?['after_group'];
+      final String? afterKey = after == null
+          ? null
+          : FederatedGroupRef.fromJson(after).stableKey;
+      final int limit = body?['limit'] as int? ?? 20;
+      final List<FederatedGroupRef> rows = remoteGroupSessions
+          .where(
+            (group) =>
+                afterKey == null || group.stableKey.compareTo(afterKey) > 0,
+          )
+          .take(limit + 1)
+          .toList();
       await _json(request, 200, <String, dynamic>{
         'items': <Map<String, dynamic>>[
-          <String, dynamic>{
-            'group': <String, dynamic>{
-              'instance_id': _peerBInstanceId,
-              'group_id': _remoteGroupId,
+          for (final FederatedGroupRef group in rows.take(limit))
+            <String, dynamic>{
+              'group': group.toJson(),
+              'name': group.groupId == _remoteGroupId ? '潮汐自习室' : group.groupId,
+              'grant': <String, dynamic>{
+                'active': groupActive,
+                'revision': groupGrantRevision,
+                'visible_after': groupVisibleAfter,
+              },
+              'cached_through': groupMessages.last['position'],
+              'send_access': groupSendAccess,
             },
-            'name': '潮汐自习室',
-            'grant': <String, dynamic>{
-              'active': groupActive,
-              'revision': groupGrantRevision,
-              'visible_after': groupVisibleAfter,
-            },
-            'cached_through': groupMessages.last['position'],
-            'send_access': groupSendAccess,
-          },
         ],
-        'next_after_group': null,
+        'next_after_group': rows.length > limit
+            ? rows[limit - 1].toJson()
+            : null,
       });
       return;
     }
@@ -1394,6 +1414,109 @@ void main() {
         await _settle(tester, rounds: 8);
       });
     }
+
+    testWidgets('Stage 4 opens the 501st unpaired group from HomeView', (
+      WidgetTester tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      server.groupSendAccess = 'unpaired';
+      server.groupHistoryUnavailable = true;
+      server.remoteGroupSessions
+        ..clear()
+        ..addAll(<FederatedGroupRef>[
+          for (int rank = 1; rank <= 501; rank += 1)
+            FederatedGroupRef(
+              instanceId: _peerBInstanceId,
+              groupId: 'group:${rank.toRadixString(16).padLeft(32, '0')}',
+            ),
+        ]);
+      Finder row(FederatedGroupRef ref) =>
+          find.byKey(ValueKey<String>('fed-group-bookmark-${ref.stableKey}'));
+      final Finder first = row(server.remoteGroupSessions.first);
+      final Finder last = row(server.remoteGroupSessions.last);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: HomeView(
+            user: const AuthUser(account: '10000401', username: 'Alice'),
+            profile: profile,
+            auth: auth,
+            heartbeat: heartbeat,
+            chat: chat,
+            groups: groups,
+            shared: shared,
+            onSignedOut: (_) {},
+            onSessionExpired: () {},
+          ),
+        ),
+      );
+      for (int wait = 0; wait < 40 && first.evaluate().isEmpty; wait += 1) {
+        await _settle(tester, rounds: 6);
+      }
+      expect(first, findsOneWidget);
+      final Finder scroller = find
+          .descendant(
+            of: find.byKey(UsersListView.listKey),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        last,
+        600,
+        scrollable: scroller,
+        maxScrolls: 160,
+      );
+      await tester.tap(last);
+      final Finder banner = find.byKey(
+        FederatedGroupChatPage.unpairedBannerKey,
+      );
+      for (int wait = 0; wait < 40 && banner.evaluate().isEmpty; wait += 1) {
+        await _settle(tester, rounds: 6);
+      }
+      expect(banner, findsOneWidget);
+      await _settle(tester, rounds: 6);
+      expect(find.text('欢迎来到潮汐自习室'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(FederatedGroupChatPage.inputKey))
+            .enabled,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, rounds: 8);
+      await tester.pump(const Duration(seconds: 7));
+    });
+
+    testWidgets('Stage 4 cached history alone cannot enable group input', (
+      WidgetTester tester,
+    ) async {
+      server.remoteGroupSessions.clear();
+      server.groupHistoryUnavailable = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: FederatedGroupChatPage(
+            groups: groups,
+            group: const FederatedGroupRef(
+              instanceId: _peerBInstanceId,
+              groupId: _remoteGroupId,
+            ),
+            name: '潮汐自习室',
+            localInstanceId: _localInstanceId,
+          ),
+        ),
+      );
+      await _settle(tester);
+      expect(find.text('欢迎来到潮汐自习室'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(FederatedGroupChatPage.inputKey))
+            .enabled,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, rounds: 8);
+    });
 
     testWidgets(
       'Stage 4 cold-start recovers /groups/sessions + /cached-history (409 re-pair) and unpair greys out DM/Group composers while preserving confirmed history',

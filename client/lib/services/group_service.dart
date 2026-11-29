@@ -1492,6 +1492,36 @@ class GroupService {
     return page;
   }
 
+  /// Walk the server's group keyset under one authenticated identity.
+  Stream<List<FederatedRemoteGroupSession>> federatedRemoteGroupSessionPages({
+    AuthIdentity? captured,
+  }) async* {
+    final AuthIdentity identity = _requireIdentity(captured);
+    FederatedGroupRef? cursor;
+    while (true) {
+      final FederatedRemoteGroupPage page =
+          await fetchFederatedRemoteGroupSessions(
+            afterGroup: cursor,
+            captured: identity,
+          );
+      _ensureCurrent(identity);
+      final FederatedGroupRef? next = page.nextAfterGroup;
+      if (next != null &&
+          (page.items.isEmpty ||
+              (cursor != null &&
+                  next.stableKey.compareTo(cursor.stableKey) <= 0))) {
+        throw const FormatException(
+          'remote group session cursor did not advance',
+        );
+      }
+      yield page.items;
+      if (next == null) {
+        return;
+      }
+      cursor = next;
+    }
+  }
+
   /// Revalidate previously authorized remote bookmarks missing from a complete
   /// session list. A newly accepted invitation may not have a cached grant yet.
   Future<void> reconcileFederatedGroupBookmarks(

@@ -463,31 +463,18 @@ class _UsersListViewState extends State<UsersListView> {
       final List<FederatedRemoteGroupSession> sessions =
           <FederatedRemoteGroupSession>[];
       final Set<String> seen = <String>{};
-      FederatedGroupRef? cursor;
-      for (int pageIndex = 0; pageIndex < 25; pageIndex += 1) {
-        final FederatedRemoteGroupPage page = await groups
-            .fetchFederatedRemoteGroupSessions(
-              afterGroup: cursor,
-              limit: 20,
-              captured: identity,
-            );
-        for (final FederatedRemoteGroupSession item in page.items) {
+      await for (final List<FederatedRemoteGroupSession> page
+          in groups.federatedRemoteGroupSessionPages(captured: identity)) {
+        if (!mounted || widget.groups != groups) {
+          return _federatedGroupSessionsByKey.values.toList(growable: false);
+        }
+        for (final FederatedRemoteGroupSession item in page) {
           if (seen.add(item.group.stableKey)) {
             sessions.add(item);
           }
         }
-        if (page.nextAfterGroup == null) {
-          await groups.reconcileFederatedGroupBookmarks(
-            seen,
-            captured: identity,
-          );
-          break;
-        }
-        if (page.items.isEmpty) {
-          break;
-        }
-        cursor = page.nextAfterGroup;
       }
+      await groups.reconcileFederatedGroupBookmarks(seen, captured: identity);
       return sessions;
     } on AuthFailure catch (failure) {
       if (failure.status == 401) {
