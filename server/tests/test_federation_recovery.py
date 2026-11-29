@@ -124,14 +124,18 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
             ah,
             202,
         )
+        dropped_direct_body = {
+            "kind": "direct",
+            "message": {
+                "peer": b_ref,
+                "client_nonce": dropped["client_nonce"],
+                "text": "取消的离线私聊",
+            },
+        }
+        dropped_direct = _call(ap, "/outbox/enqueue", dropped_direct_body, ah, 202)
+        assert dropped_direct["id"] != dropped["id"]
         assert kept["state"] == "pending"
         assert _queue(ap, ah, group, "queued-while-offline") == kept
-        assert _call(ap, "/outbox/cancel", {"id": dropped["id"]}, a2, 404)
-        assert (
-            _call(ap, "/outbox/cancel", {"id": dropped["id"]}, ah)["state"]
-            == "cancelled"
-        )
-        assert not _call(ap, "/outbox/list", {}, a2)["items"]
         sent_in_gap = [
             _send(bp, bh, group, nonce) for nonce in ("gap-first", "gap-next")
         ]
@@ -142,7 +146,27 @@ def test_group_offline_queue_and_cold_start_catch_up(tmp_path):
         ap = life[0].enter_context(a.business())
         assert _state(ap, ah, kept)["state"] == "pending"
         assert _state(ap, ah, direct)["state"] == "pending"
-        assert _state(ap, ah, dropped)["state"] == "cancelled"
+        group_pending = _state(ap, ah, dropped)
+        direct_pending = _state(ap, ah, dropped_direct)
+        assert group_pending["state"] == direct_pending["state"] == "pending"
+        assert group_pending["target"] == group
+        assert group_pending["draft"] == {
+            "group": group,
+            "client_nonce": "cancel-before-dispatch",
+            "text": "cancel-before-dispatch",
+            "reply_to": None,
+            "mentions": [],
+        }
+        assert direct_pending["target"] == b_ref
+        assert direct_pending["draft"] == dropped_direct_body["message"]
+        assert not _call(ap, "/outbox/list", {}, a2)["items"]
+        for pending in (group_pending, direct_pending):
+            key = {"id": pending["id"]}
+            _call(ap, "/outbox/cancel", key, a2, 404)
+            cancelled = _call(ap, "/outbox/cancel", key, ah)
+            assert cancelled["state"] == "cancelled"
+            assert cancelled["draft"] is None
+            assert _call(ap, "/outbox/cancel", key, ah) == cancelled
         (listed,) = _call(ap, "/groups/sessions", {}, ah)["items"]
         assert listed["group"] == group
         assert not _call(ap, "/groups/sessions", {}, a2)["items"]
