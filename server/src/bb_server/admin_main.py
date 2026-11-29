@@ -10,6 +10,7 @@ from bb_server.admin import create_admin_app
 from bb_server.admin_profiles import AdminProfiles
 from bb_server.public_challenge import directory_for
 from bb_server.public_runtime import PublicRuntime
+from bb_server.update_runtime import UpdateRuntime
 
 
 def is_elevated():
@@ -55,6 +56,7 @@ def main():
             port=port,
             public_runtime=runtime,
             ui_directory=ui_directory,
+            update_runtime=UpdateRuntime.configured(database),
             business_profiles=profiles,
             business_database_path=business_database,
         ),

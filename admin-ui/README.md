@@ -77,8 +77,10 @@ npm run test:e2e:profiles  # 真实 bb-admin、bb-server 和隔离资料库，�
 `/admin/api/*` 不被 SPA fallback 吞掉。它不是产品代码，也不放宽任何安全头；
 阶段 B 的正式挂载以 Forge 的实现为准。
 
-`e2e/admin.spec.ts` 依次执行真实 A 流程和桩接 B 流程，截图写入
-`.evidence/screens/`（已 gitignore）。运行前需要 Playwright Chromium：
+`e2e/admin.spec.ts` 使用 1440×900 桌面 Chromium，覆盖真实 A 流程、
+桩接 B 流程及 DEA-539 更新界面。更新界面使用真实管理会话验证未启用状态，
+并用路由桩验证检查、确认、提交响应丢失、刷新恢复和回滚显示。
+截图写入 `.evidence/screens/`（已 gitignore）。运行前需要 Playwright Chromium：
 
 ```bash
 npx playwright install chromium
@@ -96,8 +98,7 @@ npm run test:e2e
 
 - 没有真实 Cloudflare 账号/DNS/Tunnel，也没有真实公网副作用；本目录 e2e 的 B
   变更仍为路由桩。
-- 未验证真实 Arch 提权安装、Windows UAC/服务生命周期、真实设备浏览器；
-  响应式证据是 1440×900 与 390×844 视口，不是移动设备。
+- 未验证真实 Arch 提权安装和 Windows UAC/服务生命周期。
 - 桩接的 SSE 在快照后结束，页面会显示“实时连接中断”；真实 B 的流由服务端
   持续提供。
 - 本目录自测不是独立 QA；最终验收由 Sentinel 在集成 SHA 上执行。

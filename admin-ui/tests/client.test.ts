@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminApiError, createAdminApi } from '../src/api/client';
-import { HOME_METRICS, makeTask } from './helpers/fake-api';
+import { HOME_METRICS, makeTask, UPDATE_PLAN } from './helpers/fake-api';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -72,6 +72,34 @@ describe('management API client', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`/admin/api/tasks/${task.task_id}/authorization`);
     expect(init.body).toBe(JSON.stringify({ management_token: 'management-secret' }));
+  });
+
+  it('checks and confirms the pinned update on the authenticated management origin', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({}));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createAdminApi(() => 'csrf-value');
+
+    await api.currentUpdate();
+    await api.checkUpdate();
+    await api.executeUpdate(UPDATE_PLAN);
+
+    const calls = fetchMock.mock.calls;
+    expect(calls.map(([url, request]) => [url, request?.method])).toEqual([
+      ['/admin/api/updates/current', 'GET'],
+      ['/admin/api/updates/check', 'POST'],
+      ['/admin/api/updates', 'POST'],
+    ]);
+    expect(calls[0][1]?.body).toBeUndefined();
+    expect(calls[1][1]?.body).toBe('{}');
+    expect(JSON.parse(String(calls[2][1]?.body))).toEqual({
+      plan_id: UPDATE_PLAN.plan_id, target_sha: UPDATE_PLAN.target_sha, confirmed: true,
+    });
+    for (const [, request] of calls.slice(1)) {
+      expect(request?.credentials).toBe('same-origin');
+      expect(request?.headers).toMatchObject({
+        'X-BB-Admin': '1', 'X-CSRF-Token': 'csrf-value', 'Content-Type': 'application/json',
+      });
+    }
   });
 
   it('uses the existing management headers and sends only the saved version for a manual check', async () => {
