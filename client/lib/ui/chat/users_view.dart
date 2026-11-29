@@ -422,26 +422,34 @@ class _UsersListViewState extends State<UsersListView> {
       return const <FederatedDirectSession>[];
     }
     try {
+      final AuthIdentity? identity = groups.session.identity;
       final List<FederatedDirectSession> sessions = <FederatedDirectSession>[];
       final Set<String> seen = <String>{};
       String? cursor;
-      for (int pageIndex = 0; pageIndex < 25; pageIndex += 1) {
+      while (true) {
         final FederatedDirectSessionPage page = await groups
             .fetchFederatedDirectSessions(
               afterConversationId: cursor,
-              limit: 20,
+              captured: identity,
             );
+        if (!mounted || widget.groups != groups) {
+          return List<FederatedDirectSession>.of(_federatedDirectSessions);
+        }
         for (final FederatedDirectSession item in page.items) {
           if (seen.add(item.conversationId)) {
             sessions.add(item);
           }
         }
-        if (page.nextAfterConversationId == null || page.items.isEmpty) {
-          break;
+        final String? next = page.nextAfterConversationId;
+        if (next == null) {
+          return sessions;
         }
-        cursor = page.nextAfterConversationId;
+        if (page.items.isEmpty ||
+            (cursor != null && next.compareTo(cursor) <= 0)) {
+          throw const FormatException('direct session cursor did not advance');
+        }
+        cursor = next;
       }
-      return sessions;
     } on AuthFailure catch (failure) {
       if (failure.status == 401) {
         rethrow;

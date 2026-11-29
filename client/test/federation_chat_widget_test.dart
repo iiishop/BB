@@ -93,6 +93,8 @@ class _Stage3MockServer {
   int groupGrantRevision = 1;
   bool removeSelfAsRemoteOwnerTest = false;
   String activeAccount = '10000401';
+  Map<String, FederatedUserRef>? directSessionPeers;
+  List<FederatedGroupMember>? groupRoster;
 
   final List<FederatedGroupRef> remoteGroupSessions = <FederatedGroupRef>[
     const FederatedGroupRef(
@@ -263,16 +265,31 @@ class _Stage3MockServer {
       return;
     }
     if (path == '/chat/federation/direct/sessions') {
+      final Map<String, FederatedUserRef> sessions =
+          directSessionPeers ??
+          <String, FederatedUserRef>{
+            if (directMessages.isNotEmpty) _directConversationId: _remotePeer,
+          };
+      final String? after = body?['after_conversation_id'] as String?;
+      final int limit = body?['limit'] as int? ?? 20;
+      final List<MapEntry<String, FederatedUserRef>> rows = sessions.entries
+          .where((entry) => after == null || entry.key.compareTo(after) > 0)
+          .take(limit + 1)
+          .toList();
       await _json(request, 200, <String, dynamic>{
         'items': <Map<String, dynamic>>[
-          if (directMessages.isNotEmpty)
+          for (final MapEntry<String, FederatedUserRef> row in rows.take(limit))
             <String, dynamic>{
-              'peer': _remotePeer.toJson(),
-              'conversation_id': _directConversationId,
-              'last_position': directMessages.last['position'],
+              'peer': row.value.toJson(),
+              'conversation_id': row.key,
+              'last_position': directMessages.isEmpty
+                  ? 1
+                  : directMessages.last['position'],
             },
         ],
-        'next_after_conversation_id': null,
+        'next_after_conversation_id': rows.length > limit
+            ? rows[limit - 1].key
+            : null,
       });
       return;
     }
@@ -663,22 +680,50 @@ class _Stage3MockServer {
         });
         return;
       }
+      final List<FederatedGroupMember> roster =
+          groupRoster ??
+          <FederatedGroupMember>[
+            FederatedGroupMember(
+              user: _localUser,
+              account: '10000401',
+              username: 'Alice',
+              role: removeSelfAsRemoteOwnerTest
+                  ? FederatedGroupMemberRole.owner
+                  : FederatedGroupMemberRole.member,
+            ),
+            FederatedGroupMember(
+              user: _remotePeer,
+              account: '10000401',
+              username: 'Bob@Owl',
+              role: removeSelfAsRemoteOwnerTest
+                  ? FederatedGroupMemberRole.member
+                  : FederatedGroupMemberRole.owner,
+            ),
+          ];
+      final Object? after = body?['after_user'];
+      final String? afterKey = after == null
+          ? null
+          : FederatedUserRef.fromJson(after).stableKey;
+      final int limit = body?['limit'] as int? ?? 20;
+      final List<FederatedGroupMember> rows = roster
+          .where(
+            (member) =>
+                afterKey == null ||
+                member.user.stableKey.compareTo(afterKey) > 0,
+          )
+          .take(limit + 1)
+          .toList();
       await _json(request, 200, <String, dynamic>{
         'items': <Map<String, dynamic>>[
-          <String, dynamic>{
-            'user': _localUser.toJson(),
-            'account': '10000401',
-            'username': 'Alice',
-            'role': removeSelfAsRemoteOwnerTest ? 'owner' : 'member',
-          },
-          <String, dynamic>{
-            'user': _remotePeer.toJson(),
-            'account': '10000401',
-            'username': 'Bob@Owl',
-            'role': removeSelfAsRemoteOwnerTest ? 'member' : 'owner',
-          },
+          for (final FederatedGroupMember row in rows.take(limit))
+            <String, dynamic>{
+              'user': row.user.toJson(),
+              'account': row.account,
+              'username': row.username,
+              'role': row.role.wire,
+            },
         ],
-        'next_user': null,
+        'next_user': rows.length > limit ? rows[limit - 1].user.toJson() : null,
       });
       return;
     }
@@ -1413,6 +1458,145 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await _settle(tester, rounds: 8);
       });
+    }
+
+    for (final int count in <int>[500, 501]) {
+      testWidgets('Stage 4 HomeView can reach all $count direct sessions', (
+        WidgetTester tester,
+      ) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        server.peerPaired = false;
+        server.groupSendAccess = 'unpaired';
+        server.directSessionPeers = <String, FederatedUserRef>{
+          for (int rank = 1; rank <= count; rank += 1)
+            rank.toRadixString(16).padLeft(64, '0'): FederatedUserRef(
+              instanceId: _peerBInstanceId,
+              userId: rank.toRadixString(16).padLeft(32, '0'),
+            ),
+        };
+        Finder row(String id) =>
+            find.byKey(ValueKey<String>('fed-direct-session-$id'));
+        final Finder first = row(server.directSessionPeers!.keys.first);
+        final Finder last = row(server.directSessionPeers!.keys.last);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: HomeView(
+              user: const AuthUser(account: '10000401', username: 'Alice'),
+              profile: profile,
+              auth: auth,
+              heartbeat: heartbeat,
+              chat: chat,
+              groups: groups,
+              shared: shared,
+              onSignedOut: (_) {},
+              onSessionExpired: () {},
+            ),
+          ),
+        );
+        for (int wait = 0; wait < 40 && first.evaluate().isEmpty; wait += 1) {
+          await _settle(tester, rounds: 6);
+        }
+        expect(first, findsOneWidget);
+        await tester.scrollUntilVisible(
+          last,
+          600,
+          scrollable: find
+              .descendant(
+                of: find.byKey(UsersListView.listKey),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+          maxScrolls: 160,
+        );
+        expect(last, findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 8);
+        await tester.pump(const Duration(seconds: 7));
+      });
+
+      testWidgets(
+        'Stage 4 roster and mention picker can reach all $count members',
+        (WidgetTester tester) async {
+          await tester.binding.setSurfaceSize(const Size(390, 844));
+          server.groupRoster = <FederatedGroupMember>[
+            for (int rank = 1; rank <= count; rank += 1)
+              FederatedGroupMember(
+                user: FederatedUserRef(
+                  instanceId: _peerBInstanceId,
+                  userId: rank.toRadixString(16).padLeft(32, '0'),
+                ),
+                account: (20000000 + rank).toString(),
+                username: 'Member $rank',
+                role: FederatedGroupMemberRole.member,
+              ),
+          ];
+          final FederatedGroupMember last = server.groupRoster!.last;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: FederatedGroupChatPage(
+                groups: groups,
+                group: const FederatedGroupRef(
+                  instanceId: _peerBInstanceId,
+                  groupId: _remoteGroupId,
+                ),
+                name: '潮汐自习室',
+                localInstanceId: _localInstanceId,
+              ),
+            ),
+          );
+          final Finder ready = find.byKey(FederatedGroupChatPage.refreshKey);
+          for (
+            int wait = 0;
+            wait < 40 && tester.widget<IconButton>(ready).onPressed == null;
+            wait += 1
+          ) {
+            await _settle(tester, rounds: 6);
+          }
+          expect(tester.widget<IconButton>(ready).onPressed, isNotNull);
+          await tester.tap(find.byKey(FederatedGroupChatPage.membersButtonKey));
+          final Finder title = find.textContaining('跨服群成员 ·');
+          for (int wait = 0; wait < 40 && title.evaluate().isEmpty; wait += 1) {
+            await _settle(tester, rounds: 6);
+          }
+          expect(find.text('跨服群成员 · $count'), findsOneWidget);
+          final Finder scroller = find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          final Finder lastMember = find.byKey(
+            ValueKey<String>('fed-member-row-${last.user.stableKey}'),
+          );
+          await tester.scrollUntilVisible(
+            lastMember,
+            600,
+            scrollable: scroller,
+            maxScrolls: 160,
+          );
+          expect(lastMember, findsOneWidget);
+          Navigator.of(tester.element(title)).pop();
+          await _settle(tester);
+          await tester.tap(find.byKey(FederatedGroupChatPage.mentionButtonKey));
+          await _settle(tester);
+          final Finder lastMention = find.byKey(
+            ValueKey<String>('fed-mention-pick-${last.user.stableKey}'),
+          );
+          await tester.scrollUntilVisible(
+            lastMention,
+            600,
+            scrollable: scroller,
+            maxScrolls: 160,
+          );
+          await tester.tap(lastMention);
+          await _settle(tester);
+          expect(find.text('@${last.username}'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _settle(tester, rounds: 12);
+        },
+      );
     }
 
     testWidgets('Stage 4 opens the 501st unpaired group from HomeView', (

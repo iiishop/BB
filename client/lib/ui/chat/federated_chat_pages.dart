@@ -1034,6 +1034,7 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
   String? _resolvedLocalInstanceId;
   Timer? _pollTimer;
   Future<void>? _remoteSessionRefresh;
+  Future<void>? _rosterRefresh;
 
   bool get _canQueue => !_revoked && _sendAccess.allowsInput;
 
@@ -1442,27 +1443,48 @@ class _FederatedGroupChatPageState extends State<FederatedGroupChatPage> {
     }
   }
 
-  Future<void> _refreshRoster() async {
+  Future<void> _refreshRoster() =>
+      _rosterRefresh ??= _loadRoster().whenComplete(() {
+        _rosterRefresh = null;
+      });
+
+  Future<void> _loadRoster() async {
+    if (!mounted || _revoked || _sendAccess == FederatedSendAccess.unpaired) {
+      return;
+    }
+    final GroupService groups = widget.groups;
+    final FederatedGroupRef group = widget.group;
+    final identity = groups.session.identity;
     final Map<String, FederatedGroupMember> next =
         <String, FederatedGroupMember>{};
     FederatedUserRef? cursor;
-    for (int pageIndex = 0; pageIndex < 25; pageIndex += 1) {
-      final FederatedGroupRoster page = await widget.groups
-          .fetchFederatedGroupMembers(
-            group: widget.group,
-            afterUser: cursor,
-            limit: 20,
-          );
+    while (true) {
+      final FederatedGroupRoster page = await groups.fetchFederatedGroupMembers(
+        group: group,
+        afterUser: cursor,
+        captured: identity,
+      );
+      if (!mounted ||
+          _revoked ||
+          _sendAccess == FederatedSendAccess.unpaired ||
+          widget.groups != groups ||
+          widget.group != group ||
+          !groups.session.isCurrent(identity)) {
+        return;
+      }
       for (final FederatedGroupMember member in page.items) {
         next[member.user.stableKey] = member;
       }
-      if (page.nextUser == null || page.items.isEmpty) {
+      final FederatedUserRef? after = page.nextUser;
+      if (after == null) {
         break;
       }
-      cursor = page.nextUser;
-    }
-    if (!mounted) {
-      return;
+      if (page.items.isEmpty ||
+          (cursor != null &&
+              after.stableKey.compareTo(cursor.stableKey) <= 0)) {
+        throw const FormatException('group roster cursor did not advance');
+      }
+      cursor = after;
     }
     setState(() {
       _membersByKey
