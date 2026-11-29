@@ -4,6 +4,7 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 
+#include <cstdint>
 #include <memory>
 
 #include "win32_window.h"
@@ -28,6 +29,10 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  const UINT taskbar_button_created_ =
+      RegisterWindowMessageW(L"TaskbarButtonCreated");
+  bool taskbar_button_ready_ = false;
+  int64_t badge_count_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

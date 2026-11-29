@@ -1,10 +1,14 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 #include <shellapi.h>
 #include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "taskbar_badge.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -28,6 +32,30 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  const flutter::MethodChannel badge_channel(
+      flutter_controller_->engine()->messenger(), "bb/desktop_badge",
+      &flutter::StandardMethodCodec::GetInstance());
+  badge_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "setCount") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* arguments = call.arguments();
+    const auto* small = arguments ? std::get_if<int32_t>(arguments) : nullptr;
+    const auto* large = arguments ? std::get_if<int64_t>(arguments) : nullptr;
+    if ((!small && !large) || (small ? *small : *large) < 0) {
+      result->Error("invalid_count", "Expected a non-negative integer.");
+      return;
+    }
+    badge_count_ = small ? *small : *large;
+    if (taskbar_button_ready_ &&
+        FAILED(ApplyTaskbarBadge(GetHandle(), badge_count_))) {
+      result->Error("badge_failed", "Could not update the taskbar overlay.");
+      return;
+    }
+    result->Success();
+  });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -57,6 +85,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  taskbar_button_ready_ = false;
+  badge_count_ = 0;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -68,6 +98,15 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Explorer sends this for the initial button and after a taskbar restart.
+  if (taskbar_button_created_ && message == taskbar_button_created_) {
+    taskbar_button_ready_ = true;
+    if (badge_count_ > 0) {
+      ApplyTaskbarBadge(hwnd, badge_count_);
+    }
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
