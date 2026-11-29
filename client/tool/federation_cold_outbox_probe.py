@@ -1,0 +1,149 @@
+"""Run the two cold-start cancellation regressions on isolated loopback A/B/C.
+
+Run from the repository root:
+uv run --project server --locked python client/tool/federation_cold_outbox_probe.py
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "server" / folder) for folder in ("probes", "tests")]
+
+from federation_client_lifecycle import controller
+from test_federation import DOMAINS
+from test_federation_chat import _history, _send
+from test_federation_directory import ACCOUNT, PASSWORD, SECOND, _call, _group, _login
+from test_federation_lifecycle import _enroll, _user
+from test_federation_recovery import _until, recovery_nodes
+
+
+def main():
+    with (
+        TemporaryDirectory(prefix="bb-cold-outbox-") as tmp,
+        recovery_nodes(Path(tmp)) as (nodes, _, apis, _, bindings, routes, _, _),
+    ):
+        _, b, _ = nodes
+        ap, bp, cp = apis
+        aid, bid = [binding["identity"]["instance_id"] for binding in bindings[:2]]
+        ah, bh, ch = [_login(api, ACCOUNT) for api in apis]
+        other = _login(ap, SECOND)
+        peer, decoy_peer = _user(ap, ah, bid), _user(ap, ah, bid, SECOND)
+        reverse_peer = _user(bp, bh, aid)
+
+        def direct_id(auth, to, label):
+            text = f"old-direct-{label}"
+            return _call(
+                ap,
+                "/direct/send",
+                {"peer": to, "client_nonce": text, "text": text},
+                auth,
+            )["message"]["conversation_id"]
+
+        direct = {
+            "primary": direct_id(ah, peer, "primary"),
+            "decoy": direct_id(ah, decoy_peer, "decoy"),
+            "other_account": direct_id(other, peer, "other-account"),
+        }
+
+        def make_group(number, label):
+            group = {
+                "instance_id": bid,
+                "group_id": _group(b, bp, bh, number, f"cold-{label}"),
+            }
+            _enroll(bp, bh, ap, ah, group)
+            _send(bp, bh, group, f"old-group-{label}")
+            return group
+
+        group = make_group("30000001", "primary")
+        decoy_group = make_group("30000002", "decoy")
+        _enroll(bp, bh, ap, other, group)
+        _enroll(bp, bh, cp, ch, group)
+        _send(bp, bh, group, "old-group-other-account")
+        for auth, target, last in (
+            (ah, group, "old-group-other-account"),
+            (ah, decoy_group, "old-group-decoy"),
+            (other, group, "old-group-other-account"),
+        ):
+            assert _history(ap, auth, target)["items"][-1]["text"] == last
+
+        def go_offline():
+            routes.pop(DOMAINS[1], None)
+
+        def restore_and_check(kind, field, target, read_history):
+            routes[DOMAINS[1]] = b.port
+            marker = f"after-restore-{kind}"
+            _call(
+                ap,
+                "/outbox/enqueue",
+                {
+                    "kind": kind,
+                    "message": {field: target, "client_nonce": marker, "text": marker},
+                },
+                ah,
+                202,
+            )
+            rows = _until(
+                read_history,
+                lambda items: marker in [row["text"] for row in items],
+            )
+            assert f"cancel-after-reopen-{kind}" not in [row["text"] for row in rows]
+
+        actions = {
+            "/offline": go_offline,
+            "/restore-direct": lambda: restore_and_check(
+                "direct",
+                "peer",
+                peer,
+                lambda: _call(bp, "/direct/history", {"peer": reverse_peer}, bh)[
+                    "items"
+                ],
+            ),
+            "/restore-group": lambda: restore_and_check(
+                "group",
+                "group",
+                group,
+                lambda: _history(bp, bh, group)["items"],
+            ),
+        }
+        with controller(actions) as url:
+            group_key = f"{bid}:{group['group_id']}"
+            fixture = {
+                "a_url": str(ap.base_url),
+                "account": ACCOUNT,
+                "other_account": SECOND,
+                "password": PASSWORD,
+                "control_url": url,
+                "direct": direct,
+                "group": {
+                    "primary": group_key,
+                    "decoy": f"{bid}:{decoy_group['group_id']}",
+                    "other_account": group_key,
+                },
+            }
+            return subprocess.run(
+                [
+                    "flutter",
+                    "test",
+                    "--no-pub",
+                    "--reporter",
+                    "expanded",
+                    "test/live_federation_recovery_media_e2e_test.dart",
+                    "--name",
+                    "live A-B-C cold outbox",
+                ],
+                cwd=ROOT / "client",
+                env={
+                    **os.environ,
+                    "BB_LIVE_COLD_OUTBOX_FIXTURE_JSON": json.dumps(fixture),
+                },
+                check=False,
+            ).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

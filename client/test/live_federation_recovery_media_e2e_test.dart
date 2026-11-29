@@ -53,10 +53,10 @@ class _LiveClientHarness {
     required String account,
     required String password,
     FederatedMediaCache? sharedMediaCache,
+    Directory? deviceDirectory,
   }) async {
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'bb_live_s4_',
-    );
+    final Directory tempDir =
+        deviceDirectory ?? await Directory.systemTemp.createTemp('bb_live_s4_');
     final AuthSession session = AuthSession();
     final AuthService auth = AuthService(
       api: AuthApiClient(baseUri: baseUri),
@@ -113,11 +113,11 @@ class _LiveClientHarness {
     );
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose({bool keepDeviceDirectory = false}) async {
     shared.dispose();
     heartbeat.stop();
     await chat.dispose();
-    if (await tempDir.exists()) {
+    if (!keepDeviceDirectory && await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }
   }
@@ -609,6 +609,172 @@ void main() {
     },
     skip: !enabled,
   );
+
+  final String? coldOutboxFixture =
+      Platform.environment['BB_LIVE_COLD_OUTBOX_FIXTURE_JSON'];
+  for (final String kind in <String>['direct', 'group']) {
+    testWidgets('live A-B-C cold outbox: $kind can cancel after reopen', (
+      WidgetTester tester,
+    ) async {
+      final Map<String, dynamic> fixture =
+          jsonDecode(coldOutboxFixture!) as Map<String, dynamic>;
+      final Uri a = Uri.parse(fixture['a_url'] as String);
+      final Uri control = Uri.parse(fixture['control_url'] as String);
+      final Map<String, dynamic> rows = fixture[kind] as Map<String, dynamic>;
+      final bool direct = kind == 'direct';
+      final String prefix = direct
+          ? 'fed-direct-session-'
+          : 'fed-group-bookmark-';
+      Finder row(String key) =>
+          find.byKey(ValueKey<String>('$prefix${rows[key]}'));
+      final Finder cancel = find.text('取消排队');
+      final String draft = 'cancel-after-reopen-$kind';
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      Future<_LiveClientHarness> login(String key, {Directory? dir}) =>
+          _LiveClientHarness.login(
+            baseUri: a,
+            account: fixture[key] as String,
+            password: fixture['password'] as String,
+            deviceDirectory: dir,
+          );
+
+      Future<void> showHome(_LiveClientHarness client) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ObjectKey(client),
+            theme: buildAppTheme(),
+            home: HomeView(
+              user: client.user,
+              profile: client.profile,
+              auth: client.auth,
+              heartbeat: client.heartbeat,
+              chat: client.chat,
+              groups: client.groups,
+              shared: client.shared,
+              onSignedOut: (_) {},
+              onSessionExpired: () {},
+            ),
+          ),
+        );
+        await _settle(tester, rounds: 24);
+      }
+
+      Future<void> open(String key, String history) async {
+        final Finder conversation = row(key);
+        expect(conversation, findsOneWidget);
+        await tester.ensureVisible(conversation);
+        await tester.tap(conversation);
+        await _settle(tester, rounds: 24);
+        expect(find.text(history), findsOneWidget);
+      }
+
+      try {
+        await tester.runAsync(() => _ctrlPost(control, '/offline'));
+        final _LiveClientHarness original = (await tester.runAsync(
+          () => login('account'),
+        ))!;
+        bool disposed = false;
+        addTearDown(() async {
+          if (!disposed) {
+            await original.dispose();
+          }
+          if (await original.tempDir.exists()) {
+            await original.tempDir.delete(recursive: true);
+          }
+        });
+        await showHome(original);
+        await open('primary', 'old-$kind-primary');
+        await tester.enterText(
+          find.byKey(
+            direct
+                ? FederatedDirectChatPage.inputKey
+                : FederatedGroupChatPage.inputKey,
+          ),
+          draft,
+        );
+        await tester.tap(
+          find.byKey(
+            direct
+                ? FederatedDirectChatPage.sendButtonKey
+                : FederatedGroupChatPage.sendButtonKey,
+          ),
+        );
+        await _settle(tester, rounds: 24);
+        expect(cancel, findsOneWidget);
+        final FederatedQueuedSend job = (await tester.runAsync(() async {
+          final FederatedQueuePage queue = await original.groups
+              .listFederatedOutbox();
+          return queue.items.singleWhere(
+            (item) =>
+                item.kind == kind &&
+                item.state == FederatedDeliveryState.pending,
+          );
+        }))!;
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(
+          () => original.dispose(keepDeviceDirectory: true),
+        );
+        disposed = true;
+        final _LiveClientHarness reopened = (await tester.runAsync(
+          () => login('account', dir: original.tempDir),
+        ))!;
+        addTearDown(reopened.dispose);
+        await showHome(reopened);
+        await open('primary', 'old-$kind-primary');
+        expect(
+          cancel,
+          findsOneWidget,
+          reason: 'the same device must recover its pending $kind job',
+        );
+        expect(find.text(draft), findsOneWidget);
+
+        await tester.pageBack();
+        await _settle(tester, rounds: 24);
+        await open('decoy', 'old-$kind-decoy');
+        expect(cancel, findsNothing);
+        expect(find.text(draft), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        final _LiveClientHarness other = (await tester.runAsync(
+          () => login('other_account', dir: original.tempDir),
+        ))!;
+        addTearDown(() => other.dispose(keepDeviceDirectory: true));
+        await showHome(other);
+        await open('other_account', 'old-$kind-other-account');
+        expect(cancel, findsNothing);
+        expect(find.text(draft), findsNothing);
+        await tester.runAsync(() async {
+          final FederatedQueuePage queue = await other.groups
+              .listFederatedOutbox();
+          expect(queue.items.map((item) => item.id), isNot(contains(job.id)));
+        });
+
+        await showHome(reopened);
+        await open('primary', 'old-$kind-primary');
+        expect(cancel, findsOneWidget);
+        await tester.tap(cancel);
+        await _settle(tester, rounds: 24);
+        expect(cancel, findsNothing);
+        expect(find.text(draft), findsNothing);
+        await tester.runAsync(() async {
+          final FederatedQueuePage queue = await reopened.groups
+              .listFederatedOutbox();
+          expect(
+            queue.items.singleWhere((item) => item.id == job.id).state,
+            FederatedDeliveryState.cancelled,
+          );
+          await _ctrlPost(control, '/restore-$kind');
+        });
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, rounds: 4);
+        await tester.pump(const Duration(seconds: 7));
+      }
+    }, skip: coldOutboxFixture == null);
+  }
 
   final String? lifecycleFixture =
       Platform.environment['BB_LIVE_LIFECYCLE_FIXTURE_JSON'];

@@ -71,8 +71,10 @@ class GroupService {
   _knownFederatedPeers = <String, Map<String, FederatedDirectChatSelection>>{};
   final Map<String, Map<String, FederatedGroupGrant>> _knownGroupGrants =
       <String, Map<String, FederatedGroupGrant>>{};
-  final Map<String, Map<String, Map<String, dynamic>>> _knownOutboxDrafts =
-      <String, Map<String, Map<String, dynamic>>>{};
+  final Map<String, Map<String, FederatedTrackedOutboxEntry>>
+  _knownOutboxByAccount = <String, Map<String, FederatedTrackedOutboxEntry>>{};
+  final Map<(String, String, String), int> _outboxRevisions =
+      <(String, String, String), int>{};
   final Map<String, String> _localInstanceIds = <String, String>{};
   int _avatarTicket = 0;
   final Map<String, int> _latestAvatarTicket = <String, int>{};
@@ -1186,58 +1188,80 @@ class GroupService {
     }
   }
 
-  List<Map<String, dynamic>> outboxDraftsForTarget({
+  List<FederatedTrackedOutboxEntry> outboxDraftsForTarget({
     required String kind,
     required String targetStableKey,
     String? account,
   }) {
     final String? effective = account ?? session.identity?.account;
     if (effective == null) {
-      return const <Map<String, dynamic>>[];
+      return const <FederatedTrackedOutboxEntry>[];
     }
-    final Map<String, Map<String, dynamic>>? map =
-        _knownOutboxDrafts[effective];
+    final Map<String, FederatedTrackedOutboxEntry>? map =
+        _knownOutboxByAccount[effective];
     if (map == null || map.isEmpty) {
-      return const <Map<String, dynamic>>[];
+      return const <FederatedTrackedOutboxEntry>[];
     }
     return map.values
         .where(
-          (Map<String, dynamic> d) =>
-              d['kind'] == kind && d['target_key'] == targetStableKey,
+          (FederatedTrackedOutboxEntry entry) =>
+              entry.kind == kind && entry.targetStableKey == targetStableKey,
         )
         .toList(growable: false);
   }
 
-  void _rememberOutboxDraft({
+  void _recordOutboxJob({
     required String account,
-    required String clientNonce,
-    required String outboxId,
-    required String kind,
-    required String targetStableKey,
-    required String text,
-    String? replyTo,
-    List<FederatedUserRef> mentions = const <FederatedUserRef>[],
+    required FederatedQueuedSend job,
+    String? fallbackText,
+    String? fallbackReplyTo,
+    List<FederatedUserRef> fallbackMentions = const <FederatedUserRef>[],
   }) {
-    _knownOutboxDrafts.putIfAbsent(
-      account,
-      () => <String, Map<String, dynamic>>{},
-    )[clientNonce] = <String, dynamic>{
-      'id': outboxId,
-      'client_nonce': clientNonce,
-      'kind': kind,
-      'target_key': targetStableKey,
-      'text': text,
-      'reply_to': replyTo,
-      'mentions': mentions,
-    };
-  }
-
-  void removeOutboxDraft(String clientNonce, {String? account}) {
-    final String? effective = account ?? session.identity?.account;
-    if (effective == null) {
+    final Map<String, FederatedTrackedOutboxEntry> store = _knownOutboxByAccount
+        .putIfAbsent(account, () => <String, FederatedTrackedOutboxEntry>{});
+    final FederatedTrackedOutboxEntry? prev = store[job.id];
+    if (!job.state.isInFlight ||
+        (job.state == FederatedDeliveryState.pending && job.draft == null)) {
+      store.remove(job.id);
       return;
     }
-    _knownOutboxDrafts[effective]?.remove(clientNonce);
+    final String? effectiveText = job.draft?.text ?? prev?.text ?? fallbackText;
+    if (effectiveText == null || effectiveText.isEmpty) {
+      return;
+    }
+    store[job.id] = FederatedTrackedOutboxEntry(
+      id: job.id,
+      kind: job.kind,
+      targetStableKey: job.targetStableKey,
+      clientNonce: job.clientNonce,
+      text: effectiveText,
+      replyTo: job.draft?.replyTo ?? prev?.replyTo ?? fallbackReplyTo,
+      mentions: job.draft != null
+          ? job.draft!.mentions
+          : (prev?.mentions ?? fallbackMentions),
+      state: job.state,
+      errorCode: job.errorCode,
+    );
+  }
+
+  void _touchOutbox((String, String, String) target) {
+    _outboxRevisions.update(
+      target,
+      (revision) => revision + 1,
+      ifAbsent: () => 1,
+    );
+  }
+
+  void removeOutboxDraft(String id) {
+    final String? account = session.identity?.account;
+    if (account == null) {
+      return;
+    }
+    final FederatedTrackedOutboxEntry? entry = _knownOutboxByAccount[account]
+        ?.remove(id);
+    if (entry != null) {
+      _touchOutbox((account, entry.kind, entry.targetStableKey));
+    }
   }
 
   void clearOutboxDraftsForTarget({
@@ -1249,9 +1273,92 @@ class GroupService {
     if (effective == null) {
       return;
     }
-    _knownOutboxDrafts[effective]?.removeWhere(
-      (_, Map<String, dynamic> d) =>
-          d['kind'] == kind && d['target_key'] == targetStableKey,
+    _touchOutbox((effective, kind, targetStableKey));
+    _knownOutboxByAccount[effective]?.removeWhere(
+      (_, FederatedTrackedOutboxEntry entry) =>
+          entry.kind == kind && entry.targetStableKey == targetStableKey,
+    );
+  }
+
+  Future<FederatedOutboxSyncOutcome?> syncFederatedOutboxForTarget({
+    required String kind,
+    required String targetStableKey,
+  }) async {
+    final AuthIdentity identity = _requireIdentity(null);
+    final target = (identity.account, kind, targetStableKey);
+    final int? revision = _outboxRevisions[target];
+    int afterSequence = 0;
+    final Map<String, FederatedQueuedSend> seen =
+        <String, FederatedQueuedSend>{};
+    while (true) {
+      final FederatedQueuePage page = await api.listFederatedOutbox(
+        token: identity.token,
+        afterSequence: afterSequence,
+      );
+      _ensureCurrent(identity);
+      // A cancel, enqueue, unpair or newer refresh can supersede this snapshot.
+      if (_outboxRevisions[target] != revision) {
+        return null;
+      }
+      for (final FederatedQueuedSend job in page.items) {
+        if (job.matchesTarget(kind: kind, targetStableKey: targetStableKey)) {
+          seen[job.id] = job;
+        }
+      }
+      if (!page.hasMore) {
+        break;
+      }
+      if (page.nextAfterSequence <= afterSequence) {
+        throw const FormatException('outbox cursor did not advance');
+      }
+      afterSequence = page.nextAfterSequence;
+    }
+
+    final Map<String, FederatedTrackedOutboxEntry> store = _knownOutboxByAccount
+        .putIfAbsent(
+          identity.account,
+          () => <String, FederatedTrackedOutboxEntry>{},
+        );
+    final List<FederatedQueuedSend> confirmedJobs = <FederatedQueuedSend>[];
+    final List<FederatedTrackedOutboxEntry> failedEntries =
+        <FederatedTrackedOutboxEntry>[];
+    for (final FederatedQueuedSend job in seen.values) {
+      final FederatedTrackedOutboxEntry? previous = store[job.id];
+      if (previous != null) {
+        if (job.state == FederatedDeliveryState.confirmed) {
+          confirmedJobs.add(job);
+        } else if (job.state == FederatedDeliveryState.failed) {
+          failedEntries.add(
+            FederatedTrackedOutboxEntry(
+              id: previous.id,
+              kind: previous.kind,
+              targetStableKey: previous.targetStableKey,
+              clientNonce: previous.clientNonce,
+              text: previous.text,
+              replyTo: previous.replyTo,
+              mentions: previous.mentions,
+              state: job.state,
+              errorCode: job.errorCode,
+            ),
+          );
+        }
+      }
+      _recordOutboxJob(account: identity.account, job: job);
+    }
+    store.removeWhere(
+      (id, entry) =>
+          entry.kind == kind &&
+          entry.targetStableKey == targetStableKey &&
+          !seen.containsKey(id),
+    );
+    _touchOutbox(target);
+    return FederatedOutboxSyncOutcome(
+      activeEntries: outboxDraftsForTarget(
+        kind: kind,
+        targetStableKey: targetStableKey,
+      ),
+      confirmedJobs: confirmedJobs,
+      failedEntries: failedEntries,
     );
   }
 
@@ -1285,15 +1392,13 @@ class GroupService {
       },
     );
     _ensureCurrent(identity);
-    _rememberOutboxDraft(
+    _touchOutbox((identity.account, job.kind, job.targetStableKey));
+    _recordOutboxJob(
       account: identity.account,
-      clientNonce: clientNonce,
-      outboxId: job.id,
-      kind: 'group',
-      targetStableKey: group.stableKey,
-      text: text,
-      replyTo: replyTo,
-      mentions: mentions,
+      job: job,
+      fallbackText: text,
+      fallbackReplyTo: replyTo,
+      fallbackMentions: mentions,
     );
     return job;
   }
@@ -1318,14 +1423,8 @@ class GroupService {
       },
     );
     _ensureCurrent(identity);
-    _rememberOutboxDraft(
-      account: identity.account,
-      clientNonce: clientNonce,
-      outboxId: job.id,
-      kind: 'direct',
-      targetStableKey: peer.stableKey,
-      text: text,
-    );
+    _touchOutbox((identity.account, job.kind, job.targetStableKey));
+    _recordOutboxJob(account: identity.account, job: job, fallbackText: text);
     return job;
   }
 
@@ -1363,6 +1462,8 @@ class GroupService {
       id: id,
     );
     _ensureCurrent(identity);
+    _touchOutbox((identity.account, job.kind, job.targetStableKey));
+    _recordOutboxJob(account: identity.account, job: job);
     return job;
   }
 
