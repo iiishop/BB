@@ -1,7 +1,6 @@
 import CryptoKit
 import Darwin
 import Foundation
-import MachO
 import Security
 
 struct MacosUpdateError: LocalizedError {
@@ -120,8 +119,9 @@ struct MacosUpdate {
       bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version,
       let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
       let buildNumber = Int(build), buildNumber > 0,
-      let architectures = bundle.executableArchitectures?.map({ $0.int32Value }),
-      architectures.contains(CPU_TYPE_ARM64), architectures.contains(CPU_TYPE_X86_64)
+      let architectures = bundle.executableArchitectures?.map({ $0.intValue }),
+      architectures.contains(NSBundleExecutableArchitectureARM64),
+      architectures.contains(NSBundleExecutableArchitectureX86_64)
     else {
       throw MacosUpdateError("更新包的应用标识、版本或 CPU 架构不符合预期。")
     }
