@@ -7,17 +7,24 @@ from pathlib import Path
 
 PUBSPEC = "client/pubspec.yaml"
 VERSION_LINE = re.compile(
-    rb"^version: (?P<value>(?P<version>[0-9]+\.[0-9]+\.[0-9]+"
-    rb"(?:-[0-9A-Za-z.]+)?)\+[0-9]+)[ \t]*\r?$",
+    rb"^version: (?P<value>(?P<version>(?P<core>[0-9]+\.[0-9]+\.[0-9]+)"
+    rb"(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)\+(?P<build>[0-9]+))[ \t]*\r?$",
     re.MULTILINE,
 )
 VERSION_KEY = re.compile(rb"""^(?:version|"version"|'version')[ \t]*:""", re.MULTILINE)
+DART_MAX_INT = (1 << 63) - 1
+# Flutter 3.47.9 adds 4000 to the x86_64 split APK versionCode, as a Kotlin Int.
+ANDROID_MAX_SPLIT_BUILD = (1 << 31) - 1 - 4000
 
 
 def pubspec_version(contents):
     match = VERSION_LINE.search(contents)
     if match is None or len(VERSION_KEY.findall(contents)) != 1:
         raise ValueError("pubspec must contain one semantic version and build number")
+    if any(int(part) > DART_MAX_INT for part in match["core"].split(b".")):
+        raise ValueError("pubspec version components must fit a Dart int")
+    if not 1 <= int(match["build"]) <= ANDROID_MAX_SPLIT_BUILD:
+        raise ValueError(f"pubspec build number must be 1..{ANDROID_MAX_SPLIT_BUILD} for Android split APKs")
     return match
 
 

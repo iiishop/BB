@@ -147,6 +147,36 @@ class PlanTests(unittest.TestCase):
                 {"version_only=true"} | ({f"{key}=false" for key in ALL} if not args else set()),
             )
 
+    def test_version_fast_path_requires_a_valid_version_and_build(self):
+        base = self.init_repo()
+        cases = {
+            "0.4.6-rc.1+35": True,
+            "0.4.6+2147479647": True,
+            "0.4.6-..+35": False,
+            "0.4.6-rc..1+35": False,
+            "9223372036854775808.4.6+35": False,
+            "0.4.6+0": False,
+            "0.4.6+2147479648": False,
+            "0.4.6+2147483648": False,
+        }
+        for value, version_only in cases.items():
+            with self.subTest(version=value):
+                self.git("checkout", "--detach", base)
+                self.write("client/pubspec.yaml", f"version: {value}\ndependencies:\n  a: 1\n")
+                head = self.commit("version value only")
+                self.merge(base, head)
+                result = self.run_plan("pull_request", base, head)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                enabled = set() if version_only else {"flutter", "android"}
+                self.assertEqual(
+                    set(result.stdout.splitlines()),
+                    {f"version_only={str(version_only).lower()}"}
+                    | {f"{key}={str(key in enabled).lower()}" for key in ALL},
+                )
+                standalone = self.run_plan("pull_request", base, head, "--version-only")
+                self.assertEqual(standalone.returncode, 0, standalone.stderr)
+                self.assertEqual(standalone.stdout.strip(), f"version_only={str(version_only).lower()}")
+
     def test_mixed_pr_keeps_normal_targets(self):
         base = self.init_repo()
         cases = [

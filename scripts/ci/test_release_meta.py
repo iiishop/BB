@@ -67,6 +67,47 @@ class ReleaseMetaTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
 
+    def test_version_cli_and_tag_share_version_validation(self):
+        cases = {
+            "0.4.6-rc.1+35": True,
+            "0.4.6+2147479647": True,
+            "0.4.6-..+35": False,
+            "0.4.6+2147479648": False,
+            "0.4.6+2147483648": False,
+        }
+        for value, valid in cases.items():
+            with self.subTest(version=value):
+                (self.root / "client/pubspec.yaml").write_text(f"version: {value}\n")
+                version, _build = value.split("+")
+                quick = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/ci/release_meta.py"), "--version"],
+                    cwd=self.root, capture_output=True, text=True,
+                )
+                tag = self.run_meta("push", "tag", f"v{version}")
+                for result in (quick, tag):
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                if valid:
+                    self.assertEqual(quick.stdout.strip(), version)
+                    self.assertIn(f"version={version}\n", tag.stdout)
+                else:
+                    self.assertEqual(quick.stdout, "")
+                    self.assertEqual(tag.stdout, "")
+
+    def test_ci_plan_runs_only_policy_suite_for_pure_version(self):
+        plan_job = job((ROOT / ".github/workflows/ci.yml").read_text(), "plan")
+        steps = plan_job.split("\n      - ")
+        gate = next(step for step in steps if step.startswith("id: gate\n"))
+        self.assertIn('scripts/ci/plan.py >> "$GITHUB_OUTPUT"', gate)
+        self.assertNotIn("unittest", gate)
+        policy, full = [step for step in steps if "python3 -m unittest" in step]
+        self.assertIn("if: steps.gate.outputs.version_only == 'true'\n", policy)
+        self.assertIn("working-directory: scripts/ci\n", policy)
+        self.assertIn("run: python3 -m unittest -v test_plan test_release_meta", policy)
+        self.assertIn("if: steps.gate.outputs.version_only != 'true'\n", full)
+        self.assertIn("run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v", full)
+        validation = next(step for step in steps if "scripts/ci/release_meta.py --version" in step)
+        self.assertNotIn("\n        if:", validation)
+
     def test_dispatch_even_on_tag_never_publishes(self):
         for ref_type, ref_name in [('branch', 'main'), ('tag', 'v0.0.1')]:
             result = self.run_meta('workflow_dispatch', ref_type, ref_name)

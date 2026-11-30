@@ -19,7 +19,7 @@ PR 和 main 由 `ci.yml` 检查。全平台打包由 `release.yml` 负责，另�
 
 ## PR 门禁做什么
 
-`plan` 使用 PR 事件提供的完整 base/head SHA，检查 PR 的净 diff 与 GitHub 合并提交。两个 diff 都须证明 `client/pubspec.yaml` 的同一个 `version` 值是唯一修改，允许同时修改 `docs/RELEASE-NOTES.md` 或 `client/CHANGELOG.md`。依赖、锁文件、assets、共享契约及 CI 脚本等改动按普通 PR 判断。版本快路径无法确认时走常规范围，合并范围也无法确认时运行全量 CI。
+`plan` 使用 PR 事件提供的完整 base/head SHA，检查 PR 的净 diff 与 GitHub 合并提交。两个 diff 都须证明 `client/pubspec.yaml` 的同一个 `version` 值是唯一修改，允许同时修改 `docs/RELEASE-NOTES.md` 或 `client/CHANGELOG.md`。预发行标识的每个点分段都须非空，版本的三个数字须适合 Dart 整数。构建号须为正整数，并为 Flutter 的 x86_64 APK 分包预留 4,000 的偏移，因此上限为 2,147,479,647。依赖、锁文件、assets、共享契约及 CI 脚本等改动按普通 PR 判断。版本快路径无法确认时走常规范围，合并范围也无法确认时运行全量 CI。
 
 Windows 和 macOS 各自的范围作业只在命中原生 PR 工作流过滤时运行。它们复用同一个标准库脚本，使用 Linux runner，且无需安装 Flutter 或平台依赖。原检查名称保留。截至本次审计，GitHub 的 `main` 没有 required status checks。命中工作流但条件跳过的作业报告 skipped，工作流被路径过滤时不会产生该作业的检查记录。[GitHub required checks 说明](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
@@ -29,7 +29,7 @@ Windows 和 macOS 各自的范围作业只在命中原生 PR 工作流过滤时�
 - **服务端**（`server/`）：`uv sync --frozen` → `uv run pytest -q` → `uv run ruff check .`
 - **DSH 插件**（`dsh-plugin/`）：同上。插件的 `bb-auth-contract` 是 `../server/contract` 的路径依赖，所以 CI 里必须整份 checkout。
 
-范围、事件、SHA 和制品策略回归复用 CI 的 `plan` 作业。可在隔离环境运行 `uv run --no-project python -m unittest discover -s scripts/ci -p 'test_*.py' -v`。回归使用临时 Git 仓库和制品夹具。
+范围、事件、SHA 和制品策略回归复用 CI 的 `plan` 作业。纯版本 PR 只执行 `test_plan` 和 `test_release_meta`，常规范围继续执行完整脚本测试。可在隔离环境运行 `uv run --no-project python -m unittest discover -s scripts/ci -p 'test_*.py' -v`。回归使用临时 Git 仓库和制品夹具。
 
 ## DEA-558 审计口径
 

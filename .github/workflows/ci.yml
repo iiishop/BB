@@ -45,11 +45,17 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/plan.py >> "$GITHUB_OUTPUT"
+      - name: 版本与发布策略回归
+        if: steps.gate.outputs.version_only == 'true'
+        working-directory: scripts/ci
+        run: python3 -m unittest -v test_plan test_release_meta
+      - name: 全部 CI 脚本回归
+        if: steps.gate.outputs.version_only != 'true'
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: 校验版本与构建号
         run: |
           set -euo pipefail
-          # 标准库回归留在 plan 内；无需安装产品依赖或新增 job。
-          python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
-          python3 scripts/ci/plan.py >> "$GITHUB_OUTPUT"
           if [ -d client ]; then
             python3 scripts/ci/release_meta.py --version
           fi
