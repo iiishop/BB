@@ -11,13 +11,17 @@ const info = UpdatePlatformInfo(
   buildNumber: 2,
 );
 final payload = utf8.encode('isolated package bytes');
-String sums({bool wrong = false, List<int>? bytes}) =>
-    '${wrong ? '0' * 64 : sha256.convert(bytes ?? payload)}  bb-1.10.0-windows-x64.zip\n';
+String sums({
+  bool wrong = false,
+  List<int>? bytes,
+  String name = 'bb-1.10.0-windows-x64.zip',
+}) => '${wrong ? '0' * 64 : sha256.convert(bytes ?? payload)}  $name\n';
 Map<String, dynamic> release({
   String version = '1.10.0',
   bool draft = false,
   bool pre = false,
   int? size,
+  String assetSuffix = 'windows-x64.zip',
 }) {
   Map<String, dynamic> asset(String name, int size, int id) => {
     'id': id,
@@ -35,16 +39,18 @@ Map<String, dynamic> release({
     'body': '# Original\n<script>never execute</script>\n[link](https://example.org)',
     'html_url': 'https://github.com/iiishop/BB/releases/tag/v$version',
     'assets': [
-      asset('bb-$version-windows-x64.zip', size ?? payload.length, 7),
-      asset('SHA256SUMS', sums().length, 8),
+      asset('bb-$version-$assetSuffix', size ?? payload.length, 7),
+      asset('SHA256SUMS', sums(name: 'bb-$version-$assetSuffix').length, 8),
     ],
   };
 }
 
 class Installer implements UpdateInstaller {
+  Installer([this.platform = info]);
+  final UpdatePlatformInfo platform;
   int installs = 0;
   @override
-  Future<UpdatePlatformInfo> platformInfo() async => info;
+  Future<UpdatePlatformInfo> platformInfo() async => platform;
   @override
   Future<UpdateInstallResult> install(VerifiedUpdate update) async {
     installs++;

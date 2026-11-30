@@ -56,6 +56,10 @@ String assetName(String version, UpdatePlatformInfo info) {
   if (info.os == 'windows' && info.architecture == 'x64') {
     return 'bb-$version-windows-x64.zip';
   }
+  if (info.os == 'macos' &&
+      const ['arm64', 'x64'].contains(info.architecture)) {
+    return 'bb-$version-macos.zip';
+  }
   if (info.os == 'android' &&
       const [
         'arm64-v8a',

@@ -98,6 +98,14 @@ jobs:
           bash scripts/ci/package-macos.sh \
             client/build/macos/Build/Products/Release/bb_client.app \
             "$ZIP" "$RUNNER_TEMP/bb-macos-extracted" macos-evidence
+      - name: Exercise native replacement using the packaged ZIP
+        env:
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          set -o pipefail
+          bash scripts/ci/test-macos-updater.sh \
+            "$ZIP" "$RUNNER_TEMP/bb-macos-extracted/bb_client.app" \
+            | tee macos-evidence/update-transaction.log
       - uses: actions/upload-artifact@v4
         with:
           name: bb-macos-${{ steps.package.outputs.short_sha }}

@@ -32,8 +32,8 @@ class UpdatePlatformInfo {
     required this.version,
     required this.buildNumber,
   });
-  final String os; // windows / android; other platforms are unsupported.
-  final String architecture; // x64 / arm64-v8a / armeabi-v7a / x86_64
+  final String os; // windows / macos / android
+  final String architecture; // x64 / arm64 / arm64-v8a / armeabi-v7a / x86_64
   final String version; // Actual installed version, never a synthetic override.
   final int buildNumber;
 }
@@ -88,7 +88,7 @@ abstract interface class UpdateInstaller {
 
   /// Only receives a verified file after the safety gate is acquired. Must
   /// revalidate file integrity before native handoff. May throw readable errors.
-  /// Windows returns only on failure; successful handoff exits this process.
+  /// A successful Windows or macOS install exits this process.
   /// Android returns permissionRequired after opening source-permission settings;
   /// retry install explicitly after returning. Never uninstall or silently retry.
   Future<UpdateInstallResult> install(VerifiedUpdate update);

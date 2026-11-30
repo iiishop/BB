@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../updates/android_update_installer.dart';
 import '../../updates/download_lane_preference.dart';
+import '../../updates/macos_update_installer.dart';
 import '../../updates/release_update_controller.dart';
 import '../../updates/update_contract.dart';
 import '../../updates/windows_update_installer.dart';
@@ -16,9 +17,8 @@ import 'update_settings_host.dart';
 /// the authentication/server-address services so a login switch or server edit
 /// cannot create a second check or discard an in-flight download.
 ///
-/// Unsupported hosts (Linux/macOS today) do not construct an updater at all;
-/// their settings screen explains that in-app updates are not part of the first
-/// batch. On Android the pending-install marker is resolved before the first
+/// Unsupported hosts do not construct an updater. On Android the
+/// pending-install marker is resolved before the first
 /// check, so an install that outlived the previous process is reported instead
 /// of silently repeated.
 class UpdateScope extends StatefulWidget {
@@ -94,7 +94,7 @@ class _UpdateScopeState extends State<UpdateScope> {
       _controller = widget.controller;
       _androidInstaller = widget.androidInstaller;
       _recovery = widget.recovery;
-    } else if (Platform.isAndroid || Platform.isWindows) {
+    } else if (Platform.isAndroid || Platform.isWindows || Platform.isMacOS) {
       try {
         final Directory cache = await getApplicationCacheDirectory();
         final Directory directory = Directory(
@@ -112,7 +112,11 @@ class _UpdateScopeState extends State<UpdateScope> {
           }
         }
         _controller = ReleaseUpdateController(
-          installer: _androidInstaller ?? WindowsUpdateInstaller(),
+          installer:
+              _androidInstaller ??
+              (Platform.isMacOS
+                  ? const MacosUpdateInstaller()
+                  : WindowsUpdateInstaller()),
           cacheDirectory: directory,
           lanePreference: await DownloadLanePreference.load(
             await getApplicationSupportDirectory(),
