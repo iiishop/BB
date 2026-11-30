@@ -129,6 +129,7 @@ class MessageBubble extends StatelessWidget {
     this.showSenderName = false,
     this.originKeyFor,
     this.mediaMaxWidth,
+    this.bubbleMaxWidth,
     this.unreadAlert,
   });
 
@@ -205,6 +206,9 @@ class MessageBubble extends StatelessWidget {
   /// picture.
   final double? mediaMaxWidth;
 
+  /// Desktop limit derived from the containing chat pane.
+  final double? bubbleMaxWidth;
+
   /// Server unread alert metadata for this message, if still unread.
   final UnreadAlert? unreadAlert;
 
@@ -270,10 +274,9 @@ class MessageBubble extends StatelessWidget {
         : failed
         ? AppColors.danger
         : AppColors.inkMuted;
-    final double maxWidth = math.min(
-      340,
-      MediaQuery.sizeOf(context).width * 0.74,
-    );
+    final double maxWidth =
+        bubbleMaxWidth ??
+        math.min(340, MediaQuery.sizeOf(context).width * 0.74);
     final Border? bubbleBorder = failed
         ? Border.all(
             color: unconfirmed

@@ -64,6 +64,7 @@ class ChatPage extends StatefulWidget {
     this.coverExtractor = defaultVideoCoverExtractor,
     this.viewerInlineVideoSupported,
     this.embedded = false,
+    this.desktopLayout = false,
     this.leading,
     this.active = true,
   }) : _peer = peer,
@@ -134,6 +135,9 @@ class ChatPage extends StatefulWidget {
   /// being pushed as its own route. The conversation header and the composer
   /// are the same widgets; only the back affordance is dropped.
   final bool embedded;
+
+  /// Reading layout for the flat desktop split pane.
+  final bool desktopLayout;
 
   /// Optional leading control for an embedded pane (the foldable toggle when
   /// the chat is full screen). It occupies the AppBar slot instead of floating
@@ -330,6 +334,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// It keeps the old 860px centred column (860 minus the list's 2x16 padding)
   /// while the scroll viewport itself stays as wide as the chat pane.
   static const double _readingColumnMaxWidth = 860 - AppSpacing.md * 2;
+  static const double _desktopTranscriptInset = AppSpacing.md * 2;
+  // The desktop reading rule reserves 38px + 8px for the avatar side.
+  static const double _desktopAvatarAllowance = 46;
 
   bool get _isGroup => widget.group != null;
 
@@ -3270,18 +3277,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        // The photo block is two thirds of the message area. The page measures
-        // the area, so a dual pane never asks for a phone-wide picture.
-        final double messageArea =
-            math.min(
-              constraints.maxWidth,
-              _readingColumnMaxWidth + AppSpacing.md * 2,
-            ) -
-            AppSpacing.md * 2;
-        final double mediaMaxWidth = math.max(
-          120,
-          math.min(messageArea * 0.66, 420),
+        final bool desktop = widget.desktopLayout;
+        final double inset = desktop ? _desktopTranscriptInset : AppSpacing.md;
+        final double messageArea = constraints.maxWidth - 2 * inset;
+        final double desktopContentWidth = math.max(
+          0,
+          messageArea - _desktopAvatarAllowance,
         );
+        final double mediaMaxWidth = desktop
+            ? math.min(420, desktopContentWidth)
+            : math.max(
+                120,
+                math.min(
+                  420,
+                  math.min(messageArea, _readingColumnMaxWidth) * 0.66,
+                ),
+              );
         final List<Widget> timeline = <Widget>[
           // Older pages land above the first bubble; without a row here the
           // list looks frozen at the top while the request is in flight.
@@ -3449,6 +3460,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             duplicateMentionNames: _duplicateMentionNames,
             localMediaPreview: _previewFor,
             mediaMaxWidth: mediaMaxWidth,
+            bubbleMaxWidth: desktop ? math.min(640, desktopContentWidth) : null,
             unreadAlert: committed ? alertsById[message.id] : null,
           );
           timeline.add(
@@ -3506,10 +3518,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               key: ChatPage.listKey,
               sliverKey: _timelineSliverKey,
               controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
+                inset,
                 AppSpacing.md,
-                AppSpacing.md,
-                AppSpacing.md,
+                inset,
                 AppSpacing.lg,
               ),
               children: timeline,
@@ -3520,13 +3532,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  /// Keeps the chat reading column centred and capped without shrinking the
-  /// scroll viewport (and therefore the scrollbar and wheel hit area).
+  /// Keeps each row inside its reading column and the scroll viewport full width.
   Widget _readingColumn({Key? key, required Widget child}) {
     return Center(
       key: key,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _readingColumnMaxWidth),
+        constraints: BoxConstraints(
+          maxWidth: widget.desktopLayout
+              ? double.infinity
+              : _readingColumnMaxWidth,
+        ),
         child: child,
       ),
     );
