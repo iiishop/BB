@@ -172,7 +172,9 @@ void main() {
     expect(find.text('已保存到服务器'), findsOneWidget);
   });
 
-  test('in-flight save response never marks newer input saved', () async {
+  testWidgets('in-flight save response never marks newer input saved', (
+    WidgetTester tester,
+  ) async {
     final FakeSpaceGateway gateway = FakeSpaceGateway();
     final SpaceLocalStore store = SpaceLocalStore(scopeKey: gateway.scopeKey);
     final SpaceComposeController controller = SpaceComposeController(
@@ -195,7 +197,8 @@ void main() {
     await saving;
     // The stale response must not label the newer snapshot saved; the
     // follow-up debounce save persists it.
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(controller.phase, DraftSavePhase.dirty);
+    await tester.pump(const Duration(milliseconds: 700));
 
     expect(controller.phase, DraftSavePhase.saved);
     expect(gateway.drafts[controller.id!]!.text, 'latest edit');
@@ -246,7 +249,9 @@ void main() {
     expect(gateway.drafts[draftId]!.text, 'other device edit');
   });
 
-  test('image removed while a save is in flight stays removed', () async {
+  testWidgets('image removed while a save is in flight stays removed', (
+    WidgetTester tester,
+  ) async {
     final FakeSpaceGateway gateway = FakeSpaceGateway();
     final SpaceOperation created = await gateway.createDraft(
       operationId: 'create',
@@ -279,7 +284,7 @@ void main() {
     expect(controller.images, isEmpty);
     gateway.updateDraftGate!.complete();
     await saving;
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 700));
 
     // The older receipt carries the removed image; it must not restore it and
     // the follow-up save must delete it on the server.
@@ -312,9 +317,9 @@ void main() {
     );
   });
 
-  test(
+  testWidgets(
     'upload confirmation cannot adopt a newer external writer as baseline',
-    () async {
+    (WidgetTester tester) async {
       final FakeSpaceGateway gateway = FakeSpaceGateway();
       final SpaceComposeController controller = SpaceComposeController(
         gateway: gateway,
@@ -347,7 +352,7 @@ void main() {
       );
       gateway.addImageGate!.complete();
       await uploading;
-      await Future<void>.delayed(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 700));
 
       expect(gateway.drafts[draftId]!.text, 'other client committed');
       expect(controller.text.text, 'pending local text');
