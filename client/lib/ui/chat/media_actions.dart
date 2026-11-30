@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -58,8 +59,10 @@ class MediaActions {
   static const MethodChannel _videoCoverChannel = MethodChannel(
     'bb/video_cover',
   );
-  static const MethodChannel _pdfChannel = MethodChannel('bb/pdf_attachment');
-  static const String _stagedPdfName = 'attachment.pdf';
+  static const MethodChannel _attachmentChannel = MethodChannel(
+    'bb/chat_attachment',
+  );
+  static const String _noAttachmentHandler = 'no_attachment_handler';
 
   static Future<PickedMedia?> pick(MediaPickKind kind) async {
     final XTypeGroup? group = switch (kind) {
@@ -102,52 +105,121 @@ class MediaActions {
     return location?.path;
   }
 
-  static Future<void> openPdf(Uint8List bytes) async {
+  static Future<void> openAttachment(
+    Attachment attachment,
+    Uint8List bytes,
+  ) async {
     final Directory cache = await getApplicationCacheDirectory();
     final String separator = Platform.pathSeparator;
-    final Directory root = await Directory('${cache.path}${separator}chat-pdf')
-        .create(recursive: true);
-    await _prunePdfCopies(root);
-    final Directory copy = await root.createTemp('pdf-');
-    final File file = File('${copy.path}$separator$_stagedPdfName');
+    final Directory root = Directory(
+      '${cache.path}${separator}chat-attachments',
+    );
+    final FileSystemEntityType rootType = await FileSystemEntity.type(
+      root.path,
+      followLinks: false,
+    );
+    if (rootType == FileSystemEntityType.notFound) {
+      await root.create();
+    } else if (rootType != FileSystemEntityType.directory) {
+      throw FileSystemException('Invalid attachment cache', root.path);
+    }
+    await _pruneAttachmentCopies(root, 'open-');
+    await _pruneAttachmentCopies(
+      Directory('${cache.path}${separator}chat-pdf'),
+      'pdf-',
+    );
+    final Directory copy = await root.createTemp('open-');
     try {
+      String filename = attachment.filename;
+      if (attachment.isPdf && !filename.toLowerCase().endsWith('.pdf')) {
+        filename = '$filename.pdf';
+      }
+      final String stagedName = _stagedAttachmentName(filename);
+      final File file = File('${copy.path}$separator$stagedName');
       await file.writeAsBytes(bytes, flush: true);
-      if (Platform.isAndroid) {
-        await _pdfChannel.invokeMethod<void>('openPdf', {'path': file.path});
-      } else if (!await launchUrl(
-        file.uri,
-        mode: LaunchMode.externalApplication,
-      )) {
-        throw PlatformException(code: 'no_pdf_reader');
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await _attachmentChannel.invokeMethod<void>('openAttachment', {
+          'path': file.path,
+          'mimeType': attachment.mimeType,
+        });
+      } else {
+        await openLocalPath(file.path);
       }
     } catch (_) {
-      await _deletePdfCopy(copy);
+      await _deleteAttachmentCopy(copy);
       rethrow;
     }
   }
 
-  static Future<void> _prunePdfCopies(Directory root) async {
+  static String _stagedAttachmentName(String original) {
+    String name = original.replaceAll(RegExp(r'[\x00-\x1F\x7F/\\]'), '_');
+    if (Platform.isWindows) {
+      name = name
+          .replaceAll(RegExp(r'[<>:"|?*]'), '_')
+          .replaceFirst(RegExp(r'[. ]+$'), '');
+      if (RegExp(
+        r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)( *\.|$)',
+        caseSensitive: false,
+      ).hasMatch(name)) {
+        name = '_$name';
+      }
+    }
+    if (name.trim().isEmpty || name == '.' || name == '..') {
+      return 'attachment';
+    }
+    // Keep the extension when trimming a filename to a filesystem component.
+    if (utf8.encode(name).length <= 255) {
+      return name;
+    }
+    final String extension =
+        RegExp(r'\.[A-Za-z0-9_-]{1,32}$').stringMatch(name) ?? '';
+    final StringBuffer stem = StringBuffer();
+    int remainingBytes = 255 - extension.length;
+    for (final int rune in name.runes) {
+      final String character = String.fromCharCode(rune);
+      remainingBytes -= utf8.encode(character).length;
+      if (remainingBytes < 0) {
+        break;
+      }
+      stem.write(character);
+    }
+    return '$stem$extension';
+  }
+
+  static Future<void> _pruneAttachmentCopies(
+    Directory root,
+    String prefix,
+  ) async {
     // The reader can open the file after hand-off. Keep recent copies available
-    // and remove expired copies on the next PDF open.
+    // and remove expired copies on the next attachment open.
+    if (await FileSystemEntity.type(root.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return;
+    }
     final DateTime cutoff = DateTime.now().subtract(const Duration(days: 1));
-    final String separator = Platform.pathSeparator;
+    final String pathPrefix = '${root.path}${Platform.pathSeparator}$prefix';
     await for (final FileSystemEntity entity in root.list(followLinks: false)) {
-      if (entity is Directory &&
-          entity.path.startsWith('${root.path}${separator}pdf-')) {
-        final FileStat file = await File(
-          '${entity.path}$separator$_stagedPdfName',
-        ).stat();
-        final DateTime modified = file.type == FileSystemEntityType.notFound
-            ? (await entity.stat()).modified
-            : file.modified;
-        if (modified.isBefore(cutoff)) {
-          await _deletePdfCopy(entity);
+      if (entity is! Directory || !entity.path.startsWith(pathPrefix)) {
+        continue;
+      }
+      try {
+        FileSystemEntity staged = entity;
+        await for (final entry in entity.list(followLinks: false)) {
+          if (entry is File) {
+            staged = entry;
+            break;
+          }
         }
+        if ((await staged.stat()).modified.isBefore(cutoff)) {
+          await _deleteAttachmentCopy(entity);
+        }
+      } on FileSystemException {
+        // Another open may already have pruned this copy.
       }
     }
   }
 
-  static Future<void> _deletePdfCopy(Directory copy) async {
+  static Future<void> _deleteAttachmentCopy(Directory copy) async {
     try {
       await copy.delete(recursive: true);
     } on FileSystemException {
@@ -242,13 +314,23 @@ class MediaActions {
 
   static Future<void> openLocalPath(String path) async {
     if (Platform.isWindows) {
-      await Process.start('cmd', <String>['/c', 'start', '', path]);
+      // The Windows launcher passes the file URI directly to ShellExecuteW.
+      if (!await launchUrl(
+        File(path).uri,
+        mode: LaunchMode.externalApplication,
+      )) {
+        throw PlatformException(code: _noAttachmentHandler);
+      }
       return;
     }
-    if (Platform.isMacOS) {
-      await Process.start('open', <String>[path]);
-      return;
+    final Process launcher = await Process.start(
+      Platform.isMacOS ? 'open' : 'xdg-open',
+      <String>[path],
+    );
+    unawaited(launcher.stdout.drain<void>());
+    unawaited(launcher.stderr.drain<void>());
+    if (await launcher.exitCode != 0) {
+      throw PlatformException(code: _noAttachmentHandler);
     }
-    await Process.start('xdg-open', <String>[path]);
   }
 }

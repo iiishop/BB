@@ -339,6 +339,9 @@ class Attachment {
   final int byteSize;
   final String? coverMediaId;
 
+  bool get opensExternally =>
+      kind == AttachmentKind.document || kind == AttachmentKind.other;
+
   bool get isPdf {
     final String mime = mimeType.toLowerCase();
     return mime == 'application/pdf' ||

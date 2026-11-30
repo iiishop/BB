@@ -2670,8 +2670,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _openMedia(ChatMessage message, int? partIndex) async {
     final Attachment? attachment = message.attachment;
-    if (partIndex == null && attachment != null && attachment.isPdf) {
-      await _openPdf(attachment);
+    if (partIndex == null && attachment != null && attachment.opensExternally) {
+      await _openAttachment(attachment);
       return;
     }
     final List<ChatMediaItem> items = _buildMediaItems();
@@ -2710,28 +2710,39 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openPdf(Attachment attachment) async {
+  Future<void> _openAttachment(Attachment attachment) async {
     final String mediaId = attachment.mediaId;
     if (_busyMedia.contains(mediaId)) {
       return;
     }
     final int pageEpoch = _pageEpoch;
+    final String label = attachment.isPdf ? ' PDF' : '附件';
+    void showFailure(String message) {
+      if (pageEpoch == _pageEpoch) {
+        _snack(message);
+      }
+    }
+
     _setBusy(mediaId, true);
     try {
       final bytes = (await widget.chat.fetchOriginalMedia(mediaId)).bytes;
       if (mounted && pageEpoch == _pageEpoch) {
-        await MediaActions.openPdf(bytes);
+        await MediaActions.openAttachment(attachment, bytes);
       }
     } on AuthFailure catch (failure) {
-      _snack('无法打开 PDF。${failure.message}');
+      showFailure('无法打开$label。${failure.message}');
     } on PlatformException catch (error) {
-      _snack(
-        error.code == 'no_pdf_reader'
-            ? '无法打开 PDF，请检查系统是否已安装 PDF 阅读器'
-            : '无法打开 PDF，请重试',
-      );
+      if (error.code == 'no_attachment_handler') {
+        showFailure(
+          attachment.isPdf
+              ? '无法打开 PDF，请检查系统是否已安装 PDF 阅读器'
+              : '无法打开附件，系统没有可处理此文件的应用',
+        );
+      } else {
+        showFailure('无法打开$label，请重试');
+      }
     } catch (_) {
-      _snack('无法打开 PDF，请重试');
+      showFailure('无法打开$label，请重试');
     } finally {
       _setBusy(mediaId, false);
     }
