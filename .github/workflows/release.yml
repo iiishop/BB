@@ -1,12 +1,11 @@
 name: Release
 
-# main 推送 → 全平台构建，产物作为 workflow artifact（不进 Release）。
-# 打 v* tag → 同样的构建，另外建 GitHub Release 并附 SHA256SUMS，最后回下载校验。
+# 手动触发 → 全平台测试构建，产物作为 workflow artifact。
+# 打 v* tag → 完整验证和全平台构建，发布并回下载校验。
 # 版本号唯一来源：client/pubspec.yaml 的 version 字段。
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -26,10 +25,13 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       package_version: ${{ steps.v.outputs.package_version }}
       short_sha: ${{ steps.v.outputs.short_sha }}
+      commit_sha: ${{ steps.v.outputs.commit_sha }}
       has_client: ${{ steps.v.outputs.has_client }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - id: v
         name: 读版本 / 校验 tag
         env:
@@ -44,6 +46,8 @@ jobs:
     needs: meta
     if: needs.meta.outputs.publish == 'true'
     uses: ./.github/workflows/ci.yml
+    with:
+      release_android: true
 
   linux:
     name: Linux (deb + rpm + tar)
@@ -55,6 +59,8 @@ jobs:
       VERSION: ${{ needs.meta.outputs.package_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
@@ -123,6 +129,8 @@ jobs:
       VERSION: ${{ needs.meta.outputs.package_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - name: 装打包工具
         run: pacman -Sy --noconfirm --needed base-devel >/dev/null
       - uses: actions/download-artifact@v4
@@ -157,6 +165,8 @@ jobs:
       VERSION: ${{ needs.meta.outputs.package_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -218,7 +228,7 @@ jobs:
     uses: ./.github/workflows/macos-package.yml
     with:
       package_version: ${{ needs.meta.outputs.package_version }}
-      short_sha: ${{ needs.meta.outputs.short_sha }}
+      commit_sha: ${{ needs.meta.outputs.commit_sha }}
 
   android:
     name: Android (apk + aab)
@@ -230,6 +240,8 @@ jobs:
       VERSION: ${{ needs.meta.outputs.package_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -247,6 +259,7 @@ jobs:
           # 54MB 里有大约 2/3 是用户设备根本用不到的那两个架构。
           flutter build apk --release --split-per-abi
           flutter build appbundle --release
+          (cd android && ./gradlew :app:testUpdateInstaller)
       - name: 收集产物
         run: |
           set -euo pipefail
@@ -262,6 +275,15 @@ jobs:
           cp client/build/app/outputs/bundle/release/app-release.aab "dist/bb-$VERSION-android.aab"
           ls -la dist
           echo "::notice::apk 按 abi 拆分，arm64-v8a 覆盖绝大多数 64 位设备；apk 用仓库自带的 debug keystore 签名（可安装、不可上架）"
+      - name: 检查 arm64 安装包
+        run: |
+          set -euo pipefail
+          apk="dist/bb-$VERSION-android-arm64-v8a.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          "$apksigner" verify "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libapp.so'
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libflutter.so'
       - uses: actions/upload-artifact@v4
         with:
           name: bb-android-${{ needs.meta.outputs.short_sha }}
@@ -279,33 +301,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - uses: actions/download-artifact@v4
         with:
-          # 只收本 SHA 的正式产物。CI 给人工验收的 bb-android-arm64-test-package
-          # 和 bb-windows-test-package 名字不带 short_sha，因此不会进来；0.0.3
-          # 用 bb-* 时混进过一个 test package 里的 app-release.apk。
+          # 默认只下载本次运行的制品，文件集合在上传前再次精确校验。
           pattern: bb-*-${{ needs.meta.outputs.short_sha }}
           path: dist
           merge-multiple: true
-      - name: 去掉中间产物 + 生成校验和
+      - name: 校验 tag、制品集合与生成校验和
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          SOURCE_SHA: ${{ needs.meta.outputs.commit_sha }}
         run: |
           set -euo pipefail
-          cd dist
-          rm -f bundle.tar.gz
-          # 正式产物一律 bb- 或 bb_ 前缀。出现别的文件名说明有非正式 artifact
-          # 被卷进来，直接失败而不是把它发出去。
-          while IFS= read -r name; do
-            case "$name" in
-              bb-*|bb_*) ;;
-              *) echo "::error::非正式产物混入 Release: $name"; exit 1 ;;
-            esac
-          done < <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n')
-          find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 \
-            | sort -z | xargs -0 sha256sum > SHA256SUMS
-          cat SHA256SUMS
+          rm -f dist/bundle.tar.gz
+          python3 scripts/ci/release_artifacts.py collect dist
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.meta.outputs.version }}
+          target_commitish: ${{ needs.meta.outputs.commit_sha }}
           files: dist/*
           fail_on_unmatched_files: true
           prerelease: ${{ contains(needs.meta.outputs.version, '-') }}
@@ -317,13 +332,15 @@ jobs:
     needs: [meta, release]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit_sha }}
       - name: 拉回 Release 制品并核对校验和
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.meta.outputs.version }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          SOURCE_SHA: ${{ needs.meta.outputs.commit_sha }}
         run: |
           set -euo pipefail
-          mkdir -p dl && cd dl
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir . --clobber
-          ls -la
-          sha256sum -c SHA256SUMS
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir dl --clobber
+          python3 scripts/ci/release_artifacts.py verify dl

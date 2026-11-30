@@ -24,6 +24,8 @@ on:
       - 'scripts/ci/ffmpeg_pins.py'
       - 'scripts/ci/package_windows.py'
       - 'scripts/ci/ffmpeg_cache.py'
+      - 'scripts/ci/plan.py'
+      - 'scripts/ci/release_meta.py'
       - 'scripts/ci/test_*ffmpeg*.py'
       - 'scripts/ci/test_package_windows.py'
       - 'scripts/ci/test_windows_workflow.py'
@@ -44,8 +46,30 @@ permissions:
   contents: read  # Download the pinned FFmpeg dependency asset from this repo's releases.
 
 jobs:
+  scope:
+    name: Windows 测试包范围
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      version_only: ${{ steps.gate.outputs.version_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/plan.py --version-only >> "$GITHUB_OUTPUT"
+
   windows-test-package:
     name: Windows 自带 FFmpeg 测试包
+    needs: scope
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (needs.scope.result == 'success' && needs.scope.outputs.version_only == 'false'))
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -66,8 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(grep -m1 '^version:' client/pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
-          [ -n "$version" ]
+          version="$(python scripts/ci/release_meta.py --version)"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: 记录 runner 自带的 FFmpeg（仅诊断，不作为验收依据）

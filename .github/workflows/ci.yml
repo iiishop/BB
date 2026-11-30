@@ -11,6 +11,11 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_android:
+        description: Android validation runs in the release packaging job
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -30,7 +35,6 @@ jobs:
       server: ${{ steps.gate.outputs.server }}
       plugin: ${{ steps.gate.outputs.plugin }}
       admin_ui: ${{ steps.gate.outputs.admin_ui }}
-      version: ${{ steps.gate.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,14 +43,16 @@ jobs:
         name: 探测子系统与版本
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # 标准库回归留在 plan 内；无需安装产品依赖或新增 job。
           python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
           python3 scripts/ci/plan.py >> "$GITHUB_OUTPUT"
-          version="$(grep -m1 '^version:' client/pubspec.yaml 2>/dev/null | awk '{print $2}' | cut -d+ -f1 || true)"
-          echo "version=${version:-0.0.0}" >> "$GITHUB_OUTPUT"
+          if [ -d client ]; then
+            python3 scripts/ci/release_meta.py --version
+          fi
 
   flutter:
     name: Flutter 三层 QA
@@ -93,7 +99,7 @@ jobs:
   android-apk:
     name: Android release 构建
     needs: plan
-    if: needs.plan.outputs.android == 'true'
+    if: needs.plan.outputs.android == 'true' && !inputs.release_android
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

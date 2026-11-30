@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plan import changed_paths, plan
+from plan import plan, pull_request_scope
 
 ROOT = Path(__file__).resolve().parents[2]
 ALL = {"flutter", "android", "server", "plugin", "admin_ui"}
@@ -44,6 +44,7 @@ class PlanTests(unittest.TestCase):
             "client/pubspec.lock": {"flutter", "android"},
             ".github/workflows/ci.yml": ALL,
             "scripts/ci/plan.py": ALL,
+            "scripts/ci/release_meta.py": ALL,
             "scripts/ci/test_plan.py": ALL,
             "admin-ui/package-lock.json": {"admin_ui"},
             "admin-ui/tests/contract/validate_execute_body.py": {"admin_ui"},
@@ -89,59 +90,131 @@ class PlanTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.email", "ci-test@example.invalid")
         self.git("config", "user.name", "CI scope test")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "core.filemode", "true")
+        for directory in ("client", "server", "dsh-plugin", "admin-ui"):
+            self.write(f"{directory}/.keep", "")
         (self.root / "client/old.dart").write_text("fixture\n")
-        self.git("add", ".")
-        self.git("commit", "-qm", "base")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write("client/pubspec.yaml", "version: 0.4.4+33\ndependencies:\n  a: 1\n")
+        return self.commit("base")
+
+    def write(self, path, text):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def commit(self, label):
+        self.git("add", "-A")
+        self.git("commit", "-qm", label)
+        return self.git("rev-parse", "HEAD").decode().strip()
+
+    def merge(self, base, head):
+        self.git("checkout", "--detach", base)
+        self.git("merge", "--no-ff", "-qm", "Simulated GitHub PR merge", head)
 
     def test_real_git_rename_deletion_and_base_only_changes(self):
-        self.init_repo()
-        base = self.git("rev-parse", "HEAD").decode().strip()
+        ancestor = self.init_repo()
         # Simulate base branch advancing: its change must not enter the PR diff.
-        (self.root / "server/base-only.py").write_text("base\n")
-        self.git("add", ".")
-        self.git("commit", "-qm", "base advanced")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-        self.git("reset", "--hard", base)
+        self.write("server/base-only.py", "base\n")
+        base = self.commit("base advanced")
+        self.git("checkout", "--detach", ancestor)
         (self.root / "client/old.dart").rename(self.root / "moved\nfile.dart")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "move out of client")
-        paths = changed_paths(self.root, "pull_request", "main")
+        head = self.commit("move out of client")
+        self.merge(base, head)
+        paths, version_only = pull_request_scope(self.root, base, head)
+        self.assertFalse(version_only)
         assert paths is not None
         self.assertEqual(set(paths), {"client/old.dart", "moved\nfile.dart"})
         self.assertEqual(self.enabled(paths), {"flutter"})
 
-    def test_cli_outputs_and_diff_failure(self):
-        self.init_repo()
-        cases = (
-            ("pull_request", "missing", None),
-            ("pull_request", "", None),
-            ("pull_request", "main", "false"),
-            ("push", "", "true"),
-            ("workflow_dispatch", "", "true"),
-        )
-        for event, base, expected in cases:
-            with self.subTest(event=event, base=base):
-                result = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts/ci/plan.py")],
-                    cwd=self.root,
-                    env={**os.environ, "EVENT_NAME": event, "BASE_REF": base},
-                    capture_output=True,
-                    text=True,
-                    check=False,
+    def test_version_only_net_diff_with_real_merge(self):
+        ancestor = self.init_repo()
+        self.write("server/base-only.py", "other base update\n")
+        base = self.commit("base advanced")
+        self.git("checkout", "--detach", ancestor)
+        self.write("client/pubspec.yaml", "version: 0.4.5+34\ndependencies:\n  a: 1\n")
+        self.commit("bump")
+        self.write("docs/RELEASE-NOTES.md", "Release notes\n")
+        self.write("client/CHANGELOG.md", "Changelog\n")
+        head = self.commit("notes in a separate commit")
+        self.merge(base, head)
+
+        for args in ([], ["--version-only"]):
+            result = self.run_plan("pull_request", base, head, *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                set(result.stdout.splitlines()),
+                {"version_only=true"} | ({f"{key}=false" for key in ALL} if not args else set()),
+            )
+
+    def test_mixed_pr_keeps_normal_targets(self):
+        base = self.init_repo()
+        cases = [
+            ("client/pubspec.yaml", "version: 0.4.5+34\ndependencies:\n  a: 2\n", {"flutter", "android"}),
+            ("client/pubspec.yaml", "version: 0.4.5\ndependencies:\n  a: 1\n", {"flutter", "android"}),
+            ("client/pubspec.yaml", "version: 0.4.5+34\nversion: 0.4.6+35\n", {"flutter", "android"}),
+            ("client/pubspec.yaml", "version: 0.4.5+34\r\ndependencies:\r\n  a: 1\r\n", {"flutter", "android"}),
+            ("client/pubspec.lock", "lock", {"flutter", "android"}),
+            ("client/assets/new.png", "asset", {"flutter", "android"}),
+            ("server/contract/cases.json", "contract", ALL),
+            ("scripts/ci/package-linux.sh", "package change", {"flutter", "android"}),
+            ("scripts/ci/plan.py", "CI change", ALL),
+        ]
+        for path, text, expected in cases:
+            with self.subTest(path=path, contents=text):
+                self.git("checkout", "--detach", base)
+                self.write("client/pubspec.yaml", "version: 0.4.5+34\ndependencies:\n  a: 1\n")
+                self.write(path, text)
+                head = self.commit("mixed")
+                self.merge(base, head)
+                result = self.run_plan("pull_request", base, head)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    set(result.stdout.splitlines()),
+                    {"version_only=false"}
+                    | {f"{key}={str(key in expected).lower()}" for key in ALL},
                 )
-                if expected is None:
-                    self.assertNotEqual(result.returncode, 0)
-                    # Never advertise successful skips on diff failure.
-                    self.assertEqual(result.stdout, "")
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(
-                        set(result.stdout.splitlines()),
-                        {f"{key}={expected}" for key in ALL},
-                    )
-        with self.assertRaises(ValueError):
-            changed_paths(self.root, "pull_request", "")
+
+    def test_version_equal_notes_only_or_mode_change_is_ordinary(self):
+        base = self.init_repo()
+        self.write("client/CHANGELOG.md", "notes only\n")
+        head = self.commit("notes only")
+        self.merge(base, head)
+        self.assertEqual(pull_request_scope(self.root, base, head), (["client/CHANGELOG.md"], False))
+
+        self.git("checkout", "--detach", base)
+        self.write("client/pubspec.yaml", "version: 0.4.5+34\ndependencies:\n  a: 1\n")
+        (self.root / "client/pubspec.yaml").chmod(0o755)
+        head = self.commit("version and mode")
+        self.merge(base, head)
+        self.assertEqual(pull_request_scope(self.root, base, head), (["client/pubspec.yaml"], False))
+
+    def run_plan(self, event, base, head, *args):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts/ci/plan.py"), *args],
+            cwd=self.root,
+            env={**os.environ, "EVENT_NAME": event, "BASE_SHA": base, "HEAD_SHA": head},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_main_dispatch_tag_and_uncertain_pr_use_full_plan(self):
+        base = self.init_repo()
+        cases = (
+            ("pull_request", "", ""),
+            ("pull_request", base, "f" * 40),
+            ("push", "", ""),
+            ("workflow_dispatch", "", ""),
+        )
+        for event, base, head in cases:
+            with self.subTest(event=event, base=base, head=head):
+                result = self.run_plan(event, base, head)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    set(result.stdout.splitlines()),
+                    {"version_only=false"} | {f"{key}=true" for key in ALL},
+                )
 
 
 if __name__ == "__main__":
