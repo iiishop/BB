@@ -102,6 +102,43 @@ start. `state` and `update.log` record the transaction. The same recovery runs
 before the next update attempt. Keep this directory until recovery completes.
 No destructive cleanup of retained old/failed payloads is automatic.
 
+## macOS (DEA-560)
+
+The runner reports the actual bundle version, build, and executing architecture.
+The shared policy selects the existing universal `bb-<version>-macos.zip` for
+Intel and Apple Silicon. The download and checksum use the existing GitHub
+asset IDs and release manifest. The application bundle identifier remains
+`ai.bb.bbClient`.
+
+The macOS runner provides the app-specific update cache directory to Flutter
+and checks staged ZIP paths against the same directory before showing the
+folder picker.
+
+After the user selects Install, the App Sandbox folder picker grants access to
+the directory containing the running bundle. The updater rehashes a private
+copy, extracts into the app's temporary directory, and stages the complete new
+bundle beside the current one. It checks the release version, the bundle
+identifier, both CPU architectures, and the nested code signatures before an
+atomic directory swap. An installation signed with a certificate also requires
+the replacement to satisfy the installed app's designated requirement. The
+existing ad-hoc package format uses the repository's Release asset and checksum
+as its source of authenticity.
+
+The swap leaves a complete recovery copy in a hidden sibling directory. Any
+failure before the swap leaves the original app path intact. After a successful
+swap the old process exits and the user can reopen BB at the original path.
+The updater accesses only its own staging files and app bundles. macOS can
+request access again when the app's signing requirement changes across versions.
+
+The existing macOS package job exercises the native transaction with its ZIP
+and an isolated, older bundle fixture. The test covers incorrect hashes,
+version mismatches, invalid signatures, and preservation of sibling data
+and the older bundle. It also serves the ZIP over loopback to the actual
+Flutter downloader and passes the resulting path to the native staging check,
+which accepts it and rejects outside paths and symlink escapes.
+Dialog authorization and app container access across
+the first launch of the replacement are macOS device checks.
+
 ## Verification and outstanding integration
 
 Default Flutter tests include `test/release_update_test.dart`: actual loopback
