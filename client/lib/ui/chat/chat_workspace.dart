@@ -404,7 +404,11 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
     });
   }
 
-  double _listWidth(double total, DisplayFeature? splitFeature) {
+  double _listWidth(
+    double total,
+    DisplayFeature? splitFeature,
+    bool desktopLayout,
+  ) {
     if (splitFeature != null) {
       // Stop where the band starts. The 420 px chat floor must not apply here:
       // the divider is fixed by the device, so a floor would only open dead
@@ -413,12 +417,23 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
       return ChatWorkspace.listStopFor(splitFeature)
           .clamp(0.0, math.max(0.0, total - ChatWorkspace.foldGap - 120));
     }
-    return (total * 0.34).clamp(300.0, 380.0).clamp(0.0, total - 420);
+    final double width = desktopLayout
+        ? (total * 0.27).clamp(300.0, 360.0)
+        : (total * 0.34).clamp(300.0, 380.0);
+    return width.clamp(0.0, total - 420);
   }
 
   @override
   Widget build(BuildContext context) {
     final DisplayFeature? splitFeature = ChatWorkspace.splitFeatureOf(context);
+    final bool desktopLayout =
+        splitFeature == null &&
+        switch (Theme.of(context).platform) {
+          TargetPlatform.linux ||
+          TargetPlatform.macOS ||
+          TargetPlatform.windows => true,
+          _ => false,
+        };
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double total = constraints.maxWidth;
@@ -436,9 +451,10 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
         // The chat starts exactly at the pane boundary: the grip band floats
         // above both panes instead of reserving a gutter, so the whole strip on
         // either side of the crease belongs to a pane.
+        final double listWidth = _listWidth(total, splitFeature, desktopLayout);
         final double dualLeft = splitFeature != null
             ? ChatWorkspace.dividerFor(splitFeature).clamp(0.0, total)
-            : _listWidth(total, null);
+            : listWidth;
         final Curve curve = _expanded
             ? Curves.easeOutBack
             : Curves.easeInOutCubic;
@@ -479,7 +495,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
                 left: 0,
                 top: 0,
                 bottom: 0,
-                width: _listWidth(total, splitFeature),
+                width: listWidth,
                 child: _listPane(divider: splitFeature == null),
               ),
               // A fold crease gets one hairline seam; on a hinge the physical
@@ -499,7 +515,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
                 top: 0,
                 bottom: 0,
                 width: chatWidth,
-                child: _chatPane(),
+                child: _chatPane(desktopLayout: desktopLayout),
               ),
               // One grip, two homes: on the divider in the split state, hugging
               // the left screen edge once the chat is full screen. It only
@@ -585,7 +601,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
     );
   }
 
-  Widget _chatPane() {
+  Widget _chatPane({required bool desktopLayout}) {
     if (_selected == null) {
       return Container(
         color: AppColors.paper,
@@ -613,6 +629,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               groups: widget.groups,
               alerts: _effectiveAlerts,
               embedded: true,
+              desktopLayout: desktopLayout,
               active: widget.visible && keyId == _selected,
               onOpenDirectChat: (ChatUser user) async {
                 final ChatUser? contact = await widget.chat
@@ -633,6 +650,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               alerts: _effectiveAlerts,
               presence: widget.presence,
               embedded: true,
+              desktopLayout: desktopLayout,
               // Only the visible conversation may confirm display facts; the
               // hidden pages keep polling data but stage their receipts. A pane
               // that the host section has covered counts as hidden too.

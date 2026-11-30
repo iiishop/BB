@@ -11,6 +11,7 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/chat_workspace.dart';
+import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/login_page.dart';
@@ -113,10 +114,11 @@ void main() {
     bool withSpace = false,
     EdgeInsets padding = EdgeInsets.zero,
     double textScale = 1,
+    TargetPlatform? platform,
   }) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
+      theme: buildAppTheme().copyWith(platform: platform),
       builder: (BuildContext context, Widget? child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
           displayFeatures: features,
@@ -145,6 +147,7 @@ void main() {
     bool withSpace = false,
     EdgeInsets padding = EdgeInsets.zero,
     double textScale = 1,
+    TargetPlatform? platform,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -156,6 +159,7 @@ void main() {
         withSpace: withSpace,
         padding: padding,
         textScale: textScale,
+        platform: platform,
       ),
     );
     await tester.pumpAndSettle();
@@ -184,6 +188,77 @@ void main() {
   double offsetOf(WidgetTester tester, String account) {
     return tester.widget<ListView>(listOf(account)).controller!.offset;
   }
+
+  testWidgets('flat desktop resizes the list and message caps with the pane', (
+    WidgetTester tester,
+  ) async {
+    final ChatMessage incoming = _message(
+      position: 1,
+      sender: bob.account,
+      target: _self.account,
+      at: now,
+      text: List<String>.filled(36, 'Readable lines in a chat pane.').join(' '),
+    );
+    final ChatMessage outgoing = _message(
+      position: 2,
+      sender: _self.account,
+      target: bob.account,
+      at: now,
+      text: 'OK',
+    );
+    chat.conversations[bob.account] = <ChatMessage>[incoming, outgoing];
+    await pumpAt(tester, const Size(1680, 900), platform: TargetPlatform.linux);
+
+    Finder bubble(ChatMessage message, Color color) => find.descendant(
+      of: find.byKey(ValueKey<String>('chat-bubble-${message.identity}')),
+      matching: find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).color == color,
+      ),
+    );
+
+    for (final (width, sidebar, cap) in <(double, double, double)>[
+      (1680, 360, 640),
+      (1024, 300, 522),
+      (1280, 320.76, 640),
+      (1440, 360, 640),
+    ]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpAndSettle();
+      final Rect pane = tester.getRect(find.byKey(ChatWorkspace.chatPaneKey));
+      expect(
+        tester.getSize(find.byKey(ChatWorkspace.listPaneKey)).width,
+        closeTo(sidebar, 0.01),
+      );
+      expect(pane.width, greaterThanOrEqualTo(420));
+      final Rect viewport = tester.getRect(listOf(bob.account));
+      expect(viewport.left, closeTo(pane.left, 0.01));
+      expect(viewport.right, closeTo(pane.right, 0.01));
+      final Rect received = tester.getRect(
+        bubble(incoming, AppColors.bubblePeer),
+      );
+      final Rect sent = tester.getRect(bubble(outgoing, AppColors.bubbleMine));
+      expect(received.width, closeTo(cap, 0.01));
+      expect(sent.width, lessThan(100));
+      expect(pane.right - sent.right, closeTo(32, 0.01));
+      expect(
+        tester
+                .getTopLeft(
+                  find.byKey(MessageBubble.avatarKeyFor(incoming.identity)),
+                )
+                .dx -
+            pane.left,
+        closeTo(32, 0.01),
+      );
+      expect(
+        sent.bottom,
+        lessThan(tester.getTopLeft(composerOf(bob.account)).dy),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   testWidgets('wide layout keeps the same list and chat widgets side by side', (
     WidgetTester tester,

@@ -112,6 +112,7 @@ class MessageBubble extends StatelessWidget {
     this.onPlay,
     this.onOpenMedia,
     this.onAvatarTap,
+    this.prepareAvatarMention,
     this.onMentionTap,
     this.duplicateMentionNames = const <String, String>{},
     this.onReply,
@@ -128,6 +129,7 @@ class MessageBubble extends StatelessWidget {
     this.showSenderName = false,
     this.originKeyFor,
     this.mediaMaxWidth,
+    this.bubbleMaxWidth,
     this.unreadAlert,
   });
 
@@ -163,6 +165,7 @@ class MessageBubble extends StatelessWidget {
 
   /// Opens the sender's profile when tapping a left-side message avatar.
   final VoidCallback? onAvatarTap;
+  final VoidCallback? Function()? prepareAvatarMention;
   final Future<void> Function(String account)? onMentionTap;
 
   /// Current duplicate display names, keyed by each member's account.
@@ -202,6 +205,9 @@ class MessageBubble extends StatelessWidget {
   /// width). Computed by the page, so a dual pane never asks for a phone-wide
   /// picture.
   final double? mediaMaxWidth;
+
+  /// Desktop limit derived from the containing chat pane.
+  final double? bubbleMaxWidth;
 
   /// Server unread alert metadata for this message, if still unread.
   final UnreadAlert? unreadAlert;
@@ -268,10 +274,9 @@ class MessageBubble extends StatelessWidget {
         : failed
         ? AppColors.danger
         : AppColors.inkMuted;
-    final double maxWidth = math.min(
-      340,
-      MediaQuery.sizeOf(context).width * 0.74,
-    );
+    final double maxWidth =
+        bubbleMaxWidth ??
+        math.min(340, MediaQuery.sizeOf(context).width * 0.74);
     final Border? bubbleBorder = failed
         ? Border.all(
             color: unconfirmed
@@ -641,6 +646,7 @@ class MessageBubble extends StatelessWidget {
       account: senderAvatarKey ?? message.senderAccount,
       semanticLabel: isMine ? '我的头像' : '$peerUsername 的头像',
       onTap: !isMine && message.senderAccount.isNotEmpty ? onAvatarTap : null,
+      prepareMention: prepareAvatarMention,
     );
   }
 
@@ -2051,12 +2057,14 @@ class _MessageAvatar extends StatelessWidget {
     required this.account,
     required this.semanticLabel,
     this.onTap,
+    this.prepareMention,
   });
 
   final ChatAvatarController avatars;
   final String account;
   final String semanticLabel;
   final VoidCallback? onTap;
+  final VoidCallback? Function()? prepareMention;
 
   @override
   Widget build(BuildContext context) {
@@ -2071,16 +2079,20 @@ class _MessageAvatar extends StatelessWidget {
     if (onTap == null) {
       return avatar;
     }
-    return _PressableMessageAvatar(child: avatar);
+    return _PressableMessageAvatar(
+      prepareMention: prepareMention,
+      child: avatar,
+    );
   }
 }
 
 /// Tactile press (`0.94` over 120 ms) and hover ring for clickable message
 /// avatars, collapsing to instant feedback when reduced motion is enabled.
 class _PressableMessageAvatar extends StatefulWidget {
-  const _PressableMessageAvatar({required this.child});
+  const _PressableMessageAvatar({required this.child, this.prepareMention});
 
   final Widget child;
+  final VoidCallback? Function()? prepareMention;
 
   @override
   State<_PressableMessageAvatar> createState() =>
@@ -2090,6 +2102,7 @@ class _PressableMessageAvatar extends StatefulWidget {
 class _PressableMessageAvatarState extends State<_PressableMessageAvatar> {
   bool _pressed = false;
   bool _hovered = false;
+  VoidCallback? _insertMention;
 
   @override
   Widget build(BuildContext context) {
@@ -2098,6 +2111,7 @@ class _PressableMessageAvatarState extends State<_PressableMessageAvatar> {
     final Duration duration = reducedMotion
         ? Duration.zero
         : const Duration(milliseconds: 120);
+    final prepareMention = widget.prepareMention;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -2120,7 +2134,18 @@ class _PressableMessageAvatarState extends State<_PressableMessageAvatar> {
             ),
             child: Material(
               type: MaterialType.transparency,
-              child: widget.child,
+              child: prepareMention == null
+                  ? widget.child
+                  : GestureDetector(
+                      onLongPressDown: (_) => _insertMention = prepareMention(),
+                      onLongPressCancel: () => _insertMention = null,
+                      onLongPress: () {
+                        final insert = _insertMention ?? prepareMention();
+                        _insertMention = null;
+                        insert?.call();
+                      },
+                      child: widget.child,
+                    ),
             ),
           ),
         ),

@@ -156,34 +156,70 @@ class GroupMentionComposerController extends ChangeNotifier {
     GroupMember member,
     TextEditingValue currentValue,
   ) {
-    final ActiveMentionQuery? active =
-        _activeQuery ??
-        detectActiveQuery(currentValue.text, currentValue.selection, _spans);
+    final ActiveMentionQuery? active = detectActiveQuery(
+      currentValue.text,
+      currentValue.selection,
+      _spans,
+    );
     if (active == null) {
       return currentValue;
     }
-    final String inserted = '@${member.username} ';
-    final int replaceLength = active.cursorOffset - active.triggerOffset;
-    final int delta = inserted.length - replaceLength;
-    final String nextText = currentValue.text.replaceRange(
-      active.triggerOffset,
-      active.cursorOffset,
-      inserted,
+    return _replaceWithMention(
+      account: member.account,
+      username: member.username,
+      userId: member.userId,
+      value: currentValue,
+      start: active.triggerOffset,
+      end: active.cursorOffset,
     );
+  }
+
+  /// Inserts a known sender using the normal editing range, or appends when
+  /// the editor has no valid selection.
+  TextEditingValue insertMember({
+    required String account,
+    required String username,
+    required String? userId,
+    required TextEditingValue value,
+  }) {
+    final length = value.text.length;
+    final selection = value.selection;
+    final hasSelection = selection.isValid && selection.end <= length;
+    return _replaceWithMention(
+      account: account,
+      username: username,
+      userId: userId,
+      value: value,
+      start: hasSelection ? selection.start : length,
+      end: hasSelection ? selection.end : length,
+    );
+  }
+
+  TextEditingValue _replaceWithMention({
+    required String account,
+    required String username,
+    required String? userId,
+    required TextEditingValue value,
+    required int start,
+    required int end,
+  }) {
+    final String inserted = '@${username.replaceAll(RegExp(r'[\r\n]'), ' ')} ';
+    final int delta = inserted.length - (end - start);
+    final String nextText = value.text.replaceRange(start, end, inserted);
     final List<MentionSpan> nextSpans = <MentionSpan>[];
     for (final MentionSpan span in _spans) {
-      if (span.end <= active.triggerOffset) {
+      if (span.end <= start) {
         nextSpans.add(span);
-      } else if (span.start >= active.cursorOffset) {
+      } else if (span.start >= end) {
         nextSpans.add(span.shift(delta));
       }
     }
     nextSpans.add(
       MentionSpan(
-        start: active.triggerOffset,
-        end: active.triggerOffset + inserted.length,
-        account: member.account,
-        userId: member.userId,
+        start: start,
+        end: start + inserted.length,
+        account: account,
+        userId: userId,
         label: inserted,
       ),
     );
@@ -199,9 +235,7 @@ class GroupMentionComposerController extends ChangeNotifier {
     notifyListeners();
     return TextEditingValue(
       text: nextText,
-      selection: TextSelection.collapsed(
-        offset: active.triggerOffset + inserted.length,
-      ),
+      selection: TextSelection.collapsed(offset: start + inserted.length),
     );
   }
 
