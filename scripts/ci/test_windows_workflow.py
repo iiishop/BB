@@ -45,13 +45,14 @@ class WindowsPathsTests(unittest.TestCase):
                     'scripts/ci/qa_evidence.py', 'scripts/ci/test_qa_evidence.py',
                     'client/docs/dea477-windows-package.md', 'client/android/app/build.gradle.kts',
                     'client/linux/CMakeLists.txt', 'client/macos/Runner/AppDelegate.swift',
-                    'scripts/ci/package-linux.sh', 'scripts/ci/plan.py']
+                    'scripts/ci/package-linux.sh']
         included = ['client/lib/main.dart', 'client/windows/CMakeLists.txt',
                     'client/pubspec.yaml', 'client/pubspec.lock', 'client/assets/icon.png',
                     'client/test/ffmpeg_tool_test.dart', 'client/test/chat_clipboard_paste_test.dart',
                     'client/test/support/fake_chat_service.dart',
                     'scripts/ci/build_ffmpeg_windows.sh', 'scripts/ci/ffmpeg_pins.py',
                     'scripts/ci/fetch_ffmpeg_sources.py', 'scripts/ci/package_windows.py',
+                    'scripts/ci/plan.py', 'scripts/ci/release_meta.py',
                     'scripts/ci/fixtures/cover-smoke-h264.mp4',
                     '.github/workflows/windows-test-package.yml']
         for path in excluded:

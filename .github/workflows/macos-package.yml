@@ -8,12 +8,14 @@ on:
       - '.github/workflows/macos-package.yml'
       - '.github/workflows/release.yml'
       - 'scripts/ci/*macos*'
+      - 'scripts/ci/plan.py'
+      - 'scripts/ci/release_meta.py'
   workflow_call:
     inputs:
       package_version:
         required: true
         type: string
-      short_sha:
+      commit_sha:
         required: true
         type: string
 
@@ -21,32 +23,52 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: macOS 测试包范围
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      version_only: ${{ steps.gate.outputs.version_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/plan.py --version-only >> "$GITHUB_OUTPUT"
+
   macos:
     name: Build and verify macOS ZIP
+    needs: scope
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      (needs.scope.result == 'success' && needs.scope.outputs.version_only == 'false'))
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           # A hotfix based on a release tag must exclude newer main commits.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.commit_sha }}
           persist-credentials: false
       - name: Identify the build
         id: package
         env:
           RELEASE_VERSION: ${{ inputs.package_version }}
-          RELEASE_SHORT_SHA: ${{ inputs.short_sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || inputs.commit_sha }}
         run: |
           set -euo pipefail
           mkdir -p macos-evidence
           sha="$(git rev-parse HEAD)"
+          test "$EXPECTED_SHA" = "$sha"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            version="$(GITHUB_SHA="$sha" EVENT=pull_request REF_TYPE=branch REF_NAME=pr \
-              python3 scripts/ci/release_meta.py | sed -n 's/^version=//p')"
-            test -n "$version"
+            version="$(python3 scripts/ci/release_meta.py --version)"
             filename="bb-$version-macos-${sha:0:12}.zip"
           else
-            test "$RELEASE_SHORT_SHA" = "${sha:0:12}"
             filename="bb-$RELEASE_VERSION-macos.zip"
           fi
           echo "zip=dist/$filename" >> "$GITHUB_OUTPUT"

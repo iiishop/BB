@@ -1,25 +1,52 @@
 # CI/CD
 
-PR 门禁（`ci.yml`，也可复用）、发布打包（`release.yml`）和 Windows 测试包。都用 GitHub 官方 runner，不自建。
+PR 和 main 由 `ci.yml` 检查。全平台打包由 `release.yml` 负责，另有独立的 Windows 和 macOS PR 测试包。各工作流使用 GitHub 官方 runner。
 
 ## 触发条件
 
-| 工作流 | 触发 | 结果 |
+| 事件 | CI | 平台打包与发布 |
 | --- | --- | --- |
-| `ci.yml` | PR（opened / synchronize / reopened / ready_for_review）、push 到 main、手动 | 只跑改动的子系统；三层 QA + 两套 pytest |
-| `release.yml` | push 到 main | 全平台测试构建，文件名含 `.test.<12位SHA>`，artifact 名含 SHA（14 天） |
-| `release.yml` | 打 `v*` tag | 同样的构建，另建 GitHub Release 并附 `SHA256SUMS`，最后回下载校验 |
-| `release.yml` | 手动（包括选择 tag） | 只生成带 SHA 的测试包，绝不发布 |
+| 普通分支 push | 无独立运行 | 无 |
+| 普通 PR（opened / synchronize / reopened / ready_for_review） | 范围与版本检查，以及改动涉及的子系统 | Windows、macOS 沿用各自的 PR 路径过滤 |
+| 纯版本 PR，可伴随发行说明 | 范围与版本、发布策略的标准库回归 | 命中路径的 Windows、macOS 工作流只运行 Linux 范围判断，平台作业跳过 |
+| 版本和代码、依赖等混改 PR | 按普通 PR 计算范围 | 按普通 PR 计算范围 |
+| push 到 main | 全量，包括单架构 Android 构建 | 无 |
+| 手动运行 CI | 全量，包括单架构 Android 构建 | 无 |
+| 手动运行 Release，包括选中 tag | 版本与发布判定，打包内含平台检查 | 全平台测试包留在本次运行的 artifact，版本带 `.test.<12位SHA>` |
+| push 正式 `v*` tag | 同一提交的可复用 CI，Android 检查由打包作业负责 | 全平台安装包，全部作业成功后发布 `SHA256SUMS` 并回下载校验 |
 
-版本号只有一处来源：`client/pubspec.yaml` 的 `version`。打 tag 时如果 tag 名跟它对不上，`meta` 作业直接失败，不会静默发出一版错版本。
+版本与构建号来自 `client/pubspec.yaml` 的 `version`。正式 tag 必须与其中的发布版本匹配。打包作业使用 `meta` 核实的完整提交 SHA 签出源码。上传前和回下载后都会核实远端 tag 指向该提交，并校验固定的十个资产。回下载还校验每个资产的哈希。
 
 ## PR 门禁做什么
 
-`plan` 按依赖关系裁剪 PR 的子系统测试；push/dispatch/tag 则覆盖所有现存子系统。正式发布通过本地 `workflow_call` 调用同一提交的 `ci.yml`，Release job 必须等待它成功；不轮询另一个可能不存在的 CI。main 测试包不重复调用 CI。新增标准库发布策略回归复用 plan 的既有测试入口。
+`plan` 使用 PR 事件提供的完整 base/head SHA，检查 PR 的净 diff 与 GitHub 合并提交。两个 diff 都须证明 `client/pubspec.yaml` 的同一个 `version` 值是唯一修改，允许同时修改 `docs/RELEASE-NOTES.md` 或 `client/CHANGELOG.md`。预发行标识的每个点分段都须非空，版本的三个数字须适合 Dart 整数。构建号须为正整数，并为 Flutter 的 x86_64 APK 分包预留 4,000 的偏移，因此上限为 2,147,479,647。依赖、锁文件、assets、共享契约及 CI 脚本等改动按普通 PR 判断。版本快路径无法确认时走常规范围，合并范围也无法确认时运行全量 CI。
+
+Windows 和 macOS 各自的范围作业只在命中原生 PR 工作流过滤时运行。它们复用同一个标准库脚本，使用 Linux runner，且无需安装 Flutter 或平台依赖。原检查名称保留。截至本次审计，GitHub 的 `main` 没有 required status checks。命中工作流但条件跳过的作业报告 skipped，工作流被路径过滤时不会产生该作业的检查记录。[GitHub required checks 说明](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+正式 Release 依赖同次运行的可复用 CI 和所有打包作业。Android 在正式打包中生成三个 ABI APK 及 AAB，运行 `:app:testUpdateInstaller`，再检查拆分的 arm64 APK 签名及两项 arm64 原生库。构建或校验失败会阻断发布。普通 PR 和 main 继续使用现有单架构检查及验收包。
 
 - **Flutter**（`client/` 存在且改动涉及）：`scripts/run_flutter_tests.sh client`，`QA_REQUIRE_INTEGRATION=1`、`QA_REQUIRE_WIDGET_TESTS=1`，套在 `xvfb-run` 里跑 Linux integration。QA 日志和 `results.tsv` 作为 artifact 上传。
 - **服务端**（`server/`）：`uv sync --frozen` → `uv run pytest -q` → `uv run ruff check .`
 - **DSH 插件**（`dsh-plugin/`）：同上。插件的 `bb-auth-contract` 是 `../server/contract` 的路径依赖，所以 CI 里必须整份 checkout。
+
+范围、事件、SHA 和制品策略回归复用 CI 的 `plan` 作业。纯版本 PR 只执行 `test_plan` 和 `test_release_meta`，常规范围继续执行完整脚本测试。可在隔离环境运行 `uv run --no-project python -m unittest discover -s scripts/ci -p 'test_*.py' -v`。回归使用临时 Git 仓库和制品夹具。
+
+## DEA-558 审计口径
+
+- 墙钟取工作流从创建到结束的时间，累计 runner 分钟取作业开始到结束的时长总和。两个并行工作流的墙钟取较长的一条。
+- 同一次历史 main push，CI 用时 **8m33s 墙钟 / 24.43 runner 分钟**，测试包用时 **11m10s 墙钟 / 22.93 runner 分钟**。移除独立测试包工作流后，该次样本的反事实估算是 **2m37s 墙钟**和 **22.93 runner 分钟**减少。审计样本累计 runner 分钟中位数为 **19.6**。[历史 CI](https://github.com/iiishop/BB/actions/runs/46293036651) · [历史测试包](https://github.com/iiishop/BB/actions/runs/46293036692)
+- 历史 `v0.4.5` 用时 **10m28s 墙钟 / 46.37 runner 分钟**。单架构 Android CI 作业用时 **6m58s**，近期审计值为 **6.9 runner 分钟**。净收益需扣除移入正式打包的测试与 arm64 检查，并由候选在目标 runner 实测墙钟及累计耗时。[历史正式 tag](https://github.com/iiishop/BB/actions/runs/46353109349)
+
+服务端基线在本地 Arch Linux x86_64、Python 3.13.15 和锁定依赖下用 `uv run --locked pytest -q --durations=30` 跑完 669 例，墙钟 **571.97s**。历史 CI 的 JUnit 记录 **467.83s**，其中联邦离线恢复用例 **40.59s**，本地同一用例 **41.13s**。联邦恢复和部署回滚用例仍走真实进程与状态收敛。
+
+锁等待优化用 `pytest -q tests/test_storage_locks.py -k 'commit_busy or transient_message' --durations=0`，在同一环境交替运行基线与候选各八次，比较 pytest call 时长中位数。
+
+| 用例 | 基线 | 候选 | 同步条件 |
+| --- | ---: | ---: | --- |
+| `test_commit_busy_retries_same_body_and_expiry_rolls_back` | 0.22s | 0.17s | SQLite trace 到达 COMMIT |
+| `test_transient_message_lock_and_unknown_response_replay` | 1.02s | 0.88s | 八个请求到达写事务边界 |
+
+Flutter 普通测试在 Linux x86_64、Flutter 3.47.9 / Dart 3.13.7 下使用默认并发和 `flutter test --reporter json` 测量。全套单轮墙钟从 **228.752s** 降到 **214.543s**，两轮均为 1,316 通过和 35 个既有 opt-in 跳过。Space 草稿文件用测试时钟触发真实防抖，三轮墙钟中位数 **8.366s → 5.962s**。A7 通知分页等待可见控件和请求阻塞点，四例单轮 **36.556s → 31.884s**。GitHub Actions 上的候选耗时需在目标 runner 单独测量。[Flutter 测量提交](https://github.com/iiishop/BB/commit/4133708ed80f703db50a01d599bbf6270fe02fc0)
 
 ## 发布产物
 
@@ -91,5 +118,5 @@ Windows 作业在打包后从实际 ZIP 提取 `bb_updater.exe`，执行
 `python -m unittest discover -s scripts/ci -p test_windows_updater.py -v`
 （`BB_UPDATER_PACKAGE_DIR=dist`）。不新增 job、不重复安装 Flutter/FFmpeg。
 这组测试在非 Windows 明确 skip；本机未测原生耗时，不承诺成本节省。
-Android 现有 arm64 构建作业上传可安装 artifact，供缺设备时交付用户。
+普通 CI 的 Android arm64 构建作业上传可安装 artifact，正式 tag 的 arm64 安装包由 Android 打包作业上传。
 机制、事务崩溃窗口与人工恢复入口见 `client/docs/dea479-update-mechanism.md`。

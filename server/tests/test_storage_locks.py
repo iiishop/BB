@@ -147,9 +147,13 @@ def test_commit_busy_retries_same_body_and_expiry_rolls_back(tmp_path, monkeypat
     original = storage._lock_statement
 
     def boundary(db, statement):
-        if statement == "COMMIT":
-            entered.set()
-        return original(db, statement)
+        if statement != "COMMIT":
+            return original(db, statement)
+        db.set_trace_callback(lambda _sql: entered.set())
+        try:
+            return original(db, statement)
+        finally:
+            db.set_trace_callback(None)
 
     monkeypatch.setattr(storage, "_lock_statement", boundary)
     calls = []
@@ -165,7 +169,6 @@ def test_commit_busy_retries_same_body_and_expiry_rolls_back(tmp_path, monkeypat
         future = pool.submit(write)
         assert entered.wait(3)
         # Reader holds SHARED, writer owns RESERVED: COMMIT must wait.
-        time.sleep(0.05)
         assert not future.done()
         release()
         future.result(timeout=3)
@@ -182,7 +185,7 @@ def test_commit_busy_retries_same_body_and_expiry_rolls_back(tmp_path, monkeypat
         assert db.execute("SELECT username FROM users").fetchall() == [("test",)]
 
 
-def test_transient_message_lock_and_unknown_response_replay(tmp_path):
+def test_transient_message_lock_and_unknown_response_replay(tmp_path, monkeypatch):
     path = tmp_path / "db"
     with TestClient(create_app(path, maintenance_interval=60)) as api:
         _, headers = login(api)
@@ -192,12 +195,26 @@ def test_transient_message_lock_and_unknown_response_replay(tmp_path):
             "client_nonce": "one-operation",
             "content": [{"type": "text", "text": "one message"}],
         }
-        with external_lock(path) as release, ThreadPoolExecutor(8) as pool:
+        requests = 8
+        writers = threading.Barrier(requests + 1)
+        original = storage._lock_statement
+
+        def boundary(db, statement):
+            if statement == "BEGIN IMMEDIATE":
+                writers.wait(timeout=3)
+            return original(db, statement)
+
+        with (
+            external_lock(path) as release,
+            ThreadPoolExecutor(requests) as pool,
+            monkeypatch.context() as locks,
+        ):
+            locks.setattr(storage, "_lock_statement", boundary)
             futures = [
                 pool.submit(api.post, "/messages", headers=headers, json=payload)
-                for _ in range(8)
+                for _ in range(requests)
             ]
-            time.sleep(0.1)
+            writers.wait(timeout=3)
             release()
             replies = [future.result(timeout=5) for future in futures]
         assert all(

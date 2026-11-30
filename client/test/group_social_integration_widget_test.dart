@@ -1600,7 +1600,11 @@ void main() {
 
       // Navigate to Notifications ("全部" page 1) and scroll to loadMoreKey.
       await tester.tap(find.byKey(HomeView.navNotificationsKey));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => find.byKey(NotificationCenter.loadMoreKey).evaluate().isNotEmpty,
+        reason: 'notification pagination control',
+      );
       final Finder scrollable = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(
         find.byKey(NotificationCenter.loadMoreKey),
@@ -1616,7 +1620,11 @@ void main() {
       server.holdNoticeRefresh = Completer<void>();
       server.notificationEventPending = true;
       await tester.pump(const Duration(seconds: 3));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => server.noticeRefreshHeldStarted,
+        reason: 'held first-page notification refresh',
+      );
       expect(server.noticeRefreshHeldStarted, isTrue);
 
       await tester.tap(find.byKey(NotificationCenter.loadMoreKey));
@@ -1654,7 +1662,11 @@ void main() {
       await pumpHome(tester, size: const Size(1280, 900));
 
       await tester.tap(find.byKey(HomeView.navNotificationsKey));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => find.byKey(NotificationCenter.loadMoreKey).evaluate().isNotEmpty,
+        reason: 'notification pagination control',
+      );
       final Finder scrollable = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(
         find.byKey(NotificationCenter.loadMoreKey),
@@ -1671,11 +1683,19 @@ void main() {
       server.holdNoticeLoadMore = Completer<void>();
       server.notificationEventPending = true;
       await tester.pump(const Duration(seconds: 3));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => server.noticeRefreshHeldStarted,
+        reason: 'held first-page notification refresh',
+      );
       expect(server.noticeRefreshHeldStarted, isTrue);
 
       await tester.tap(find.byKey(NotificationCenter.loadMoreKey));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => server.noticeLoadMoreHeldStarted,
+        reason: 'held second-page notification load',
+      );
       expect(server.noticeLoadMoreHeldStarted, isTrue);
 
       // Release refresh FIRST while loadMore is still in flight.
@@ -1722,7 +1742,11 @@ void main() {
       // Open Notifications -> "全部", scroll to loadMoreKey and click it while
       // pre-dissolve page 2 response stalls.
       await tester.tap(find.byKey(HomeView.navNotificationsKey));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => find.byKey(NotificationCenter.loadMoreKey).evaluate().isNotEmpty,
+        reason: 'notification pagination control',
+      );
       final Finder scrollable = find.byType(Scrollable).last;
       await tester.scrollUntilVisible(
         find.byKey(NotificationCenter.loadMoreKey),
@@ -1734,7 +1758,11 @@ void main() {
       final Completer<void> stalledOldPage2 = Completer<void>();
       server.holdNoticeLoadMore = stalledOldPage2;
       await tester.tap(find.byKey(NotificationCenter.loadMoreKey));
-      await _settle(tester);
+      await _waitFor(
+        tester,
+        () => server.noticeLoadMoreHeldStarted,
+        reason: 'held second-page notification load',
+      );
       expect(server.noticeLoadMoreHeldStarted, isTrue);
 
       // Simulate group dissolution: page 1 keeps the SAME next_cursor while
