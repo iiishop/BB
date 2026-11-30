@@ -25,6 +25,13 @@ codesign --verify --deep --strict "$installed_app"
 size="$(stat -f %z "$zip")"
 digest="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
 
+(
+  cd client
+  BB_MACOS_UPDATE_FIXTURE="$work/test-updater" BB_MACOS_UPDATE_CACHE_BASE="$work/Caches" \
+    BB_MACOS_UPDATE_ZIP="$zip" BB_MACOS_UPDATE_VERSION="$new_version" \
+    flutter test --no-pub tool/macos_update_download_test.dart
+)
+
 reject() {
   local reason="$1"
   shift

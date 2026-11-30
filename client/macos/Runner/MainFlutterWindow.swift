@@ -67,6 +67,12 @@ class MainFlutterWindow: NSWindow {
           "architecture": architecture, "version": version, "buildNumber": buildNumber,
         ]
         result(info)
+      case "cacheDirectory":
+        do {
+          result(try MacosUpdate.cacheDirectory().path)
+        } catch {
+          result(Self.updateError(error.localizedDescription))
+        }
       case "install":
         guard let self else {
           result(Self.updateError("更新窗口已关闭，请重新打开 BB 后重试。"))
@@ -86,26 +92,11 @@ class MainFlutterWindow: NSWindow {
       result(Self.updateError("已有 macOS 更新正在安装。"))
       return
     }
-    guard let args = rawArguments as? [String: Any],
-      let path = args["archive"] as? String, path.hasPrefix("/"),
-      let size = args["size"] as? Int, size > 0,
-      let sha256 = args["sha256"] as? String,
-      sha256.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil,
-      let version = args["version"] as? String,
-      version.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil,
-      let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-    else {
-      result(Self.updateError("macOS 更新包元数据不正确。"))
-      return
-    }
-    let archive = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-    let downloadStage = archive.deletingLastPathComponent()
-    let updateCache = cache.appendingPathComponent("dea479-updates").resolvingSymlinksInPath()
-    guard archive.lastPathComponent == "bb-\(version)-macos.zip",
-      downloadStage.lastPathComponent.hasPrefix("update-"),
-      downloadStage.deletingLastPathComponent().path == updateCache.path
-    else {
-      result(Self.updateError("macOS 更新包不在 BB 的下载暂存目录。"))
+    let update: MacosUpdate
+    do {
+      update = try MacosUpdate.stagedUpdate(rawArguments, in: MacosUpdate.cacheDirectory())
+    } catch {
+      result(Self.updateError(error.localizedDescription))
       return
     }
 
@@ -117,7 +108,6 @@ class MainFlutterWindow: NSWindow {
       return
     }
     let parent = installedApp.deletingLastPathComponent()
-    let update = MacosUpdate(archive: archive, size: size, sha256: sha256, version: version)
     installingUpdate = true
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
@@ -142,7 +132,7 @@ class MainFlutterWindow: NSWindow {
         let failure: Error?
         do {
           try update.install(over: installedApp, runningVersion: runningVersion)
-          try? FileManager.default.removeItem(at: archive)
+          try? FileManager.default.removeItem(at: update.archive)
           failure = nil
         } catch {
           failure = error

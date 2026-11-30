@@ -14,6 +14,12 @@ class MacosUpdateInstaller implements UpdateInstaller {
   final MethodChannel _channel;
   final Never Function(int) _quit;
 
+  Future<Directory> cacheDirectory() async {
+    final path = await _channel.invokeMethod<String>('cacheDirectory');
+    if (path != null && Directory(path).isAbsolute) return Directory(path);
+    throw StateError('无法读取 BB 的 macOS 更新暂存目录。');
+  }
+
   @override
   Future<UpdatePlatformInfo> platformInfo() async {
     final info = await _channel.invokeMapMethod<String, Object?>(

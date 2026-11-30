@@ -96,10 +96,18 @@ class _UpdateScopeState extends State<UpdateScope> {
       _recovery = widget.recovery;
     } else if (Platform.isAndroid || Platform.isWindows || Platform.isMacOS) {
       try {
-        final Directory cache = await getApplicationCacheDirectory();
-        final Directory directory = Directory(
-          '${cache.path}${Platform.pathSeparator}dea479-updates',
-        );
+        final macosInstaller = Platform.isMacOS
+            ? const MacosUpdateInstaller()
+            : null;
+        final Directory directory;
+        if (macosInstaller != null) {
+          directory = await macosInstaller.cacheDirectory();
+        } else {
+          final Directory cache = await getApplicationCacheDirectory();
+          directory = Directory(
+            '${cache.path}${Platform.pathSeparator}dea479-updates',
+          );
+        }
         if (Platform.isAndroid) {
           final AndroidUpdateInstaller installer = AndroidUpdateInstaller(
             cacheDirectory: directory,
@@ -113,10 +121,7 @@ class _UpdateScopeState extends State<UpdateScope> {
         }
         _controller = ReleaseUpdateController(
           installer:
-              _androidInstaller ??
-              (Platform.isMacOS
-                  ? const MacosUpdateInstaller()
-                  : WindowsUpdateInstaller()),
+              _androidInstaller ?? macosInstaller ?? WindowsUpdateInstaller(),
           cacheDirectory: directory,
           lanePreference: await DownloadLanePreference.load(
             await getApplicationSupportDirectory(),

@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - 'client/macos/**'
+      - 'client/lib/ui/updates/update_scope.dart'
+      - 'client/lib/updates/macos_update_installer.dart'
+      - 'client/lib/updates/release_*.dart'
+      - 'client/lib/updates/update_contract.dart'
+      - 'client/test/support/release_test_support.dart'
+      - 'client/tool/macos_update_download_test.dart'
       - 'client/pubspec.*'
       - '.github/workflows/macos-package.yml'
       - '.github/workflows/release.yml'

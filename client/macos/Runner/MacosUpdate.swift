@@ -19,6 +19,39 @@ struct MacosUpdate {
   let sha256: String
   let version: String
 
+  static func cacheDirectory(
+    in caches: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+  ) throws -> URL {
+    guard let caches else {
+      throw MacosUpdateError("无法读取 BB 的 macOS 更新暂存目录。")
+    }
+    return caches.appendingPathComponent(bundleIdentifier, isDirectory: true)
+      .appendingPathComponent("dea479-updates", isDirectory: true)
+      .resolvingSymlinksInPath()
+  }
+
+  static func stagedUpdate(_ rawArguments: Any?, in cacheDirectory: URL) throws -> MacosUpdate {
+    guard let args = rawArguments as? [String: Any],
+      let path = args["archive"] as? String, path.hasPrefix("/"),
+      let size = args["size"] as? Int, size > 0,
+      let sha256 = args["sha256"] as? String,
+      sha256.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil,
+      let version = args["version"] as? String,
+      version.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil
+    else {
+      throw MacosUpdateError("macOS 更新包元数据不正确。")
+    }
+    let archive = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let stage = archive.deletingLastPathComponent()
+    guard archive.lastPathComponent == "bb-\(version)-macos.zip",
+      stage.lastPathComponent.hasPrefix("update-"),
+      stage.deletingLastPathComponent().path == cacheDirectory.path
+    else {
+      throw MacosUpdateError("macOS 更新包不在 BB 的下载暂存目录。")
+    }
+    return MacosUpdate(archive: archive, size: size, sha256: sha256, version: version)
+  }
+
   func install(over installedApp: URL, runningVersion: String) throws {
     let files = FileManager.default
     // Decompress in the process's own temporary area before touching the install directory.

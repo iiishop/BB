@@ -110,6 +110,10 @@ Intel and Apple Silicon. The download and checksum use the existing GitHub
 asset IDs and release manifest. The application bundle identifier remains
 `ai.bb.bbClient`.
 
+The macOS runner provides the app-specific update cache directory to Flutter
+and checks staged ZIP paths against the same directory before showing the
+folder picker.
+
 After the user selects Install, the App Sandbox folder picker grants access to
 the directory containing the running bundle. The updater rehashes a private
 copy, extracts into the app's temporary directory, and stages the complete new
@@ -129,7 +133,10 @@ request access again when the app's signing requirement changes across versions.
 The existing macOS package job exercises the native transaction with its ZIP
 and an isolated, older bundle fixture. The test covers incorrect hashes,
 version mismatches, invalid signatures, and preservation of sibling data
-and the older bundle. Dialog authorization and app container access across
+and the older bundle. It also serves the ZIP over loopback to the actual
+Flutter downloader and passes the resulting path to the native staging check,
+which accepts it and rejects outside paths and symlink escapes.
+Dialog authorization and app container access across
 the first launch of the replacement are macOS device checks.
 
 ## Verification and outstanding integration
