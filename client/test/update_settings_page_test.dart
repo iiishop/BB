@@ -3,7 +3,21 @@ import 'package:bb_client/ui/updates/update_settings_page.dart';
 import 'package:bb_client/ui/updates/update_ui_state.dart';
 import 'package:bb_client/updates/android_update_installer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+final String _longNotes = <String>[
+  '## BB 0.4.4',
+  for (int i = 0; i < 55; i++) '- 本次更新第 $i 项：聊天支持发送文件，超长文本会转为待发送附件。',
+  '### 测试与验证',
+  '```text',
+  '## BB 0.4.0',
+  '```',
+  '## BB 0.4.3',
+  '- 旧版说明：支持从局域网访问管理后台。',
+  '## BB 0.4.2',
+  '- 旧版说明：新增跨服互联。',
+].join('\r\n');
 
 void main() {
   Future<void> pumpPage(
@@ -11,17 +25,23 @@ void main() {
     UpdateUiState state, {
     VoidCallback? onCheck,
     VoidCallback? onDownload,
+    VoidCallback? onInstall,
     VoidCallback? onCancelDownload,
     VoidCallback? onRetry,
     VoidCallback? onOpenInstallPermissionSettings,
     VoidCallback? onResumeSystemInstaller,
     VoidCallback? onReviewPendingWork,
     Size size = const Size(390, 844),
+    double bottomInset = 0,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
+    tester.view.padding = FakeViewPadding(bottom: bottomInset);
+    tester.view.viewPadding = FakeViewPadding(bottom: bottomInset);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(),
@@ -29,6 +49,7 @@ void main() {
           state: state,
           onCheck: onCheck,
           onDownload: onDownload,
+          onInstall: onInstall,
           onCancelDownload: onCancelDownload,
           onRetry: onRetry,
           onOpenInstallPermissionSettings: onOpenInstallPermissionSettings,
@@ -302,12 +323,214 @@ void main() {
         releaseNotes: '## 更新内容\n- 新增自更新\n',
       ),
       onDownload: () {},
-      size: const Size(1440, 900),
+      size: const Size(1600, 900),
     );
 
     expect(tester.takeException(), isNull);
-    final double width = tester.getSize(find.byType(ListView)).width;
-    expect(width, lessThanOrEqualTo(680));
+    final Rect notes = tester.getRect(find.byType(ListView));
+    expect(notes.width, 680);
+    expect(notes.center.dx, 800);
+  });
+
+  for (final Size size in <Size>[const Size(390, 844), const Size(1600, 900)]) {
+    for (final UpdateUiPhase phase in <UpdateUiPhase>[
+      UpdateUiPhase.ready,
+      UpdateUiPhase.available,
+    ]) {
+      testWidgets('${phase.name} ${size.width.toInt()} 首屏可以直接点击主操作', (
+        WidgetTester tester,
+      ) async {
+        int clicks = 0;
+        await pumpPage(
+          tester,
+          UpdateUiState(
+            currentVersion: '0.4.3+32',
+            latestVersion: '0.4.4',
+            phase: phase,
+            releaseNotes: _longNotes,
+          ),
+          size: size,
+          bottomInset: size.width < 720 ? 26 : 0,
+          onInstall: () => clicks++,
+          onDownload: () => clicks++,
+        );
+        final Finder button = find.byKey(
+          phase == UpdateUiPhase.ready
+              ? UpdateSettingsPage.installButtonKey
+              : UpdateSettingsPage.downloadButtonKey,
+        );
+        final Rect notes = tester.getRect(find.byType(ListView));
+        final Rect action = tester.getRect(button);
+        if (size.width < 720) {
+          expect(action.top, greaterThanOrEqualTo(notes.bottom));
+          expect(action.bottom, lessThanOrEqualTo(size.height - 26));
+        } else {
+          final Rect header = tester.getRect(
+            find.byKey(UpdateSettingsPage.currentVersionKey),
+          );
+          expect(action.bottom, lessThanOrEqualTo(notes.top));
+          expect(action.left, greaterThan(header.right));
+          expect(
+            tester.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar,
+            isNull,
+          );
+        }
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+        expect(clicks, 1);
+      });
+    }
+
+    testWidgets('${size.width.toInt()} 日志独立滚动，历史默认收起并可反复切换', (
+      WidgetTester tester,
+    ) async {
+      await pumpPage(
+        tester,
+        UpdateUiState(
+          currentVersion: '0.4.3+32',
+          latestVersion: '0.4.4',
+          phase: UpdateUiPhase.ready,
+          releaseNotes: _longNotes,
+        ),
+        size: size,
+        onInstall: () {},
+      );
+      final Finder status = find.byKey(UpdateSettingsPage.readyKey);
+      final Finder action = find.byKey(UpdateSettingsPage.installButtonKey);
+      final Finder history = find.text('更早的更新（2）');
+      final Finder olderVersion = find.text('BB 0.4.3');
+      final Finder vertical = find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      );
+      final Rect statusBefore = tester.getRect(status);
+      final Rect actionBefore = tester.getRect(action);
+      expect(find.text('0.4.4 更新说明').hitTestable(), findsOneWidget);
+      expect(history.hitTestable(), findsNothing);
+      expect(olderVersion, findsNothing);
+      await tester.scrollUntilVisible(
+        history.hitTestable(),
+        280,
+        scrollable: vertical,
+      );
+      await tester.pumpAndSettle();
+      expect(history.hitTestable(), findsOneWidget);
+      expect(find.text('## BB 0.4.0'), findsOneWidget);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(olderVersion, findsOneWidget);
+      expect(find.text('BB 0.4.2'), findsOneWidget);
+      expect(tester.getRect(status), statusBefore);
+      expect(tester.getRect(action), actionBefore);
+      expect(action.hitTestable(), findsOneWidget);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(olderVersion, findsNothing);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(olderVersion, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('${size.width.toInt()} 所有阶段均可渲染且保留动作或状态位', (
+      WidgetTester tester,
+    ) async {
+      const Map<UpdateUiPhase, Key> actions = <UpdateUiPhase, Key>{
+        UpdateUiPhase.idle: UpdateSettingsPage.checkButtonKey,
+        UpdateUiPhase.upToDate: UpdateSettingsPage.checkButtonKey,
+        UpdateUiPhase.available: UpdateSettingsPage.downloadButtonKey,
+        UpdateUiPhase.downloading: UpdateSettingsPage.cancelButtonKey,
+        UpdateUiPhase.ready: UpdateSettingsPage.installButtonKey,
+        UpdateUiPhase.permissionRequired:
+            UpdateSettingsPage.permissionButtonKey,
+        UpdateUiPhase.installing: UpdateSettingsPage.resumeInstallerButtonKey,
+        UpdateUiPhase.installed: UpdateSettingsPage.checkButtonKey,
+        UpdateUiPhase.failed: UpdateSettingsPage.retryButtonKey,
+        UpdateUiPhase.blocked: UpdateSettingsPage.reviewPendingButtonKey,
+      };
+      const Map<UpdateUiPhase, String> statuses = <UpdateUiPhase, String>{
+        UpdateUiPhase.checking: '正在后台检查，这不会阻塞登录、聊天或收发消息。',
+        UpdateUiPhase.verifying: '校验通过后才会出现安装入口。',
+        UpdateUiPhase.unsupported: '首批仅支持 Windows 和 Android。其他平台请按发布页说明手动安装。',
+      };
+      for (final UpdateUiPhase phase in UpdateUiPhase.values) {
+        await pumpPage(
+          tester,
+          UpdateUiState(
+            currentVersion: '0.4.3+32',
+            latestVersion: '0.4.4',
+            phase: phase,
+            releaseNotes: _longNotes,
+          ),
+          size: size,
+          onCheck: () {},
+          onDownload: () {},
+          onInstall: () {},
+          onCancelDownload: () {},
+          onRetry: () {},
+          onOpenInstallPermissionSettings: () {},
+          onResumeSystemInstaller: () {},
+          onReviewPendingWork: () {},
+        );
+        expect(tester.takeException(), isNull, reason: phase.name);
+        final Key? key = actions[phase];
+        final Finder slot = key == null
+            ? find.text(statuses[phase]!)
+            : find.byKey(key);
+        final Rect notes = tester.getRect(find.byType(ListView));
+        final Rect rect = tester.getRect(slot);
+        if (size.width < 720) {
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(notes.bottom),
+            reason: phase.name,
+          );
+        } else {
+          expect(rect.bottom, lessThanOrEqualTo(notes.top), reason: phase.name);
+        }
+        if (key != null) expect(slot.hitTestable(), findsOneWidget);
+        if (phase == UpdateUiPhase.permissionRequired) {
+          final Finder retryInstall = find.byKey(
+            UpdateSettingsPage.installButtonKey,
+          );
+          expect(retryInstall.hitTestable(), findsOneWidget);
+          expect(tester.getTopLeft(retryInstall).dy, greaterThan(rect.bottom));
+        }
+      }
+    });
+  }
+
+  testWidgets('窗口达到 720 即切换到顶部动作，支持键盘触发', (WidgetTester tester) async {
+    int installs = 0;
+    await pumpPage(
+      tester,
+      const UpdateUiState(
+        currentVersion: '0.4.3',
+        latestVersion: '0.4.4',
+        phase: UpdateUiPhase.ready,
+      ),
+      size: const Size(719, 844),
+      onInstall: () => installs++,
+    );
+    final Finder page = find.byType(Scaffold);
+    final Finder notes = find.byType(ListView);
+    final Finder action = find.byKey(UpdateSettingsPage.installButtonKey);
+    expect(tester.widget<Scaffold>(page).bottomNavigationBar, isNotNull);
+    expect(
+      tester.getTopLeft(action).dy,
+      greaterThan(tester.getBottomLeft(notes).dy),
+    );
+    tester.view.physicalSize = const Size(720, 844);
+    await tester.pump();
+    expect(tester.widget<Scaffold>(page).bottomNavigationBar, isNull);
+    expect(tester.getSize(notes).width, 680);
+    expect(
+      tester.getBottomLeft(action).dy,
+      lessThan(tester.getTopLeft(notes).dy),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(installs, 1);
   });
 
   testWidgets('每个安装拒绝原因都有针对性的用户文案', (WidgetTester tester) async {

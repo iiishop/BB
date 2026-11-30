@@ -78,620 +78,383 @@ class UpdateSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return Scaffold(
-      backgroundColor: AppColors.paper,
-      appBar: AppBar(
-        backgroundColor: AppColors.paper,
-        surfaceTintColor: Colors.transparent,
-        title: Text('设置', style: text.titleMedium),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.md,
-                AppSpacing.lg,
-                AppSpacing.xl,
-              ),
-              children: <Widget>[
-                Text(
-                  '软件更新',
-                  style: text.labelSmall?.copyWith(
-                    color: AppColors.accentDeep,
-                    letterSpacing: 1.4,
-                  ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool compact = constraints.maxWidth < 720;
+        final TextTheme text = Theme.of(context).textTheme;
+        final Widget info = _versionInfo(text);
+        final Widget actions = _actionArea(text, compact: compact);
+        return Scaffold(
+          backgroundColor: AppColors.paper,
+          appBar: AppBar(
+            backgroundColor: AppColors.paper,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            title: Text('设置', style: text.titleMedium),
+          ),
+          body: SafeArea(
+            top: false,
+            bottom: !compact,
+            minimum: compact
+                ? const EdgeInsets.symmetric(horizontal: AppSpacing.lg)
+                : EdgeInsets.zero,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        top: AppSpacing.xs,
+                        bottom: AppSpacing.sm,
+                      ),
+                      child: compact
+                          ? info
+                          : Container(
+                              padding: const EdgeInsets.all(AppSpacing.md),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.card,
+                                ),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Expanded(child: info),
+                                  const SizedBox(width: AppSpacing.lg),
+                                  SizedBox(width: 236, child: actions),
+                                ],
+                              ),
+                            ),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.only(
+                          top: AppSpacing.xs,
+                          bottom: AppSpacing.lg,
+                        ),
+                        children: <Widget>[
+                          if (state.releaseNotes.trim().isNotEmpty ||
+                              state.phase == UpdateUiPhase.available ||
+                              state.phase == UpdateUiPhase.ready)
+                            ReleaseNotesView(
+                              key: ValueKey(state.latestVersion),
+                              body: state.releaseNotes,
+                              releaseVersion: state.latestVersion,
+                              onOpenLink: onOpenLink,
+                            ),
+                          ?laneSelector,
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: AppSpacing.xs),
-                Text('BB 客户端', key: currentVersionKey, style: text.titleLarge),
-                const SizedBox(height: AppSpacing.xs),
-                Text('当前版本 ${state.currentVersion}', style: text.bodySmall),
-                const SizedBox(height: AppSpacing.md),
-                _body(context),
-                ?laneSelector,
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+          bottomNavigationBar: compact
+              ? DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: AppColors.navShelf,
+                    border: Border(
+                      top: BorderSide(color: AppColors.navShelfBorder),
+                    ),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.sm + AppSpacing.xs,
+                      ),
+                      child: actions,
+                    ),
+                  ),
+                )
+              : null,
+        );
+      },
     );
   }
 
-  Widget _body(BuildContext context) {
-    return switch (state.phase) {
-      UpdateUiPhase.idle => _Idle(onCheck: onCheck),
-      UpdateUiPhase.checking => const _Checking(),
-      UpdateUiPhase.upToDate => _UpToDate(onCheck: onCheck),
-      UpdateUiPhase.available => _Available(
-        state: state,
-        onDownload: onDownload,
-        onOpenLink: onOpenLink,
+  Widget _versionInfo(TextTheme text) {
+    final String? version = state.latestVersion;
+    final (
+      String label,
+      IconData icon,
+      Color color,
+      Key? key,
+    ) = switch (state.phase) {
+      UpdateUiPhase.idle => (
+        '尚未检查更新',
+        Icons.schedule,
+        AppColors.inkMuted,
+        null,
       ),
-      UpdateUiPhase.downloading => _Downloading(
-        state: state,
-        onCancelDownload: onCancelDownload,
+      UpdateUiPhase.checking => (
+        '正在检查更新…',
+        Icons.sync,
+        AppColors.accentDeep,
+        null,
       ),
-      UpdateUiPhase.verifying => _Verifying(state: state),
-      UpdateUiPhase.ready => _Ready(
-        state: state,
-        onInstall: onInstall,
-        onOpenLink: onOpenLink,
+      UpdateUiPhase.upToDate => (
+        '已是最新版本',
+        Icons.check_circle_outline,
+        AppColors.success,
+        upToDateKey,
       ),
-      UpdateUiPhase.permissionRequired => _PermissionRequired(
-        onOpenInstallPermissionSettings: onOpenInstallPermissionSettings,
-        onInstall: onInstall,
+      UpdateUiPhase.available => (
+        version == null || version.isEmpty ? '发现新版本' : '发现新版本 $version',
+        Icons.system_update_alt,
+        AppColors.accentDeep,
+        latestVersionKey,
       ),
-      UpdateUiPhase.installing => _Installing(
-        state: state,
-        onResumeSystemInstaller: onResumeSystemInstaller,
+      UpdateUiPhase.downloading => (
+        version == null ? '正在下载更新…' : '正在下载 $version…',
+        Icons.download_rounded,
+        AppColors.accentDeep,
+        null,
       ),
-      UpdateUiPhase.installed => _Installed(state: state, onCheck: onCheck),
-      UpdateUiPhase.failed => _Failed(state: state, onRetry: onRetry),
-      UpdateUiPhase.blocked => _Blocked(
-        state: state,
-        onReviewPendingWork: onReviewPendingWork,
+      UpdateUiPhase.verifying => (
+        '正在校验下载完整性…',
+        Icons.sync,
+        AppColors.accentDeep,
+        null,
       ),
-      UpdateUiPhase.unsupported => const _Unsupported(),
+      UpdateUiPhase.ready => (
+        version == null ? '更新已下载并通过校验' : '$version 已下载并通过校验',
+        Icons.verified_outlined,
+        AppColors.success,
+        readyKey,
+      ),
+      UpdateUiPhase.permissionRequired => (
+        '需要允许 BB 安装应用',
+        Icons.shield_outlined,
+        AppColors.warning,
+        null,
+      ),
+      UpdateUiPhase.installing => (
+        '等待系统安装确认',
+        Icons.system_update_alt,
+        AppColors.accentDeep,
+        null,
+      ),
+      UpdateUiPhase.installed => (
+        version == null ? '更新已安装' : '已安装 $version',
+        Icons.check_circle_outline,
+        AppColors.success,
+        installedKey,
+      ),
+      UpdateUiPhase.failed => (
+        '更新未完成',
+        Icons.error_outline,
+        AppColors.danger,
+        null,
+      ),
+      UpdateUiPhase.blocked => (
+        '暂时不能安装更新',
+        Icons.pause_circle_outline,
+        AppColors.warning,
+        blockedKey,
+      ),
+      UpdateUiPhase.unsupported => (
+        '当前平台暂不支持应用内更新',
+        Icons.info_outline,
+        AppColors.inkMuted,
+        unsupportedKey,
+      ),
     };
-  }
-}
-
-class _Idle extends StatelessWidget {
-  const _Idle({this.onCheck});
-
-  final VoidCallback? onCheck;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
+    final List<Widget> details = _statusDetails(text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          '每次启动会在后台检查一次更新；有新版本时这里会显示版本号和原始更新说明。'
-          '手动检查不会中断聊天，也不会自动下载或退出应用。',
-          style: text.bodyMedium,
+          '软件更新',
+          style: text.labelSmall?.copyWith(color: AppColors.accentDeep),
         ),
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: AppSpacing.xs),
+        Text('BB 客户端', key: currentVersionKey, style: text.titleLarge),
+        Text('当前版本 ${state.currentVersion}', style: text.bodySmall),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xs),
+        Semantics(
+          liveRegion: true,
+          child: Row(
+            key: key,
+            children: <Widget>[
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  style: text.titleMedium?.copyWith(color: color),
+                ),
+              ),
+            ],
+          ),
+        ),
+        for (final Widget detail in details) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          detail,
+        ],
+        if (state.phase == UpdateUiPhase.checking ||
+            state.phase == UpdateUiPhase.verifying) ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          const LinearProgressIndicator(minHeight: 3),
+        ],
+        if (state.phase == UpdateUiPhase.downloading) ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          LinearProgressIndicator(
+            key: progressKey,
+            value: state.downloadProgress,
+            minHeight: 4,
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _statusDetails(TextTheme text) {
+    final String? detail = switch (state.phase) {
+      UpdateUiPhase.idle => '每次启动会在后台检查一次更新；有新版本时这里会显示版本号和原始更新说明。',
+      UpdateUiPhase.upToDate => '同版本或更旧的版本不会提示，也不会降级。',
+      UpdateUiPhase.downloading =>
+        state.downloadProgress == null
+            ? _formatBytes(state.receivedBytes)
+            : '${_formatBytes(state.receivedBytes)} / '
+                  '${_formatBytes(state.totalBytes!)}',
+      UpdateUiPhase.ready =>
+        state.receivedBytes > 0
+            ? '${_formatBytes(state.receivedBytes)} · SHA-256 已核对'
+            : null,
+      UpdateUiPhase.permissionRequired =>
+        'Android 要求在此来源安装应用前由你授予“安装未知应用”权限。'
+            '授权后回到这里点击“重试安装”；取消该授权不会安装任何东西。',
+      UpdateUiPhase.installing =>
+        '已在系统安装界面中打开 ${state.latestVersion ?? '更新包'}。'
+            '安装由系统完成，BB 不会静默安装，也不会卸载当前应用；'
+            '取消安装时旧版本保持可用。',
+      UpdateUiPhase.installed => '重新打开应用后运行的就是新版本。',
+      UpdateUiPhase.failed => state.errorMessage ?? '发生了未知错误，请稍后重试。',
+      UpdateUiPhase.blocked =>
+        state.blockedReason ??
+            '还有未完成的草稿或正在进行的发送/上传。安装前需要先处理它们，'
+                '更新不会自行丢弃或替你取消这些操作。',
+      _ => null,
+    };
+    return <Widget>[
+      if (detail != null)
+        Text(
+          detail,
+          key: state.phase == UpdateUiPhase.failed ? errorKey : null,
+          style: text.bodySmall,
+        ),
+      if (state.phase == UpdateUiPhase.blocked)
+        Text('更新包已下载并通过校验，处理完成后即可继续安装。', style: text.bodySmall),
+    ];
+  }
+
+  Widget _actionArea(TextTheme text, {required bool compact}) {
+    final List<Widget> buttons = switch (state.phase) {
+      UpdateUiPhase.idle => <Widget>[
         FilledButton(
-          key: UpdateSettingsPage.checkButtonKey,
+          key: checkButtonKey,
           onPressed: onCheck,
           child: const Text('检查更新'),
         ),
       ],
-    );
-  }
-}
-
-class _Checking extends StatelessWidget {
-  const _Checking();
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      children: <Widget>[
-        const LinearProgressIndicator(minHeight: 3),
-        const SizedBox(height: AppSpacing.sm),
-        Text('正在检查更新…', style: text.bodyMedium),
-        const SizedBox(height: AppSpacing.xs),
-        Text('这不会阻塞登录、聊天或收发消息。', style: text.bodySmall),
-      ],
-    );
-  }
-}
-
-class _UpToDate extends StatelessWidget {
-  const _UpToDate({this.onCheck});
-
-  final VoidCallback? onCheck;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      children: <Widget>[
-        Row(
-          key: UpdateSettingsPage.upToDateKey,
-          children: <Widget>[
-            const Icon(
-              Icons.check_circle_outline,
-              color: AppColors.success,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(child: Text('已是最新版本', style: text.titleMedium)),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text('同版本或更旧的版本不会提示，也不会降级。', style: text.bodySmall),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.upToDate || UpdateUiPhase.installed => <Widget>[
         OutlinedButton(
-          key: UpdateSettingsPage.checkButtonKey,
+          key: checkButtonKey,
           onPressed: onCheck,
           child: const Text('重新检查'),
         ),
       ],
-    );
-  }
-}
-
-class _ReleaseBody extends StatelessWidget {
-  const _ReleaseBody({required this.state, this.onOpenLink});
-
-  final UpdateUiState state;
-  final void Function(String url)? onOpenLink;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: ReleaseNotesView(body: state.releaseNotes, onOpenLink: onOpenLink),
-    );
-  }
-}
-
-class _Available extends StatelessWidget {
-  const _Available({required this.state, this.onDownload, this.onOpenLink});
-
-  final UpdateUiState state;
-  final VoidCallback? onDownload;
-  final void Function(String url)? onOpenLink;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    final String version = state.latestVersion ?? '';
-    return _Panel(
-      highlight: true,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Icon(
-              Icons.system_update_alt,
-              color: AppColors.accent,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                version.isEmpty ? '发现新版本' : '发现新版本 $version',
-                key: UpdateSettingsPage.latestVersionKey,
-                style: text.titleMedium?.copyWith(
-                  color: AppColors.accentDeep,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text('更新说明来自该 Release 的原始正文，未经过改写。', style: text.bodySmall),
-        const SizedBox(height: AppSpacing.sm),
-        _ReleaseBody(state: state, onOpenLink: onOpenLink),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.available => <Widget>[
         FilledButton.icon(
-          key: UpdateSettingsPage.downloadButtonKey,
+          key: downloadButtonKey,
           onPressed: onDownload,
           icon: const Icon(Icons.download_rounded, size: 18),
           label: const Text('下载更新'),
         ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('下载完成并校验通过后才会出现安装按钮；不会静默下载或自动退出。', style: text.bodySmall),
       ],
-    );
-  }
-}
-
-class _Downloading extends StatelessWidget {
-  const _Downloading({required this.state, this.onCancelDownload});
-
-  final UpdateUiState state;
-  final VoidCallback? onCancelDownload;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    final double? progress = state.downloadProgress;
-    return _Panel(
-      children: <Widget>[
-        Text(
-          state.latestVersion == null
-              ? '正在下载更新…'
-              : '正在下载 ${state.latestVersion}…',
-          style: text.titleMedium,
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        LinearProgressIndicator(
-          key: UpdateSettingsPage.progressKey,
-          value: progress,
-          minHeight: 4,
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(
-          progress == null
-              ? _formatBytes(state.receivedBytes)
-              : '${_formatBytes(state.receivedBytes)} / '
-                    '${_formatBytes(state.totalBytes ?? 0)}',
-          style: text.bodySmall,
-        ),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.downloading => <Widget>[
         OutlinedButton(
-          key: UpdateSettingsPage.cancelButtonKey,
+          key: cancelButtonKey,
           onPressed: onCancelDownload,
           child: const Text('取消下载'),
         ),
       ],
-    );
-  }
-}
-
-class _Verifying extends StatelessWidget {
-  const _Verifying({required this.state});
-
-  final UpdateUiState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      children: <Widget>[
-        const LinearProgressIndicator(minHeight: 3),
-        const SizedBox(height: AppSpacing.sm),
-        Text('正在校验下载完整性…', style: text.titleMedium),
-        const SizedBox(height: AppSpacing.xs),
-        Text('校验和缺失或不匹配时不会出现安装入口。', style: text.bodySmall),
-      ],
-    );
-  }
-}
-
-class _Ready extends StatelessWidget {
-  const _Ready({required this.state, this.onInstall, this.onOpenLink});
-
-  final UpdateUiState state;
-  final VoidCallback? onInstall;
-  final void Function(String url)? onOpenLink;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      highlight: true,
-      children: <Widget>[
-        Row(
-          key: UpdateSettingsPage.readyKey,
-          children: <Widget>[
-            const Icon(
-              Icons.verified_outlined,
-              color: AppColors.success,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                state.latestVersion == null
-                    ? '更新已下载并通过校验'
-                    : '${state.latestVersion} 已下载并通过校验',
-                style: text.titleMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        _ReleaseBody(state: state, onOpenLink: onOpenLink),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.ready => <Widget>[
         FilledButton.icon(
-          key: UpdateSettingsPage.installButtonKey,
+          key: installButtonKey,
           onPressed: onInstall,
           icon: const Icon(Icons.system_update, size: 18),
           label: const Text('安装更新'),
         ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('安装由系统安装界面完成；BB 不会静默安装，也不会卸载当前应用。', style: text.bodySmall),
       ],
-    );
-  }
-}
-
-class _PermissionRequired extends StatelessWidget {
-  const _PermissionRequired({
-    this.onOpenInstallPermissionSettings,
-    this.onInstall,
-  });
-
-  final VoidCallback? onOpenInstallPermissionSettings;
-  final VoidCallback? onInstall;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      warning: true,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Icon(
-              Icons.shield_outlined,
-              color: AppColors.warning,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(child: Text('需要允许 BB 安装应用', style: text.titleMedium)),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          'Android 要求在此来源安装应用前由你授予“安装未知应用”权限。'
-          '授权后回到这里点击“重试安装”；取消该授权不会安装任何东西。',
-          style: text.bodyMedium,
-        ),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.permissionRequired => <Widget>[
         FilledButton(
-          key: UpdateSettingsPage.permissionButtonKey,
+          key: permissionButtonKey,
           onPressed: onOpenInstallPermissionSettings,
           child: const Text('打开安装权限设置'),
         ),
-        const SizedBox(height: AppSpacing.sm),
         OutlinedButton(
-          key: UpdateSettingsPage.installButtonKey,
+          key: installButtonKey,
           onPressed: onInstall,
           child: const Text('重试安装'),
         ),
       ],
-    );
-  }
-}
-
-class _Installing extends StatelessWidget {
-  const _Installing({required this.state, this.onResumeSystemInstaller});
-
-  final UpdateUiState state;
-  final VoidCallback? onResumeSystemInstaller;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      children: <Widget>[
-        Text('等待系统安装确认', style: text.titleMedium),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          '已在系统安装界面中打开 '
-          '${state.latestVersion ?? '更新包'}。安装由系统完成，BB 不会静默安装，'
-          '也不会卸载当前应用；取消安装时旧版本保持可用。',
-          style: text.bodyMedium,
-        ),
-        const SizedBox(height: AppSpacing.md),
+      UpdateUiPhase.installing when onResumeSystemInstaller != null => <Widget>[
         OutlinedButton(
-          key: UpdateSettingsPage.resumeInstallerButtonKey,
+          key: resumeInstallerButtonKey,
           onPressed: onResumeSystemInstaller,
           child: const Text('重新打开安装界面'),
         ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('安装完成后重新打开应用即可使用新版本。', style: text.bodySmall),
       ],
-    );
-  }
-}
-
-class _Installed extends StatelessWidget {
-  const _Installed({required this.state, this.onCheck});
-
-  final UpdateUiState state;
-  final VoidCallback? onCheck;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
+      UpdateUiPhase.failed when state.canRetry => <Widget>[
+        FilledButton(
+          key: retryButtonKey,
+          onPressed: onRetry,
+          child: const Text('重试'),
+        ),
+      ],
+      UpdateUiPhase.blocked when onReviewPendingWork != null => <Widget>[
+        FilledButton(
+          key: reviewPendingButtonKey,
+          onPressed: onReviewPendingWork,
+          child: const Text('去处理未完成的操作'),
+        ),
+      ],
+      _ => const <Widget>[],
+    };
+    final String? message = switch (state.phase) {
+      UpdateUiPhase.idle => '手动检查不会中断聊天，也不会自动下载或退出应用。',
+      UpdateUiPhase.checking => '正在后台检查，这不会阻塞登录、聊天或收发消息。',
+      UpdateUiPhase.available => '下载完成并校验通过后才会出现安装按钮；不会静默下载或自动退出。',
+      UpdateUiPhase.downloading => '取消只停止本次下载，不会影响当前正在使用的版本。',
+      UpdateUiPhase.verifying => '校验通过后才会出现安装入口。',
+      UpdateUiPhase.ready => '安装由系统安装界面完成；BB 不会静默安装，也不会卸载当前应用。',
+      UpdateUiPhase.installing => '安装完成后重新打开应用即可使用新版本。',
+      UpdateUiPhase.failed => '当前版本仍可正常使用。',
+      UpdateUiPhase.blocked when buttons.isEmpty => '等待未完成的操作处理完毕。',
+      UpdateUiPhase.unsupported => '首批仅支持 Windows 和 Android。其他平台请按发布页说明手动安装。',
+      _ => null,
+    };
+    final Widget? helper = message == null
+        ? null
+        : Text(message, style: text.bodySmall);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpacing.sm,
       children: <Widget>[
-        Row(
-          key: UpdateSettingsPage.installedKey,
-          children: <Widget>[
-            const Icon(
-              Icons.verified_outlined,
-              color: AppColors.success,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                state.latestVersion == null
-                    ? '更新已安装'
-                    : '已安装 ${state.latestVersion}',
-                style: text.titleMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          '当前运行版本 ${state.currentVersion}。重新打开应用后运行的就是新版本。',
-          style: text.bodySmall,
-        ),
-        const SizedBox(height: AppSpacing.md),
-        OutlinedButton(
-          key: UpdateSettingsPage.checkButtonKey,
-          onPressed: onCheck,
-          child: const Text('重新检查'),
-        ),
+        if (compact && helper != null) helper,
+        ...buttons,
+        if (!compact && helper != null) helper,
       ],
-    );
-  }
-}
-
-class _Failed extends StatelessWidget {
-  const _Failed({required this.state, this.onRetry});
-
-  final UpdateUiState state;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      danger: true,
-      children: <Widget>[
-        Text(
-          '更新未完成',
-          style: text.titleMedium?.copyWith(color: AppColors.danger),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          state.errorMessage ?? '发生了未知错误，请稍后重试。',
-          key: UpdateSettingsPage.errorKey,
-          style: text.bodyMedium,
-        ),
-        if (state.canRetry) ...<Widget>[
-          const SizedBox(height: AppSpacing.md),
-          OutlinedButton(
-            key: UpdateSettingsPage.retryButtonKey,
-            onPressed: onRetry,
-            child: const Text('重试'),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _Blocked extends StatelessWidget {
-  const _Blocked({required this.state, this.onReviewPendingWork});
-
-  final UpdateUiState state;
-  final VoidCallback? onReviewPendingWork;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      warning: true,
-      children: <Widget>[
-        Row(
-          key: UpdateSettingsPage.blockedKey,
-          children: <Widget>[
-            const Icon(
-              Icons.pause_circle_outline,
-              color: AppColors.warning,
-              size: 20,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(child: Text('暂时不能安装更新', style: text.titleMedium)),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          state.blockedReason ??
-              '还有未完成的草稿或正在进行的发送/上传。安装前需要先处理它们，'
-                  '更新不会自行丢弃或替你取消这些操作。',
-          style: text.bodyMedium,
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('更新包已下载并通过校验，处理完成后即可继续安装。', style: text.bodySmall),
-        if (onReviewPendingWork != null) ...<Widget>[
-          const SizedBox(height: AppSpacing.md),
-          OutlinedButton(
-            key: UpdateSettingsPage.reviewPendingButtonKey,
-            onPressed: onReviewPendingWork,
-            child: const Text('去处理未完成的操作'),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _Unsupported extends StatelessWidget {
-  const _Unsupported();
-
-  @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return _Panel(
-      children: <Widget>[
-        Text(
-          '当前平台暂不支持应用内更新',
-          key: UpdateSettingsPage.unsupportedKey,
-          style: text.titleMedium,
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          '首批仅支持 Windows 和 Android。其他平台请按发布页说明手动安装。',
-          style: text.bodyMedium,
-        ),
-      ],
-    );
-  }
-}
-
-class _Panel extends StatelessWidget {
-  const _Panel({
-    required this.children,
-    this.highlight = false,
-    this.warning = false,
-    this.danger = false,
-  });
-
-  final List<Widget> children;
-  final bool highlight;
-  final bool warning;
-  final bool danger;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color background = danger
-        ? AppColors.dangerSurface
-        : warning
-        ? AppColors.warningSurface
-        : highlight
-        ? AppColors.accentSoft
-        : AppColors.surface;
-    final Color border = danger
-        ? AppColors.dangerBorder
-        : warning
-        ? AppColors.warningBorder
-        : AppColors.border;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: children,
-      ),
     );
   }
 }
