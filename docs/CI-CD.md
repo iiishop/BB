@@ -46,6 +46,8 @@ Windows 和 macOS 各自的范围作业只在命中原生 PR 工作流过滤时�
 | `test_commit_busy_retries_same_body_and_expiry_rolls_back` | 0.22s | 0.17s | SQLite trace 到达 COMMIT |
 | `test_transient_message_lock_and_unknown_response_replay` | 1.02s | 0.88s | 八个请求到达写事务边界 |
 
+Flutter 普通测试在 Linux x86_64、Flutter 3.47.9 / Dart 3.13.7 下使用默认并发和 `flutter test --reporter json` 测量。全套单轮墙钟从 **228.752s** 降到 **214.543s**，两轮均为 1,316 通过和 35 个既有 opt-in 跳过。Space 草稿文件用测试时钟触发真实防抖，三轮墙钟中位数 **8.366s → 5.962s**。A7 通知分页等待可见控件和请求阻塞点，四例单轮 **36.556s → 31.884s**。GitHub Actions 上的候选耗时需在目标 runner 单独测量。[Flutter 测量提交](https://github.com/iiishop/BB/commit/4133708ed80f703db50a01d599bbf6270fe02fc0)
+
 ## 发布产物
 
 | 产物 | runner | 文件名 |
