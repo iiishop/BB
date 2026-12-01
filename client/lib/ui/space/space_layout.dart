@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show DisplayFeature;
+import 'dart:ui' show DisplayFeature, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
@@ -32,6 +32,8 @@ class SpaceLayout {
     required this.rail,
     required this.masterDetail,
     required this.verticalHingeX,
+    this.verticalHingeWidth = 0,
+    this.singleFoldPane = false,
     required this.horizontalHingeY,
     required this.composeTwoColumn,
   });
@@ -44,8 +46,10 @@ class SpaceLayout {
   final bool rail;
   final bool masterDetail;
 
-  /// Screen-space x of the vertical hinge, when one is present.
+  /// Local x of the vertical hinge, after the host rail is accounted for.
   final double? verticalHingeX;
+  final double verticalHingeWidth;
+  final bool singleFoldPane;
 
   /// Screen-space y of the horizontal hinge, when one is present.
   final double? horizontalHingeY;
@@ -97,9 +101,14 @@ class SpaceLayout {
     DisplayFeature? horizontal;
     for (final DisplayFeature feature in media.displayFeatures) {
       final Rect bounds = feature.bounds;
-      if (bounds.width <= 1 && bounds.height > 1) {
+      final bool isFold =
+          feature.type == DisplayFeatureType.fold ||
+          feature.type == DisplayFeatureType.hinge;
+      if (bounds.height > 1 &&
+          (bounds.width <= 1 || (isFold && bounds.height > bounds.width))) {
         vertical = feature;
-      } else if (bounds.height <= 1 && bounds.width > 1) {
+      } else if (bounds.width > 1 &&
+          (bounds.height <= 1 || (isFold && bounds.width > bounds.height))) {
         horizontal = feature;
       } else if (bounds.width > 1 && bounds.height > 1) {
         // A cutout or a folded panel: keep content out of the larger axis.
@@ -165,10 +174,8 @@ class SpaceLayout {
 
     final bool compact = size.width < SpaceBreakpoints.compact;
     final bool wideEnough = size.width >= SpaceBreakpoints.masterDetail;
-    final bool masterDetail =
-        wideEnough &&
-        (hingeX == null ||
-            _paneWidth(usable, hingeX) >= SpaceBreakpoints.minPane);
+    final bool singleFoldPane = vertical != null && hingeX == null;
+    final bool masterDetail = hingeX != null || (wideEnough && !singleFoldPane);
     return SpaceLayout(
       size: size,
       contentRect: usable,
@@ -176,20 +183,16 @@ class SpaceLayout {
       rail: !compact,
       masterDetail: masterDetail,
       verticalHingeX: masterDetail ? hingeX : null,
+      verticalHingeWidth: vertical?.bounds.width ?? 0,
+      singleFoldPane: singleFoldPane,
       horizontalHingeY: hingeY,
       composeTwoColumn: size.width >= SpaceBreakpoints.composeTwoColumn,
     );
   }
-
-  static double _paneWidth(Rect usable, double hinge) {
-    final double left = hinge - usable.left - 8;
-    final double right = usable.right - hinge - 8;
-    return math.min(left, right);
-  }
 }
 
-/// Constrains the Space surface to the usable band when a horizontal fold or
-/// cutout removes part of the screen. Without an occlusion this is a no-op.
+/// Constrains Space to the usable band when a display feature leaves only
+/// one usable pane. Without an occlusion this is a no-op.
 class SpaceOcclusion extends StatelessWidget {
   const SpaceOcclusion({super.key, required this.layout, required this.child});
 
@@ -198,13 +201,23 @@ class SpaceOcclusion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (layout.horizontalHingeY == null) {
+    final Rect rect = layout.contentRect;
+    if (layout.singleFoldPane) {
+      return Align(
+        alignment: rect.center.dx < layout.size.width / 2
+            ? Alignment.centerLeft
+            : Alignment.centerRight,
+        child: SizedBox(width: rect.width, height: rect.height, child: child),
+      );
+    }
+    final double? horizontal = layout.horizontalHingeY;
+    if (horizontal == null) {
       return child;
     }
-    final Rect rect = layout.contentRect;
-    final bool below = rect.top >= layout.horizontalHingeY!;
     return Align(
-      alignment: below ? Alignment.bottomCenter : Alignment.topCenter,
+      alignment: rect.top >= horizontal
+          ? Alignment.bottomCenter
+          : Alignment.topCenter,
       child: SizedBox(width: rect.width, height: rect.height, child: child),
     );
   }

@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../../../app.dart';
 import '../../../models/space_models.dart';
 import '../../../services/space_download_log.dart';
+import '../space_avatars.dart';
 import '../space_detail_controller.dart';
 import '../space_detail_view.dart';
+import '../space_follow_store.dart';
 import '../space_gateway.dart';
 import '../space_image_viewer.dart';
 import '../space_layout.dart';
@@ -20,7 +22,7 @@ class SpaceDetailOutcome {
 
 /// The existing Space detail surface opened as its own route.
 ///
-/// It reuses [SpaceDetailView] and [SpaceDetailController] unchanged: same
+/// It reuses [SpaceDetailView] and [SpaceDetailController] for the same
 /// body/images/reference/comments, same visit ID semantics, same like and
 /// delete actions. Closing it returns the final post so the author home page
 /// updates the card in place instead of reloading the timeline and losing the
@@ -33,6 +35,8 @@ class SpacePostDetailPage extends StatefulWidget {
     required this.postId,
     required this.images,
     required this.downloads,
+    required this.followStore,
+    this.avatars,
     this.focusCommentId,
     this.historyDepth = 1,
     this.onSessionExpired,
@@ -43,6 +47,8 @@ class SpacePostDetailPage extends StatefulWidget {
   final String postId;
   final SpaceImageLoader images;
   final SpaceDownloadLog downloads;
+  final SpaceFollowStore followStore;
+  final SpaceAvatarStore? avatars;
   final String? focusCommentId;
   final int historyDepth;
   final VoidCallback? onSessionExpired;
@@ -58,6 +64,8 @@ class SpacePostDetailPage extends StatefulWidget {
     required String postId,
     required SpaceImageLoader images,
     required SpaceDownloadLog downloads,
+    required SpaceFollowStore followStore,
+    SpaceAvatarStore? avatars,
     String? focusCommentId,
     int historyDepth = 1,
     VoidCallback? onSessionExpired,
@@ -70,6 +78,8 @@ class SpacePostDetailPage extends StatefulWidget {
           postId: postId,
           images: images,
           downloads: downloads,
+          followStore: followStore,
+          avatars: avatars,
           focusCommentId: focusCommentId,
           historyDepth: historyDepth,
           onSessionExpired: onSessionExpired,
@@ -96,6 +106,8 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       visitId: 'visit-${DateTime.now().microsecondsSinceEpoch}',
       focusCommentId: widget.focusCommentId,
       onSessionExpired: widget.onSessionExpired,
+      onPostObserved: (SpacePost post) =>
+          widget.followStore.seedFromPosts(<SpacePost>[post]),
     );
     _detail.addListener(_onChanged);
     _detail.load();
@@ -131,6 +143,8 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       postId: postId,
       images: widget.images,
       downloads: widget.downloads,
+      followStore: widget.followStore,
+      avatars: widget.avatars,
       historyDepth: widget.historyDepth + 1,
       onSessionExpired: widget.onSessionExpired,
     );
@@ -147,6 +161,19 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
   @override
   Widget build(BuildContext context) {
     final SpaceLayout layout = SpaceLayout.of(context);
+    final Widget detail = SpaceDetailView(
+      controller: _detail,
+      images: widget.images,
+      downloads: widget.downloads,
+      layout: layout,
+      followStore: widget.followStore,
+      sourceLabel: '个人主页',
+      onClose: _close,
+      onBack: _close,
+      onOpenReference: _openReference,
+      historyDepth: widget.historyDepth,
+    );
+    final SpaceAvatarStore? avatars = widget.avatars;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -160,16 +187,9 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
         child: SpaceOcclusion(
           layout: layout,
           child: SafeArea(
-            child: SpaceDetailView(
-              controller: _detail,
-              images: widget.images,
-              downloads: widget.downloads,
-              layout: layout,
-              onClose: _close,
-              onBack: () => Navigator.of(context).maybePop(),
-              onOpenReference: _openReference,
-              historyDepth: widget.historyDepth,
-            ),
+            child: avatars == null
+                ? detail
+                : SpaceAvatarScope(store: avatars, child: detail),
           ),
         ),
       ),

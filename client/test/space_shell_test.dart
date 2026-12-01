@@ -353,7 +353,7 @@ void main() {
     );
   }
 
-  testWidgets('wide space shows master-detail and restores the single feed', (
+  testWidgets('wide detail covers its source and restores the single feed', (
     WidgetTester tester,
   ) async {
     final FakeSpaceGateway gateway = shellGateway();
@@ -365,11 +365,17 @@ void main() {
 
     await tester.tap(find.byKey(const Key('space-post-body-post-1')));
     await tester.pumpAndSettle();
-    expect(find.byKey(SpacePage.feedListKey), findsOneWidget);
+    expect(find.byKey(SpacePage.feedListKey), findsNothing);
     expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
-    final Rect feed = tester.getRect(find.byKey(SpacePage.feedListKey));
-    final Rect detail = tester.getRect(find.byKey(SpaceDetailView.detailKey));
-    expect(feed.right, lessThanOrEqualTo(detail.left + 1));
+    final Rect article = tester.getRect(
+      find.byKey(SpaceDetailView.articleScrollKey),
+    );
+    final Rect comments = tester.getRect(
+      find.byKey(SpaceDetailView.commentsKey),
+    );
+    expect(article.width, 640);
+    expect(comments.width, closeTo(400, 1));
+    expect(article.right, lessThanOrEqualTo(comments.left));
 
     await tester.tap(find.byKey(SpaceDetailView.closeKey));
     await tester.pumpAndSettle();
@@ -392,11 +398,20 @@ void main() {
     await tester.tap(find.byKey(const Key('space-post-body-post-1')));
     await tester.pumpAndSettle();
 
-    final Rect feed = tester.getRect(find.byKey(SpacePage.feedListKey));
-    final Rect detail = tester.getRect(find.byKey(SpaceDetailView.detailKey));
-    expect(feed.right, lessThanOrEqualTo(512));
-    expect(detail.left, greaterThanOrEqualTo(504));
-    expect(detail.right, lessThanOrEqualTo(spaceFold.width));
+    expect(find.byKey(SpacePage.feedListKey), findsNothing);
+    final Rect article = tester.getRect(
+      find.byKey(SpaceDetailView.articleScrollKey),
+    );
+    final Rect comments = tester.getRect(
+      find.byKey(SpaceDetailView.commentsKey),
+    );
+    expect(article.right, 512);
+    expect(comments.left, closeTo(512, 1));
+    expect(comments.right, spaceFold.width);
+    expect(
+      tester.getTopLeft(find.byKey(SpaceDetailView.composerKey)).dx,
+      greaterThanOrEqualTo(512),
+    );
   });
 
   testWidgets('horizontal occlusion confines content to the larger band', (

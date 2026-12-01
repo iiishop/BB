@@ -277,6 +277,8 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       postId: postId,
       images: widget.images,
       downloads: _downloads(),
+      followStore: widget.followStore,
+      avatars: _avatars,
     );
     if (!mounted || outcome == null) {
       return;

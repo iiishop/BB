@@ -266,44 +266,38 @@ class _SpacePageState extends State<SpacePage> {
   @override
   Widget build(BuildContext context) {
     final SpaceLayout layout = SpaceLayout.of(context);
-    final bool split = layout.masterDetail && _space.detailOpen;
-    final Widget left = switch (_space.section) {
-      SpaceSection.feed => _feedPane(layout, dense: split),
+    final bool detailOpen = _space.detailOpen;
+    final Widget source = switch (_space.section) {
+      SpaceSection.feed => _feedPane(layout, dense: false),
       SpaceSection.notifications => SpaceNotificationsView(space: _space),
       SpaceSection.drafts => SpaceDraftsView(
         space: _space,
         onOpenDraft: (SpaceDraft draft) => _openCompose(draft: draft),
       ),
     };
-    final Widget content;
-    if (split) {
-      final ({double leftWidth, double rightWidth}) panes = layout.panes();
-      content = Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(width: panes.leftWidth, child: left),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: _detailPane(
-              layout,
-              key: ValueKey<String>(_space.selectedPostId ?? ''),
+
+    // Keep the source laid out at its original width while the detail covers
+    // it. Closing by either route restores the same scroll position.
+    final Widget content = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Visibility(
+          visible: !detailOpen,
+          maintainState: true,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: source,
             ),
           ),
-        ],
-      );
-    } else if (_space.detailOpen) {
-      content = _detailPane(
-        layout,
-        key: ValueKey<String>(_space.selectedPostId ?? ''),
-      );
-    } else {
-      content = Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: left,
         ),
-      );
-    }
+        if (detailOpen)
+          _detailPane(
+            layout,
+            key: ValueKey<String>(_space.selectedPostId ?? ''),
+          ),
+      ],
+    );
 
     final Widget page = PopScope(
       canPop: !_space.detailOpen && _space.section == SpaceSection.feed,
@@ -341,6 +335,7 @@ class _SpacePageState extends State<SpacePage> {
       images: _space.images,
       downloads: _space.downloads,
       layout: layout,
+      followStore: widget.followStore,
       historyDepth: _space.detailHistory.length,
       onClose: _space.closeDetail,
       onBack: _space.backDetail,
