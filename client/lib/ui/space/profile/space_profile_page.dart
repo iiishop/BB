@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 
 import '../../../app.dart';
 import '../../../models/profile_models.dart';
@@ -204,6 +206,30 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       _setHeaderCollapsed(false);
     }
     return false;
+  }
+
+  void _onTimelinePointerSignal(PointerSignalEvent event) {
+    if (!_collapsed || event is! PointerScrollEvent || !_scroll.hasClients) {
+      return;
+    }
+    final ScrollPosition position = _scroll.position;
+    if (!position.hasContentDimensions ||
+        position.pixels != position.minScrollExtent) {
+      return;
+    }
+    final bool flipAxes =
+        event.kind == PointerDeviceKind.mouse &&
+        HardwareKeyboard.instance.logicalKeysPressed.any(
+          ScrollConfiguration.of(context).pointerAxisModifiers.contains,
+        );
+    final double delta = flipAxes ? event.scrollDelta.dx : event.scrollDelta.dy;
+    if (delta < 0) {
+      // Scrollable declines a wheel event when there is no offset to move.
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+        _setHeaderCollapsed(false);
+        event.respond(allowPlatformDefault: false);
+      });
+    }
   }
 
   SpaceProfileDirectoryPlacement _placement(SpaceLayout layout) {
@@ -582,9 +608,12 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       children: <Widget>[
         _timelineHeading(placement),
         Expanded(
-          child: NotificationListener<ScrollNotification>(
-            onNotification: _onTimelineScroll,
-            child: _modules(),
+          child: Listener(
+            onPointerSignal: _onTimelinePointerSignal,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onTimelineScroll,
+              child: _modules(),
+            ),
           ),
         ),
       ],

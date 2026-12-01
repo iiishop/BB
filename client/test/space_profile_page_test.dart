@@ -8,6 +8,7 @@ import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/profile/space_profile_month_directory.dart';
 import 'package:bb_client/ui/space/profile/space_profile_page.dart';
 import 'package:bb_client/ui/space/profile/space_profile_posts_module.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -97,14 +98,7 @@ void main() {
   testWidgets('short phone timeline keeps its last action reachable', (
     WidgetTester tester,
   ) async {
-    final List<SpaceProfileEntry> entries = List<SpaceProfileEntry>.generate(
-      3,
-      (int index) => profileEntry(
-        postId: 'post-$index',
-        text: index == 2 ? '第一行\n第二行\n第三行\n第四行' : '这是一条说说。',
-        timelineAt: '2026-11-01T12:00:00Z',
-      ),
-    );
+    final List<SpaceProfileEntry> entries = _shortHistory(3);
     final FakeSpaceGateway space = FakeSpaceGateway()
       ..posts['post-2'] = entries.last.post;
     final FakeSpaceProfileGateway gateway = FakeSpaceProfileGateway()
@@ -132,12 +126,16 @@ void main() {
       expect(tester.getSize(cover).height, 54);
     }
 
+    final Offset lastActionCenter = tester.getCenter(visitors);
+    final double lastScrollOffset = position.pixels;
     await tester.tap(visitors);
     await tester.pumpAndSettle();
     expect(space.getPostCalls.single.postId, 'post-2');
     await tester.tap(find.byKey(SpaceDetailView.closeKey));
     await tester.pumpAndSettle();
     expect(visitors.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(visitors), lastActionCenter);
+    expect(position.pixels, lastScrollOffset);
 
     expect(position.pixels, position.minScrollExtent);
     await tester.drag(list, const Offset(0, 56));
@@ -145,6 +143,66 @@ void main() {
     expect(tester.getSize(cover).height, 164);
     expect(tester.takeException(), isNull);
   });
+
+  for (final int count in <int>[3, 4, 5]) {
+    for (final double step in <double>[60, 600]) {
+      testWidgets(
+        'desktop wheel restores identity with $count posts at $step px',
+        (WidgetTester tester) async {
+          final FakeSpaceProfileGateway gateway = FakeSpaceProfileGateway()
+            ..putPage(items: _shortHistory(count));
+          await _pumpProfile(
+            tester,
+            gateway: gateway,
+            size: const Size(1440, 900),
+          );
+          final Finder list = find.byKey(SpaceProfilePostsModule.listKey);
+          final Finder cover = find.byKey(ProfileSeaCover.coverKey);
+          final Finder signature = find.text(gateway.identityResult.signature!);
+          final ScrollPosition position = tester
+              .widget<ListView>(list)
+              .controller!
+              .position;
+
+          Future<void> wheel(Offset delta) async {
+            await tester.sendEventToBinding(
+              PointerScrollEvent(
+                kind: PointerDeviceKind.mouse,
+                position: tester.getCenter(list),
+                scrollDelta: delta,
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          expect(tester.getSize(cover).height, 212);
+          await wheel(Offset(0, step));
+          expect(tester.getSize(cover).height, 54);
+          expect(signature, findsNothing);
+          if (count == 3) {
+            expect(position.maxScrollExtent, position.minScrollExtent);
+            await wheel(Offset(0, step));
+            await wheel(Offset(-step, 0));
+            expect(tester.getSize(cover).height, 54);
+          } else {
+            expect(
+              position.maxScrollExtent,
+              greaterThan(position.minScrollExtent),
+            );
+          }
+          await wheel(Offset(0, -step));
+          if (count == 3) {
+            expect(tester.getSize(cover).height, 212);
+          }
+          await wheel(Offset(0, -step));
+          expect(position.pixels, position.minScrollExtent);
+          expect(tester.getSize(cover).height, 212);
+          expect(signature, findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   for (final Size viewport in const <Size>[
     Size(320, 720),
@@ -423,6 +481,16 @@ FakeSpaceProfileGateway _gatewayWithHistory() {
   );
   return gateway;
 }
+
+List<SpaceProfileEntry> _shortHistory(int count) =>
+    List<SpaceProfileEntry>.generate(
+      count,
+      (int index) => profileEntry(
+        postId: 'post-$index',
+        text: index == 2 ? '第一行\n第二行\n第三行\n第四行' : '这是一条说说。',
+        timelineAt: '2026-11-01T12:00:00Z',
+      ),
+    );
 
 List<SpaceProfileEntry> _scrollingHistory() {
   final List<SpaceProfileEntry> entries = <SpaceProfileEntry>[];
