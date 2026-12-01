@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -93,9 +92,9 @@ class HomeView extends StatefulWidget {
   static const Key greetingKey = Key('home-greeting');
   static const Key signatureKey = Key('home-signature');
   static const Key errorKey = Key('home-profile-error');
-  static const Key navChatKey = Key('home-nav-chat');
-  static const Key navSpaceKey = Key('home-nav-space');
-  static const Key navNotificationsKey = Key('home-nav-notifications');
+  static const Key navChatKey = HomeNavItem.chatKey;
+  static const Key navSpaceKey = HomeNavItem.spaceKey;
+  static const Key navNotificationsKey = HomeNavItem.notificationsKey;
   static const Key bottomNavKey = Key('home-bottom-nav');
   static const Key findUserKey = Key('home-find-users');
   static const Key groupMenuKey = Key('home-group-menu');
@@ -108,40 +107,8 @@ class HomeView extends StatefulWidget {
 
 class _HomeViewState extends State<HomeView>
     with SingleTickerProviderStateMixin {
-  static const double _spaceDetailRailWidth = 72;
-
   int _section = 0;
   bool _spaceDetailOpen = false;
-  final LayerLink _railNavLink = LayerLink();
-  static Widget _buildSpaceNavIcon(
-    BuildContext context,
-    Color color,
-    bool selected,
-    double size,
-  ) => HomeSpaceNavIcon(color: color, selected: selected, size: size);
-
-  static List<HomeNavItem> _navItems([int pendingCount = 0]) => <HomeNavItem>[
-    const HomeNavItem(
-      itemKey: HomeView.navChatKey,
-      label: '聊天',
-      icon: Icons.chat_bubble_outline_rounded,
-      selectedIcon: Icons.chat_bubble_rounded,
-    ),
-    const HomeNavItem(
-      itemKey: HomeView.navSpaceKey,
-      label: 'BB空间',
-      icon: Icons.public_outlined,
-      selectedIcon: Icons.public_rounded,
-      iconBuilder: _buildSpaceNavIcon,
-    ),
-    HomeNavItem(
-      itemKey: HomeView.navNotificationsKey,
-      label: '通知',
-      icon: Icons.notifications_none_rounded,
-      selectedIcon: Icons.notifications_rounded,
-      badgeCount: pendingCount,
-    ),
-  ];
   Profile? _profile;
   Uint8List? _avatar;
   bool _loading = true;
@@ -560,6 +527,7 @@ class _HomeViewState extends State<HomeView>
       initialIdentity: identity,
       profile: widget.profile,
       localStore: _spaceStore,
+      detailNavigation: _detailNavigation,
     );
   }
 
@@ -1079,112 +1047,63 @@ class _HomeViewState extends State<HomeView>
                 ? 0.0
                 : _foldController.value.clamp(0.0, 1.0);
             final double railWidth = _section == 1 && _spaceDetailOpen
-                ? _spaceDetailRailWidth
+                ? HomeRailFrame.spaceDetailWidth
                 : HomeView.railWidth;
-            final double rail = compact ? 0.0 : railWidth * (1 - cover);
-            final MediaQueryData media = MediaQuery.of(context);
-            final Widget pages = MediaQuery(
-              // The panes, the Space hinge maths and the chat split all work in
-              // the frame to the right of the rail; translate the physical
-              // display feature into that frame so the split stays on the hinge.
-              data: media.copyWith(
-                size: Size(
-                  math.max(media.size.width - rail, 0),
-                  media.size.height,
-                ),
-                displayFeatures: translateDisplayFeatures(
-                  media.displayFeatures,
-                  Offset(-rail, 0),
-                ),
-              ),
-              child: Builder(
-                builder: (BuildContext context) => IndexedStack(
-                  index: _section,
-                  children: <Widget>[
-                    // Wide layouts have the rail, which already carries the
-                    // profile entry; only narrow layouts put the avatar in the
-                    // message header.
-                    _chatScaffold(
-                      context,
-                      showHeaderAvatar: compact,
-                      visible: _section == 0,
-                      displayWidth: constraints.maxWidth,
-                    ),
-                    space == null
-                        ? const Scaffold(
-                            body: SafeArea(
-                              child: Center(child: Text('BB空间暂不可用')),
-                            ),
-                          )
-                        : _spacePage(
-                            space,
-                            active: _section == 1,
-                            sourceLeadingInset: compact
-                                ? 0
-                                : HomeView.railWidth - railWidth,
+            final Widget pages = Builder(
+              builder: (BuildContext context) => IndexedStack(
+                index: _section,
+                children: <Widget>[
+                  // Wide layouts have the rail, which already carries the
+                  // profile entry; only narrow layouts put the avatar in the
+                  // message header.
+                  _chatScaffold(
+                    context,
+                    showHeaderAvatar: compact,
+                    visible: _section == 0,
+                    displayWidth: constraints.maxWidth,
+                  ),
+                  space == null
+                      ? const Scaffold(
+                          body: SafeArea(
+                            child: Center(child: Text('BB空间暂不可用')),
                           ),
-                    widget.notificationBuilder?.call(context, _section == 2) ??
-                        (widget.groups != null
-                            ? NotificationCenterHost(
-                                groups: widget.groups!,
-                                chat: widget.chat,
-                                profile: widget.profile,
-                                active: _section == 2,
-                                refreshTrigger: _noticesRefresh,
-                                onOpenDirectChat: _openChat,
-                                onGroupsChanged: _bumpGroupsRefresh,
-                                onNoticeActionSucceeded:
-                                    _refreshPendingNoticeCount,
-                                onSessionExpired: widget.onSessionExpired,
-                              )
-                            : const NotificationCenter(available: false)),
-                  ],
-                ),
+                        )
+                      : _spacePage(
+                          space,
+                          active: _section == 1,
+                          sourceLeadingInset: compact
+                              ? 0
+                              : HomeView.railWidth - railWidth,
+                        ),
+                  widget.notificationBuilder?.call(context, _section == 2) ??
+                      (widget.groups != null
+                          ? NotificationCenterHost(
+                              groups: widget.groups!,
+                              chat: widget.chat,
+                              profile: widget.profile,
+                              active: _section == 2,
+                              refreshTrigger: _noticesRefresh,
+                              onOpenDirectChat: _openChat,
+                              onGroupsChanged: _bumpGroupsRefresh,
+                              onNoticeActionSucceeded:
+                                  _refreshPendingNoticeCount,
+                              onSessionExpired: widget.onSessionExpired,
+                            )
+                          : const NotificationCenter(available: false)),
+                ],
               ),
             );
             return Scaffold(
               backgroundColor: AppColors.paper,
-              body: Stack(
-                children: <Widget>[
-                  // The slot stays at index 0 even when the phone layout has
-                  // no rail: dropping it would shift the page stack's
-                  // position in the children list and rebuild the Space state
-                  // tree on a resize.
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: compact ? 0 : railWidth,
-                    child: compact ? const SizedBox.shrink() : _rail(railWidth),
-                  ),
-                  Positioned(
-                    left: rail,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: pages,
-                  ),
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    child: compact || cover >= 0.5
-                        ? const SizedBox.shrink()
-                        : IgnorePointer(
-                            child: Opacity(
-                              opacity: (1 - cover * 2).clamp(0.0, 1.0),
-                              child: CompositedTransformFollower(
-                                link: _railNavLink,
-                                showWhenUnlinked: false,
-                                offset: Offset(railWidth - 12, 0),
-                                child: HomeRailSpineMark(
-                                  itemCount: _navItems().length,
-                                  selectedIndex: _section,
-                                ),
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
+              body: HomeRailFrame(
+                width: compact ? 0 : railWidth,
+                cover: cover,
+                media: MediaQuery.of(context),
+                items: HomeNavItem.primary(),
+                selectedIndex: _section,
+                onSelected: _selectSection,
+                footer: _railFooter(),
+                child: pages,
               ),
               bottomNavigationBar: compact ? _bottomNav() : null,
             );
@@ -1197,7 +1116,7 @@ class _HomeViewState extends State<HomeView>
   Widget _bottomNav() {
     Widget buildBar(int? pendingCount) => HomeBottomNavBar(
       key: HomeView.bottomNavKey,
-      items: _navItems(pendingCount ?? 0),
+      items: HomeNavItem.primary(pendingCount ?? 0),
       selectedIndex: _section,
       onSelected: _selectSection,
     );
@@ -1254,32 +1173,38 @@ class _HomeViewState extends State<HomeView>
         active: active,
         sourceLeadingInset: sourceLeadingInset,
         onDetailVisibilityChanged: _onSpaceDetailVisibilityChanged,
+        detailNavigation: _detailNavigation,
         profile: widget.profile,
         onSessionExpired: widget.onSessionExpired,
       ),
     );
   }
 
-  Widget _rail(double width) {
-    return HomeDesktopNavRail(
-      width: width,
-      items: _navItems(),
-      selectedIndex: _section,
-      onSelected: _selectSection,
-      navLink: _railNavLink,
-      footer: KeyedSubtree(
-        key: widget.space == null ? HomeView.avatarEntryKey : null,
-        child: ProfileAvatar(
-          key: HomeView.railAvatarKey,
-          bytes: _avatar,
-          size: 48,
-          loading: _loading && _avatar == null,
-          onTap: _openProfile,
-          semanticLabel: '打开个人资料',
-        ),
-      ),
-    );
+  HomeNavigationActions get _detailNavigation =>
+      (select: _selectSectionFromDetail, footer: _railFooter);
+
+  void _selectSectionFromDetail(int index) {
+    if (!mounted) {
+      return;
+    }
+    final ModalRoute<Object?>? shell = ModalRoute.of(context);
+    if (shell != null) {
+      Navigator.of(context).popUntil((Route<dynamic> route) => route == shell);
+    }
+    _selectSection(index);
   }
+
+  Widget _railFooter() => KeyedSubtree(
+    key: widget.space == null ? HomeView.avatarEntryKey : null,
+    child: ProfileAvatar(
+      key: HomeView.railAvatarKey,
+      bytes: _avatar,
+      size: 48,
+      loading: _loading && _avatar == null,
+      onTap: _openProfile,
+      semanticLabel: '打开个人资料',
+    ),
+  );
 }
 
 class _ReconnectBanner extends StatelessWidget {

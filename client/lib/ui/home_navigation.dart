@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
+import 'display_features.dart';
 
 /// Optional custom icon builder for a shell navigation destination.
 typedef HomeNavIconBuilder = Widget Function(
@@ -30,6 +31,40 @@ class HomeNavItem {
   final IconData selectedIcon;
   final HomeNavIconBuilder? iconBuilder;
   final int badgeCount;
+
+  static const Key chatKey = Key('home-nav-chat');
+  static const Key spaceKey = Key('home-nav-space');
+  static const Key notificationsKey = Key('home-nav-notifications');
+
+  static List<HomeNavItem> primary([int pendingCount = 0]) => <HomeNavItem>[
+    const HomeNavItem(
+      itemKey: chatKey,
+      label: '聊天',
+      icon: Icons.chat_bubble_outline_rounded,
+      selectedIcon: Icons.chat_bubble_rounded,
+    ),
+    const HomeNavItem(
+      itemKey: spaceKey,
+      label: 'BB空间',
+      icon: Icons.public_outlined,
+      selectedIcon: Icons.public_rounded,
+      iconBuilder: _buildSpaceIcon,
+    ),
+    HomeNavItem(
+      itemKey: notificationsKey,
+      label: '通知',
+      icon: Icons.notifications_none_rounded,
+      selectedIcon: Icons.notifications_rounded,
+      badgeCount: pendingCount,
+    ),
+  ];
+
+  static Widget _buildSpaceIcon(
+    BuildContext context,
+    Color color,
+    bool selected,
+    double size,
+  ) => HomeSpaceNavIcon(color: color, selected: selected, size: size);
 
   Widget buildIcon(
     BuildContext context, {
@@ -412,6 +447,112 @@ class _BottomNavLabel extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Main-shell actions reused by a Space detail pushed within the Navigator.
+typedef HomeNavigationActions = ({
+  ValueChanged<int> select,
+  Widget Function() footer,
+});
+
+/// Gives the rail, page and fold geometry a single origin.
+class HomeRailFrame extends StatefulWidget {
+  const HomeRailFrame({
+    super.key,
+    required this.width,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.child,
+    this.cover = 0,
+    this.media,
+    this.footer = const SizedBox.shrink(),
+  });
+
+  static const double spaceDetailWidth = 72;
+
+  final double width;
+  final double cover;
+  final MediaQueryData? media;
+  final List<HomeNavItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final Widget footer;
+  final Widget child;
+
+  @override
+  State<HomeRailFrame> createState() => _HomeRailFrameState();
+}
+
+class _HomeRailFrameState extends State<HomeRailFrame> {
+  final LayerLink _navLink = LayerLink();
+
+  @override
+  Widget build(BuildContext context) {
+    final double width = widget.width;
+    final double cover = widget.cover;
+    final double offset = width * (1 - cover);
+    final MediaQueryData media = widget.media ?? MediaQuery.of(context);
+    return Stack(
+      children: <Widget>[
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: width,
+          child: width == 0
+              ? const SizedBox.shrink()
+              : HomeDesktopNavRail(
+                  width: width,
+                  items: widget.items,
+                  selectedIndex: widget.selectedIndex,
+                  onSelected: widget.onSelected,
+                  navLink: _navLink,
+                  footer: widget.footer,
+                ),
+        ),
+        Positioned(
+          left: offset,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          child: MediaQuery(
+            data: media.copyWith(
+              size: Size(
+                math.max(media.size.width - offset, 0),
+                media.size.height,
+              ),
+              displayFeatures: translateDisplayFeatures(
+                media.displayFeatures,
+                Offset(-offset, 0),
+              ),
+            ),
+            child: widget.child,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          top: 0,
+          child: width == 0 || cover >= 0.5
+              ? const SizedBox.shrink()
+              : IgnorePointer(
+                  child: Opacity(
+                    opacity: (1 - cover * 2).clamp(0.0, 1.0),
+                    child: CompositedTransformFollower(
+                      link: _navLink,
+                      showWhenUnlinked: false,
+                      offset: Offset(width - 12, 0),
+                      child: HomeRailSpineMark(
+                        itemCount: widget.items.length,
+                        selectedIndex: widget.selectedIndex,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
       ],
     );
   }

@@ -6,6 +6,7 @@ import '../../../app.dart';
 import '../../../models/space_models.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/space_download_log.dart';
+import '../../home_navigation.dart';
 import '../space_avatars.dart';
 import '../space_follow_button.dart';
 import '../space_follow_store.dart';
@@ -56,6 +57,7 @@ class SpaceProfilePage extends StatefulWidget {
     this.modules,
     this.localStore,
     this.downloads,
+    this.detailNavigation,
   });
 
   final SpaceProfileGateway gateway;
@@ -88,6 +90,7 @@ class SpaceProfilePage extends StatefulWidget {
 
   /// Per-account download log shared with the media viewer.
   final SpaceDownloadLog? downloads;
+  final HomeNavigationActions? detailNavigation;
 
   static const Key pageKey = Key('space-profile-page');
   static const Key backKey = Key('space-profile-back');
@@ -279,6 +282,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       downloads: _downloads(),
       followStore: widget.followStore,
       avatars: _avatars,
+      navigation: widget.detailNavigation,
     );
     if (!mounted || outcome == null) {
       return;
@@ -666,6 +670,7 @@ Future<void> openSpaceProfile(
   ProfileGateway? profile,
   SpaceLocalStore? localStore,
   SpaceDownloadLog? downloads,
+  HomeNavigationActions? detailNavigation,
 }) async {
   await Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
@@ -681,6 +686,7 @@ Future<void> openSpaceProfile(
         profile: profile,
         localStore: localStore,
         downloads: downloads,
+        detailNavigation: detailNavigation,
       ),
     ),
   );

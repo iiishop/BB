@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../../services/profile_service.dart';
+import '../home_navigation.dart';
 import 'space_avatars.dart';
 import 'space_compose_page.dart';
 import 'space_controller.dart';
@@ -37,6 +38,7 @@ class SpacePage extends StatefulWidget {
     this.active = true,
     this.sourceLeadingInset = 0,
     this.onDetailVisibilityChanged,
+    this.detailNavigation,
     this.profile,
     this.onSessionExpired,
     this.pollInterval = const Duration(seconds: 20),
@@ -57,6 +59,7 @@ class SpacePage extends StatefulWidget {
   /// Space given back by the shell rail while a detail is open.
   final double sourceLeadingInset;
   final ValueChanged<bool>? onDetailVisibilityChanged;
+  final HomeNavigationActions? detailNavigation;
 
   /// Existing authorized avatar entry. When absent, author avatars keep the
   /// deterministic initials (standalone widget tests, profile-less clients).
@@ -209,6 +212,7 @@ class _SpacePageState extends State<SpacePage> {
       profile: widget.profile,
       localStore: widget.store,
       downloads: _space.downloads,
+      detailNavigation: widget.detailNavigation,
     );
   }
 

@@ -1,6 +1,7 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:bb_client/models/space_models.dart';
+import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/profile/space_profile_posts_module.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
@@ -24,14 +25,17 @@ const DisplayFeature _hinge = DisplayFeature(
 void main() {
   for (final bool profileSource in <bool>[false, true]) {
     final String source = profileSource ? 'profile' : 'feed';
-    for (final Size viewport in <Size>[spacePhone, spaceFold, spaceWide]) {
+    for (final (Size viewport, String suffix, DisplayFeature? hinge) in [
+      (spacePhone, '', null),
+      (spaceFold, '', profileSource ? verticalHinge(512, 768) : _hinge),
+      (spaceWide, '', null),
+      if (profileSource) (spaceFold, ' with a 16 px hinge', _hinge),
+    ]) {
       testWidgets(
-        '$source ${viewport.width.toInt()} returns to the same card and offset',
+        '$source ${viewport.width.toInt()} returns to the same card and offset$suffix',
         (WidgetTester tester) async {
           final FakeSpaceGateway gateway = _readingGateway();
-          final List<DisplayFeature> features = viewport == spaceFold
-              ? <DisplayFeature>[_hinge]
-              : const <DisplayFeature>[];
+          final List<DisplayFeature> features = <DisplayFeature>[?hinge];
           if (profileSource) {
             final FakeSpaceProfileGateway profile = FakeSpaceProfileGateway()
               ..putPage(
@@ -104,14 +108,39 @@ void main() {
             } else {
               final Rect articleRect = tester.getRect(article);
               final Rect commentsRect = tester.getRect(comments);
+              if (profileSource) {
+                final Rect rail = tester.getRect(
+                  find.byType(HomeDesktopNavRail),
+                );
+                final Rect panel = tester.getRect(
+                  find.byKey(SpaceDetailView.discussionPaneKey),
+                );
+                expect(rail.left, 0);
+                expect(rail.width, 72);
+                if (hinge != null) {
+                  expect(articleRect.left, 72);
+                  expect(articleRect.width, hinge.bounds.left - 72);
+                  expect(panel.left, hinge.bounds.right);
+                  expect(panel.width, viewport.width - hinge.bounds.right);
+                } else {
+                  expect(articleRect.left, 236);
+                  expect(articleRect.width, 640);
+                  expect(panel.left, 876);
+                  expect(panel.width, 400);
+                }
+                debugPrint(
+                  'DEA573 profile geometry size=$viewport rail=$rail '
+                  'article=$articleRect discussion=$panel',
+                );
+              }
               final double headerY = tester.getTopLeft(header).dy;
               expect(articleRect.right, lessThan(commentsRect.left));
               expect(tester.getTopLeft(composer).dx, commentsRect.left);
-              if (viewport == spaceFold) {
-                expect(articleRect.right, _hinge.bounds.left);
+              if (hinge != null) {
+                expect(articleRect.right, hinge.bounds.left);
                 expect(
                   commentsRect.left,
-                  greaterThanOrEqualTo(_hinge.bounds.right),
+                  greaterThanOrEqualTo(hinge.bounds.right),
                 );
               }
               final ScrollPosition articlePosition = _position(tester, article);

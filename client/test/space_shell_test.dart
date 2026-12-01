@@ -12,9 +12,11 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/home_view.dart';
+import 'package:bb_client/ui/space/profile/space_profile_page.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:bb_client/ui/space/space_page.dart';
+import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -452,6 +454,57 @@ void main() {
       discussionWidth: 512,
     );
   });
+
+  testWidgets(
+    'the author detail rail navigates through the existing Home shell',
+    (WidgetTester tester) async {
+      final FakeSpaceGateway gateway = shellGateway();
+      gateway.profilePages['$spaceSelfAccount|latest|'] =
+          gateway.postPages['']!;
+      await pumpHome(tester, gateway: gateway, size: spaceWide);
+      final Finder authorHome = find.byKey(SpaceProfilePage.pageKey);
+      final Finder detail = find.byKey(SpaceDetailView.detailKey);
+      final Finder rail = find.byType(HomeDesktopNavRail);
+      final Finder post = find.byKey(const Key('space-post-body-post-1'));
+
+      await tester.tap(find.byKey(HomeView.navSpaceKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('space-post-author-post-1')));
+      await tester.pumpAndSettle();
+      expect(authorHome, findsOneWidget);
+      await tester.tap(post);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(rail).width, 72);
+      await tester.tap(find.byKey(HomeView.navSpaceKey));
+      await tester.pumpAndSettle();
+      expect(detail, findsOneWidget);
+
+      await tester.tap(find.byKey(HomeView.navChatKey));
+      await tester.pumpAndSettle();
+      expect(detail, findsNothing);
+      expect(authorHome, findsNothing);
+      expect(find.text('消息'), findsOneWidget);
+      expect(tester.getSize(rail).width, 92);
+
+      await tester.tap(find.byKey(HomeView.railAvatarKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ProfilePanel.homeButtonKey));
+      await tester.pumpAndSettle();
+      expect(authorHome, findsOneWidget);
+      await tester.tap(post);
+      await tester.pumpAndSettle();
+      expect(detail, findsOneWidget);
+      expect(tester.getSize(rail).width, 72);
+
+      await tester.tap(find.byKey(HomeView.navNotificationsKey));
+      await tester.pumpAndSettle();
+      expect(detail, findsNothing);
+      expect(authorHome, findsNothing);
+      expect(tester.widget<HomeDesktopNavRail>(rail).selectedIndex, 2);
+      expect(tester.getSize(rail).width, 92);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('horizontal occlusion confines content to the larger band', (
     WidgetTester tester,

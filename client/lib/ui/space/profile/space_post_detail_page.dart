@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../app.dart';
 import '../../../models/space_models.dart';
 import '../../../services/space_download_log.dart';
+import '../../home_navigation.dart';
 import '../space_avatars.dart';
 import '../space_detail_controller.dart';
 import '../space_detail_view.dart';
@@ -37,6 +38,7 @@ class SpacePostDetailPage extends StatefulWidget {
     required this.downloads,
     required this.followStore,
     this.avatars,
+    this.navigation,
     this.focusCommentId,
     this.historyDepth = 1,
     this.onSessionExpired,
@@ -49,6 +51,7 @@ class SpacePostDetailPage extends StatefulWidget {
   final SpaceDownloadLog downloads;
   final SpaceFollowStore followStore;
   final SpaceAvatarStore? avatars;
+  final HomeNavigationActions? navigation;
   final String? focusCommentId;
   final int historyDepth;
   final VoidCallback? onSessionExpired;
@@ -66,6 +69,7 @@ class SpacePostDetailPage extends StatefulWidget {
     required SpaceDownloadLog downloads,
     required SpaceFollowStore followStore,
     SpaceAvatarStore? avatars,
+    HomeNavigationActions? navigation,
     String? focusCommentId,
     int historyDepth = 1,
     VoidCallback? onSessionExpired,
@@ -80,6 +84,7 @@ class SpacePostDetailPage extends StatefulWidget {
           downloads: downloads,
           followStore: followStore,
           avatars: avatars,
+          navigation: navigation,
           focusCommentId: focusCommentId,
           historyDepth: historyDepth,
           onSessionExpired: onSessionExpired,
@@ -145,6 +150,7 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       downloads: widget.downloads,
       followStore: widget.followStore,
       avatars: widget.avatars,
+      navigation: widget.navigation,
       historyDepth: widget.historyDepth + 1,
       onSessionExpired: widget.onSessionExpired,
     );
@@ -158,8 +164,7 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildDetail(BuildContext context) {
     final SpaceLayout layout = SpaceLayout.of(context);
     final Widget detail = SpaceDetailView(
       controller: _detail,
@@ -174,6 +179,26 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       historyDepth: widget.historyDepth,
     );
     final SpaceAvatarStore? avatars = widget.avatars;
+    return SpaceOcclusion(
+      layout: layout,
+      child: SafeArea(
+        child: avatars == null
+            ? detail
+            : SpaceAvatarScope(store: avatars, child: detail),
+      ),
+    );
+  }
+
+  void _selectHomeSection(int index) {
+    if (index == 1 || _closing) {
+      return;
+    }
+    _close();
+    widget.navigation?.select(index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -184,13 +209,18 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       child: Material(
         key: SpacePostDetailPage.pageKey,
         color: AppColors.paper,
-        child: SpaceOcclusion(
-          layout: layout,
-          child: SafeArea(
-            child: avatars == null
-                ? detail
-                : SpaceAvatarScope(store: avatars, child: detail),
-          ),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) =>
+              HomeRailFrame(
+                width: constraints.maxWidth < SpaceBreakpoints.compact
+                    ? 0
+                    : HomeRailFrame.spaceDetailWidth,
+                items: HomeNavItem.primary(),
+                selectedIndex: 1,
+                onSelected: _selectHomeSection,
+                footer: widget.navigation?.footer() ?? const SizedBox.shrink(),
+                child: Builder(builder: _buildDetail),
+              ),
         ),
       ),
     );
