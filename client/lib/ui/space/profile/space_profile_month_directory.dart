@@ -59,7 +59,7 @@ class SpaceMonthDirectory extends StatelessWidget {
     }
     return Container(
       key: directoryKey,
-      color: AppColors.surface,
+      color: AppColors.paper,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -95,7 +95,11 @@ class SpaceMonthDirectory extends StatelessWidget {
               onPressed: atLatest ? null : onLatest,
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(40),
-                alignment: Alignment.centerLeft,
+                backgroundColor: AppColors.surface,
+                side: const BorderSide(color: AppColors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.brand),
+                ),
               ),
               icon: const Icon(Icons.vertical_align_top_rounded, size: 18),
               label: const Text('回到最新'),
@@ -197,18 +201,12 @@ class _MonthRow extends StatelessWidget {
             vertical: AppSpacing.sm,
           ),
           decoration: BoxDecoration(
-            color: selected
+            color: selected || visible
                 ? AppColors.accentSoft
-                : visible
-                ? AppColors.paper
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(AppRadius.brand),
             border: Border.all(
-              color: selected
-                  ? AppColors.accent
-                  : visible
-                  ? AppColors.border
-                  : Colors.transparent,
+              color: selected ? AppColors.accent : Colors.transparent,
               width: 1,
             ),
           ),
