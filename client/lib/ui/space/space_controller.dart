@@ -564,7 +564,10 @@ class SpaceController extends ChangeNotifier {
         isTombstoned: _isTombstoned,
         isDeletedComment: _isDeletedComment,
         onCommentDeleted: _handleCommentDeleted,
-        onPostObserved: _recordOwnedImages,
+        onPostObserved: (SpacePost post) {
+          _recordOwnedImages(post);
+          followStore?.seedFromPosts(<SpacePost>[post]);
+        },
       );
       _details[postId] = controller;
     }
