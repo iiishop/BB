@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../../app.dart';
 import '../../../models/profile_models.dart';
@@ -139,7 +140,6 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       displayOffsetMinutes: widget.displayOffsetMinutes,
       initialIdentity: widget.initialIdentity,
     );
-    _scroll.addListener(_onScroll);
     _controller.addListener(_onChanged);
     widget.followStore.addListener(_onChanged);
     if (!_controller.isSelf) {
@@ -173,11 +173,37 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     }
   }
 
-  void _onScroll() {
-    final bool collapsed = _scroll.offset > 16;
-    if (mounted && collapsed != _collapsed) {
+  void _setHeaderCollapsed(bool collapsed) {
+    if (collapsed != _collapsed) {
       setState(() => _collapsed = collapsed);
     }
+  }
+
+  bool _onTimelineScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || !_scroll.hasClients) {
+      return false;
+    }
+    final ScrollMetrics metrics = notification.metrics;
+    final bool nearTop = metrics.extentBefore <= 16;
+    if (notification is ScrollUpdateNotification) {
+      final double delta = notification.scrollDelta ?? 0;
+      if (!nearTop && delta > 0) {
+        _setHeaderCollapsed(true);
+      } else if (nearTop && delta < 0) {
+        // A smaller scroll extent can pull a short list back to zero.
+        final bool correctingBottom =
+            metrics.pixels - delta > metrics.maxScrollExtent;
+        if (!correctingBottom ||
+            _scroll.position.userScrollDirection == ScrollDirection.forward) {
+          _setHeaderCollapsed(false);
+        }
+      }
+    } else if (notification is UserScrollNotification &&
+        notification.direction == ScrollDirection.forward &&
+        nearTop) {
+      _setHeaderCollapsed(false);
+    }
+    return false;
   }
 
   SpaceProfileDirectoryPlacement _placement(SpaceLayout layout) {
@@ -194,17 +220,20 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     return SpaceProfileDirectoryPlacement.drawer;
   }
 
-  Future<void> _selectMonth(SpaceProfileMonth month) async {
+  void _resetTimelineScroll() {
+    _setHeaderCollapsed(false);
     if (_scroll.hasClients) {
       _scroll.jumpTo(0);
     }
+  }
+
+  Future<void> _selectMonth(SpaceProfileMonth month) async {
+    _resetTimelineScroll();
     await _controller.jumpToMonth(month);
   }
 
   Future<void> _backToLatest() async {
-    if (_scroll.hasClients) {
-      _scroll.jumpTo(0);
-    }
+    _resetTimelineScroll();
     await _controller.backToLatest();
   }
 
@@ -553,13 +582,8 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       children: <Widget>[
         _timelineHeading(placement),
         Expanded(
-          child: NotificationListener<ScrollMetricsNotification>(
-            onNotification: (ScrollMetricsNotification notification) {
-              if (_scroll.hasClients && notification.depth == 0) {
-                _onScroll();
-              }
-              return false;
-            },
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onTimelineScroll,
             child: _modules(),
           ),
         ),

@@ -2,6 +2,7 @@ import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/ui/profile/profile_artwork.dart';
+import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_format.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/profile/space_profile_month_directory.dart';
@@ -11,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_profile_gateway.dart';
+import 'support/fake_space_gateway.dart';
 import 'support/fake_space_profile_gateway.dart';
 import 'support/profile_test_harness.dart';
 
@@ -91,6 +93,58 @@ void main() {
       expect(find.text(gateway.identityResult.signature!), findsOneWidget);
     },
   );
+
+  testWidgets('short phone timeline keeps its last action reachable', (
+    WidgetTester tester,
+  ) async {
+    final List<SpaceProfileEntry> entries = List<SpaceProfileEntry>.generate(
+      3,
+      (int index) => profileEntry(
+        postId: 'post-$index',
+        text: index == 2 ? '第一行\n第二行\n第三行\n第四行' : '这是一条说说。',
+        timelineAt: '2026-11-01T12:00:00Z',
+      ),
+    );
+    final FakeSpaceGateway space = FakeSpaceGateway()
+      ..posts['post-2'] = entries.last.post;
+    final FakeSpaceProfileGateway gateway = FakeSpaceProfileGateway()
+      ..putPage(items: entries);
+    await pumpProfilePage(
+      tester,
+      profile: gateway,
+      space: space,
+      size: const Size(390, 844),
+    );
+
+    final Finder cover = find.byKey(ProfileSeaCover.coverKey);
+    final Finder list = find.byKey(SpaceProfilePostsModule.listKey);
+    final Finder visitors = find.byKey(const Key('space-post-visitors-post-2'));
+    final ScrollPosition position = tester
+        .widget<ListView>(list)
+        .controller!
+        .position;
+    expect(position.maxScrollExtent, greaterThan(16));
+    for (int attempt = 0; attempt < 2; attempt++) {
+      await tester.drag(list, const Offset(0, -420));
+      await tester.pumpAndSettle();
+      expect(visitors.hitTestable(), findsOneWidget);
+      expect(position.extentAfter, lessThan(1));
+      expect(tester.getSize(cover).height, 54);
+    }
+
+    await tester.tap(visitors);
+    await tester.pumpAndSettle();
+    expect(space.getPostCalls.single.postId, 'post-2');
+    await tester.tap(find.byKey(SpaceDetailView.closeKey));
+    await tester.pumpAndSettle();
+    expect(visitors.hitTestable(), findsOneWidget);
+
+    expect(position.pixels, position.minScrollExtent);
+    await tester.drag(list, const Offset(0, 56));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(cover).height, 164);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final Size viewport in const <Size>[
     Size(320, 720),
