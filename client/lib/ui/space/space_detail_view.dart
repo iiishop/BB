@@ -58,6 +58,7 @@ class SpaceDetailView extends StatefulWidget {
   static const Key jumpToCommentsKey = Key('space-detail-jump-comments');
   static const Key followKey = Key('space-detail-follow');
   static const Key bodyKey = Key('space-detail-body');
+  static const Key discussionPaneKey = Key('space-detail-discussion-pane');
   static const Key commentsKey = Key('space-detail-comments');
   static const Key composerKey = Key('space-detail-composer');
   static const Key sendKey = Key('space-detail-send');
@@ -475,6 +476,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
         child: article,
       ),
       discussion: DecoratedBox(
+        key: SpaceDetailView.discussionPaneKey,
         decoration: const BoxDecoration(
           color: AppColors.paper,
           border: Border(left: BorderSide(color: AppColors.border)),

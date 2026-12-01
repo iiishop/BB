@@ -35,6 +35,8 @@ class SpacePage extends StatefulWidget {
     required this.store,
     required this.followStore,
     this.active = true,
+    this.sourceLeadingInset = 0,
+    this.onDetailVisibilityChanged,
     this.profile,
     this.onSessionExpired,
     this.pollInterval = const Duration(seconds: 20),
@@ -51,6 +53,10 @@ class SpacePage extends StatefulWidget {
   /// Whether the Space main area is the visible primary section. Leaving and
   /// re-entering ends the Space session (the scope switch is not remembered).
   final bool active;
+
+  /// Space given back by the shell rail while a detail is open.
+  final double sourceLeadingInset;
+  final ValueChanged<bool>? onDetailVisibilityChanged;
 
   /// Existing authorized avatar entry. When absent, author avatars keep the
   /// deterministic initials (standalone widget tests, profile-less clients).
@@ -128,6 +134,9 @@ class _SpacePageState extends State<SpacePage> {
   void _onChanged() {
     if (mounted) {
       setState(() {});
+      if (widget.active) {
+        widget.onDetailVisibilityChanged?.call(_space.detailOpen);
+      }
     }
   }
 
@@ -284,10 +293,13 @@ class _SpacePageState extends State<SpacePage> {
         Visibility(
           visible: !detailOpen,
           maintainState: true,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: source,
+          child: Padding(
+            padding: EdgeInsets.only(left: widget.sourceLeadingInset),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: source,
+              ),
             ),
           ),
         ),

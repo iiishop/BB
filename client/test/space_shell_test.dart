@@ -10,6 +10,7 @@ import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
+import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
@@ -87,6 +88,78 @@ Future<void> pumpHome(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+Future<void> _verifyDetailRail(
+  WidgetTester tester, {
+  required Size size,
+  List<DisplayFeature> features = const <DisplayFeature>[],
+  required double articleLeft,
+  required double articleWidth,
+  required double discussionWidth,
+}) async {
+  await pumpHome(
+    tester,
+    gateway: shellGateway(),
+    size: size,
+    features: features,
+  );
+  final Finder rail = find.byType(HomeDesktopNavRail);
+  final Finder feed = find.byKey(SpacePage.feedListKey);
+  final Finder detail = find.byKey(SpaceDetailView.detailKey);
+  final Finder open = find.byKey(const Key('space-post-body-post-1'));
+  expect(tester.getSize(rail).width, 92);
+
+  await tester.tap(find.byKey(HomeView.navSpaceKey));
+  await tester.pumpAndSettle();
+  expect(tester.getSize(rail).width, 92);
+  final Rect sourceRect = tester.getRect(feed);
+
+  for (final bool systemBack in <bool>[false, true]) {
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(feed, findsNothing);
+    expect(tester.getRect(rail).right, 72);
+    expect(tester.getRect(detail).left, 72);
+    final Rect article = tester.getRect(
+      find.byKey(SpaceDetailView.articleScrollKey),
+    );
+    final Rect discussion = tester.getRect(
+      find.byKey(SpaceDetailView.discussionPaneKey),
+    );
+    expect(article.left, articleLeft);
+    expect(article.width, articleWidth);
+    expect(article.right, discussion.left);
+    expect(discussion.width, discussionWidth);
+    expect(
+      tester.getTopLeft(find.byKey(SpaceDetailView.composerKey)).dx,
+      greaterThanOrEqualTo(discussion.left),
+    );
+
+    if (systemBack) {
+      await tester.binding.handlePopRoute();
+    } else {
+      await tester.tap(find.byKey(SpaceDetailView.closeKey));
+    }
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(tester.getSize(rail).width, 92);
+    expect(tester.getRect(feed), sourceRect);
+  }
+
+  await tester.tap(open);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(HomeView.navChatKey));
+  await tester.pumpAndSettle();
+  expect(tester.getSize(rail).width, 92);
+  await tester.tap(find.byKey(HomeView.navNotificationsKey));
+  await tester.pumpAndSettle();
+  expect(tester.getSize(rail).width, 92);
+  await tester.tap(find.byKey(HomeView.navSpaceKey));
+  await tester.pumpAndSettle();
+  expect(tester.getSize(rail).width, 92);
+  expect(tester.getRect(feed), sourceRect);
+  expect(tester.takeException(), isNull);
 }
 
 void main() {
@@ -356,29 +429,13 @@ void main() {
   testWidgets('wide detail covers its source and restores the single feed', (
     WidgetTester tester,
   ) async {
-    final FakeSpaceGateway gateway = shellGateway();
-    await pumpHome(tester, gateway: gateway, size: spaceWide);
-    await tester.tap(find.byKey(HomeView.navSpaceKey));
-    await tester.pumpAndSettle();
-    expect(find.byKey(SpacePage.feedListKey), findsOneWidget);
-    expect(find.byKey(SpaceDetailView.detailKey), findsNothing);
-
-    await tester.tap(find.byKey(const Key('space-post-body-post-1')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(SpacePage.feedListKey), findsNothing);
-    expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
-    final Rect article = tester.getRect(
-      find.byKey(SpaceDetailView.articleScrollKey),
+    await _verifyDetailRail(
+      tester,
+      size: spaceWide,
+      articleLeft: 236,
+      articleWidth: 640,
+      discussionWidth: 400,
     );
-    final Rect comments = tester.getRect(
-      find.byKey(SpaceDetailView.commentsKey),
-    );
-    expect(article.width, 640);
-    expect(comments.width, closeTo(400, 1));
-    expect(article.right, lessThanOrEqualTo(comments.left));
-
-    await tester.tap(find.byKey(SpaceDetailView.closeKey));
-    await tester.pumpAndSettle();
     expect(find.byKey(SpaceDetailView.detailKey), findsNothing);
     expect(find.byKey(SpacePage.feedListKey), findsOneWidget);
   });
@@ -386,31 +443,13 @@ void main() {
   testWidgets('vertical hinge becomes the pane boundary', (
     WidgetTester tester,
   ) async {
-    final FakeSpaceGateway gateway = shellGateway();
-    await pumpHome(
+    await _verifyDetailRail(
       tester,
-      gateway: gateway,
       size: spaceFold,
       features: <DisplayFeature>[verticalHinge(512, 768)],
-    );
-    await tester.tap(find.byKey(HomeView.navSpaceKey));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('space-post-body-post-1')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(SpacePage.feedListKey), findsNothing);
-    final Rect article = tester.getRect(
-      find.byKey(SpaceDetailView.articleScrollKey),
-    );
-    final Rect comments = tester.getRect(
-      find.byKey(SpaceDetailView.commentsKey),
-    );
-    expect(article.right, 512);
-    expect(comments.left, closeTo(512, 1));
-    expect(comments.right, spaceFold.width);
-    expect(
-      tester.getTopLeft(find.byKey(SpaceDetailView.composerKey)).dx,
-      greaterThanOrEqualTo(512),
+      articleLeft: 72,
+      articleWidth: 440,
+      discussionWidth: 512,
     );
   });
 

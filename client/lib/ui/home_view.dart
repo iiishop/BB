@@ -108,7 +108,10 @@ class HomeView extends StatefulWidget {
 
 class _HomeViewState extends State<HomeView>
     with SingleTickerProviderStateMixin {
+  static const double _spaceDetailRailWidth = 72;
+
   int _section = 0;
+  bool _spaceDetailOpen = false;
   final LayerLink _railNavLink = LayerLink();
   static Widget _buildSpaceNavIcon(
     BuildContext context,
@@ -227,6 +230,7 @@ class _HomeViewState extends State<HomeView>
       _followStore?.dispose();
       _followStore = _buildFollowStore();
       _spaceStore = null;
+      _spaceDetailOpen = false;
     }
   }
 
@@ -1074,14 +1078,15 @@ class _HomeViewState extends State<HomeView>
             final double cover = compact || _section != 0 || !foldCapable
                 ? 0.0
                 : _foldController.value.clamp(0.0, 1.0);
-            final double rail = compact
-                ? 0.0
-                : HomeView.railWidth * (1 - cover);
+            final double railWidth = _section == 1 && _spaceDetailOpen
+                ? _spaceDetailRailWidth
+                : HomeView.railWidth;
+            final double rail = compact ? 0.0 : railWidth * (1 - cover);
             final MediaQueryData media = MediaQuery.of(context);
             final Widget pages = MediaQuery(
               // The panes, the Space hinge maths and the chat split all work in
               // the frame to the right of the rail; translate the physical
-              // display feature instead of letting the split drift by 92 px.
+              // display feature into that frame so the split stays on the hinge.
               data: media.copyWith(
                 size: Size(
                   math.max(media.size.width - rail, 0),
@@ -1111,7 +1116,13 @@ class _HomeViewState extends State<HomeView>
                               child: Center(child: Text('BB空间暂不可用')),
                             ),
                           )
-                        : _spacePage(context, space, active: _section == 1),
+                        : _spacePage(
+                            space,
+                            active: _section == 1,
+                            sourceLeadingInset: compact
+                                ? 0
+                                : HomeView.railWidth - railWidth,
+                          ),
                     widget.notificationBuilder?.call(context, _section == 2) ??
                         (widget.groups != null
                             ? NotificationCenterHost(
@@ -1143,8 +1154,8 @@ class _HomeViewState extends State<HomeView>
                     left: 0,
                     top: 0,
                     bottom: 0,
-                    width: compact ? 0 : HomeView.railWidth,
-                    child: compact ? const SizedBox.shrink() : _rail(context),
+                    width: compact ? 0 : railWidth,
+                    child: compact ? const SizedBox.shrink() : _rail(railWidth),
                   ),
                   Positioned(
                     left: rail,
@@ -1164,10 +1175,7 @@ class _HomeViewState extends State<HomeView>
                               child: CompositedTransformFollower(
                                 link: _railNavLink,
                                 showWhenUnlinked: false,
-                                offset: const Offset(
-                                  HomeView.railWidth - 12,
-                                  0,
-                                ),
+                                offset: Offset(railWidth - 12, 0),
                                 child: HomeRailSpineMark(
                                   itemCount: _navItems().length,
                                   selectedIndex: _section,
@@ -1191,7 +1199,7 @@ class _HomeViewState extends State<HomeView>
       key: HomeView.bottomNavKey,
       items: _navItems(pendingCount ?? 0),
       selectedIndex: _section,
-      onSelected: (int index) => setState(() => _section = index),
+      onSelected: _selectSection,
     );
 
     final PendingNoticeCount? count = _pendingNoticeCount;
@@ -1216,10 +1224,26 @@ class _HomeViewState extends State<HomeView>
     });
   }
 
+  void _selectSection(int index) {
+    if (_section == index) {
+      return;
+    }
+    setState(() {
+      _section = index;
+      _spaceDetailOpen = false;
+    });
+  }
+
+  void _onSpaceDetailVisibilityChanged(bool open) {
+    if (_section == 1 && _spaceDetailOpen != open) {
+      setState(() => _spaceDetailOpen = open);
+    }
+  }
+
   Widget _spacePage(
-    BuildContext context,
     SpaceGateway space, {
     required bool active,
+    required double sourceLeadingInset,
   }) {
     return SafeArea(
       child: SpacePage(
@@ -1228,18 +1252,20 @@ class _HomeViewState extends State<HomeView>
         store: _spaceStore ??= SpaceLocalStore.shared(scopeKey: space.scopeKey),
         followStore: _followStore!,
         active: active,
+        sourceLeadingInset: sourceLeadingInset,
+        onDetailVisibilityChanged: _onSpaceDetailVisibilityChanged,
         profile: widget.profile,
         onSessionExpired: widget.onSessionExpired,
       ),
     );
   }
 
-  Widget _rail(BuildContext context) {
+  Widget _rail(double width) {
     return HomeDesktopNavRail(
-      width: HomeView.railWidth,
+      width: width,
       items: _navItems(),
       selectedIndex: _section,
-      onSelected: (int index) => setState(() => _section = index),
+      onSelected: _selectSection,
       navLink: _railNavLink,
       footer: KeyedSubtree(
         key: widget.space == null ? HomeView.avatarEntryKey : null,
