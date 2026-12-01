@@ -13,6 +13,7 @@ class SpaceFollowButton extends StatelessWidget {
     required this.busy,
     required this.onPressed,
     this.compact = false,
+    this.feedStyle = false,
   });
 
   final bool following;
@@ -21,6 +22,7 @@ class SpaceFollowButton extends StatelessWidget {
 
   /// Feed-card density: a text button instead of a filled 40 px control.
   final bool compact;
+  final bool feedStyle;
 
   static const Key buttonKey = Key('space-follow-button');
   static const Key dialogKey = Key('space-unfollow-dialog');
@@ -30,7 +32,7 @@ class SpaceFollowButton extends StatelessWidget {
   Widget build(BuildContext context) {
     if (busy) {
       return SizedBox(
-        width: compact ? 56 : 96,
+        width: feedStyle ? 72 : (compact ? 56 : 96),
         height: 32,
         child: const Center(
           child: SizedBox(
@@ -38,6 +40,30 @@ class SpaceFollowButton extends StatelessWidget {
             height: 16,
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
+        ),
+      );
+    }
+    if (feedStyle) {
+      return OutlinedButton.icon(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 30),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          side: BorderSide(
+            color: following
+                ? AppColors.border
+                : AppColors.accent.withValues(alpha: 0.3),
+          ),
+          foregroundColor: following ? AppColors.inkMuted : AppColors.accent,
+          shape: const StadiumBorder(),
+        ),
+        icon: Icon(
+          following ? Icons.check_rounded : Icons.person_add_alt_1_rounded,
+          size: 13,
+        ),
+        label: Text(
+          following ? '已关注' : '关注',
+          style: const TextStyle(fontSize: 12),
         ),
       );
     }

@@ -317,7 +317,9 @@ class _SpacePageState extends State<SpacePage> {
     } else {
       content = Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
+          constraints: BoxConstraints(
+            maxWidth: _space.section == SpaceSection.feed ? 720 : 760,
+          ),
           child: left,
         ),
       );
@@ -367,6 +369,9 @@ class _SpacePageState extends State<SpacePage> {
   }
 
   Widget _feedPane(SpaceLayout layout, {required bool dense}) {
+    final double inset = dense || layout.contentWidth < 355
+        ? 12
+        : (layout.compact ? 16 : 24);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -374,6 +379,7 @@ class _SpacePageState extends State<SpacePage> {
           title: 'BB 空间',
           subtitle: '本服务器所有人的说说，按发布时间倒序。',
           dense: dense,
+          feedStyle: true,
           unreadNotifications: _space.unreadNotifications,
           draftCount: _space.drafts.length,
           onRefresh: () => _refresh(),
@@ -381,7 +387,12 @@ class _SpacePageState extends State<SpacePage> {
           onNotifications: _space.showNotifications,
           onPublish: () => _openCompose(),
         ),
-        _ScopeSwitch(scope: _space.scope, onChanged: _switchScope),
+        _ScopeSwitch(
+          scope: _space.scope,
+          onChanged: _switchScope,
+          inset: inset,
+          dense: dense,
+        ),
         if (_space.refreshing) const LinearProgressIndicator(minHeight: 2),
         if (_space.feedNotice != null)
           SpaceInlineBanner(
@@ -421,7 +432,11 @@ class _SpacePageState extends State<SpacePage> {
             bucket: dense ? _splitFeedStorage : _feedStorage,
             child: KeyedSubtree(
               key: PageStorageKey<SpaceFeedScope>(_space.scope),
-              child: _feedBody(layout),
+              child: _feedBody(
+                inset: inset,
+                dense: dense,
+                compact: layout.compact,
+              ),
             ),
           ),
         ),
@@ -429,7 +444,11 @@ class _SpacePageState extends State<SpacePage> {
     );
   }
 
-  Widget _feedBody(SpaceLayout layout) {
+  Widget _feedBody({
+    required double inset,
+    required bool dense,
+    required bool compact,
+  }) {
     if (_space.unsupportedServer) {
       return SpaceStateView(
         key: SpacePage.capabilityKey,
@@ -474,17 +493,17 @@ class _SpacePageState extends State<SpacePage> {
         // Without this a short feed cannot overscroll, so pull-to-refresh
         // silently does nothing until the list is tall enough to scroll.
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md,
-          AppSpacing.xs,
-          AppSpacing.md,
-          AppSpacing.xl,
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          dense || compact ? 12 : 14,
+          inset,
+          dense ? 32 : (compact ? 40 : AppSpacing.xxl),
         ),
         itemCount: _space.posts.length + (_space.hasMore ? 1 : 0),
         itemBuilder: (BuildContext context, int index) {
           if (index == _space.posts.length) {
             return Center(
-              child: TextButton(
+              child: OutlinedButton(
                 key: SpacePage.loadMoreKey,
                 onPressed: _space.loadingMore ? null : _space.loadMore,
                 child: _space.loadingMore
@@ -498,35 +517,50 @@ class _SpacePageState extends State<SpacePage> {
             );
           }
           final SpacePost post = _space.posts[index];
+          final DateTime? date = DateTime.tryParse(post.createdAt)?.toLocal();
+          final DateTime? previous = index == 0
+              ? null
+              : DateTime.tryParse(_space.posts[index - 1].createdAt)?.toLocal();
           final SpaceFollowStore follows = widget.followStore;
           final bool ownAuthor = post.author.account == widget.gateway.account;
           return Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
-            child: SpacePostCard(
-              post: post,
-              loader: _space.images,
-              following: ownAuthor
-                  ? null
-                  : follows.stateFor(post.author.account),
-              followBusy: follows.isWriting(post.author.account),
-              onFollow: ownAuthor
-                  ? null
-                  : () => toggleSpaceFollow(
-                      context,
-                      store: follows,
-                      account: post.author.account,
-                      name: post.author.username,
-                    ),
-              actionsEnabled: !_space.refreshing,
-              onOpen: () => _space.openPost(post.postId),
-              onOpenReference: () => _space.openPost(post.reference!.postId),
-              onLike: () => _space.togglePostLike(post),
-              onComment: () => _space.openPost(post.postId),
-              onRepost: () => _openCompose(reference: post),
-              onOpenImage: (int imageIndex) => _openViewer(post, imageIndex),
-              onDelete: post.canDelete ? () => _confirmDelete(post) : null,
-              onOpenVisitors: () => _space.openPost(post.postId),
-              onOpenAuthor: () => _openAuthor(post),
+            padding: const EdgeInsets.only(bottom: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (date != null && !DateUtils.isSameDay(date, previous))
+                  _FeedDay(date: date),
+                SpacePostCard(
+                  post: post,
+                  feedStyle: true,
+                  feedPadding: dense || compact ? 16 : 20,
+                  loader: _space.images,
+                  following: ownAuthor
+                      ? null
+                      : follows.stateFor(post.author.account),
+                  followBusy: follows.isWriting(post.author.account),
+                  onFollow: ownAuthor
+                      ? null
+                      : () => toggleSpaceFollow(
+                          context,
+                          store: follows,
+                          account: post.author.account,
+                          name: post.author.username,
+                        ),
+                  actionsEnabled: !_space.refreshing,
+                  onOpen: () => _space.openPost(post.postId),
+                  onOpenReference: () =>
+                      _space.openPost(post.reference!.postId),
+                  onLike: () => _space.togglePostLike(post),
+                  onComment: () => _space.openPost(post.postId),
+                  onRepost: () => _openCompose(reference: post),
+                  onOpenImage: (int imageIndex) =>
+                      _openViewer(post, imageIndex),
+                  onDelete: post.canDelete ? () => _confirmDelete(post) : null,
+                  onOpenVisitors: () => _space.openPost(post.postId),
+                  onOpenAuthor: () => _openAuthor(post),
+                ),
+              ],
             ),
           );
         },
@@ -536,68 +570,109 @@ class _SpacePageState extends State<SpacePage> {
 }
 
 class _ScopeSwitch extends StatelessWidget {
-  const _ScopeSwitch({required this.scope, required this.onChanged});
+  const _ScopeSwitch({
+    required this.scope,
+    required this.onChanged,
+    required this.inset,
+    required this.dense,
+  });
 
   final SpaceFeedScope scope;
   final ValueChanged<SpaceFeedScope> onChanged;
+  final double inset;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.xs,
-        AppSpacing.md,
-        AppSpacing.xs,
+      padding: EdgeInsets.fromLTRB(
+        inset,
+        dense ? 8 : (inset == 24 ? 14 : 12),
+        inset,
+        0,
       ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: AppColors.accentSoft,
-            borderRadius: BorderRadius.circular(AppRadius.brand),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (final SpaceFeedScope value in SpaceFeedScope.values)
-                InkWell(
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Wrap(
+          spacing: 22,
+          children: <Widget>[
+            for (final SpaceFeedScope value in SpaceFeedScope.values)
+              Semantics(
+                selected: scope == value,
+                child: InkWell(
                   key: value == SpaceFeedScope.all
                       ? SpacePage.scopeAllKey
                       : SpacePage.scopeFollowingKey,
                   onTap: () => onChanged(value),
-                  borderRadius: BorderRadius.circular(AppRadius.brand),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: 6,
-                    ),
+                  child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: scope == value
-                          ? AppColors.surface
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(AppRadius.brand),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: scope == value
+                              ? AppColors.accent
+                              : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
                     ),
-                    child: Text(
-                      value.label,
-                      style: text.labelMedium?.copyWith(
-                        color: scope == value
-                            ? AppColors.accentDeep
-                            : AppColors.inkMuted,
-                        fontWeight: scope == value
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: dense ? 8 : 10),
+                      child: Text(
+                        value.label,
+                        style: text.labelLarge?.copyWith(
+                          fontSize: 13.5,
+                          color: scope == value
+                              ? AppColors.ink
+                              : AppColors.inkMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+class _FeedDay extends StatelessWidget {
+  const _FeedDay({required this.date});
+
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final DateTime today = DateTime.now();
+    final DateTime yesterday = DateTime(today.year, today.month, today.day - 1);
+    final String? relative = DateUtils.isSameDay(date, today)
+        ? '今天'
+        : (DateUtils.isSameDay(date, yesterday) ? '昨天' : null);
+    final TextStyle? style = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(fontSize: 12);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        children: <Widget>[
+          Text(
+            '${date.month} 月 ${date.day} 日',
+            style: style?.copyWith(
+              color: AppColors.ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (relative != null) ...<Widget>[
+            const SizedBox(width: 8),
+            Text(relative, style: style),
+          ],
+          const SizedBox(width: 8),
+          const Expanded(child: Divider(height: 1)),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ import 'package:bb_client/ui/space/space_lists_view.dart';
 import 'package:bb_client/ui/space/space_page.dart';
 import 'package:bb_client/ui/space/space_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_space_gateway.dart';
@@ -167,7 +168,8 @@ void main() {
       of: feed,
       matching: find.byType(Scrollable),
     );
-    await tester.drag(feed, const Offset(0, -600));
+    final Finder target = find.byKey(const Key('space-post-body-post-5'));
+    await tester.scrollUntilVisible(target, 220, scrollable: scrollable);
     await tester.pumpAndSettle();
     final double before = tester
         .state<ScrollableState>(scrollable)
@@ -175,7 +177,8 @@ void main() {
         .pixels;
     expect(before, greaterThan(0));
 
-    await tester.tap(find.byKey(const Key('space-post-body-post-5')));
+    expect(target.hitTestable(), findsOneWidget);
+    await tester.tap(target);
     await tester.pumpAndSettle();
     expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
     await tester.tap(find.byKey(SpaceDetailView.closeKey));
@@ -190,6 +193,147 @@ void main() {
         .position
         .pixels;
     expect(after, before);
+  });
+
+  for (final int total in <int>[1, 2, 3, 5]) {
+    testWidgets('feed shows v5 preview for $total comments', (
+      WidgetTester tester,
+    ) async {
+      const String postId = 'post-preview';
+      final List<SpaceComment> roots = <SpaceComment>[
+        for (int i = 1; i <= (total == 5 ? 4 : total); i++)
+          spaceComment(commentId: 'root-$i', postId: postId, text: '长评论' * 50),
+      ];
+      final SpaceComment reply = spaceComment(
+        commentId: 'reply-2',
+        postId: postId,
+        rootId: roots.length > 1 ? roots[1].commentId : roots.first.commentId,
+        replyToId: roots.length > 1
+            ? roots[1].commentId
+            : roots.first.commentId,
+        replyToAuthor: spaceAuthor(username: '回复对象'),
+        text: '这是需要优先预览的回复',
+      );
+      final FakeSpaceGateway gateway = gatewayWith(<SpacePost>[
+        spacePost(
+          postId: postId,
+          commentCount: total,
+          rootCount: roots.length,
+          previewComments: <SpaceBranch>[
+            for (final SpaceComment root in roots)
+              spaceBranch(
+                root: root,
+                replies: total == 5 && root.commentId == reply.rootId
+                    ? <SpaceComment>[reply]
+                    : const <SpaceComment>[],
+              ),
+          ],
+        ),
+      ]);
+      await pumpSpacePage(tester, gateway: gateway);
+      final Finder preview = find.byKey(
+        const Key('space-feed-preview-$postId'),
+      );
+      final Finder all = find.byKey(
+        const Key('space-feed-preview-all-$postId'),
+      );
+      final String? secondId = switch (total) {
+        1 => null,
+        5 => 'reply-2',
+        _ => 'root-2',
+      };
+      final List<Text> rows = tester
+          .widgetList<Text>(
+            find.descendant(of: preview, matching: find.byType(Text)),
+          )
+          .where((Text row) => row.textSpan != null)
+          .toList();
+      expect(rows.map((Text row) => row.key), <Key>[
+        const Key('space-feed-preview-comment-root-1'),
+        if (secondId != null) Key('space-feed-preview-comment-$secondId'),
+      ]);
+      for (final Text row in rows) {
+        expect(row.maxLines, 1);
+        expect(row.overflow, TextOverflow.ellipsis);
+      }
+      if (total == 5) {
+        expect(rows.last.textSpan!.toPlainText(), contains('回复 回复对象'));
+      }
+      if (total < 3) {
+        expect(all, findsNothing);
+      } else {
+        expect(tester.widget<Text>(all).data, '查看全部 $total 条评论');
+        await tester.ensureVisible(all);
+        await tester.pumpAndSettle();
+        expect(all.hitTestable(), findsOneWidget);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
+        expect(gateway.getPostCalls.single.postId, postId);
+        await tester.tap(find.byKey(SpaceDetailView.closeKey));
+        await tester.pumpAndSettle();
+        expect(preview, findsOneWidget);
+      }
+    });
+  }
+
+  for (final (int count, int columns, double ratio) in <(int, int, double)>[
+    (1, 1, 16 / 10),
+    (2, 2, 4 / 3),
+    (4, 2, 1),
+    (6, 3, 1),
+  ]) {
+    testWidgets('feed media keeps its approved $count-image grid', (
+      WidgetTester tester,
+    ) async {
+      final FakeSpaceGateway gateway = gatewayWith(<SpacePost>[
+        spacePost(
+          postId: 'media',
+          text: '',
+          images: <SpaceImage>[
+            for (int i = 0; i < count; i++) spaceImage(imageId: 'img-$i'),
+          ],
+        ),
+      ]);
+      await pumpSpacePage(tester, gateway: gateway);
+      expect(find.byKey(const Key('space-post-body-media')), findsNothing);
+      final Finder gridFinder = find.byKey(const Key('space-image-grid'));
+      final GridView grid = tester.widget<GridView>(gridFinder);
+      final SliverGridDelegateWithFixedCrossAxisCount layout =
+          grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(layout.crossAxisCount, columns);
+      expect(layout.childAspectRatio, ratio);
+      expect(find.byKey(const Key('space-image-img-0')), findsOneWidget);
+    });
+  }
+
+  testWidgets('v5 fits long author and body at 320px and 130% text scale', (
+    WidgetTester tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final String author = '山坡来信的很长昵称' * 5;
+    final FakeSpaceGateway gateway = gatewayWith(<SpacePost>[
+      spacePost(
+        postId: 'narrow',
+        author: spaceAuthor(account: spacePeerAccount, username: author),
+        text: '无空格的很长正文' * 40,
+        viewCount: 120,
+      ),
+    ]);
+    await pumpSpacePage(tester, gateway: gateway, size: const Size(320, 740));
+    final Finder title = find.text('BB 空间');
+    final Finder name = find.text(author);
+    expect(
+      tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+      isFalse,
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+      isTrue,
+    );
+    expect(find.text('展开全文').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('notification badge reflects unread interactions only', (

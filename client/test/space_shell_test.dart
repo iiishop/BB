@@ -455,7 +455,11 @@ void main() {
         matching: find.byType(Scrollable),
       );
       final Finder card = find.byKey(const Key('space-post-post-5'));
-      final Finder body = find.byKey(const Key('space-post-body-post-5'));
+      final Finder detailEntry = find.byKey(
+        viewport.photoTail
+            ? const Key('space-post-comment-post-5')
+            : const Key('space-post-body-post-5'),
+      );
       final Finder authorLink = find.byKey(
         const Key('space-post-author-post-5'),
       );
@@ -472,9 +476,9 @@ void main() {
       final double initialOffset = offset();
       final double initialTop = tester.getTopLeft(card).dy;
       expect(initialOffset, greaterThan(0));
-      expect(body.hitTestable(), findsOneWidget);
+      expect(detailEntry.hitTestable(), findsOneWidget);
 
-      await tester.tap(body);
+      await tester.tap(detailEntry);
       await tester.pumpAndSettle();
       expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
       expect(gateway.getPostCalls.last.postId, 'post-5');
@@ -486,7 +490,7 @@ void main() {
         closeTo(initialOffset, 0.5),
         reason: 'after closing detail',
       );
-      expect(body.hitTestable(), findsOneWidget);
+      expect(detailEntry.hitTestable(), findsOneWidget);
       expect(tester.getTopLeft(card).dy, closeTo(initialTop, 0.5));
 
       if (!viewport.photoTail) {
