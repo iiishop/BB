@@ -81,6 +81,9 @@ class _SpacePageState extends State<SpacePage> {
   late final SpaceController _space;
   final ScrollController _feedScroll = ScrollController();
   final Map<SpaceFeedScope, double> _scopeOffsets = <SpaceFeedScope, double>{};
+  PageStorageBucket _feedStorage = PageStorageBucket();
+  PageStorageBucket _splitFeedStorage = PageStorageBucket();
+  bool _detailWasOpen = false;
   SpaceAvatarStore? _avatars;
 
   @override
@@ -111,6 +114,8 @@ class _SpacePageState extends State<SpacePage> {
       // Re-entered the Space main area: default back to "all" and drop both
       // parked browse positions.
       _scopeOffsets.clear();
+      _feedStorage = PageStorageBucket();
+      _splitFeedStorage = PageStorageBucket();
       unawaited(_space.resetSession());
     }
   }
@@ -127,6 +132,19 @@ class _SpacePageState extends State<SpacePage> {
 
   void _onChanged() {
     if (mounted) {
+      final bool detailOpen = _space.detailOpen;
+      if (detailOpen &&
+          !_detailWasOpen &&
+          _space.section == SpaceSection.feed &&
+          _feedScroll.hasClients) {
+        // Save the source offset before the feed is replaced or laid out at
+        // split width, where shorter cards can reduce its scroll extent.
+        final ScrollPosition position = _feedScroll.position;
+        final BuildContext context = position.context.storageContext;
+        _feedStorage.writeState(context, position.pixels);
+        _splitFeedStorage.writeState(context, position.pixels);
+      }
+      _detailWasOpen = detailOpen;
       setState(() {});
     }
   }
@@ -398,7 +416,15 @@ class _SpacePageState extends State<SpacePage> {
             actionLabel: '重试',
             onAction: () => _refresh(),
           ),
-        Expanded(child: _feedBody(layout)),
+        Expanded(
+          child: PageStorage(
+            bucket: dense ? _splitFeedStorage : _feedStorage,
+            child: KeyedSubtree(
+              key: PageStorageKey<SpaceFeedScope>(_space.scope),
+              child: _feedBody(layout),
+            ),
+          ),
+        ),
       ],
     );
   }
