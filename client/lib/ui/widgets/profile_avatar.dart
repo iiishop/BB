@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import 'app_status.dart';
 
 /// Circular avatar that renders the exact bytes the client fetched.
 ///
@@ -29,38 +30,7 @@ class ProfileAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget image = ClipOval(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: bytes == null || bytes!.isEmpty
-            ? ColoredBox(
-                color: AppColors.accentSoft,
-                child: Icon(
-                  Icons.person_outline_rounded,
-                  size: size * 0.46,
-                  color: AppColors.accentDeep,
-                ),
-              )
-            : Image.memory(
-                bytes!,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
-                errorBuilder:
-                    (BuildContext context, Object error, StackTrace? stack) {
-                      return ColoredBox(
-                        color: AppColors.dangerSurface,
-                        child: Icon(
-                          Icons.broken_image_outlined,
-                          size: size * 0.4,
-                          color: AppColors.danger,
-                        ),
-                      );
-                    },
-              ),
-      ),
-    );
+    final Widget image = AvatarFace(bytes: bytes, size: size);
 
     final Widget bordered = Container(
       width: size,
@@ -96,14 +66,10 @@ class ProfileAvatar extends StatelessWidget {
               shape: BoxShape.circle,
               color: Color(0x66161D1E),
             ),
-            child: const Center(
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
+            child: Center(
+              child: Semantics(
+                label: '正在载入头像',
+                child: const AppBusyIndicator(color: AppColors.onAccent),
               ),
             ),
           ),
@@ -123,6 +89,80 @@ class ProfileAvatar extends StatelessWidget {
         customBorder: const CircleBorder(),
         child: content,
       ),
+    );
+  }
+}
+
+/// Shared clipping, rendering and fallback for directory, chat and Space.
+class AvatarFace extends StatelessWidget {
+  const AvatarFace({
+    super.key,
+    required this.bytes,
+    required this.size,
+    this.initials,
+    this.outlined = false,
+  });
+
+  final Uint8List? bytes;
+  final double size;
+  final String? initials;
+  final bool outlined;
+
+  Widget _placeholder(BuildContext context) => ColoredBox(
+    color: AppColors.accentSoft,
+    child: initials == null
+        ? Icon(
+            Icons.person_outline_rounded,
+            size: size * 0.46,
+            color: AppColors.accentDeep,
+          )
+        : Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.xs),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  initials!,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: AppColors.accentDeep,
+                    fontSize: size * 0.36,
+                  ),
+                ),
+              ),
+            ),
+          ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final Uint8List? data = bytes;
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: outlined ? Border.all(color: AppColors.border) : null,
+      ),
+      child: data == null || data.isEmpty
+          ? _placeholder(context)
+          : SizedBox.expand(
+              child: Image.memory(
+                data,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (context, error, stack) => initials != null
+                    ? _placeholder(context)
+                    : ColoredBox(
+                        color: AppColors.dangerSurface,
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          size: size * 0.4,
+                          color: AppColors.danger,
+                        ),
+                      ),
+              ),
+            ),
     );
   }
 }

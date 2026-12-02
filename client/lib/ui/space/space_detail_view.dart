@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_overlays.dart';
 import '../../models/space_models.dart';
 import '../../services/space_download_log.dart';
 import 'space_avatars.dart';
@@ -299,7 +300,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     if (post == null) {
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -311,7 +312,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   }
 
   Future<void> _openLikes() async {
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,

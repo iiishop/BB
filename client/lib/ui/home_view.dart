@@ -44,6 +44,9 @@ import 'space/space_page.dart';
 import 'space/profile/space_profile_adapter.dart';
 import 'space/profile/space_profile_gateway.dart';
 import 'space/profile/space_profile_page.dart';
+import 'widgets/app_menu_button.dart';
+import 'widgets/app_status.dart';
+import 'widgets/app_tooltip.dart';
 import 'widgets/profile_avatar.dart';
 
 /// Signed-in shell. General notifications remain available independently of
@@ -844,41 +847,47 @@ class _HomeViewState extends State<HomeView>
               _BrandRow(
                 account: widget.user.account,
                 avatarEntry: showHeaderAvatar ? _headerAvatar() : null,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (widget.onFindUser != null || widget.groups != null)
-                      IconButton(
-                        key: HomeView.findUserKey,
-                        tooltip: '找用户',
-                        icon: const Icon(Icons.search_rounded),
-                        onPressed: () => unawaited(_handleFindUser()),
+                trailing: AppTooltipGroup(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (widget.onFindUser != null || widget.groups != null)
+                        AppTooltip(
+                          message: '找用户',
+                          child: IconButton(
+                            key: HomeView.findUserKey,
+                            icon: const Icon(Icons.search_rounded),
+                            onPressed: () => unawaited(_handleFindUser()),
+                          ),
+                        ),
+                      AppTooltip(
+                        message: '添加',
+                        child: AppMenuButton(
+                          key: HomeView.groupMenuKey,
+                          icon: Icons.add_rounded,
+                          actions: [
+                            (
+                              label: '创建群',
+                              onPressed:
+                                  widget.onCreateGroup != null ||
+                                      (widget.groups != null &&
+                                          widget.chat != null)
+                                  ? () => unawaited(_handleCreateGroup())
+                                  : null,
+                            ),
+                            (
+                              label: '申请加入群',
+                              onPressed:
+                                  widget.onFindGroup != null ||
+                                      widget.groups != null
+                                  ? () => unawaited(_handleFindGroup())
+                                  : null,
+                            ),
+                          ],
+                        ),
                       ),
-                    PopupMenuButton<String>(
-                      key: HomeView.groupMenuKey,
-                      tooltip: '添加',
-                      icon: const Icon(Icons.add_rounded),
-                      onSelected: (value) => value == 'create'
-                          ? unawaited(_handleCreateGroup())
-                          : unawaited(_handleFindGroup()),
-                      itemBuilder: (_) => <PopupMenuEntry<String>>[
-                        PopupMenuItem(
-                          value: 'create',
-                          enabled:
-                              widget.onCreateGroup != null ||
-                              (widget.groups != null && widget.chat != null),
-                          child: const Text('创建群'),
-                        ),
-                        PopupMenuItem(
-                          value: 'find',
-                          enabled:
-                              widget.onFindGroup != null ||
-                              widget.groups != null,
-                          child: const Text('申请加入群'),
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -1214,36 +1223,8 @@ class _ReconnectBanner extends StatelessWidget {
   const _ReconnectBanner({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return Container(
-      width: double.infinity,
-      color: AppColors.warningSurface,
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm + 2,
-      ),
-      child: Row(
-        children: <Widget>[
-          const Icon(
-            Icons.cloud_off_rounded,
-            size: 18,
-            color: AppColors.warning,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              '连接已断开，正在重连',
-              style: text.bodySmall?.copyWith(
-                color: AppColors.warning,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      const AppStatusBanner.offline(message: '连接已断开，正在重连');
 }
 
 class _BrandRow extends StatelessWidget {

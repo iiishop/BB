@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/chat_format.dart';
+import '../widgets/profile_avatar.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
@@ -75,63 +76,22 @@ class _SpaceAvatarState extends State<SpaceAvatar> {
   @override
   Widget build(BuildContext context) {
     final Uint8List? bytes = _store?.bytesFor(widget.author.account);
-    final Widget avatar = bytes == null || bytes.isEmpty
-        ? _initials()
-        : ClipOval(
-            child: SizedBox(
-              width: widget.size,
-              height: widget.size,
-              child: Image.memory(
-                bytes,
-                width: widget.size,
-                height: widget.size,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (
-                  BuildContext context,
-                  Object error,
-                  StackTrace? stack,
-                ) => _initials(),
-              ),
-            ),
-          );
+    final Widget avatar = AvatarFace(
+      bytes: bytes,
+      size: widget.size,
+      initials: initialsOf(widget.author.username),
+    );
     return Semantics(
       label: '${widget.author.username}的头像',
       child: widget.framed
           ? DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: _spaceAuthorColor(widget.author.account)
-                      .withValues(alpha: 0.26),
-                ),
+                border: Border.all(color: AppColors.border),
               ),
               child: Padding(padding: const EdgeInsets.all(3), child: avatar),
             )
           : avatar,
-    );
-  }
-
-  Widget _initials() {
-    final Color color = _spaceAuthorColor(widget.author.account);
-    return Container(
-      width: widget.size,
-      height: widget.size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        shape: BoxShape.circle,
-        border: Border.all(color: color.withValues(alpha: 0.24)),
-      ),
-      child: Text(
-        initialsOf(widget.author.username),
-        style: TextStyle(
-          color: color,
-          fontSize: widget.size * 0.34,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
     );
   }
 }
