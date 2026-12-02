@@ -195,6 +195,81 @@ void main() {
     },
   );
 
+  for (final int hoverMs in [499, 700]) {
+    testWidgets('Tab takes priority after ${hoverMs}ms of mouse hover', (
+      tester,
+    ) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final mouse = await _pumpTooltipToolbar(tester, focus: focus);
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.add)));
+      await tester.pump(Duration(milliseconds: hoverMs));
+      if (hoverMs >= 500) await tester.pumpAndSettle();
+      expect(find.text('添加'), hoverMs >= 500 ? findsOneWidget : findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('找用户'), findsOneWidget);
+      expect(find.text('添加'), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('找用户'), findsOneWidget);
+      expect(find.text('添加'), findsNothing);
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('找用户'), findsOneWidget);
+      expect(find.text('添加'), findsNothing);
+    });
+  }
+
+  for (final key in [
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.space,
+    LogicalKeyboardKey.escape,
+    null,
+  ]) {
+    testWidgets(
+      '${key?.keyLabel ?? 'Mouse click'} clears both tooltip requests',
+      (tester) async {
+        final focus = FocusNode();
+        addTearDown(focus.dispose);
+        int activations = 0;
+        final mouse = await _pumpTooltipToolbar(
+          tester,
+          focus: focus,
+          onPressed: () => activations++,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(find.text('找用户'), findsOneWidget);
+
+        final Offset adjacent = tester.getCenter(find.byIcon(Icons.add));
+        await mouse.moveTo(adjacent);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.text('添加'), findsOneWidget);
+
+        if (key == null) {
+          await mouse.down(adjacent);
+        } else {
+          await tester.sendKeyEvent(key);
+        }
+        await tester.pump();
+        expect(find.text('找用户'), findsNothing);
+        expect(find.text('添加'), findsNothing);
+        if (key == null) await mouse.up();
+        await mouse.moveTo(Offset.zero);
+        await tester.pumpAndSettle();
+        expect(find.text('找用户'), findsNothing);
+        expect(find.text('添加'), findsNothing);
+        expect(activations, key == LogicalKeyboardKey.escape ? 0 : 1);
+      },
+    );
+  }
+
   testWidgets(
     'anchored menu dismisses, redirects and restores keyboard focus',
     (tester) async {
@@ -487,4 +562,45 @@ void main() {
       expect(retries, 1);
     },
   );
+}
+
+Future<TestGesture> _pumpTooltipToolbar(
+  WidgetTester tester, {
+  required FocusNode focus,
+  VoidCallback? onPressed,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: AppTooltipGroup(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AppTooltip(
+                  message: '找用户',
+                  child: IconButton(
+                    focusNode: focus,
+                    icon: const Icon(Icons.search),
+                    onPressed: onPressed ?? () {},
+                  ),
+                ),
+                AppTooltip(
+                  message: '添加',
+                  child: IconButton(
+                    icon: const Icon(Icons.add),
+                    onPressed: onPressed ?? () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: Offset.zero);
+  addTearDown(mouse.removePointer);
+  return mouse;
 }

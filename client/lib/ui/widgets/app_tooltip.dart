@@ -72,12 +72,12 @@ class _AppTooltipGroupState extends State<AppTooltipGroup>
   void _focusChanged(_AppTooltipState target, bool eligible) {
     if (eligible) {
       _focused = target;
-      if (!_browsing || _hovered == null) _show(target);
+      // A dwell that started before keyboard focus must not take over later.
+      _hoverTimer?.cancel();
+      _show(target);
     } else if (_focused == target) {
       _focused = null;
-      if (_shown == target && !(_browsing && _hovered == target)) {
-        _hide();
-      }
+      if (_shown == target) _hide();
     }
   }
 
@@ -137,9 +137,10 @@ class _AppTooltipGroupState extends State<AppTooltipGroup>
 
   void _hide({bool immediately = false}) {
     _touchTimer?.cancel();
-    if (_shown == null) return;
-    if (immediately || _animation.value == 0) {
-      _shown?._portal.hide();
+    final shown = _shown;
+    if (shown == null) return;
+    if (immediately || !shown.mounted || _animation.value == 0) {
+      shown._portal.hide();
       _shown = null;
       _animation.value = 0;
     } else {
