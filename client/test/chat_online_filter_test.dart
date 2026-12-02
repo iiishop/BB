@@ -164,6 +164,74 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final bool empty in <bool>[false, true]) {
+    testWidgets(
+      'a 188 dp pane keeps the filter usable at 56 dp high and 200% text (empty: $empty)',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        if (empty) chat.users.clear();
+        final ValueNotifier<double> height = ValueNotifier<double>(56);
+        addTearDown(height.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: const TextScaler.linear(2)),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: height,
+                      builder: (context, value, child) =>
+                          SizedBox(width: 188, height: value, child: child),
+                      child: UsersListView(
+                        chat: chat,
+                        profile: profile,
+                        onOpenChat: (_) async {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final Finder toggle = find.byKey(UsersListView.onlineOnlyKey);
+        await tester.ensureVisible(toggle);
+        expect(toggle.hitTestable(), findsOneWidget);
+        await toggleFilter(tester);
+        expect(tester.takeException(), isNull);
+
+        if (empty) {
+          height.value = 156;
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final Finder refresh = find.widgetWithText(TextButton, '刷新');
+          await tester.ensureVisible(refresh);
+          expect(refresh.hitTestable(), findsOneWidget);
+        }
+
+        height.value = 600;
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isTrue);
+        if (empty) {
+          expect(find.byKey(UsersListView.onlineEmptyKey), findsOneWidget);
+        } else {
+          expect(find.byKey(UsersListView.rowKey(_bob)), findsOneWidget);
+          expect(find.byKey(UsersListView.rowKey(_carol)), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('defaults to every conversation and filters only online while '
       'keeping the last-message order and unread counts', (
     WidgetTester tester,

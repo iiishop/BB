@@ -570,6 +570,15 @@ void main() {
   testWidgets(
     'real HTTP login + Linux: unfold uses shared Profile and safe divider',
     (WidgetTester tester) async {
+      // The final takeException() loses the render object's diagnostics.
+      // Print them when Flutter reports the failure, and keep the assertion.
+      final previousErrorHandler = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        FlutterError.dumpErrorToConsole(details, forceReport: true);
+        previousErrorHandler?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = previousErrorHandler);
+
       final AuthService service = newService();
       final ProfileService profile = ProfileService(
         api: ProfileApiClient(baseUri: backendBaseUri),
