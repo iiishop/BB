@@ -1085,7 +1085,7 @@ class _ConversationRow extends StatelessWidget {
                 children: [
                   if (tag == null || stackMetadata) ...[
                     title,
-                    if (tag != null) tag,
+                    ?tag,
                   ] else
                     Row(
                       children: [
@@ -1143,7 +1143,7 @@ class _ConversationRow extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       spacing: AppSpacing.sm,
                       runSpacing: AppSpacing.xs,
-                      children: [timestamp, if (badge != null) badge],
+                      children: [timestamp, ?badge],
                     ),
                   ],
                 );
