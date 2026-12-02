@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show listEquals, precisionErrorTolerance;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../app.dart';
 import '../../models/auth_models.dart';
@@ -14,6 +17,7 @@ import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/presence_directory.dart';
 import '../../services/profile_service.dart';
+import '../widgets/app_list_row.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
 import 'conversation_order.dart';
@@ -23,7 +27,8 @@ import 'user_identity_row.dart';
 /// Width of the little speech tail that points from the current conversation's
 /// note back towards its avatar. It is always reserved so names start on the
 /// same vertical line whether the row is the current conversation or not.
-const double _noteTailWidth = 12;
+const double _noteTailWidth = AppSpacing.smPlus;
+const double _conversationAvatarSize = 40;
 
 /// Default signed-in home: every registered user on the connected server,
 /// including people this account has never chatted with.
@@ -127,6 +132,8 @@ class UsersListView extends StatefulWidget {
 class _UsersListViewState extends State<UsersListView> {
   final List<ChatUser> _users = <ChatUser>[];
   final List<GroupConversationItem> _groups = <GroupConversationItem>[];
+  final GlobalKey _rowsKey = GlobalKey();
+  List<Key> _rowOrder = const [];
 
   /// Server-derived incoming unread per conversation, absent when zero.
   Map<String, int> _unread = <String, int>{};
@@ -729,89 +736,106 @@ class _UsersListViewState extends State<UsersListView> {
         ? const <GroupConversationItem>[]
         : _groups;
     final List<Object> rows = _mergedRows(visible, visibleGroups);
+    final List<Key> rowOrder = rows.map(_rowKey).toList(growable: false);
+    final Map<Key, int> rowIndices = {
+      for (var index = 0; index < rowOrder.length; index++)
+        rowOrder[index]: index,
+    };
+    final RenderObject? rendered = _rowsKey.currentContext?.findRenderObject();
+    if (rendered is _RenderConversationSliver &&
+        !listEquals(_rowOrder, rowOrder)) {
+      rendered.keepVisibleRow(_rowOrder, rowIndices);
+    }
+    _rowOrder = rowOrder;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView.builder(
+          child: CustomScrollView(
             key: UsersListView.listKey,
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(gutter, AppSpacing.xs, gutter, 120),
-            itemCount: rows.length + 1,
-            itemBuilder: (BuildContext context, int index) {
-              if (index == rows.length) {
-                return _footer(filtering);
-              }
-              final Object entry = rows[index];
-              if (entry is GroupConversationItem) {
-                final AlertCounts groupAlertCounts =
-                    _effectiveAlerts?.countsFor(entry.conversation.id) ??
-                    const AlertCounts(
-                      unreadMentionCount: 0,
-                      unreadReplyCount: 0,
-                    );
-                return _GroupRow(
-                  key: UsersListView.groupRowKey(entry.conversation.id),
-                  group: entry,
-                  unread: _unread[entry.conversation.id] ?? 0,
-                  alertCounts: groupAlertCounts,
-                  groups: widget.groups,
-                  selfAccount: widget.chat.selfAccount,
-                  selfUserId: _selfUserId,
-                  current:
-                      entry.conversation.id == widget.selectedConversationId,
-                  compact: compact,
-                  onTap: widget.onSelectGroup != null
-                      ? () => widget.onSelectGroup!(entry)
-                      : () => _openGroup(entry),
-                );
-              }
-              final ChatUser user = entry as ChatUser;
-              final String? directConvId =
-                  user.conversation?.id ??
-                  ((user.account != widget.chat.selfAccount &&
-                          isValidAccount(widget.chat.selfAccount) &&
-                          isValidAccount(user.account))
-                      ? ConversationRef.direct(
-                          widget.chat.selfAccount,
-                          user.account,
-                        ).id
-                      : null);
-              final AlertCounts directAlertCounts = directConvId == null
-                  ? const AlertCounts(
-                      unreadMentionCount: 0,
-                      unreadReplyCount: 0,
-                    )
-                  : (_effectiveAlerts?.countsFor(directConvId) ??
-                        const AlertCounts(
-                          unreadMentionCount: 0,
-                          unreadReplyCount: 0,
-                        ));
-              return _UserRow(
-                key: UsersListView.rowKey(user.identityKey),
-                user: user,
-                presence: _presenceOf(user),
-                unread: _unread[user.identityKey] ?? 0,
-                alertCounts: directAlertCounts,
-                directConversationId: directConvId,
-                profile: widget.profile,
-                selfAccount: widget.chat.selfAccount,
-                selfUserId: _selfUserId,
-                current:
-                    widget.selectedConversationId == null &&
-                    user.identityKey == widget.selectedAccount,
-                compact: compact,
-                onTap: widget.onSelect == null
-                    ? () => _open(user)
-                    : () => widget.onSelect!(user),
-              );
-            },
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  AppSpacing.xs,
+                  gutter,
+                  120,
+                ),
+                sliver: _ConversationSliver(
+                  key: _rowsKey,
+                  delegate: SliverChildBuilderDelegate(
+                    childCount: rows.length + 1,
+                    findChildIndexCallback: (key) => rowIndices[key],
+                    (context, index) => index == rows.length
+                        ? _footer(filtering)
+                        : _buildRow(rows[index], compact: compact),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _buildRow(Object entry, {required bool compact}) {
+    if (entry is GroupConversationItem) {
+      final AlertCounts groupAlertCounts =
+          _effectiveAlerts?.countsFor(entry.conversation.id) ??
+          const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0);
+      return _GroupRow(
+        key: _rowKey(entry),
+        group: entry,
+        unread: _unread[entry.conversation.id] ?? 0,
+        alertCounts: groupAlertCounts,
+        groups: widget.groups,
+        selfAccount: widget.chat.selfAccount,
+        selfUserId: _selfUserId,
+        current: entry.conversation.id == widget.selectedConversationId,
+        compact: compact,
+        onTap: widget.onSelectGroup != null
+            ? () => widget.onSelectGroup!(entry)
+            : () => _openGroup(entry),
+      );
+    }
+    final ChatUser user = entry as ChatUser;
+    final String? directConvId =
+        user.conversation?.id ??
+        ((user.account != widget.chat.selfAccount &&
+                isValidAccount(widget.chat.selfAccount) &&
+                isValidAccount(user.account))
+            ? ConversationRef.direct(widget.chat.selfAccount, user.account).id
+            : null);
+    final AlertCounts directAlertCounts = directConvId == null
+        ? const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0)
+        : (_effectiveAlerts?.countsFor(directConvId) ??
+              const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0));
+    return _UserRow(
+      key: _rowKey(user),
+      user: user,
+      presence: _presenceOf(user),
+      unread: _unread[user.identityKey] ?? 0,
+      alertCounts: directAlertCounts,
+      directConversationId: directConvId,
+      profile: widget.profile,
+      selfAccount: widget.chat.selfAccount,
+      selfUserId: _selfUserId,
+      current:
+          widget.selectedConversationId == null &&
+          user.identityKey == widget.selectedAccount,
+      compact: compact,
+      onTap: widget.onSelect == null
+          ? () => _open(user)
+          : () => widget.onSelect!(user),
+    );
+  }
+
+  Key _rowKey(Object entry) => entry is GroupConversationItem
+      ? UsersListView.groupRowKey(entry.conversation.id)
+      : UsersListView.rowKey((entry as ChatUser).identityKey);
 
   List<Object> _mergedRows(
     List<ChatUser> users,
@@ -858,6 +882,65 @@ class _UsersListViewState extends State<UsersListView> {
   }
 }
 
+/// Correct the viewport in the same layout pass when a refreshed row moves
+/// past it. Using the sliver's correction preserves an active drag and avoids
+/// painting a frame at the old pixel offset.
+class _ConversationSliver extends SliverList {
+  const _ConversationSliver({super.key, required super.delegate});
+
+  @override
+  RenderSliverList createRenderObject(BuildContext context) =>
+      _RenderConversationSliver(
+        childManager: context as SliverMultiBoxAdaptorElement,
+      );
+}
+
+class _RenderConversationSliver extends RenderSliverList {
+  _RenderConversationSliver({required super.childManager});
+
+  ({int index, double viewportOffset})? _anchor;
+
+  void keepVisibleRow(List<Key> oldOrder, Map<Key, int> newIndices) {
+    if (geometry == null || constraints.scrollOffset <= 0) return;
+    final double viewportStart = constraints.scrollOffset;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      final int previous = indexOf(row);
+      final double? offset = childScrollOffset(row);
+      if (offset == null || previous >= oldOrder.length) continue;
+      if (offset >= viewportStart + constraints.remainingPaintExtent) break;
+      if (offset + row.size.height <= viewportStart) continue;
+      final int? next = newIndices[oldOrder[previous]];
+      if (next != null) {
+        _anchor = (index: next, viewportOffset: offset - viewportStart);
+        return;
+      }
+    }
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final anchor = _anchor;
+    if (anchor == null || geometry!.scrollOffsetCorrection != null) return;
+    _anchor = null;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      final int index = indexOf(row);
+      if (index < anchor.index) continue;
+      if (index == anchor.index) {
+        final double? offset = childScrollOffset(row);
+        if (offset != null) {
+          final double desired = math.max(0, offset - anchor.viewportOffset);
+          final double correction = desired - constraints.scrollOffset;
+          if (correction.abs() > precisionErrorTolerance) {
+            geometry = SliverGeometry(scrollOffsetCorrection: correction);
+          }
+        }
+      }
+      break;
+    }
+  }
+}
+
 class _UserRow extends StatelessWidget {
   const _UserRow({
     super.key,
@@ -895,7 +978,6 @@ class _UserRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
     final UserPreview? preview = user.lastMessage;
     final String senderName = preview == null
         ? ''
@@ -907,178 +989,209 @@ class _UserRow extends StatelessWidget {
     final String previewText = preview == null
         ? '暂无消息'
         : '$senderName：${preview.previewBody}';
-    final bool online = presence == Presence.online;
-    final String? unreadLabel = unreadBadgeLabel(unread);
-
-    final double avatarSize = compact ? 46 : 50;
-    final double avatarGap = compact ? AppSpacing.sm : AppSpacing.sm + 2;
-    final double notePaddingVertical = compact
-        ? AppSpacing.sm + 4
-        : AppSpacing.md + 2;
-    final EdgeInsets notePadding = EdgeInsets.fromLTRB(
-      _noteTailWidth + (compact ? AppSpacing.md : AppSpacing.lg - 2),
-      notePaddingVertical,
-      compact ? AppSpacing.md : AppSpacing.lg - 2,
-      notePaddingVertical,
+    return _ConversationRow(
+      identity: user.account,
+      name: user.username,
+      identityLabel: user.account == selfAccount ? '本人' : null,
+      preview: previewText,
+      time: user.lastContactAt,
+      unread: unread,
+      alerts: alertCounts,
+      alertConversationId: directConversationId,
+      current: current,
+      compact: compact,
+      onTap: onTap,
+      avatar: UserIdentityAvatar(
+        user: user,
+        profile: profile,
+        online: presence == Presence.online,
+        size: _conversationAvatarSize,
+        avatarKey: UsersListView.avatarKey(user.account),
+        presenceKey: UsersListView.presenceDotKey(user.account),
+      ),
     );
+  }
+}
 
-    // Only the current conversation sits in a note; every other row stays on
-    // the warm paper with no fill. The tail is part of the note, never the
-    // avatar, so the avatar remains outside the teal surface.
-    final Widget noteContent = Padding(
-      padding: notePadding,
+class _ConversationRow extends StatelessWidget {
+  const _ConversationRow({
+    required this.identity,
+    required this.name,
+    required this.identityLabel,
+    required this.preview,
+    required this.time,
+    required this.unread,
+    required this.alerts,
+    required this.alertConversationId,
+    required this.current,
+    required this.compact,
+    required this.onTap,
+    required this.avatar,
+  });
+
+  final String identity;
+  final String name;
+  final String? identityLabel;
+  final String preview;
+  final DateTime? time;
+  final int unread;
+  final AlertCounts alerts;
+  final String? alertConversationId;
+  final bool current;
+  final bool compact;
+  final VoidCallback onTap;
+  final Widget avatar;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    final Color secondary = current
+        ? AppColors.inkMutedOnTint
+        : AppColors.inkMuted;
+    final String? unreadLabel = unreadBadgeLabel(unread);
+    final double inset = compact ? AppSpacing.smPlus : AppSpacing.md;
+
+    final Widget content = Padding(
+      key: current ? UsersListView.selectedKey(identity) : null,
+      padding: EdgeInsets.fromLTRB(_noteTailWidth + inset, inset, inset, inset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Expanded(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        user.username,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontSize: compact ? 17 : 18,
-                        ),
-                      ),
-                    ),
-                    if (user.account == selfAccount) ...<Widget>[
-                      const SizedBox(width: AppSpacing.xs),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: current
-                              ? AppColors.surface
-                              : AppColors.accentSoft,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text(
-                          '本人',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: AppColors.accentDeep,
-                            fontWeight: FontWeight.w700,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => AppListRow(
+              main: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.titleSmall?.copyWith(
+                              fontWeight: unread > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                            ),
                           ),
                         ),
+                        if (identityLabel case final String label) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            label,
+                            style: text.labelSmall?.copyWith(color: secondary),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    TweenAnimationBuilder<Color?>(
+                      key: ValueKey(AppMotion.isReduced(context)),
+                      tween: ColorTween(
+                        end: unread > 0 ? AppColors.ink : secondary,
                       ),
-                    ],
+                      duration: AppMotion.duration(context, AppMotion.micro),
+                      builder: (context, color, child) => DefaultTextStyle(
+                        style: text.bodySmall!.copyWith(color: color),
+                        child: child!,
+                      ),
+                      child: Text(
+                        preview,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Text(
-                  formatContactTime(user.lastContactAt),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.inkMuted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) => Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: unreadLabel == null ? 0 : AppSpacing.sm,
-                    ),
-                    child: Text(
-                      previewText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodyMedium?.copyWith(
-                        fontSize: 14,
-                        color: AppColors.inkMuted,
+              trailing: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      formatContactTime(time),
+                      textAlign: TextAlign.right,
+                      style: text.labelMedium?.copyWith(
+                        color: current
+                            ? AppColors.inkMutedOnTint
+                            : AppColors.chatTime,
                       ),
                     ),
-                  ),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (unreadLabel != null)
+                      _UnreadBadge(
+                        count: unread,
+                        label: unreadLabel,
+                        account: identity,
+                      )
+                    else
+                      SizedBox(
+                        height: math.max(
+                          AppSpacing.lgPlus,
+                          MediaQuery.textScalerOf(context).scale(11) +
+                              AppSpacing.sm,
+                        ),
+                      ),
+                  ],
                 ),
-                if (unreadLabel != null) ...<Widget>[
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-                    child: _UnreadBadge(
-                      count: unread,
-                      label: unreadLabel,
-                      account: user.account,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
-          if (alertCounts.hasAny && directConversationId != null) ...<Widget>[
-            SizedBox(height: compact ? 3 : 4),
-            ConversationAlertNote(
-              conversationId: directConversationId!,
-              counts: alertCounts,
-              compact: compact,
-            ),
+          if (alerts.hasAny && alertConversationId != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            if (MediaQuery.textScalerOf(context).scale(12) > 18)
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  if (alerts.unreadMentionCount > 0)
+                    Text(
+                      '有人 @ 你 · ${alerts.unreadMentionCount}',
+                      style: text.labelSmall,
+                    ),
+                  if (alerts.unreadReplyCount > 0)
+                    Text(
+                      '有人回复你 · ${alerts.unreadReplyCount}',
+                      style: text.labelSmall,
+                    ),
+                ],
+              )
+            else
+              ConversationAlertNote(
+                conversationId: alertConversationId!,
+                counts: alerts,
+                compact: compact,
+              ),
           ],
         ],
       ),
     );
-
-    // The note keeps its own key; the split shell's selectedKey lives on the
-    // content so one row can answer both contracts.
-    final Widget content = KeyedSubtree(
-      key: current ? UsersListView.selectedKey(user.account) : null,
-      child: noteContent,
-    );
-    final Widget note = current
-        ? Ink(
-            key: UsersListView.noteKey(user.account),
-            decoration: const _ConversationNoteDecoration(
-              color: AppColors.accentSoft,
-              tailWidth: _noteTailWidth,
-              radius: AppRadius.card,
-            ),
-            child: content,
-          )
-        : content;
-
     return Semantics(
       selected: current,
       child: Material(
-        color: Colors.transparent,
-        child: InkWell(
+        type: MaterialType.transparency,
+        child: AppListRow(
+          leading: avatar,
+          gap: AppSpacing.sm,
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: compact ? 4 : 6),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                UserIdentityAvatar(
-                  user: user,
-                  profile: profile,
-                  online: online,
-                  size: avatarSize,
-                  avatarKey: UsersListView.avatarKey(user.account),
-                  presenceKey: UsersListView.presenceDotKey(user.account),
-                ),
-                SizedBox(width: avatarGap),
-                Expanded(child: note),
-              ],
-            ),
-          ),
+          main: current
+              ? Ink(
+                  key: UsersListView.noteKey(identity),
+                  decoration: const _ConversationNoteDecoration(
+                    color: AppColors.accentSoft,
+                    tailWidth: _noteTailWidth,
+                    radius: AppRadius.card,
+                  ),
+                  child: content,
+                )
+              : content,
         ),
       ),
     );
@@ -1274,160 +1387,22 @@ class _GroupRowState extends State<_GroupRow> {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    final String? unreadLabel = unreadBadgeLabel(widget.unread);
-    final double avatarSize = widget.compact ? 46 : 50;
-    final double avatarGap = widget.compact ? AppSpacing.sm : AppSpacing.sm + 2;
-    final double notePaddingVertical = widget.compact
-        ? AppSpacing.sm + 4
-        : AppSpacing.md + 2;
-    final EdgeInsets notePadding = EdgeInsets.fromLTRB(
-      _noteTailWidth + (widget.compact ? AppSpacing.md : AppSpacing.lg - 2),
-      notePaddingVertical,
-      widget.compact ? AppSpacing.md : AppSpacing.lg - 2,
-      notePaddingVertical,
-    );
-    final Widget noteContent = Padding(
-      padding: notePadding,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        widget.group.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontSize: widget.compact ? 17 : 18,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: widget.current
-                            ? AppColors.surface
-                            : AppColors.accentSoft,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        '群聊',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: AppColors.accentDeep,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                formatContactTime(widget.group.lastActivityAt),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.inkMuted,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) => Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: unreadLabel == null ? 0 : AppSpacing.sm,
-                    ),
-                    child: Text(
-                      _previewLabel(widget.group.lastMessage),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodyMedium?.copyWith(
-                        fontSize: 14,
-                        color: AppColors.inkMuted,
-                      ),
-                    ),
-                  ),
-                ),
-                if (unreadLabel != null)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-                    child: _UnreadBadge(
-                      count: widget.unread,
-                      label: unreadLabel,
-                      account: widget.group.conversation.id,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (widget.alertCounts.hasAny) ...<Widget>[
-            SizedBox(height: widget.compact ? 3 : 4),
-            ConversationAlertNote(
-              conversationId: widget.group.conversation.id,
-              counts: widget.alertCounts,
-              compact: widget.compact,
-            ),
-          ],
-        ],
-      ),
-    );
-    final Widget content = KeyedSubtree(
-      key: widget.current
-          ? UsersListView.selectedKey(widget.group.conversation.id)
-          : null,
-      child: noteContent,
-    );
-    final Widget note = widget.current
-        ? Ink(
-            key: UsersListView.noteKey(widget.group.conversation.id),
-            decoration: const _ConversationNoteDecoration(
-              color: AppColors.accentSoft,
-              tailWidth: _noteTailWidth,
-              radius: AppRadius.card,
-            ),
-            child: content,
-          )
-        : content;
-    return Semantics(
-      selected: widget.current,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: widget.compact ? 4 : 6),
-            child: Row(
-              children: <Widget>[
-                ProfileAvatar(
-                  bytes: _avatar,
-                  size: avatarSize,
-                  semanticLabel: '${widget.group.displayName} 群头像',
-                ),
-                SizedBox(width: avatarGap),
-                Expanded(child: note),
-              ],
-            ),
-          ),
-        ),
+    return _ConversationRow(
+      identity: widget.group.conversation.id,
+      name: widget.group.displayName,
+      identityLabel: '群聊',
+      preview: _previewLabel(widget.group.lastMessage),
+      time: widget.group.lastActivityAt,
+      unread: widget.unread,
+      alerts: widget.alertCounts,
+      alertConversationId: widget.group.conversation.id,
+      current: widget.current,
+      compact: widget.compact,
+      onTap: widget.onTap,
+      avatar: ProfileAvatar(
+        bytes: _avatar,
+        size: _conversationAvatarSize,
+        semanticLabel: '${widget.group.displayName} 群头像',
       ),
     );
   }
@@ -1453,20 +1428,25 @@ class _UnreadBadge extends StatelessWidget {
       // 未读胶囊就会被拉成整行宽（2026-11-28 现场）。靠对称 padding + minWidth
       // 撑出胶囊，宽度只跟着标签走，被外层限宽时收紧而不是溢出。
       child: Container(
-        constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        constraints: const BoxConstraints(
+          minWidth: AppSpacing.lgPlus,
+          minHeight: AppSpacing.lgPlus,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
         decoration: BoxDecoration(
           color: AppColors.accentDeep,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppRadius.compact),
         ),
         child: Text(
           label,
           key: UsersListView.unreadKey(account),
           maxLines: 1,
           overflow: TextOverflow.clip,
-          style: const TextStyle(
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
             color: AppColors.surface,
-            fontSize: 11,
             height: 1,
             fontWeight: FontWeight.w700,
           ),

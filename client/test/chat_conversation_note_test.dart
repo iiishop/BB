@@ -158,6 +158,78 @@ void main() {
     return tester.widget<Text>(finder).data;
   }
 
+  testWidgets(
+    'a conversation promoted above the viewport keeps the visible row',
+    (WidgetTester tester) async {
+      chat.users
+        ..clear()
+        ..addAll([
+          for (var index = 2; index < 40; index++)
+            _user(
+              '${10000000 + index}',
+              '测试联系人 $index 🌿',
+              Presence.online,
+              lastContactAt: _now.subtract(Duration(minutes: index)),
+            ),
+        ]);
+      await pumpList(tester);
+      final Finder list = find.byKey(UsersListView.listKey);
+      final ScrollPosition scroll = tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)),
+          )
+          .position;
+      scroll.jumpTo(560);
+      await tester.pumpAndSettle();
+
+      final double viewportTop = tester.getTopLeft(list).dy;
+      final Key anchor =
+          [
+            for (var index = 2; index < 40; index++)
+              UsersListView.rowKey('${10000000 + index}'),
+          ].firstWhere((key) {
+            final Finder row = find.byKey(key);
+            return row.evaluate().isNotEmpty &&
+                tester.getRect(row).bottom > viewportTop;
+          });
+      final Finder anchorRow = find.byKey(anchor);
+      final double offset = tester.getTopLeft(anchorRow).dy - viewportTop;
+      final Element rowElement = tester.element(anchorRow);
+
+      chat.users[30] = _user(
+        chat.users[30].account,
+        chat.users[30].username,
+        Presence.online,
+        lastContactAt: _now,
+      );
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+
+      expect(tester.element(anchorRow), same(rowElement));
+      expect(
+        tester.getTopLeft(anchorRow).dy - viewportTop,
+        closeTo(offset, 0.5),
+      );
+
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getTopLeft(
+              find.byKey(UsersListView.rowKey(chat.users[30].account)),
+            )
+            .dy,
+        lessThan(
+          tester
+              .getTopLeft(
+                find.byKey(UsersListView.rowKey(chat.users.first.account)),
+              )
+              .dy,
+        ),
+      );
+    },
+  );
+
   testWidgets('only the current conversation is wrapped in the note', (
     WidgetTester tester,
   ) async {

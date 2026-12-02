@@ -220,47 +220,7 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
                 ? AppStatusView(
                     message: _query.isEmpty ? '暂无可选择的用户' : '没有匹配的用户',
                   )
-                : ListView.builder(
-                    key: UserDirectoryPicker.listKey,
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final ChatUser user = visible[index];
-                      final String id = user.identityKey;
-                      return UserIdentityRow(
-                        key: ValueKey<String>(id),
-                        user: user,
-                        profile: widget.profile,
-                        onOpenChat: widget.findUser
-                            ? () => Navigator.of(context).pop(user)
-                            : null,
-                        trailing: widget.findUser
-                            ? TextButton(
-                                onPressed: () =>
-                                    Navigator.of(context).pop(user),
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.sm,
-                                    vertical: AppSpacing.sm,
-                                  ),
-                                ),
-                                child: const Text('发消息'),
-                              )
-                            : null,
-                        selected: widget.findUser
-                            ? null
-                            : _selected.containsKey(id),
-                        onSelected: widget.findUser
-                            ? null
-                            : (value) => setState(() {
-                                if (value) {
-                                  _selected[id] = user;
-                                } else {
-                                  _selected.remove(id);
-                                }
-                              }),
-                      );
-                    },
-                  ),
+                : _directory(visible),
           ),
           if (!widget.findUser)
             Padding(
@@ -283,6 +243,53 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _directory(List<ChatUser> visible) {
+    final Map<Key, int> indices = {
+      for (var index = 0; index < visible.length; index++)
+        ValueKey(visible[index].identityKey): index,
+    };
+    return ListView.builder(
+      key: UserDirectoryPicker.listKey,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      itemCount: visible.length,
+      findChildIndexCallback: (key) => indices[key],
+      itemBuilder: (context, index) {
+        final ChatUser user = visible[index];
+        final String id = user.identityKey;
+        return UserIdentityRow(
+          key: ValueKey<String>(id),
+          user: user,
+          profile: widget.profile,
+          onOpenChat: widget.findUser
+              ? () => Navigator.of(context).pop(user)
+              : null,
+          trailing: widget.findUser
+              ? TextButton(
+                  onPressed: () => Navigator.of(context).pop(user),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.sm,
+                    ),
+                  ),
+                  child: const Text('发消息'),
+                )
+              : null,
+          selected: widget.findUser ? null : _selected.containsKey(id),
+          onSelected: widget.findUser
+              ? null
+              : (value) => setState(() {
+                  if (value) {
+                    _selected[id] = user;
+                  } else {
+                    _selected.remove(id);
+                  }
+                }),
+        );
+      },
     );
   }
 }
