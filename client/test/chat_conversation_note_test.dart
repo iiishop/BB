@@ -167,9 +167,18 @@ void main() {
     profile = FakeProfileGateway();
   });
 
-  Widget listOnly({String? selected, required double width}) {
+  Widget listOnly({
+    String? selected,
+    required double width,
+    double textScale = 1,
+  }) {
     return MaterialApp(
       theme: buildAppTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Scaffold(
         backgroundColor: AppColors.paper,
         body: Align(
@@ -193,12 +202,15 @@ void main() {
     WidgetTester tester, {
     String? selected,
     double width = 390,
+    double textScale = 1,
   }) async {
     tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(listOnly(selected: selected, width: width));
+    await tester.pumpWidget(
+      listOnly(selected: selected, width: width, textScale: textScale),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -268,21 +280,38 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a conversation promoted above the viewport keeps the visible row',
-    (WidgetTester tester) async {
+  for (final (count, name) in [
+    (1, 'a conversation promoted above the viewport keeps the visible row'),
+    (
+      19,
+      'a batch of conversations promoted above the viewport keeps the visible row',
+    ),
+    (60, 'a distant batch with different row heights preserves an active drag'),
+  ]) {
+    testWidgets(name, (WidgetTester tester) async {
+      final bool dragging = count == 60;
+      final int end = dragging ? 122 : 40;
       chat.users
         ..clear()
         ..addAll([
-          for (var index = 2; index < 40; index++)
+          for (var index = 2; index < end; index++)
             _user(
               '${10000000 + index}',
               '测试联系人 $index 🌿',
               Presence.online,
-              lastContactAt: _now.subtract(Duration(minutes: index)),
+              lastContactAt: _now.subtract(
+                Duration(
+                  days: dragging ? (index ~/ 4) * 120 : 0,
+                  minutes: index,
+                ),
+              ),
             ),
         ]);
-      await pumpList(tester);
+      await pumpList(
+        tester,
+        width: dragging ? 188 : 390,
+        textScale: dragging ? 2 : 1,
+      );
       final Finder list = find.byKey(UsersListView.listKey);
       final ScrollPosition scroll = tester
           .state<ScrollableState>(
@@ -292,10 +321,19 @@ void main() {
       scroll.jumpTo(560);
       await tester.pumpAndSettle();
 
+      final TestGesture? gesture;
+      if (dragging) {
+        gesture = await tester.startGesture(tester.getCenter(list));
+        await gesture.moveBy(const Offset(0, -45));
+        await tester.pump();
+        expect(scroll.isScrollingNotifier.value, isTrue);
+      } else {
+        gesture = null;
+      }
       final double viewportTop = tester.getTopLeft(list).dy;
       final Key anchor =
           [
-            for (var index = 2; index < 40; index++)
+            for (var index = 2; index < end; index++)
               UsersListView.rowKey('${10000000 + index}'),
           ].firstWhere((key) {
             final Finder row = find.byKey(key);
@@ -306,39 +344,83 @@ void main() {
       final double offset = tester.getTopLeft(anchorRow).dy - viewportTop;
       final Element rowElement = tester.element(anchorRow);
 
-      chat.users[30] = _user(
-        chat.users[30].account,
-        chat.users[30].username,
-        Presence.online,
-        lastContactAt: _now,
-      );
+      final List<ChatUser> original = List.of(chat.users);
+      final int start = dragging ? 50 : 18;
+      final List<int> promoted = count == 1
+          ? [30]
+          : [for (var index = start; index < start + count; index++) index];
+      for (final int index in promoted) {
+        final ChatUser user = chat.users[index];
+        chat.users[index] = _user(
+          user.account,
+          user.username,
+          user.presence,
+          lastContactAt: _now.add(Duration(seconds: index)),
+        );
+      }
       await tester.pump(const Duration(seconds: 31));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
+      expect(anchorRow, findsOneWidget);
       expect(tester.element(anchorRow), same(rowElement));
       expect(
         tester.getTopLeft(anchorRow).dy - viewportTop,
         closeTo(offset, 0.5),
       );
 
+      if (gesture != null) {
+        expect(scroll.isScrollingNotifier.value, isTrue);
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+      }
+      final Finder newest = find.byKey(
+        UsersListView.rowKey(chat.users[promoted.last].account),
+      );
+      final double anchoredScroll = scroll.pixels;
       scroll.jumpTo(0);
       await tester.pumpAndSettle();
+      expect(newest, findsOneWidget);
       expect(
-        tester
-            .getTopLeft(
-              find.byKey(UsersListView.rowKey(chat.users[30].account)),
-            )
-            .dy,
-        lessThan(
+        tester.getTopLeft(newest).dy,
+        closeTo(viewportTop + AppSpacing.xs, 0.5),
+      );
+      if (count > 1) {
+        final Finder second = find.byKey(
+          UsersListView.rowKey(
+            chat.users[promoted[promoted.length - 2]].account,
+          ),
+        );
+        expect(
+          tester.getTopLeft(second).dy,
+          greaterThan(tester.getTopLeft(newest).dy),
+        );
+
+        scroll.jumpTo(anchoredScroll);
+        await tester.pumpAndSettle();
+        final Element anchoredElement = tester.element(anchorRow);
+        chat.users
+          ..clear()
+          ..addAll(original);
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+        expect(tester.element(anchorRow), same(anchoredElement));
+        expect(
+          tester.getTopLeft(anchorRow).dy - viewportTop,
+          closeTo(offset, 0.5),
+        );
+        scroll.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(
           tester
               .getTopLeft(
-                find.byKey(UsersListView.rowKey(chat.users.first.account)),
+                find.byKey(UsersListView.rowKey(original.first.account)),
               )
               .dy,
-        ),
-      );
-    },
-  );
+          closeTo(viewportTop + AppSpacing.xs, 0.5),
+        );
+      }
+    });
+  }
 
   testWidgets('only the current conversation is wrapped in the note', (
     WidgetTester tester,

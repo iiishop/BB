@@ -898,7 +898,8 @@ class _ConversationSliver extends SliverList {
 class _RenderConversationSliver extends RenderSliverList {
   _RenderConversationSliver({required super.childManager});
 
-  ({int index, double viewportOffset})? _anchor;
+  ({RenderBox row, int index, int unchangedPrefix, double viewportOffset})?
+  _anchor;
 
   void keepVisibleRow(List<Key> oldOrder, Map<Key, int> newIndices) {
     if (geometry == null || constraints.scrollOffset <= 0) return;
@@ -911,7 +912,18 @@ class _RenderConversationSliver extends RenderSliverList {
       if (offset + row.size.height <= viewportStart) continue;
       final int? next = newIndices[oldOrder[previous]];
       if (next != null) {
-        _anchor = (index: next, viewportOffset: offset - viewportStart);
+        var unchangedPrefix = 0;
+        while (unchangedPrefix < next &&
+            unchangedPrefix < oldOrder.length &&
+            newIndices[oldOrder[unchangedPrefix]] == unchangedPrefix) {
+          unchangedPrefix++;
+        }
+        _anchor = (
+          row: row,
+          index: next,
+          unchangedPrefix: unchangedPrefix,
+          viewportOffset: offset - viewportStart,
+        );
         return;
       }
     }
@@ -919,24 +931,90 @@ class _RenderConversationSliver extends RenderSliverList {
 
   @override
   void performLayout() {
-    super.performLayout();
     final anchor = _anchor;
-    if (anchor == null || geometry!.scrollOffsetCorrection != null) return;
-    _anchor = null;
-    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
-      final int index = indexOf(row);
-      if (index < anchor.index) continue;
-      if (index == anchor.index) {
-        final double? offset = childScrollOffset(row);
-        if (offset != null) {
-          final double desired = math.max(0, offset - anchor.viewportOffset);
-          final double correction = desired - constraints.scrollOffset;
-          if (correction.abs() > precisionErrorTolerance) {
-            geometry = SliverGeometry(scrollOffsetCorrection: correction);
-          }
+    if (anchor == null || anchor.row.parent != this) {
+      _anchor = null;
+      super.performLayout();
+      return;
+    }
+    final parentData =
+        anchor.row.parentData! as SliverMultiBoxAdaptorParentData;
+    final bool keepAlive = parentData.keepAlive;
+    // Keep the keyed row mounted if the first layout leaves it outside the cache.
+    parentData.keepAlive = true;
+    try {
+      super.performLayout();
+      if (geometry!.scrollOffsetCorrection != null) return;
+      final double? laidOutOffset = parentData.keptAlive
+          ? null
+          : childScrollOffset(anchor.row);
+      final double? offset =
+          laidOutOffset ?? _measureOffset(anchor.index, anchor.unchangedPrefix);
+      _anchor = null;
+      if (offset != null) {
+        final double desired = math.max(0, offset - anchor.viewportOffset);
+        final double correction = desired - constraints.scrollOffset;
+        if (correction.abs() > precisionErrorTolerance) {
+          geometry = SliverGeometry(scrollOffsetCorrection: correction);
+          return;
         }
       }
-      break;
+      if (laidOutOffset == null) super.performLayout();
+    } finally {
+      parentData.keepAlive = keepAlive;
+    }
+  }
+
+  double? _measureOffset(int targetIndex, int unchangedPrefix) {
+    // A batch can move the anchor outside the viewport cache. Start at the
+    // nearest measured row in the unchanged prefix (or at index zero) and
+    // measure through the new order, including rows with different heights.
+    RenderBox? start;
+    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
+      if (indexOf(row) >= unchangedPrefix) break;
+      if (childScrollOffset(row) != null) start = row;
+    }
+    childManager.didStartLayout();
+    try {
+      if (start == null) {
+        if (firstChild == null || indexOf(firstChild!) != 0) {
+          invokeLayoutCallback<SliverConstraints>((_) {
+            childManager.createChild(0, after: null);
+          });
+        }
+        start = firstChild;
+        if (start == null || indexOf(start) != 0) return null;
+      }
+      RenderBox row = start;
+      double offset = indexOf(row) == 0 ? 0 : childScrollOffset(row)!;
+      final BoxConstraints rowConstraints = constraints.asBoxConstraints();
+      var measured = 0;
+      while (true) {
+        final parentData = row.parentData! as SliverMultiBoxAdaptorParentData;
+        parentData.layoutOffset = offset;
+        if (indexOf(row) == targetIndex) return offset;
+
+        row.layout(rowConstraints, parentUsesSize: true);
+        offset += paintExtentOf(row);
+        final RenderBox? existing = childAfter(row);
+        final RenderBox? next =
+            existing != null && indexOf(existing) == indexOf(row) + 1
+            ? existing
+            : insertAndLayoutChild(
+                rowConstraints,
+                after: row,
+                parentUsesSize: true,
+              );
+        if (next == null) return null;
+        row = next;
+        // Bound temporary render children while measuring a distant anchor.
+        if (++measured == 32) {
+          collectGarbage(calculateLeadingGarbage(firstIndex: indexOf(row)), 0);
+          measured = 0;
+        }
+      }
+    } finally {
+      childManager.didFinishLayout();
     }
   }
 }
