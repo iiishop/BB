@@ -43,6 +43,7 @@ import 'package:bb_client/ui/login_page.dart';
 import 'package:bb_client/ui/register_page.dart';
 import 'package:bb_client/ui/signed_in_view.dart';
 import 'package:bb_client/ui/widgets/profile_avatar.dart';
+import 'package:flutter/foundation.dart' show FlutterErrorDetails;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -570,6 +571,15 @@ void main() {
   testWidgets(
     'real HTTP login + Linux: unfold uses shared Profile and safe divider',
     (WidgetTester tester) async {
+      // The final takeException() loses the render object's diagnostics.
+      // Print them when Flutter reports the failure, and keep the assertion.
+      final previousErrorHandler = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        FlutterError.dumpErrorToConsole(details, forceReport: true);
+        previousErrorHandler?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = previousErrorHandler);
+
       final AuthService service = newService();
       final ProfileService profile = ProfileService(
         api: ProfileApiClient(baseUri: backendBaseUri),

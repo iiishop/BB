@@ -280,8 +280,6 @@ class BbClientApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(reduceMotion: reduceMotion),
       themeAnimationDuration: AppMotion.instant,
-      builder: (context, child) =>
-          HeroMode(enabled: !reduceMotion, child: child!),
       home: AuthFlow(
         gateway: authGateway,
         profile: profile,

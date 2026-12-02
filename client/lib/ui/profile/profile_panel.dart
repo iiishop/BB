@@ -243,24 +243,64 @@ class _PhoneProfileRoute<T> extends PageRouteBuilder<T> {
           Animation<double> a,
           Animation<double> b,
         ) => builder(context),
-        transitionsBuilder:
-            (
-              BuildContext context,
-              Animation<double> animation,
-              Animation<double> secondary,
-              Widget child,
-            ) => MediaQuery.disableAnimationsOf(context)
-            ? child
-            : FadeTransition(
-                key: profilePhoneFadeKey,
-                opacity: CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.easeOutCubic,
-                  reverseCurve: Curves.easeInCubic,
-                ),
-                child: child,
-              ),
       );
+
+  bool get _reduceMotion {
+    final NavigatorState? host = navigator;
+    return host != null && AppMotion.isReduced(host.context);
+  }
+
+  @override
+  Duration get transitionDuration =>
+      _reduceMotion ? AppMotion.instant : super.transitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _reduceMotion ? AppMotion.instant : super.reverseTransitionDuration;
+
+  @override
+  bool didPop(T? result) {
+    controller!.reverseDuration = reverseTransitionDuration;
+    return super.didPop(result);
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (AppMotion.isReduced(context)) {
+      if (controller!.isAnimating) {
+        // Completing the route also releases Flutter's in-flight Hero overlay
+        // and restores its endpoint. Do it after the current build/layout pass.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted ||
+              navigator == null ||
+              !AppMotion.isReduced(context)) {
+            return;
+          }
+          final AnimationController transition = controller!;
+          if (transition.isAnimating && !popGestureInProgress) {
+            transition.value = transition.status == AnimationStatus.reverse
+                ? transition.lowerBound
+                : transition.upperBound;
+          }
+        });
+      }
+      return child;
+    }
+    return FadeTransition(
+      key: profilePhoneFadeKey,
+      opacity: CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+      child: child,
+    );
+  }
 }
 
 /// Full-screen phone route sliding from the left per the DEA-514 v3 spec.
@@ -1220,15 +1260,19 @@ class _ProfilePanelState extends State<ProfilePanel> {
                     Positioned(
                       left: avatarLeft,
                       top: coverHeight - avatarOverhang,
-                      child: Hero(
-                        tag: ProfilePanel.avatarHeroTag,
-                        flightShuttleBuilder: ProfilePanel.avatarFlightShuttle,
-                        child: ScallopedAvatar(
-                          bytes: _avatar,
-                          size: avatarSize,
-                          loading: _loading && _avatar == null,
-                          onTap: _busy ? null : _changeAvatar,
-                          semanticLabel: '更换头像',
+                      child: HeroMode(
+                        enabled: !AppMotion.isReduced(context),
+                        child: Hero(
+                          tag: ProfilePanel.avatarHeroTag,
+                          flightShuttleBuilder:
+                              ProfilePanel.avatarFlightShuttle,
+                          child: ScallopedAvatar(
+                            bytes: _avatar,
+                            size: avatarSize,
+                            loading: _loading && _avatar == null,
+                            onTap: _busy ? null : _changeAvatar,
+                            semanticLabel: '更换头像',
+                          ),
                         ),
                       ),
                     ),

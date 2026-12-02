@@ -717,7 +717,10 @@ class _HomeViewState extends State<HomeView>
       onTap: _openProfile,
       semanticLabel: '打开个人资料',
     );
-    if (MediaQuery.sizeOf(context).width >= 600) {
+    if (MediaQuery.sizeOf(context).width >= 600 ||
+        AppMotion.isReduced(context)) {
+      // Removing the source Hero also clears any placeholder left by a
+      // regular entrance followed by a reduced-motion return.
       return avatar;
     }
     return Hero(

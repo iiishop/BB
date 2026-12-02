@@ -394,6 +394,117 @@ void main() {
     expect(restored.size, entryRect.size);
   });
 
+  Future<void> pumpSignedInWithMotion(
+    WidgetTester tester, {
+    required bool reduced,
+  }) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        FakeAccessibilityFeatures(disableAnimations: reduced);
+    final HeartbeatController heartbeat = HeartbeatController(
+      auth: AuthService(
+        api: AuthApiClient(baseUri: Uri.parse('http://127.0.0.1:1')),
+        session: AuthSession(),
+      ),
+    );
+    addTearDown(heartbeat.dispose);
+    await tester.pumpWidget(
+      BbClientApp(
+        authGateway: FakeAuthGateway()..restoreResult = _user,
+        profile: gateway,
+        heartbeat: heartbeat,
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'system reduced motion opens and returns without an avatar flight',
+    (WidgetTester tester) async {
+      await pumpSignedInWithMotion(tester, reduced: true);
+      final Finder entry = find.byKey(HomeView.avatarEntryKey);
+      final Finder coverPhoto = find.byKey(ScallopedAvatar.photoKey);
+      final Finder flight = find.byKey(ProfilePanel.avatarFlightKey);
+      expect(
+        Theme.of(tester.element(entry))
+            .filledButtonTheme
+            .style!
+            .animationDuration,
+        Duration.zero,
+      );
+      await tester.tap(entry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(flight, findsNothing);
+      expect(coverPhoto.hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byKey(ProfilePanel.closeButtonKey));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(flight, findsNothing);
+      expect(find.byType(ProfilePanel), findsNothing);
+      expect(entry.hitTestable(), findsOneWidget);
+    },
+  );
+
+  for (final bool opening in <bool>[true, false]) {
+    testWidgets(
+      'enabling reduced motion lands an active avatar flight (opening=$opening)',
+      (WidgetTester tester) async {
+        await pumpSignedInWithMotion(tester, reduced: false);
+        final Finder entry = find.byKey(HomeView.avatarEntryKey);
+        final Finder close = find.byKey(ProfilePanel.closeButtonKey);
+        final Finder flight = find.byKey(ProfilePanel.avatarFlightKey);
+        final Finder coverPhoto = find.byKey(ScallopedAvatar.photoKey);
+        await tester.tap(entry);
+        if (!opening) {
+          await tester.pumpAndSettle();
+          await tester.tap(close);
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(flight, findsOneWidget);
+
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(flight, findsNothing);
+        if (opening) {
+          expect(coverPhoto.hitTestable(), findsOneWidget);
+          await tester.tap(close);
+          await tester.pump();
+          expect(flight, findsNothing);
+        }
+        expect(entry.hitTestable(), findsOneWidget);
+        expect(find.byType(ProfilePanel), findsNothing);
+
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures();
+        await tester.pump();
+        await tester.tap(entry);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(flight, findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(coverPhoto.hitTestable(), findsOneWidget);
+
+        // On the reduced return the source avatar already has a Hero placeholder
+        // from the completed normal entrance. The entry must become visible again.
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        await tester.pump();
+        await tester.tap(close);
+        await tester.pump();
+        expect(flight, findsNothing);
+        expect(entry.hitTestable(), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('a quick enter and exit never blocks the page', (
     WidgetTester tester,
   ) async {
