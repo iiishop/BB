@@ -2365,8 +2365,7 @@ class _BodyPhotoState extends State<_BodyPhoto> {
 
   @override
   Widget build(BuildContext context) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reducedMotion = AppMotion.isReduced(context);
     return FutureBuilder<Uint8List>(
       future: _bytes,
       builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
@@ -2420,14 +2419,12 @@ class _BodyPhotoState extends State<_BodyPhoto> {
             ),
           );
         }
-        if (!widget.animateResize) {
+        if (!widget.animateResize || reducedMotion) {
           return content;
         }
         return AnimatedSize(
-          duration: reducedMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.state,
+          curve: AppMotion.out,
           child: content,
         );
       },

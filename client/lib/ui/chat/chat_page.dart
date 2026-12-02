@@ -216,6 +216,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// True while a keyboard opening should keep the newest message pinned even
   /// as the viewport height changes across the inset animation.
   bool _pinBottomOnKeyboard = false;
+  Size? _transcriptSize;
 
   /// Display facts staged while this pane was hidden. They are sent only when
   /// [ChatPage.active] turns true and no covering route sits above this page,
@@ -727,6 +728,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _confirmedFailedOperations.clear();
       _unresolvedOperations.clear();
       _pendingEntered.clear();
+      _transcriptSize = null;
       _animateIdentities.clear();
       _pendingDisplayed.clear();
       _fetchedThrough = 0;
@@ -3314,6 +3316,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        final Size size = constraints.biggest;
+        if (_transcriptSize != null &&
+            _transcriptSize != size &&
+            !_jumpingToMessage &&
+            _isNearBottom) {
+          _scrollToBottom(force: true);
+        }
+        _transcriptSize = size;
         final bool desktop = widget.desktopLayout;
         final double inset = desktop ? _desktopTranscriptInset : AppSpacing.md;
         final double messageArea = constraints.maxWidth - 2 * inset;
