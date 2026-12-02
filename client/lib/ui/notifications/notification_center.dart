@@ -456,7 +456,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (refreshStatus != null) refreshStatus,
+          ?refreshStatus,
           if (widget.extraSection != null)
             widget.extraSection!
           else if (!showFooter)
@@ -510,7 +510,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (refreshStatus != null) refreshStatus,
+          ?refreshStatus,
           pendingSection,
           const SizedBox(height: AppSpacing.xl),
           historySection,
@@ -529,7 +529,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (refreshStatus != null) refreshStatus,
+        ?refreshStatus,
         Row(
           key: _splitKey,
           crossAxisAlignment: CrossAxisAlignment.start,
