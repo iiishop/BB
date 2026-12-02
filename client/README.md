@@ -189,10 +189,10 @@ dart run bb_client_api \
 ```
 
 - 只允许监听 `127.0.0.1`，非回环地址以退出码 64 拒绝；端口 0 由系统分配。
-- 保留 `POST /auth/register`、`POST /auth/login`；STEP-2 六个 Profile 路由
-  `POST /profile/{view_avatar,update_avatar,view_nickname,update_nickname,view_signature,update_signature}`
-  （字段与错误码以 `server/contract/profile-local-schema.json` 和 49 组样例为准）。
-- `view_avatar` 返回 `{account,mime_type:"image/png",data:<raw base64>,avatar_version}`；
+- 保留 `POST /auth/register`、`POST /auth/login`。受保护的 Profile 路由位于
+  `POST /v2/profile/<action>`，字段、身份封装与错误码见
+  [本地 v2 OpenAPI](../server/contract/chat-v2-openapi.json)及[共享 Profile 契约](../server/contract/src/bb_auth_contract/profile.py)。
+- `view_avatar` 的业务结果包含 `{account,mime_type:"image/png",data:<raw base64>,avatar_version}`；
   `update_avatar` 请求体上限 8 MiB，其余路由沿用 16 KiB；token 绝不出现在响应或日志。
 - STEP-3 增加九工具 `/chat/list_users`、`/chat/send_message`、`/chat/send_attachment`、
   `/chat/read_messages`、`/chat/wait_messages`、`/chat/ack_messages`、`/downloads/start`、
