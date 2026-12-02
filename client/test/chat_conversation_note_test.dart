@@ -9,6 +9,7 @@ import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/services/presence_directory.dart';
 import 'package:bb_client/ui/chat/chat_format.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
@@ -141,6 +142,18 @@ class _GroupDirectory extends SharedConversationService {
   }) async => [];
 }
 
+class _RowBuilds extends PresenceDirectory {
+  _RowBuilds({required super.chat});
+
+  final accounts = <String>{};
+
+  @override
+  Presence? valueFor(String account) {
+    accounts.add(account);
+    return super.valueFor(account);
+  }
+}
+
 void main() {
   late FakeChatService chat;
   late FakeProfileGateway profile;
@@ -171,6 +184,7 @@ void main() {
     String? selected,
     required double width,
     double textScale = 1,
+    PresenceDirectory? presence,
   }) {
     return MaterialApp(
       theme: buildAppTheme(),
@@ -190,6 +204,7 @@ void main() {
               chat: chat,
               profile: profile,
               selectedAccount: selected,
+              presence: presence,
               onOpenChat: (ChatUser user) async {},
             ),
           ),
@@ -203,13 +218,19 @@ void main() {
     String? selected,
     double width = 390,
     double textScale = 1,
+    PresenceDirectory? presence,
   }) async {
     tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      listOnly(selected: selected, width: width, textScale: textScale),
+      listOnly(
+        selected: selected,
+        width: width,
+        textScale: textScale,
+        presence: presence,
+      ),
     );
     await tester.pumpAndSettle();
   }
@@ -420,6 +441,101 @@ void main() {
         );
       }
     });
+  }
+
+  for (final bool removeFirst in [false, true]) {
+    testWidgets(
+      removeFirst
+          ? 'a distant promotion anchors the next visible row if the first disappears'
+          : 'a distant promotion reuses measured offscreen row heights',
+      (WidgetTester tester) async {
+        final rowBuilds = _RowBuilds(chat: chat);
+        addTearDown(rowBuilds.dispose);
+        final DateTime activityTime = DateTime.utc(2020, 6, 1, 12);
+        chat.users
+          ..clear()
+          ..addAll([
+            for (var index = 2; index < 340; index++)
+              _user(
+                '${10000000 + index}',
+                '测试联系人 $index 🌿',
+                Presence.online,
+                lastContactAt: activityTime.subtract(Duration(minutes: index)),
+              ),
+          ]);
+        await pumpList(tester, presence: rowBuilds);
+        final Finder list = find.byKey(UsersListView.listKey);
+        final ScrollPosition scroll = tester
+            .state<ScrollableState>(
+              find.descendant(of: list, matching: find.byType(Scrollable)),
+            )
+            .position;
+        scroll.jumpTo(11900);
+        await tester.pumpAndSettle();
+
+        final Rect viewport = tester.getRect(list);
+        final visible =
+            [
+                  for (final ChatUser user in chat.users)
+                    find.byKey(UsersListView.rowKey(user.account)),
+                ]
+                .where(
+                  (row) =>
+                      row.evaluate().isNotEmpty &&
+                      tester.getRect(row).overlaps(viewport),
+                )
+                .toList();
+        final Finder anchor = visible[removeFirst ? 1 : 0];
+        final Element anchorElement = tester.element(anchor);
+        final double anchorY = tester.getTopLeft(anchor).dy;
+        final sampled = {
+          for (var index = 50; index < 120; index++) '${10000000 + index}',
+        };
+        expect(rowBuilds.accounts, containsAll(sampled));
+        rowBuilds.accounts.clear();
+
+        for (var index = 308; index < 327; index++) {
+          final ChatUser user = chat.users[index];
+          chat.users[index] = _user(
+            user.account,
+            user.username,
+            user.presence,
+            lastContactAt: activityTime.add(Duration(seconds: index)),
+          );
+        }
+        // Presence and a single-line preview can change without changing height.
+        final ChatUser unchangedHeight = chat.users[70];
+        chat.users[70] = _user(
+          unchangedHeight.account,
+          unchangedHeight.username,
+          Presence.offline,
+          lastContactAt: unchangedHeight.lastContactAt,
+          lastMessage: UserPreview(
+            id: 'new-preview',
+            senderAccount: unchangedHeight.account,
+            senderUsername: unchangedHeight.username,
+            previewBody: '一行摘要',
+          ),
+        );
+        if (removeFirst) {
+          final Key? removed = tester.widget(visible.first).key;
+          chat.users.removeWhere(
+            (user) => UsersListView.rowKey(user.account) == removed,
+          );
+        }
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+
+        expect(anchor, findsOneWidget);
+        expect(tester.element(anchor), same(anchorElement));
+        expect(tester.getTopLeft(anchor).dy, closeTo(anchorY, 0.5));
+        if (removeFirst) {
+          expect(visible.first, findsNothing);
+        } else {
+          expect(rowBuilds.accounts.intersection(sampled), isEmpty);
+        }
+      },
+    );
   }
 
   testWidgets('only the current conversation is wrapped in the note', (

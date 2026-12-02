@@ -30,6 +30,15 @@ import 'user_identity_row.dart';
 const double _noteTailWidth = AppSpacing.smPlus;
 const double _conversationAvatarSize = 40;
 
+typedef _ConversationRowDetails = ({
+  String name,
+  String? identityLabel,
+  String timeLabel,
+  int unread,
+  AlertCounts alerts,
+  String? conversationId,
+});
+
 /// Default signed-in home: every registered user on the connected server,
 /// including people this account has never chatted with.
 ///
@@ -747,6 +756,11 @@ class _UsersListViewState extends State<UsersListView> {
       rendered.keepVisibleRow(_rowOrder, rowIndices);
     }
     _rowOrder = rowOrder;
+    final DateTime now = DateTime.now();
+    final details = List<_ConversationRowDetails?>.filled(rows.length, null);
+    _ConversationRowDetails detailsAt(int index) =>
+        details[index] ??= _rowDetails(rows[index], now);
+
     return RefreshIndicator(
       onRefresh: _refresh,
       child: Center(
@@ -765,12 +779,32 @@ class _UsersListViewState extends State<UsersListView> {
                 ),
                 sliver: _ConversationSliver(
                   key: _rowsKey,
+                  rowOrder: rowOrder,
+                  compact: compact,
+                  layoutSignatureAt: (index) {
+                    final row = detailsAt(index);
+                    // Both time and badge text can affect metadata wrapping in
+                    // a narrow pane. Presence and the single-line preview
+                    // are deliberately excluded.
+                    return (
+                      name: row.name,
+                      identityLabel: row.identityLabel,
+                      timeLabel: row.timeLabel,
+                      unreadLabel: unreadBadgeLabel(row.unread),
+                      mentions: row.alerts.unreadMentionCount,
+                      replies: row.alerts.unreadReplyCount,
+                    );
+                  },
                   delegate: SliverChildBuilderDelegate(
                     childCount: rows.length + 1,
                     findChildIndexCallback: (key) => rowIndices[key],
                     (context, index) => index == rows.length
                         ? _footer(filtering)
-                        : _buildRow(rows[index], compact: compact),
+                        : _buildRow(
+                            rows[index],
+                            detailsAt(index),
+                            compact: compact,
+                          ),
                   ),
                 ),
               ),
@@ -781,16 +815,50 @@ class _UsersListViewState extends State<UsersListView> {
     );
   }
 
-  Widget _buildRow(Object entry, {required bool compact}) {
+  _ConversationRowDetails _rowDetails(Object entry, DateTime now) {
+    const noAlerts = AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0);
     if (entry is GroupConversationItem) {
-      final AlertCounts groupAlertCounts =
-          _effectiveAlerts?.countsFor(entry.conversation.id) ??
-          const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0);
+      final String id = entry.conversation.id;
+      return (
+        name: entry.displayName,
+        identityLabel: '群聊',
+        timeLabel: formatContactTime(entry.lastActivityAt, now: now),
+        unread: _unread[id] ?? 0,
+        alerts: _effectiveAlerts?.countsFor(id) ?? noAlerts,
+        conversationId: id,
+      );
+    }
+    final ChatUser user = entry as ChatUser;
+    final String self = widget.chat.selfAccount;
+    final String? id =
+        user.conversation?.id ??
+        ((user.account != self &&
+                isValidAccount(self) &&
+                isValidAccount(user.account))
+            ? ConversationRef.direct(self, user.account).id
+            : null);
+    return (
+      name: user.username,
+      identityLabel: user.account == self ? '本人' : null,
+      timeLabel: formatContactTime(user.lastContactAt, now: now),
+      unread: _unread[user.identityKey] ?? 0,
+      alerts: id == null
+          ? noAlerts
+          : _effectiveAlerts?.countsFor(id) ?? noAlerts,
+      conversationId: id,
+    );
+  }
+
+  Widget _buildRow(
+    Object entry,
+    _ConversationRowDetails details, {
+    required bool compact,
+  }) {
+    if (entry is GroupConversationItem) {
       return _GroupRow(
         key: _rowKey(entry),
         group: entry,
-        unread: _unread[entry.conversation.id] ?? 0,
-        alertCounts: groupAlertCounts,
+        details: details,
         groups: widget.groups,
         selfAccount: widget.chat.selfAccount,
         selfUserId: _selfUserId,
@@ -802,24 +870,11 @@ class _UsersListViewState extends State<UsersListView> {
       );
     }
     final ChatUser user = entry as ChatUser;
-    final String? directConvId =
-        user.conversation?.id ??
-        ((user.account != widget.chat.selfAccount &&
-                isValidAccount(widget.chat.selfAccount) &&
-                isValidAccount(user.account))
-            ? ConversationRef.direct(widget.chat.selfAccount, user.account).id
-            : null);
-    final AlertCounts directAlertCounts = directConvId == null
-        ? const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0)
-        : (_effectiveAlerts?.countsFor(directConvId) ??
-              const AlertCounts(unreadMentionCount: 0, unreadReplyCount: 0));
     return _UserRow(
       key: _rowKey(user),
       user: user,
       presence: _presenceOf(user),
-      unread: _unread[user.identityKey] ?? 0,
-      alertCounts: directAlertCounts,
-      directConversationId: directConvId,
+      details: details,
       profile: widget.profile,
       selfAccount: widget.chat.selfAccount,
       selfUserId: _selfUserId,
@@ -886,22 +941,72 @@ class _UsersListViewState extends State<UsersListView> {
 /// past it. Using the sliver's correction preserves an active drag and avoids
 /// painting a frame at the old pixel offset.
 class _ConversationSliver extends SliverList {
-  const _ConversationSliver({super.key, required super.delegate});
+  const _ConversationSliver({
+    super.key,
+    required super.delegate,
+    required this.rowOrder,
+    required this.compact,
+    required this.layoutSignatureAt,
+  });
+
+  final List<Key> rowOrder;
+  final bool compact;
+  final Object Function(int) layoutSignatureAt;
 
   @override
-  RenderSliverList createRenderObject(BuildContext context) =>
+  _RenderConversationSliver createRenderObject(BuildContext context) =>
       _RenderConversationSliver(
         childManager: context as SliverMultiBoxAdaptorElement,
-      );
+      )..updateRows(rowOrder, _textLayout(context), layoutSignatureAt);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderConversationSliver renderObject,
+  ) {
+    renderObject.updateRows(rowOrder, _textLayout(context), layoutSignatureAt);
+  }
+
+  Object _textLayout(BuildContext context) {
+    final DefaultTextStyle inherited = DefaultTextStyle.of(context);
+    return (
+      compact: compact,
+      scaler: MediaQuery.textScalerOf(context),
+      bold: MediaQuery.boldTextOf(context),
+      theme: Theme.of(context).textTheme,
+      style: inherited.style,
+      widthBasis: inherited.textWidthBasis,
+      heightBehavior: inherited.textHeightBehavior,
+      direction: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+  }
 }
 
 class _RenderConversationSliver extends RenderSliverList {
   _RenderConversationSliver({required super.childManager});
 
-  ({RenderBox row, int index, int unchangedPrefix, double viewportOffset})?
-  _anchor;
+  ({RenderBox row, int index, double viewportOffset})? _anchor;
+  final _extents = <Key, ({double extent, Object signature})>{};
+  late List<Key> _rowOrder;
+  late Object Function(int) _layoutSignatureAt;
+  Object? _textLayout;
+  double? _cacheWidth;
+
+  void updateRows(
+    List<Key> rowOrder,
+    Object textLayout,
+    Object Function(int) layoutSignatureAt,
+  ) {
+    if (_textLayout != textLayout) _extents.clear();
+    _textLayout = textLayout;
+    _rowOrder = rowOrder;
+    _layoutSignatureAt = layoutSignatureAt;
+  }
 
   void keepVisibleRow(List<Key> oldOrder, Map<Key, int> newIndices) {
+    _extents.removeWhere((key, _) => !newIndices.containsKey(key));
+    _anchor = null;
     if (geometry == null || constraints.scrollOffset <= 0) return;
     final double viewportStart = constraints.scrollOffset;
     for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
@@ -912,16 +1017,9 @@ class _RenderConversationSliver extends RenderSliverList {
       if (offset + row.size.height <= viewportStart) continue;
       final int? next = newIndices[oldOrder[previous]];
       if (next != null) {
-        var unchangedPrefix = 0;
-        while (unchangedPrefix < next &&
-            unchangedPrefix < oldOrder.length &&
-            newIndices[oldOrder[unchangedPrefix]] == unchangedPrefix) {
-          unchangedPrefix++;
-        }
         _anchor = (
           row: row,
           index: next,
-          unchangedPrefix: unchangedPrefix,
           viewportOffset: offset - viewportStart,
         );
         return;
@@ -930,7 +1028,26 @@ class _RenderConversationSliver extends RenderSliverList {
   }
 
   @override
+  double paintExtentOf(RenderBox child) {
+    final double extent = super.paintExtentOf(child);
+    final int index = indexOf(child);
+    // SliverList asks for the extent of each laid-out child, even those
+    // collected before the end of a jump. The footer is outside rowOrder.
+    if (index < _rowOrder.length) {
+      _extents[_rowOrder[index]] = (
+        extent: extent,
+        signature: _layoutSignatureAt(index),
+      );
+    }
+    return extent;
+  }
+
+  @override
   void performLayout() {
+    if (_cacheWidth != constraints.crossAxisExtent) {
+      _cacheWidth = constraints.crossAxisExtent;
+      _extents.clear();
+    }
     final anchor = _anchor;
     if (anchor == null || anchor.row.parent != this) {
       _anchor = null;
@@ -948,8 +1065,7 @@ class _RenderConversationSliver extends RenderSliverList {
       final double? laidOutOffset = parentData.keptAlive
           ? null
           : childScrollOffset(anchor.row);
-      final double? offset =
-          laidOutOffset ?? _measureOffset(anchor.index, anchor.unchangedPrefix);
+      final double? offset = laidOutOffset ?? _restoreAnchor(anchor.index);
       _anchor = null;
       if (offset != null) {
         final double desired = math.max(0, offset - anchor.viewportOffset);
@@ -965,54 +1081,31 @@ class _RenderConversationSliver extends RenderSliverList {
     }
   }
 
-  double? _measureOffset(int targetIndex, int unchangedPrefix) {
-    // A batch can move the anchor outside the viewport cache. Start at the
-    // nearest measured row in the unchanged prefix (or at index zero) and
-    // measure through the new order, including rows with different heights.
-    RenderBox? start;
-    for (RenderBox? row = firstChild; row != null; row = childAfter(row)) {
-      if (indexOf(row) >= unchangedPrefix) break;
-      if (childScrollOffset(row) != null) start = row;
-    }
+  double? _restoreAnchor(int targetIndex) {
     childManager.didStartLayout();
     try {
-      if (start == null) {
-        if (firstChild == null || indexOf(firstChild!) != 0) {
-          invokeLayoutCallback<SliverConstraints>((_) {
-            childManager.createChild(0, after: null);
-          });
-        }
-        start = firstChild;
-        if (start == null || indexOf(start) != 0) return null;
-      }
-      RenderBox row = start;
-      double offset = indexOf(row) == 0 ? 0 : childScrollOffset(row)!;
+      // Sparse measurement needs an empty active child list. The anchor
+      // remains mounted in the keep-alive bucket while measuring misses.
+      collectGarbage(childCount, 0);
       final BoxConstraints rowConstraints = constraints.asBoxConstraints();
-      var measured = 0;
-      while (true) {
-        final parentData = row.parentData! as SliverMultiBoxAdaptorParentData;
-        parentData.layoutOffset = offset;
-        if (indexOf(row) == targetIndex) return offset;
-
+      var offset = 0.0;
+      for (var index = 0; index < targetIndex; index++) {
+        final cached = _extents[_rowOrder[index]];
+        if (cached != null && cached.signature == _layoutSignatureAt(index)) {
+          offset += cached.extent;
+          continue;
+        }
+        if (!addInitialChild(index: index)) return null;
+        final RenderBox row = firstChild!;
         row.layout(rowConstraints, parentUsesSize: true);
         offset += paintExtentOf(row);
-        final RenderBox? existing = childAfter(row);
-        final RenderBox? next =
-            existing != null && indexOf(existing) == indexOf(row) + 1
-            ? existing
-            : insertAndLayoutChild(
-                rowConstraints,
-                after: row,
-                parentUsesSize: true,
-              );
-        if (next == null) return null;
-        row = next;
-        // Bound temporary render children while measuring a distant anchor.
-        if (++measured == 32) {
-          collectGarbage(calculateLeadingGarbage(firstIndex: indexOf(row)), 0);
-          measured = 0;
-        }
+        collectGarbage(1, 0);
       }
+      // Let the corrected layout start at the mounted anchor. Starting from
+      // an empty sliver would make SliverList build the skipped prefix again.
+      return addInitialChild(index: targetIndex, layoutOffset: offset)
+          ? offset
+          : null;
     } finally {
       childManager.didFinishLayout();
     }
@@ -1024,27 +1117,18 @@ class _UserRow extends StatelessWidget {
     super.key,
     required this.user,
     required this.presence,
-    required this.unread,
+    required this.details,
     required this.profile,
     required this.selfAccount,
     this.selfUserId,
     required this.current,
     required this.compact,
     required this.onTap,
-    this.alertCounts = const AlertCounts(
-      unreadMentionCount: 0,
-      unreadReplyCount: 0,
-    ),
-    this.directConversationId,
   });
 
   final ChatUser user;
   final Presence presence;
-
-  /// Server-derived incoming unread for this conversation; zero means no badge.
-  final int unread;
-  final AlertCounts alertCounts;
-  final String? directConversationId;
+  final _ConversationRowDetails details;
   final ProfileGateway profile;
   final String selfAccount;
   final String? selfUserId;
@@ -1069,13 +1153,8 @@ class _UserRow extends StatelessWidget {
         : '$senderName：${preview.previewBody}';
     return _ConversationRow(
       identity: user.account,
-      name: user.username,
-      identityLabel: user.account == selfAccount ? '本人' : null,
+      details: details,
       preview: previewText,
-      time: user.lastContactAt,
-      unread: unread,
-      alerts: alertCounts,
-      alertConversationId: directConversationId,
       current: current,
       compact: compact,
       onTap: onTap,
@@ -1094,13 +1173,8 @@ class _UserRow extends StatelessWidget {
 class _ConversationRow extends StatelessWidget {
   const _ConversationRow({
     required this.identity,
-    required this.name,
-    required this.identityLabel,
+    required this.details,
     required this.preview,
-    required this.time,
-    required this.unread,
-    required this.alerts,
-    required this.alertConversationId,
     required this.current,
     required this.compact,
     required this.onTap,
@@ -1108,13 +1182,8 @@ class _ConversationRow extends StatelessWidget {
   });
 
   final String identity;
-  final String name;
-  final String? identityLabel;
+  final _ConversationRowDetails details;
   final String preview;
-  final DateTime? time;
-  final int unread;
-  final AlertCounts alerts;
-  final String? alertConversationId;
   final bool current;
   final bool compact;
   final VoidCallback onTap;
@@ -1122,6 +1191,14 @@ class _ConversationRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final (
+      :name,
+      :identityLabel,
+      :timeLabel,
+      :unread,
+      :alerts,
+      :conversationId,
+    ) = details;
     final TextTheme text = Theme.of(context).textTheme;
     final Color secondary = current
         ? AppColors.inkMutedOnTint
@@ -1155,7 +1232,7 @@ class _ConversationRow extends StatelessWidget {
               final Widget? tag = identityLabel == null
                   ? null
                   : Text(
-                      identityLabel!,
+                      identityLabel,
                       style: text.labelSmall?.copyWith(color: secondary),
                     );
               final Widget summary = Column(
@@ -1192,7 +1269,7 @@ class _ConversationRow extends StatelessWidget {
                 ],
               );
               final Widget timestamp = Text(
-                formatContactTime(time),
+                timeLabel,
                 textAlign: TextAlign.right,
                 style: text.labelMedium?.copyWith(
                   color: current
@@ -1255,7 +1332,7 @@ class _ConversationRow extends StatelessWidget {
               );
             },
           ),
-          if (alerts.hasAny && alertConversationId != null) ...[
+          if (alerts.hasAny && conversationId != null) ...[
             const SizedBox(height: AppSpacing.xs),
             if (MediaQuery.textScalerOf(context).scale(12) > 18)
               Wrap(
@@ -1276,7 +1353,7 @@ class _ConversationRow extends StatelessWidget {
               )
             else
               ConversationAlertNote(
-                conversationId: alertConversationId!,
+                conversationId: conversationId,
                 counts: alerts,
                 compact: compact,
               ),
@@ -1390,22 +1467,17 @@ class _GroupRow extends StatefulWidget {
   const _GroupRow({
     super.key,
     required this.group,
-    required this.unread,
+    required this.details,
     required this.selfAccount,
     this.selfUserId,
     required this.current,
     required this.compact,
     required this.onTap,
     this.groups,
-    this.alertCounts = const AlertCounts(
-      unreadMentionCount: 0,
-      unreadReplyCount: 0,
-    ),
   });
 
   final GroupConversationItem group;
-  final int unread;
-  final AlertCounts alertCounts;
+  final _ConversationRowDetails details;
   final GroupService? groups;
   final String selfAccount;
   final String? selfUserId;
@@ -1501,13 +1573,8 @@ class _GroupRowState extends State<_GroupRow> {
   Widget build(BuildContext context) {
     return _ConversationRow(
       identity: widget.group.conversation.id,
-      name: widget.group.displayName,
-      identityLabel: '群聊',
+      details: widget.details,
       preview: _previewLabel(widget.group.lastMessage),
-      time: widget.group.lastActivityAt,
-      unread: widget.unread,
-      alerts: widget.alertCounts,
-      alertConversationId: widget.group.conversation.id,
       current: widget.current,
       compact: widget.compact,
       onTap: widget.onTap,
