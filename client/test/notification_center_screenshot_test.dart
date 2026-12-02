@@ -17,7 +17,7 @@ import 'support/fake_auth_gateway.dart';
 import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
 
-/// DEA-507 visual evidence for NotificationCenter A 方案 v5.
+/// DEA-507 visual evidence for NotificationCenter pending and historical notifications.
 ///
 /// Opt-in because it writes files:
 /// `QA_NOTIFICATION_SCREENSHOT_DIR=.qa-artifacts/notification-screenshots \
@@ -34,7 +34,7 @@ void main() {
       : null;
 
   testWidgets(
-    'capture NotificationCenter A v5 at 1440x900, 390x844, and 320x568',
+    'capture NotificationCenter at 1440x900, 390x844, and 320x568',
     (WidgetTester tester) async {
       final Directory directory = Directory(outputDir!);
       directory.createSync(recursive: true);
@@ -226,12 +226,12 @@ void main() {
       await pumpHomeShell(const Size(390, 844));
       await capture('dea507-mobile-390x844.png');
 
-      // 3. Mobile 390x844 with "更多 ⌄" bottom sheet open
+      // 3. Mobile 390x844 with anchored "更多操作" menu open
       await tester.tap(
         find.byKey(NotificationCenter.moreKey('notice-invite-run')),
       );
       await tester.pumpAndSettle();
-      await capture('dea507-mobile-390x844-sheet.png');
+      await capture('dea507-mobile-390x844-menu.png');
 
       // 4. Mobile 390x844 pending-empty
       await pumpHomeShell(
@@ -249,7 +249,7 @@ void main() {
       for (final String fileName in <String>[
         'dea507-desktop-1440x900.png',
         'dea507-mobile-390x844.png',
-        'dea507-mobile-390x844-sheet.png',
+        'dea507-mobile-390x844-menu.png',
         'dea507-mobile-390x844-pending-empty.png',
         'dea507-mobile-320x568.png',
       ]) {
