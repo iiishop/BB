@@ -1059,89 +1059,123 @@ class _ConversationRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           LayoutBuilder(
-            builder: (context, constraints) => AppListRow(
-              main: Padding(
-                padding: const EdgeInsets.only(right: AppSpacing.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            builder: (context, constraints) {
+              final TextScaler scaler = MediaQuery.textScalerOf(context);
+              // An asymmetric fold can leave less room than the combined
+              // title and metadata. Let the metadata wrap below the preview.
+              final bool stackMetadata =
+                  constraints.maxWidth <
+                  scaler.scale(text.titleSmall?.fontSize ?? 14) * 6;
+              final Widget title = Text(
+                name,
+                maxLines: stackMetadata ? 2 : 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.titleSmall?.copyWith(
+                  fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w600,
+                ),
+              );
+              final Widget? tag = identityLabel == null
+                  ? null
+                  : Text(
+                      identityLabel!,
+                      style: text.labelSmall?.copyWith(color: secondary),
+                    );
+              final Widget summary = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (tag == null || stackMetadata) ...[
+                    title,
+                    if (tag != null) tag,
+                  ] else
                     Row(
                       children: [
-                        Flexible(
-                          child: Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.titleSmall?.copyWith(
-                              fontWeight: unread > 0
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (identityLabel case final String label) ...[
-                          const SizedBox(width: AppSpacing.xs),
-                          Text(
-                            label,
-                            style: text.labelSmall?.copyWith(color: secondary),
-                          ),
-                        ],
+                        Flexible(child: title),
+                        const SizedBox(width: AppSpacing.xs),
+                        tag,
                       ],
                     ),
-                    const SizedBox(height: AppSpacing.xs),
-                    TweenAnimationBuilder<Color?>(
-                      key: ValueKey(AppMotion.isReduced(context)),
-                      tween: ColorTween(
-                        end: unread > 0 ? AppColors.ink : secondary,
-                      ),
-                      duration: AppMotion.duration(context, AppMotion.micro),
-                      builder: (context, color, child) => DefaultTextStyle(
-                        style: text.bodySmall!.copyWith(color: color),
-                        child: child!,
-                      ),
-                      child: Text(
-                        preview,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                  const SizedBox(height: AppSpacing.xs),
+                  TweenAnimationBuilder<Color?>(
+                    key: ValueKey(AppMotion.isReduced(context)),
+                    tween: ColorTween(
+                      end: unread > 0 ? AppColors.ink : secondary,
                     ),
-                  ],
+                    duration: AppMotion.duration(context, AppMotion.micro),
+                    builder: (context, color, child) => DefaultTextStyle(
+                      style: text.bodySmall!.copyWith(color: color),
+                      child: child!,
+                    ),
+                    child: Text(
+                      preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              );
+              final Widget timestamp = Text(
+                formatContactTime(time),
+                textAlign: TextAlign.right,
+                style: text.labelMedium?.copyWith(
+                  color: current
+                      ? AppColors.inkMutedOnTint
+                      : AppColors.chatTime,
                 ),
-              ),
-              trailing: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
+              );
+              final Widget? badge = unreadLabel == null
+                  ? null
+                  : _UnreadBadge(
+                      count: unread,
+                      label: unreadLabel,
+                      account: identity,
+                      horizontalPadding: stackMetadata
+                          ? AppSpacing.micro
+                          : AppSpacing.sm,
+                    );
+              if (stackMetadata) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      formatContactTime(time),
-                      textAlign: TextAlign.right,
-                      style: text.labelMedium?.copyWith(
-                        color: current
-                            ? AppColors.inkMutedOnTint
-                            : AppColors.chatTime,
-                      ),
-                    ),
+                    summary,
                     const SizedBox(height: AppSpacing.xs),
-                    if (unreadLabel != null)
-                      _UnreadBadge(
-                        count: unread,
-                        label: unreadLabel,
-                        account: identity,
-                      )
-                    else
-                      SizedBox(
-                        height: math.max(
-                          AppSpacing.lgPlus,
-                          MediaQuery.textScalerOf(context).scale(11) +
-                              AppSpacing.sm,
-                        ),
-                      ),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
+                      children: [timestamp, if (badge != null) badge],
+                    ),
                   ],
+                );
+              }
+              return AppListRow(
+                main: Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.sm),
+                  child: summary,
                 ),
-              ),
-            ),
+                trailing: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth / 2,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      timestamp,
+                      const SizedBox(height: AppSpacing.xs),
+                      badge ??
+                          SizedBox(
+                            height: math.max(
+                              AppSpacing.lgPlus,
+                              scaler.scale(text.labelSmall?.fontSize ?? 11) +
+                                  AppSpacing.sm,
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           if (alerts.hasAny && alertConversationId != null) ...[
             const SizedBox(height: AppSpacing.xs),
@@ -1413,11 +1447,13 @@ class _UnreadBadge extends StatelessWidget {
     required this.count,
     required this.label,
     required this.account,
+    required this.horizontalPadding,
   });
 
   final int count;
   final String label;
   final String account;
+  final double horizontalPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -1432,8 +1468,8 @@ class _UnreadBadge extends StatelessWidget {
           minWidth: AppSpacing.lgPlus,
           minHeight: AppSpacing.lgPlus,
         ),
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
+        padding: EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
           vertical: AppSpacing.xs,
         ),
         decoration: BoxDecoration(

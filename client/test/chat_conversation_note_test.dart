@@ -1,10 +1,15 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/models/mention_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/chat_ledger.dart';
+import 'package:bb_client/services/conversation_access.dart';
+import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/ui/chat/chat_format.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
@@ -89,6 +94,53 @@ ChatMessage _message({
   );
 }
 
+const _groupId = 'group:11111111111141118111111111111111';
+const _longGroupName = '夜间研究小组 👩‍🔬 Release coordination across time zones';
+
+class _GroupDirectory extends SharedConversationService {
+  _GroupDirectory(FakeChatService chat)
+    : super(
+        api: chat.api,
+        session: chat.session,
+        access: ConversationAccessController(),
+      );
+
+  @override
+  Future<SharedConversationPage> listSharedConversations({
+    String afterId = '',
+    int limit = 50,
+    AuthIdentity? captured,
+  }) async => SharedConversationPage(
+    nextCursor: null,
+    items: [
+      GroupConversationItem(
+        conversation: ConversationRef.group(_groupId),
+        groupNumber: '20000001',
+        displayName: _longGroupName,
+        lastMessage: null,
+        lastActivityAt: _now,
+        latestPosition: 105,
+        historyThrough: 0,
+        membershipRevision: 1,
+        avatarUrl: '',
+        avatarVersion: '',
+      ),
+    ],
+  );
+
+  @override
+  Future<Map<String, int>> incomingUnreadByGroup({
+    required Iterable<GroupConversationItem> groups,
+    required ChatLedger ledger,
+    AuthIdentity? captured,
+  }) async => {_groupId: 105};
+
+  @override
+  Future<List<ClientAlertSummary>> listAllAlertSummaries({
+    AuthIdentity? captured,
+  }) async => [];
+}
+
 void main() {
   late FakeChatService chat;
   late FakeProfileGateway profile;
@@ -157,6 +209,64 @@ void main() {
     }
     return tester.widget<Text>(finder).data;
   }
+
+  testWidgets(
+    'a 188 dp hinge pane keeps the group identity and unread count at 200%',
+    (WidgetTester tester) async {
+      final groups = _GroupDirectory(chat);
+      addTearDown(groups.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 188,
+                child: UsersListView(
+                  chat: chat,
+                  profile: profile,
+                  shared: groups,
+                  onOpenChat: (_) async {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final Finder row = find.byKey(UsersListView.groupRowKey(_groupId));
+      final Finder count = find.byKey(UsersListView.unreadKey(_groupId));
+      expect(find.text(_longGroupName), findsOneWidget);
+      expect(find.text('群聊'), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text(formatContactTime(_now))),
+        findsOneWidget,
+      );
+      expect(tester.widget<Text>(count).data, '99+');
+      expect(
+        tester.getRect(count).right,
+        lessThanOrEqualTo(tester.getRect(row).right),
+      );
+      final Text countText = tester.widget<Text>(count);
+      final textPainter = TextPainter(
+        text: TextSpan(text: countText.data, style: countText.style),
+        textDirection: TextDirection.ltr,
+        textScaler: const TextScaler.linear(2),
+      )..layout();
+      addTearDown(textPainter.dispose);
+      expect(
+        tester.getSize(count).width,
+        greaterThanOrEqualTo(textPainter.width),
+      );
+    },
+  );
 
   testWidgets(
     'a conversation promoted above the viewport keeps the visible row',
