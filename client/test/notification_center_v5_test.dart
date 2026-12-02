@@ -15,7 +15,10 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/http_transport.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/notifications/notification_center.dart';
+import 'package:bb_client/ui/widgets/app_menu_button.dart';
+import 'package:bb_client/ui/widgets/app_status.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
@@ -361,7 +364,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('1440x900 desktop split layout matches A v5 design', (
+  testWidgets('1440x900 desktop preserves the split and inline actions', (
     WidgetTester tester,
   ) async {
     final List<NotificationEntry> entries = _buildSampleEntries(
@@ -403,7 +406,7 @@ void main() {
   });
 
   testWidgets(
-    '390x844 mobile compact card, equal-width actions, sheet, and heights',
+    '390x844 mobile compact card, equal-width actions, anchored menu, and heights',
     (WidgetTester tester) async {
       int detailsCalls = 0;
       int markReadCalls = 0;
@@ -449,38 +452,25 @@ void main() {
       expect(find.text('查看资料'), findsNothing);
       expect(find.text('标为已读'), findsNothing);
 
-      // Open bottom sheet via "更多".
+      // Open the anchored menu from the pending row.
       await tester.tap(find.byKey(NotificationCenter.moreKey('invite-run')));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(NotificationCenter.sheetActionKey('invite-run', 'details')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(
-          NotificationCenter.sheetActionKey('invite-run', 'mark-read'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('取消'), findsOneWidget);
+      expect(find.widgetWithText(MenuItemButton, '查看资料'), findsOneWidget);
+      final markRead = find.widgetWithText(MenuItemButton, '标为已读');
+      expect(markRead, findsOneWidget);
+      expect(find.widgetWithText(MenuItemButton, '取消'), findsOneWidget);
 
-      await tester.tap(
-        find.byKey(
-          NotificationCenter.sheetActionKey('invite-run', 'mark-read'),
-        ),
-      );
+      await tester.tap(markRead);
       await tester.pumpAndSettle();
       expect(markReadCalls, 1);
 
-      // Open sheet from history row and tap "查看资料".
+      // Open the history row menu and select "查看资料".
       await tester.ensureVisible(
         find.byKey(NotificationCenter.moreKey('result-book')),
       );
       await tester.tap(find.byKey(NotificationCenter.moreKey('result-book')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(NotificationCenter.sheetActionKey('result-book', 'details')),
-      );
+      await tester.tap(find.widgetWithText(MenuItemButton, '查看资料'));
       await tester.pumpAndSettle();
       expect(detailsCalls, 1);
       expect(tester.takeException(), isNull);
@@ -554,6 +544,199 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('overflow is anchored, cancels, and restores keyboard focus', (
+    WidgetTester tester,
+  ) async {
+    int selected = 0;
+    final entries = _buildSampleEntries(onDetails: () => selected++);
+    await pumpNotificationCenter(
+      tester,
+      NotificationCenter(entries: entries),
+      size: const Size(390, 844),
+    );
+    final more = find.byKey(NotificationCenter.moreKey('invite-run'));
+    expect(tester.widget(more), isA<AppMenuButton>());
+    final trigger = find.descendant(
+      of: more,
+      matching: find.byType(IconButton),
+    );
+    final triggerFocus = tester.widget<IconButton>(trigger).focusNode!;
+    triggerFocus.requestFocus();
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final details = find.widgetWithText(MenuItemButton, '查看资料');
+    expect(details.hitTestable(), findsOneWidget);
+    final anchor = tester.getRect(trigger);
+    final menuItem = tester.getRect(details);
+    expect(menuItem.top - anchor.bottom, inInclusiveRange(0, 16));
+    expect(menuItem.left, lessThan(anchor.right));
+    expect(menuItem.right, greaterThan(anchor.left));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(details, findsNothing);
+    expect(triggerFocus.hasPrimaryFocus, isTrue);
+    expect(selected, 0);
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final touch = await tester.startGesture(tester.getCenter(details));
+    await touch.cancel();
+    expect(selected, 0);
+    await tester.tapAt(const Offset(12, 20));
+    await tester.pumpAndSettle();
+    expect(details, findsNothing);
+    expect(selected, 0);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(details, findsNothing);
+    expect(selected, 1);
+  });
+
+  testWidgets('overflow reverses mid-fade and settles when motion is reduced', (
+    WidgetTester tester,
+  ) async {
+    final reduced = ValueNotifier(false);
+    addTearDown(reduced.dispose);
+    await pumpNotificationCenter(
+      tester,
+      const SizedBox.shrink(),
+      size: const Size(390, 844),
+    );
+    final entries = _buildSampleEntries(onDetails: () {});
+    await tester.pumpWidget(
+      ValueListenableBuilder(
+        valueListenable: reduced,
+        builder: (context, value, _) => MaterialApp(
+          theme: buildAppTheme(reduceMotion: value),
+          builder: (context, content) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: value),
+            child: content!,
+          ),
+          home: NotificationCenter(entries: entries),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final more = find.byKey(NotificationCenter.moreKey('invite-run'));
+    final details = find.widgetWithText(MenuItemButton, '查看资料');
+    double menuOpacity() => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(of: details, matching: find.byType(FadeTransition))
+              .first,
+        )
+        .opacity
+        .value;
+
+    for (final elapsed in [45, 90, 135]) {
+      await tester.tap(more);
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: elapsed));
+      final opening = menuOpacity();
+      expect(opening, greaterThan(0));
+      expect(opening, lessThan(1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(details.hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 24));
+      expect(menuOpacity(), lessThan(opening));
+      final closing = menuOpacity();
+      await tester.tap(more);
+      await tester.pump();
+      expect(menuOpacity(), moreOrLessEquals(closing, epsilon: 0.01));
+      expect(details.hitTestable(), findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(details, findsNothing);
+    }
+
+    await tester.tap(more);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(menuOpacity(), lessThan(1));
+    reduced.value = true;
+    await tester.pump();
+    await tester.pump();
+    expect(menuOpacity(), 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(details, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('read status updates in place and survives brief refresh', (
+    WidgetTester tester,
+  ) async {
+    final state = ValueNotifier((read: false, loading: false));
+    addTearDown(state.dispose);
+    int marked = 0;
+    await pumpNotificationCenter(
+      tester,
+      ValueListenableBuilder(
+        valueListenable: state,
+        builder: (context, value, _) => NotificationCenter(
+          loading: value.loading,
+          entries: [
+            NotificationEntry(
+              id: 'plain',
+              title: '群通知 Team update 📚',
+              body: '长通知内容及状态说明。',
+              timeLabel: '昨天 21:40',
+              read: value.read,
+              onOpenDetails: () {},
+              onMarkRead: () {
+                marked++;
+                state.value = (read: true, loading: false);
+              },
+            ),
+          ],
+        ),
+      ),
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+
+    final row = find.byKey(NotificationCenter.entryKey('plain'));
+    final before = tester.element(row);
+    final more = find.byKey(NotificationCenter.moreKey('plain'));
+    await tester.ensureVisible(more);
+    final position = tester.getTopLeft(row);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, '标为已读'));
+    await tester.pumpAndSettle();
+
+    expect(marked, 1);
+    expect(tester.element(row), same(before));
+    expect(tester.getTopLeft(row), position);
+    expect(find.descendant(of: row, matching: find.text('已读')), findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('仅告知')),
+      findsOneWidget,
+    );
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(MenuItemButton, '标为已读'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, '查看资料'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    state.value = (read: true, loading: true);
+    await tester.pumpAndSettle();
+    expect(tester.element(row), same(before));
+    expect(find.text('正在刷新通知…'), findsOneWidget);
+    expect(find.byType(AppBusyIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('empty, cleared, pending-empty, error, and status states render', (
     WidgetTester tester,
