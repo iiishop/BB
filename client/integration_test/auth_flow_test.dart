@@ -43,7 +43,6 @@ import 'package:bb_client/ui/login_page.dart';
 import 'package:bb_client/ui/register_page.dart';
 import 'package:bb_client/ui/signed_in_view.dart';
 import 'package:bb_client/ui/widgets/profile_avatar.dart';
-import 'package:flutter/foundation.dart' show FlutterErrorDetails;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
