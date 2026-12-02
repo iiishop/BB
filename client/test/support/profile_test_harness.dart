@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_space_gateway.dart';
 import 'fake_space_profile_gateway.dart';
+import 'fake_profile_gateway.dart';
 import 'space_fixtures.dart';
 
 /// Collaborators of one pumped author home page.
@@ -28,6 +29,7 @@ class ProfileRig {
 Future<ProfileRig> pumpProfilePage(
   WidgetTester tester, {
   FakeSpaceProfileGateway? profile,
+  FakeProfileGateway? profileArtwork,
   FakeSpaceGateway? space,
   SpaceFollowStore? followStore,
   int displayOffsetMinutes = 0,
@@ -73,6 +75,7 @@ Future<ProfileRig> pumpProfilePage(
           viewerAccount: profileGateway.viewer,
           images: SpaceImageLoader(spaceGateway),
           displayOffsetMinutes: displayOffsetMinutes,
+          profile: profileArtwork,
           modules: modules,
           localStore: local,
         ),

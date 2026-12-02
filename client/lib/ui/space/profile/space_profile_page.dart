@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 
 import '../../../app.dart';
+import '../../../models/profile_models.dart';
 import '../../../models/space_models.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/space_download_log.dart';
@@ -18,6 +23,7 @@ import '../space_local_store.dart';
 import '../space_widgets.dart';
 import 'space_profile_controller.dart';
 import 'space_profile_gateway.dart';
+import 'space_profile_header.dart';
 import 'space_profile_modules.dart';
 import 'space_profile_month_directory.dart';
 import 'space_post_detail_page.dart';
@@ -77,7 +83,7 @@ class SpaceProfilePage extends StatefulWidget {
 
   final SpaceProfileIdentity? initialIdentity;
 
-  /// Existing authorized Profile entry, used for avatars only.
+  /// Existing authorized Profile entry for avatar and display cover reads.
   final ProfileGateway? profile;
 
   /// Test/caller supplied module composition. Defaults to the shipped
@@ -107,6 +113,7 @@ class SpaceProfilePage extends StatefulWidget {
   static const double sideBySideMin = 840;
   static const double sideRailWidth = 236;
   static const double minListPane = 320;
+  static const double timelineMaxWidth = 820;
 
   /// Header and list+directory row share this maximum width, so a very wide
   /// window does not leave the directory detached from the content.
@@ -120,6 +127,9 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
   late final SpaceProfileController _controller;
   late final SpaceProfileModuleRegistry _registry;
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _timelineKey = GlobalKey();
+  late final Future<CoverImage>? _cover;
+  bool _collapsed = false;
   SpaceAvatarStore? _avatars;
   SpaceDownloadLog? _ownedDownloads;
 
@@ -141,6 +151,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       unawaited(widget.followStore.ensureLoaded(widget.userId));
     }
     final ProfileGateway? profile = widget.profile;
+    _cover = profile?.loadCover(account: widget.userId);
     if (profile != null) {
       _avatars = SpaceAvatarStore(profile: profile);
     }
@@ -159,7 +170,68 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
 
   void _onChanged() {
     if (mounted) {
-      setState(() {});
+      setState(() {
+        if (_controller.entries.isEmpty) {
+          _collapsed = false;
+        }
+      });
+    }
+  }
+
+  void _setHeaderCollapsed(bool collapsed) {
+    if (collapsed != _collapsed) {
+      setState(() => _collapsed = collapsed);
+    }
+  }
+
+  bool _onTimelineScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || !_scroll.hasClients) {
+      return false;
+    }
+    final ScrollMetrics metrics = notification.metrics;
+    final bool nearTop = metrics.extentBefore <= 16;
+    if (notification is ScrollUpdateNotification) {
+      final double delta = notification.scrollDelta ?? 0;
+      if (!nearTop && delta > 0) {
+        _setHeaderCollapsed(true);
+      } else if (nearTop && delta < 0) {
+        // A smaller scroll extent can pull a short list back to zero.
+        final bool correctingBottom =
+            metrics.pixels - delta > metrics.maxScrollExtent;
+        if (!correctingBottom ||
+            _scroll.position.userScrollDirection == ScrollDirection.forward) {
+          _setHeaderCollapsed(false);
+        }
+      }
+    } else if (notification is UserScrollNotification &&
+        notification.direction == ScrollDirection.forward &&
+        nearTop) {
+      _setHeaderCollapsed(false);
+    }
+    return false;
+  }
+
+  void _onTimelinePointerSignal(PointerSignalEvent event) {
+    if (!_collapsed || event is! PointerScrollEvent || !_scroll.hasClients) {
+      return;
+    }
+    final ScrollPosition position = _scroll.position;
+    if (!position.hasContentDimensions ||
+        position.pixels != position.minScrollExtent) {
+      return;
+    }
+    final bool flipAxes =
+        event.kind == PointerDeviceKind.mouse &&
+        HardwareKeyboard.instance.logicalKeysPressed.any(
+          ScrollConfiguration.of(context).pointerAxisModifiers.contains,
+        );
+    final double delta = flipAxes ? event.scrollDelta.dx : event.scrollDelta.dy;
+    if (delta < 0) {
+      // Scrollable declines a wheel event when there is no offset to move.
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+        _setHeaderCollapsed(false);
+        event.respond(allowPlatformDefault: false);
+      });
     }
   }
 
@@ -177,17 +249,20 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     return SpaceProfileDirectoryPlacement.drawer;
   }
 
-  Future<void> _selectMonth(SpaceProfileMonth month) async {
+  void _resetTimelineScroll() {
+    _setHeaderCollapsed(false);
     if (_scroll.hasClients) {
       _scroll.jumpTo(0);
     }
+  }
+
+  Future<void> _selectMonth(SpaceProfileMonth month) async {
+    _resetTimelineScroll();
     await _controller.jumpToMonth(month);
   }
 
   Future<void> _backToLatest() async {
-    if (_scroll.hasClients) {
-      _scroll.jumpTo(0);
-    }
+    _resetTimelineScroll();
     await _controller.backToLatest();
   }
 
@@ -382,7 +457,6 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _header(layout, placement),
-        const Divider(height: 1, color: AppColors.border),
         Expanded(child: _body(layout, placement)),
       ],
     );
@@ -402,10 +476,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
   }
 
   Widget _header(SpaceLayout layout, SpaceProfileDirectoryPlacement placement) {
-    final TextTheme text = Theme.of(context).textTheme;
     final SpaceProfileIdentity? identity = _controller.identity;
-    final String nickname = identity?.username ?? '加载中…';
-    final String signature = identity?.signature ?? '';
     final bool isSelf = _controller.isSelf;
     final bool? followState = isSelf
         ? null
@@ -413,131 +484,118 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     final bool followBusy =
         !isSelf && widget.followStore.isWriting(widget.userId);
     final bool showFollow =
-        !isSelf &&
-        (followState != null || followBusy || _controller.identity != null);
-    final bool showDate = placement == SpaceProfileDirectoryPlacement.drawer;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.sm,
-            AppSpacing.sm,
-            AppSpacing.md,
-            AppSpacing.sm,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: SpaceProfilePage.maxContentWidth,
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  IconButton(
-                    key: SpaceProfilePage.backKey,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    tooltip: '返回',
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                  SpaceAvatar(
-                    author: SpaceAuthor(
-                      account: widget.userId,
-                      username: nickname,
-                      avatarUrl: identity?.avatarUrl ?? '',
-                    ),
-                    size: 52,
-                  ),
-                  const SizedBox(width: AppSpacing.sm + 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          nickname,
-                          key: SpaceProfilePage.identityKey,
-                          style: text.titleMedium?.copyWith(fontSize: 18),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          identity?.account ?? widget.userId,
-                          style: text.bodySmall?.copyWith(letterSpacing: 0.8),
-                        ),
-                        if (signature.isNotEmpty)
-                          Text(
-                            signature,
-                            style: text.bodySmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (showFollow) ...<Widget>[
-                    const SizedBox(width: AppSpacing.sm),
-                    SpaceFollowButton(
-                      key: SpaceProfilePage.followKey,
-                      following: followState ?? false,
-                      busy: followBusy,
-                      onPressed: followState == null ? null : _onFollowPressed,
-                    ),
-                  ],
-                ],
-              ),
-            ),
+        !isSelf && (followState != null || followBusy || identity != null);
+    final double bodyWidth = math.min(
+      layout.contentWidth,
+      SpaceProfilePage.maxContentWidth,
+    );
+    final double listWidth = switch (placement) {
+      SpaceProfileDirectoryPlacement.drawer => layout.contentWidth,
+      SpaceProfileDirectoryPlacement.secondPane => layout.panes().leftWidth,
+      SpaceProfileDirectoryPlacement.sideRail =>
+        bodyWidth - SpaceProfilePage.sideRailWidth - 1,
+    };
+    final double timelineWidth = math.min(
+      listWidth,
+      SpaceProfilePage.timelineMaxWidth,
+    );
+    final double bodyInset =
+        placement == SpaceProfileDirectoryPlacement.sideRail
+        ? (layout.contentWidth - bodyWidth) / 2
+        : 0;
+    return SpaceProfileHeader(
+      cover: _cover,
+      expandedCoverHeight: switch (placement) {
+        SpaceProfileDirectoryPlacement.drawer => 164,
+        SpaceProfileDirectoryPlacement.secondPane => 204,
+        SpaceProfileDirectoryPlacement.sideRail => 212,
+      },
+      timelineWidth: timelineWidth,
+      timelineInset: bodyInset + (listWidth - timelineWidth) / 2,
+      collapsed: _collapsed,
+      author: SpaceAuthor(
+        account: widget.userId,
+        username: identity?.username ?? '加载中…',
+        avatarUrl: identity?.avatarUrl ?? '',
+      ),
+      signature: identity?.signature ?? '',
+      identityKey: SpaceProfilePage.identityKey,
+      back: IconButton.filled(
+        key: SpaceProfilePage.backKey,
+        onPressed: () => Navigator.of(context).maybePop(),
+        tooltip: '返回',
+        icon: const Icon(Icons.arrow_back_rounded),
+        style: IconButton.styleFrom(
+          backgroundColor: const Color(0x66101620),
+          foregroundColor: Colors.white,
+          minimumSize: const Size.square(44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
-        if (showDate)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              0,
-              AppSpacing.md,
-              AppSpacing.xs,
+      ),
+      follow: showFollow
+          ? SpaceFollowButton(
+              key: SpaceProfilePage.followKey,
+              following: followState ?? false,
+              busy: followBusy,
+              onPressed: followState == null ? null : _onFollowPressed,
+            )
+          : null,
+    );
+  }
+
+  Widget _timelineHeading(SpaceProfileDirectoryPlacement placement) {
+    final String date =
+        (_controller.anchoredMonth ?? _controller.visibleMonth)?.label ?? '日期';
+    return Container(
+      constraints: const BoxConstraints(minHeight: 46),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              _moduleTitle(),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontSize: 15),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: SpaceProfilePage.maxContentWidth,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        _moduleTitle(),
-                        style: text.titleMedium?.copyWith(fontSize: 15),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+          ),
+          if (placement == SpaceProfileDirectoryPlacement.drawer) ...<Widget>[
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(
+              flex: 3,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  key: SpaceProfilePage.dateButtonKey,
+                  onPressed: _openDirectorySheet,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    backgroundColor: AppColors.surface,
+                    foregroundColor: AppColors.ink,
+                    side: const BorderSide(color: AppColors.border),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm + 4,
                     ),
-                    const SizedBox(width: AppSpacing.sm),
-                    OutlinedButton.icon(
-                      key: SpaceProfilePage.dateButtonKey,
-                      onPressed: _openDirectorySheet,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm + 4,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.calendar_month_outlined, size: 18),
-                      label: Text(
-                        (_controller.anchoredMonth ?? _controller.visibleMonth)
-                                ?.label ??
-                            '日期',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    textStyle: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
+                  ),
+                  icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                  label: Text(
+                    date,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+          ],
+        ],
+      ),
     );
   }
 
@@ -550,7 +608,22 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
   }
 
   Widget _body(SpaceLayout layout, SpaceProfileDirectoryPlacement placement) {
-    final Widget list = _modules();
+    final Widget list = Column(
+      key: _timelineKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _timelineHeading(placement),
+        Expanded(
+          child: Listener(
+            onPointerSignal: _onTimelinePointerSignal,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onTimelineScroll,
+              child: _modules(),
+            ),
+          ),
+        ),
+      ],
+    );
     switch (placement) {
       case SpaceProfileDirectoryPlacement.drawer:
         return _centered(list);
@@ -581,7 +654,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SizedBox(width: panes.leftWidth, child: list),
-            const VerticalDivider(width: 1, color: AppColors.border),
+            const Expanded(child: VerticalDivider(color: AppColors.border)),
             SizedBox(
               width: panes.rightWidth,
               child: _directoryPanel(key: SpaceProfilePage.sideDirectoryKey),
@@ -594,7 +667,9 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
   Widget _centered(Widget child) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
+        constraints: const BoxConstraints(
+          maxWidth: SpaceProfilePage.timelineMaxWidth,
+        ),
         child: child,
       ),
     );
