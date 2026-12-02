@@ -278,8 +278,9 @@ class _AppTooltipState extends State<AppTooltip> {
               }
             },
             onExit: (event) {
-              if (event.kind == PointerDeviceKind.mouse)
+              if (event.kind == PointerDeviceKind.mouse) {
                 group._leaveHover(this);
+              }
             },
             child: Listener(
               onPointerDown: (_) {
