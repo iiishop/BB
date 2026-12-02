@@ -1,7 +1,10 @@
+import 'package:bb_client/app.dart';
 import 'package:bb_client/ui/media/photo_page.dart';
+import 'package:bb_client/ui/media/photo_pager.dart';
 import 'package:bb_client/ui/media/photo_source.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/space_fixtures.dart';
@@ -65,6 +68,94 @@ void main() {
       find.byKey(PhotoPage.zoomKey),
     );
     return transform.transform.getMaxScaleOnAxis();
+  }
+
+  const PhotoViewerKeys keys = PhotoViewerKeys('pager-test');
+
+  Future<PageController> pumpPager(
+    WidgetTester tester,
+    ValueNotifier<bool> reduced,
+  ) async {
+    final PageController pages = PageController();
+    addTearDown(pages.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme().copyWith(platform: TargetPlatform.linux),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: reduced,
+          child: child,
+          builder: (context, value, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: value),
+            child: child!,
+          ),
+        ),
+        home: Scaffold(
+          body: PhotoPager(
+            controller: pages,
+            initialIndex: 0,
+            itemCount: 4,
+            keys: keys,
+            itemBuilder: (_, index, _) =>
+                ColoredBox(color: index.isEven ? Colors.black : Colors.white),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return pages;
+  }
+
+  testWidgets(
+    'rapid keyboard paging lands on each requested index immediately',
+    (WidgetTester tester) async {
+      final reduced = ValueNotifier(false);
+      addTearDown(reduced.dispose);
+      final PageController pages = await pumpPager(tester, reduced);
+      for (int step = 1; step <= 3; step++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        expect(pages.page, step.toDouble());
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(pages.page, 2);
+    },
+  );
+
+  for (final double fraction in [0.25, 0.50, 0.75]) {
+    testWidgets(
+      'pager allows a second gesture at ${fraction * 100}% of travel',
+      (WidgetTester tester) async {
+        final reduced = ValueNotifier(false);
+        addTearDown(reduced.dispose);
+        final PageController pages = await pumpPager(tester, reduced);
+        await tester.tap(find.byKey(keys.next));
+        await tester.pump();
+        for (int steps = 0; steps < 100 && pages.page! < fraction; steps++) {
+          await tester.pump(const Duration(milliseconds: 4));
+        }
+        final double grabbed = pages.page!;
+        expect(grabbed, closeTo(fraction, 0.06));
+
+        final TestGesture pointer = await tester.startGesture(
+          tester.getCenter(find.byKey(keys.pages)),
+        );
+        await tester.pump(const Duration(milliseconds: 48));
+        expect(pages.page, grabbed, reason: 'the second touch takes control');
+        await pointer.moveBy(const Offset(70, 0));
+        await pointer.moveBy(const Offset(42, 0));
+        await tester.pump();
+        expect(pages.page, lessThan(grabbed));
+        await pointer.cancel();
+        await tester.pumpAndSettle();
+        expect(pages.page, grabbed.round().toDouble());
+
+        await tester.tap(find.byKey(keys.next));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        reduced.value = true;
+        await tester.pump();
+        expect(pages.page, grabbed.round() + 1);
+      },
+    );
   }
 
   testWidgets('two fingers spread and the picture scales', (

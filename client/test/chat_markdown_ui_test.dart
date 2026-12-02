@@ -26,6 +26,123 @@ const _peer = '10000002';
 const _viewport = ValueKey('chat-markdown-horizontal');
 
 void main() {
+  testWidgets('inline links, objects and formulas follow text scaling once', (
+    tester,
+  ) async {
+    const style = TextStyle(fontSize: 16);
+    final objects = MarkdownObjects('');
+    final mention = objects.add(const Text('@Lin', style: style));
+    final nodes = objects.parse(
+      '正文 [Coast](https://example.org/) $mention '
+      r'$a^2$ 正文',
+    );
+    final inlines = [find.text('Coast'), find.text('@Lin'), find.byType(Math)];
+    final unscaledWidths = <double>[];
+
+    for (final scale in [1.0, 1.3, 2.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: ChatMarkdown(nodes: nodes, style: style, objects: objects),
+            ),
+          ),
+        ),
+      );
+      for (final (index, inline) in inlines.indexed) {
+        final width =
+            tester.getTopRight(inline).dx - tester.getTopLeft(inline).dx;
+        if (scale == 1.0) {
+          expect(width, greaterThan(0));
+          unscaledWidths.add(width);
+        }
+        expect(width / unscaledWidths[index], closeTo(scale, 0.05));
+      }
+    }
+  });
+
+  testWidgets('scaled Markdown links wrap and open only allowed destinations', (
+    tester,
+  ) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final nodes = MarkdownObjects('').parse(
+      'Meet [Coast walk along the shore](https://example.org/) here.\n\n'
+      '[Map](http://example.org/map)\n\n'
+      '[Script](javascript:alert)\n\n'
+      '[NoHost](https:///relative)\n\n'
+      '[UserInfo](https://name@example.org/)',
+    );
+    Future<void> show({bool editPreview = false}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SizedBox(
+                width: 240,
+                child: ChatMarkdown(
+                  nodes: nodes,
+                  style: const TextStyle(fontSize: 16),
+                  editPreview: editPreview,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final coast = find.text('Coast walk along the shore');
+    final map = find.text('Map');
+    final semantics = tester.ensureSemantics();
+    try {
+      await show();
+      final linkSemantics = tester.getSemantics(coast);
+      expect(linkSemantics.label, contains('Coast walk along the shore'));
+      expect(linkSemantics, isSemantics(isLink: true, hasTapAction: true));
+    } finally {
+      semantics.dispose();
+    }
+    expect(tester.getRect(coast).right.round(), lessThanOrEqualTo(240));
+    expect(
+      tester.getRect(coast).height,
+      greaterThan(tester.getRect(map).height),
+    );
+    expect(find.byType(InkWell), findsNWidgets(2));
+    for (final label in ['Script', 'NoHost', 'UserInfo']) {
+      await tester.tap(find.text(label, findRichText: true));
+    }
+    expect(launches, isEmpty);
+    await tester.tap(coast);
+    await tester.tap(map);
+    await tester.pump();
+    expect(launches.map((call) => call.method), ['launch', 'launch']);
+    expect(launches.map((call) => call.arguments['url']), [
+      'https://example.org/',
+      'http://example.org/map',
+    ]);
+    expect(launches.map((call) => call.arguments['useWebView']), [
+      false,
+      false,
+    ]);
+
+    await show(editPreview: true);
+    expect(find.byType(InkWell), findsNothing);
+    expect(
+      find.textContaining('Coast walk along the shore', findRichText: true),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'focus mode keeps the document, logical caret and Enter as newline',
     (tester) async {

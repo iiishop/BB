@@ -37,6 +37,7 @@ class MediaViewer extends StatefulWidget {
     required this.saveService,
     this.onPlayVideo,
     this.onReload,
+    this.onItemChanged,
     this.sequenceComplete = true,
     this.localPreviewFor,
     this.videoSessionFactory,
@@ -61,6 +62,7 @@ class MediaViewer extends StatefulWidget {
   /// Re-fetches the conversation when the viewer was opened on a partial
   /// history. Null when the caller has no retry path.
   final MediaViewerReload? onReload;
+  final ValueChanged<ChatMediaItem>? onItemChanged;
 
   /// False when the conversation history is not fully loaded; the viewer then
   /// shows a boundary badge instead of pretending the count is complete.
@@ -227,6 +229,7 @@ class _MediaViewerState extends State<MediaViewer> {
       if (_controller.hasClients) {
         _controller.jumpToPage(next);
       }
+      if (currentKey != _current.key) widget.onItemChanged?.call(_current);
     } catch (_) {
       _snack('加载更多媒体失败，请重试');
     } finally {
@@ -249,6 +252,7 @@ class _MediaViewerState extends State<MediaViewer> {
       keys: MediaViewer.keys,
       onDismiss: _close,
       onPageChanged: (int index) {
+        if (index == _index) return;
         final ChatMediaItem previous = _items[_index];
         if (previous.isVideo) {
           _videoKeys[previous.key]?.currentState?.releasePlayback();
@@ -256,6 +260,7 @@ class _MediaViewerState extends State<MediaViewer> {
         setState(() {
           _index = index;
         });
+        widget.onItemChanged?.call(_current);
       },
       itemBuilder:
           (BuildContext context, int index, PhotoPagerHandlers handlers) {

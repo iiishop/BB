@@ -2006,7 +2006,9 @@ class _ChatComposerState extends State<ChatComposer> {
                                         : Theme.of(context).disabledColor
                                               .withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(22),
-                                    border: Border.all(color: AppColors.border),
+                                    border: Border.all(
+                                      color: Colors.transparent,
+                                    ),
                                   ),
                                   padding: const EdgeInsets.only(
                                     left: AppSpacing.md,
@@ -2076,6 +2078,27 @@ class _ChatComposerState extends State<ChatComposer> {
                                     onPressed: widget.enabled
                                         ? _openFocusPage
                                         : null,
+                                  ),
+                                ),
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: ListenableBuilder(
+                                      listenable: _focus,
+                                      builder: (context, _) => DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            22,
+                                          ),
+                                          border: Border.all(
+                                            color: _focus.hasFocus
+                                                ? AppColors.accent
+                                                : widget.enabled
+                                                ? AppColors.controlOutline
+                                                : AppColors.border,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],

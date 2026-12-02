@@ -60,6 +60,7 @@ void main() {
   Future<void> pumpChat(
     WidgetTester tester, {
     Size size = const Size(390, 844),
+    bool reducedMotion = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -69,6 +70,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
+          child: child!,
+        ),
         home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
       ),
     );
@@ -146,6 +152,59 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(listOffset(tester), closeTo(offset, 0.5));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('manual refresh preserves a reader parked in history', (
+    WidgetTester tester,
+  ) async {
+    await pumpChat(tester);
+    final Finder list = find.byKey(ChatPage.listKey);
+    await tester.drag(list, const Offset(0, 480));
+    await tester.pumpAndSettle();
+    final double readingOffset = listOffset(tester);
+    final double maximum = tester
+        .widget<ListView>(list)
+        .controller!
+        .position
+        .maxScrollExtent;
+    expect(maximum - readingOffset, greaterThan(96));
+
+    await tester.tap(find.byKey(ChatPage.refreshKey));
+    await tester.pumpAndSettle();
+    expect(listOffset(tester), closeTo(readingOffset, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('text zoom keeps the latest message above the composer', (
+    WidgetTester tester,
+  ) async {
+    final scale = ValueNotifier(1.0);
+    addTearDown(scale.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: scale,
+          child: child,
+          builder: (context, value, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(value)),
+            child: child!,
+          ),
+        ),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final ScrollPosition position = tester
+        .widget<ListView>(find.byKey(ChatPage.listKey))
+        .controller!
+        .position;
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    scale.value = 1.3;
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    expect(find.text('消息 $_historyLength').hitTestable(), findsOneWidget);
   });
 
   testWidgets('new messages in history show a counted pill instead of moving '
@@ -360,6 +419,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(listOffset(tester), closeTo(reading, 0.5));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reduced motion opens and closes media without an origin flight',
+    (WidgetTester tester) async {
+      chat.conversations[_bob.account] = [
+        ChatMessage(
+          id: 'direct-image',
+          position: 1,
+          senderAccount: _bob.account,
+          targetAccount: _self.account,
+          createdAt: DateTime.utc(2026),
+          kind: ChatMessageKind.body,
+          parts: const [ImagePart('img-1')],
+        ),
+      ];
+      await pumpChat(tester, reducedMotion: true);
+      final Finder tile = find.byKey(
+        const ValueKey<String>('chat-media-img-1'),
+      );
+      final double offset = listOffset(tester);
+      await tester.tap(tile);
+      await tester.pump();
+      expect(find.byType(MediaViewer), findsOneWidget);
+      expect(find.byKey(ChatPage.mediaTransitionKey), findsNothing);
+      await tester.tap(find.byKey(MediaViewer.closeKey));
+      await tester.pump();
+      expect(find.byType(MediaViewer), findsNothing);
+      expect(listOffset(tester), offset);
     },
   );
 

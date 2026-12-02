@@ -216,6 +216,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// True while a keyboard opening should keep the newest message pinned even
   /// as the viewport height changes across the inset animation.
   bool _pinBottomOnKeyboard = false;
+  (Size, TextScaler)? _transcriptLayout;
 
   /// Display facts staged while this pane was hidden. They are sent only when
   /// [ChatPage.active] turns true and no covering route sits above this page,
@@ -290,7 +291,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   GroupProfile? _liveGroupProfile;
   GroupMemberCounts? _groupCounts;
   int _groupCountsTicket = 0;
-  int _groupCountsChangeTick = 0;
   bool _groupCountsLoading = false;
   bool _groupCountsInFlight = false;
   int _mentionRosterTicket = 0;
@@ -629,6 +629,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _settleReducedTimelineMotion();
     _modalRoute = ModalRoute.of(context);
     final bool current = _modalRoute?.isCurrent ?? true;
     if (current != _routeCurrent) {
@@ -709,7 +710,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _liveGroupProfile = null;
       _groupCounts = null;
       _groupCountsTicket += 1;
-      _groupCountsChangeTick = 0;
       _groupCountsLoading = false;
       _groupCountsInFlight = false;
       _mentionRosterTicket += 1;
@@ -728,6 +728,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _confirmedFailedOperations.clear();
       _unresolvedOperations.clear();
       _pendingEntered.clear();
+      _transcriptLayout = null;
       _animateIdentities.clear();
       _pendingDisplayed.clear();
       _fetchedThrough = 0;
@@ -1015,12 +1016,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       final GroupMemberCounts? next = page.counts;
       if (next != null) {
-        final bool changed = _groupCounts != next;
         setState(() {
           _groupCounts = next;
-          if (changed) {
-            _groupCountsChangeTick += 1;
-          }
           _groupCountsLoading = false;
         });
       } else if (_groupCountsLoading) {
@@ -1051,7 +1048,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       unawaited(_refreshGroupCounts(showLoading: true));
       unawaited(_refreshMentionRoster());
     }
-    unawaited(_loadInitial(refreshGroupCounts: false));
+    unawaited(
+      _loadInitial(refreshGroupCounts: false, keepReadingPosition: true),
+    );
   }
 
   Future<void> _refreshMentionRoster() async {
@@ -1127,7 +1126,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _loadInitial({bool refreshGroupCounts = true}) async {
+  Future<void> _loadInitial({
+    bool refreshGroupCounts = true,
+    bool keepReadingPosition = false,
+  }) async {
     if (_fetching || _revoked) {
       return;
     }
@@ -1160,7 +1162,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _avatars.ensureAccounts(
         page.items.map((ChatMessage m) => m.senderAccount),
       );
-      _suppressViewportAlerts = true;
+      final bool followEnd = !keepReadingPosition || _isNearBottom;
+      final int newPeerMessages = followEnd
+          ? 0
+          : page.items
+                .where(
+                  (message) =>
+                      message.position > _displayedMax &&
+                      !message.isSystem &&
+                      !_isMine(message),
+                )
+                .length;
+      _suppressViewportAlerts = followEnd;
       setState(() {
         if (capabilityGeneration == _sendCapabilityGeneration) {
           _sendCapability = page.sendCapability ?? _sendCapability;
@@ -1171,22 +1184,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _loadingOlder = false;
         _loading = false;
         _animateIdentities.clear();
-        _unseenNew = 0;
+        _unseenNew = followEnd ? 0 : _unseenNew + newPeerMessages;
       });
       _stageDisplayed(page.items);
       _forgetCommittedPending();
       widget.onMessagesChanged?.call(List<ChatMessage>.unmodifiable(_messages));
       _retryUnresolvedLookups();
-      _scrollToBottom(
-        animate: false,
-        force: true,
-        onSettled: () {
-          if (mounted) {
-            _suppressViewportAlerts = false;
-            _scheduleViewportAlertCheck();
-          }
-        },
-      );
+      if (followEnd) {
+        _scrollToBottom(
+          force: true,
+          onSettled: () {
+            if (mounted) {
+              _suppressViewportAlerts = false;
+              _scheduleViewportAlertCheck();
+            }
+          },
+        );
+      } else {
+        _scheduleViewportAlertCheck();
+      }
     } on AuthFailure catch (failure) {
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
@@ -1341,7 +1357,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // Only a contiguous server read advances the fetch cursor. Local
         // sends in _onSent never touch this value.
         _fetchedThrough = cursor;
-        _animateIdentities.addAll(arrived);
         if (wasNearBottom) {
           _unseenNew = 0;
         } else if (arrivedCount > 0) {
@@ -1934,7 +1949,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _scrollToBottom({
-    bool animate = true,
+    bool animate = false,
     bool force = false,
     VoidCallback? onSettled,
   }) {
@@ -1963,8 +1978,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
-    if (notification is ScrollStartNotification &&
-        notification.dragDetails != null) {
+    if (notification.depth == 0 &&
+        (notification is ScrollStartNotification &&
+                notification.dragDetails != null ||
+            notification is UserScrollNotification &&
+                notification.direction != ScrollDirection.idle)) {
       _scrollEpoch += 1;
       // The reader took over: stop following the keyboard and allow normal
       // viewport alert confirmation as the reader scrolls manually.
@@ -2009,27 +2027,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       onSettled?.call();
       return;
     }
-    if (animate && attempt == 0) {
-      _scrollController
-          .animateTo(
-            target,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-          )
-          .whenComplete(() {
-            if (mounted &&
-                _scrollController.hasClients &&
-                epoch == _scrollEpoch) {
-              _applyBottomScroll(
-                animate: false,
-                attempt: 1,
-                epoch: epoch,
-                onSettled: onSettled,
-              );
-            } else {
-              onSettled?.call();
-            }
-          });
+    if (animate &&
+        attempt == 0 &&
+        remaining.abs() <= position.viewportDimension &&
+        !AppMotion.isReduced(context)) {
+      _animateTimelineTo(
+        position,
+        target,
+        epoch,
+        AppMotion.local,
+      ).whenComplete(() {
+        if (mounted && _scrollController.hasClients && epoch == _scrollEpoch) {
+          _applyBottomScroll(
+            animate: false,
+            attempt: 1,
+            epoch: epoch,
+            onSettled: onSettled,
+          );
+        } else {
+          onSettled?.call();
+        }
+      });
       return;
     }
     // A body photo reserves 4:3 until its real ratio arrives and then settles
@@ -2048,6 +2066,50 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         onSettled: onSettled,
       );
     });
+  }
+
+  ({ScrollPosition position, double target, int epoch})? _timelineMotion;
+
+  Future<void> _animateTimelineTo(
+    ScrollPosition position,
+    double target,
+    int epoch,
+    Duration duration,
+  ) async {
+    final motion = (position: position, target: target, epoch: epoch);
+    _timelineMotion = motion;
+    try {
+      await position.animateTo(
+        target,
+        duration: duration,
+        curve: AppMotion.out,
+      );
+    } finally {
+      if (_timelineMotion == motion) _timelineMotion = null;
+    }
+  }
+
+  void _settleReducedTimelineMotion() {
+    final bool reduced = AppMotion.isReduced(context);
+    final motion = _timelineMotion;
+    if (reduced && motion != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            AppMotion.isReduced(context) &&
+            _timelineMotion == motion &&
+            _scrollEpoch == motion.epoch &&
+            _scrollController.hasClients &&
+            _scrollController.position == motion.position) {
+          final position = motion.position;
+          position.jumpTo(
+            motion.target.clamp(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            ),
+          );
+        }
+      });
+    }
   }
 
   void _enterReply(ChatMessage message) {
@@ -2070,22 +2132,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _highlightedMessageId = messageId;
       _highlightedKind = kind;
     });
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    _highlightTimer = Timer(
-      Duration(milliseconds: reducedMotion ? 900 : 1400),
-      () {
-        if (!mounted) {
-          return;
+    _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (_highlightedMessageId == messageId) {
+          _highlightedMessageId = null;
+          _highlightedKind = null;
         }
-        setState(() {
-          if (_highlightedMessageId == messageId) {
-            _highlightedMessageId = null;
-            _highlightedKind = null;
-          }
-        });
-      },
-    );
+      });
+    });
   }
 
   Future<void> _nextFrame() {
@@ -2142,8 +2199,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _operationByMessage[target.identity] ??
           target.identity,
     );
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     await _nextFrame();
     int? previousDistance;
     while (jumpIsCurrent() && _scrollController.hasClients) {
@@ -2190,14 +2245,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (rowContext == null || !rowContext.mounted) {
       return restoreAfterFailure();
     }
-    await Scrollable.ensureVisible(
-      rowContext,
-      alignment: 0.35,
-      duration: reducedMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-    );
+    final RenderObject? row = rowContext.findRenderObject();
+    if (row == null || !row.attached) return restoreAfterFailure();
+    final ScrollPosition position = _scrollController.position;
+    final double destination = RenderAbstractViewport.of(row)
+        .getOffsetToReveal(row, 0.35)
+        .offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (!mounted) return false;
+    if (AppMotion.isReduced(context) ||
+        (destination - position.pixels).abs() > position.viewportDimension) {
+      position.jumpTo(destination);
+    } else if (destination != position.pixels) {
+      await _animateTimelineTo(
+        position,
+        destination,
+        scrollEpoch,
+        AppMotion.local,
+      );
+    }
     if (!jumpIsCurrent()) {
       return false;
     }
@@ -2640,40 +2706,42 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     () => GlobalKey(debugLabel: 'chat-media-origin-$token'),
   );
 
-  Future<({Rect rect, ui.Image? image})?> _captureOrigin(String token) async {
-    final BuildContext? origin = _mediaOriginKeys[token]?.currentContext;
-    if (origin == null) {
+  RenderRepaintBoundary? _visibleMediaOrigin(String token) {
+    final RenderObject? origin = _mediaOriginKeys[token]?.currentContext
+        ?.findRenderObject();
+    final RenderObject? viewport = _listViewportKey.currentContext
+        ?.findRenderObject();
+    if (origin is! RenderRepaintBoundary ||
+        !origin.attached ||
+        !origin.hasSize ||
+        origin.size.isEmpty ||
+        viewport is! RenderBox ||
+        !viewport.attached ||
+        !viewport.hasSize) {
       return null;
     }
-    final RenderObject? renderObject = origin.findRenderObject();
-    if (renderObject is! RenderBox ||
-        !renderObject.attached ||
-        !renderObject.hasSize ||
-        renderObject.size.isEmpty) {
-      return null;
-    }
-    final Rect rect =
-        renderObject.localToGlobal(Offset.zero) & renderObject.size;
-    ui.Image? image;
-    if (renderObject is RenderRepaintBoundary) {
-      try {
-        image = await renderObject.toImage(
-          pixelRatio: MediaQuery.devicePixelRatioOf(context),
-        );
-      } catch (_) {
-        // A tile that is mid-paint or already detached still gets the
-        // position-anchored fade instead of failing to open the viewer.
-      }
-    }
-    if (!mounted) {
-      return null;
-    }
-    // The snapshot is owned by the route's transition frames. It is not
-    // disposed when the pop future completes because the final reverse frame
-    // can still build it; releasing the last reference lets the engine reclaim
-    // it with the route.
-    return (rect: rect, image: image);
+    final Rect originRect = origin.localToGlobal(Offset.zero) & origin.size;
+    final Rect viewportRect =
+        viewport.localToGlobal(Offset.zero) & viewport.size;
+    return originRect.overlaps(viewportRect) ? origin : null;
   }
+
+  Future<({Rect rect, ui.Image image})?> _captureOrigin(String token) async {
+    final RenderRepaintBoundary? origin = _visibleMediaOrigin(token);
+    if (origin == null) return null;
+    final Rect rect = origin.localToGlobal(Offset.zero) & origin.size;
+    try {
+      final image = await origin.toImage(
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      );
+      return (rect: rect, image: image);
+    } catch (_) {
+      // An origin that is painting or detached can still open with a fade.
+      return null;
+    }
+  }
+
+  bool _openingMedia = false;
 
   Future<void> _openMedia(ChatMessage message, int? partIndex) async {
     final Attachment? attachment = message.attachment;
@@ -2687,34 +2755,63 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       messageId: message.id,
       partIndex: partIndex,
     );
-    if (index < 0 || !mounted) {
-      return;
-    }
+    if (index < 0 || !mounted || _openingMedia || _revoked) return;
+    final int epoch = _pageEpoch;
     final String token = _mediaOriginToken(message, partIndex);
-    final ({Rect rect, ui.Image? image})? captured = await _captureOrigin(
-      token,
-    );
-    if (!mounted) {
-      return;
+    _openingMedia = true;
+    try {
+      final captured = AppMotion.isReduced(context)
+          ? null
+          : await _captureOrigin(token);
+      if (!mounted ||
+          _revoked ||
+          epoch != _pageEpoch ||
+          !_routeCurrent ||
+          !widget.active) {
+        captured?.image.dispose();
+        return;
+      }
+      final String initialKey = items[index].key;
+      String currentKey = initialKey;
+      final Widget viewer = MediaViewer(
+        items: items,
+        initialIndex: index,
+        chat: widget.chat,
+        saveService: _saveService,
+        sequenceComplete: _error == null,
+        onPlayVideo: _playViewerVideo,
+        onReload: _reloadMediaSequence,
+        localPreviewFor: _localPreviewFor,
+        inlineVideoSupported: widget.viewerInlineVideoSupported,
+        conversation: _conversation,
+        access: _access,
+        onItemChanged: (item) => currentKey = item.key,
+      );
+      await _runCoveringRoute(
+        () => Navigator.of(context).push<void>(
+          _ChatMediaRoute(
+            viewer: viewer,
+            captured: captured,
+            reduced: AppMotion.isReduced(context),
+            originValid: () {
+              if (!mounted ||
+                  _revoked ||
+                  epoch != _pageEpoch ||
+                  currentKey != initialKey ||
+                  !_messages.any((item) => item.identity == message.identity)) {
+                return false;
+              }
+              final RenderBox? origin = _visibleMediaOrigin(token);
+              return origin != null &&
+                  (origin.localToGlobal(Offset.zero) & origin.size) ==
+                      captured?.rect;
+            },
+          ),
+        ),
+      );
+    } finally {
+      _openingMedia = false;
     }
-    final Widget viewer = MediaViewer(
-      items: items,
-      initialIndex: index,
-      chat: widget.chat,
-      saveService: _saveService,
-      sequenceComplete: _error == null,
-      onPlayVideo: _playViewerVideo,
-      onReload: _reloadMediaSequence,
-      localPreviewFor: _localPreviewFor,
-      inlineVideoSupported: widget.viewerInlineVideoSupported,
-      conversation: _conversation,
-      access: _access,
-    );
-    // The route keeps the captured frame alive for both directions; see
-    // [_captureOrigin] for why it is not disposed here.
-    await _runCoveringRoute(
-      () => Navigator.of(context).push<void>(_mediaRoute(viewer, captured)),
-    );
   }
 
   Future<void> _openAttachment(Attachment attachment) async {
@@ -2755,69 +2852,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  /// Opens the existing viewer by expanding the tap target from its real list
-  /// rectangle. The viewer's own playback, zoom, paging and menus are
-  /// untouched; only the entrance/exit is new.
-  PageRoute<void> _mediaRoute(
-    Widget viewer,
-    ({Rect rect, ui.Image? image})? captured,
-  ) {
-    return PageRouteBuilder<void>(
-      fullscreenDialog: true,
-      transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (
-        BuildContext context,
-        Animation<double> animation,
-        Animation<double> secondaryAnimation,
-      ) => viewer,
-      transitionsBuilder:
-          (
-            BuildContext context,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-            Widget child,
-          ) {
-            final Animation<double> eased = animation.drive(
-              CurveTween(curve: Curves.easeOutCubic),
-            );
-            final ui.Image? image = captured?.image;
-            if (image == null) {
-              return FadeTransition(opacity: eased, child: child);
-            }
-            final Size screen = MediaQuery.sizeOf(context);
-            final Rect from = captured!.rect;
-            final Rect to = Offset.zero & screen;
-            return AnimatedBuilder(
-              key: ChatPage.mediaTransitionKey,
-              animation: eased,
-              child: child,
-              builder: (BuildContext context, Widget? child) {
-                final double t = eased.value.clamp(0.0, 1.0);
-                final Rect rect = Rect.lerp(from, to, t)!;
-                // The viewer fades in behind the expanding thumbnail, so neither
-                // surface is stretched while the rectangle changes size.
-                final double reveal = ((t - 0.45) / 0.55).clamp(0.0, 1.0);
-                return Stack(
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: Opacity(opacity: reveal, child: child!),
-                    ),
-                    if (t < 0.999)
-                      Positioned.fromRect(
-                        rect: rect,
-                        child: ClipRect(
-                          child: RawImage(image: image, fit: BoxFit.cover),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            );
-          },
-    );
-  }
-
   Future<void> _playViewerVideo(ChatMediaItem item) async {
     final Attachment? attachment = item.message.attachment;
     if (attachment == null) {
@@ -2828,7 +2862,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<({List<ChatMediaItem> items, bool complete})>
   _reloadMediaSequence() async {
-    await _loadInitial();
+    await _loadInitial(keepReadingPosition: true);
     return (items: _buildMediaItems(), complete: _error == null);
   }
 
@@ -3014,8 +3048,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final double keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     // Opening the keyboard while the reader is already at the end keeps the
     // newest message above the composer; opening it in history only shrinks
     // the viewport and leaves the reading position untouched.
@@ -3051,6 +3083,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       resizeToAvoidBottomInset: false,
       appBar: ChatHeader(
         displayName: _displayName,
+        toolbarHeight: ChatHeader.heightFor(context),
         isGroup: _isGroup,
         avatarBytes: _isGroup
             ? _groupAvatarBytes
@@ -3065,17 +3098,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         groupNumber: widget.group?.groupNumber,
         groupCounts: _groupCounts,
         groupCountsLoading: _groupCountsLoading,
-        groupCountsChangeTick: _groupCountsChangeTick,
         peerPresence: _isGroup ? null : _presenceOfPeer,
         embedded: widget.embedded,
         leading: widget.leading,
       ),
-      body: AnimatedPadding(
+      body: Padding(
         key: ChatPage.keyboardBodyKey,
-        duration: reducedMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: Column(
           children: <Widget>[
@@ -3288,6 +3316,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        final layout = (constraints.biggest, MediaQuery.textScalerOf(context));
+        if (_transcriptLayout != null &&
+            _transcriptLayout != layout &&
+            !_jumpingToMessage &&
+            _isNearBottom) {
+          _scrollToBottom(force: true);
+        }
+        _transcriptLayout = layout;
         final bool desktop = widget.desktopLayout;
         final double inset = desktop ? _desktopTranscriptInset : AppSpacing.md;
         final double messageArea = constraints.maxWidth - 2 * inset;
@@ -3384,10 +3420,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       child: Text(
                         label,
                         key: ChatPage.groupTimeKey,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.chatTime,
-                        ),
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: AppColors.chatTime),
                       ),
                     ),
                   ),
@@ -3482,7 +3516,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               key: _messageColumnKey(rowId),
               child: Padding(
                 key: ValueKey<String>('chat-row-$rowId'),
-                padding: EdgeInsets.only(top: runStart ? 10 : 2),
+                padding: EdgeInsets.only(
+                  top: runStart ? AppSpacing.smPlus : AppSpacing.xs,
+                ),
                 child: MessageEntrance(
                   key: ValueKey<String>('chat-entrance-$rowId'),
                   animate: entry.pending != null
@@ -3605,6 +3641,111 @@ class _NewMessagesPill extends StatelessWidget {
 }
 
 /// One row in the visible timeline: a committed message or a local pending one.
+/// Keeps the exact tapped thumbnail alive through the transition.
+class _ChatMediaRoute extends PageRouteBuilder<void> {
+  _ChatMediaRoute({
+    required Widget viewer,
+    required this.captured,
+    required this.originValid,
+    required bool reduced,
+  }) : super(
+         fullscreenDialog: true,
+         transitionDuration: reduced
+             ? AppMotion.instant
+             : AppMotion.sharedMedia,
+         reverseTransitionDuration: reduced
+             ? AppMotion.instant
+             : AppMotion.sharedMediaExit,
+         pageBuilder: (_, _, _) => viewer,
+       );
+
+  final ({Rect rect, ui.Image image})? captured;
+  final bool Function() originValid;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final bool reduced = AppMotion.isReduced(context);
+    final AnimationController motion = controller!;
+    motion.duration = reduced ? AppMotion.instant : AppMotion.sharedMedia;
+    motion.reverseDuration = reduced
+        ? AppMotion.instant
+        : AppMotion.sharedMediaExit;
+    if (reduced && motion.isAnimating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            AppMotion.isReduced(context) &&
+            motion.isAnimating) {
+          motion.value = motion.status == AnimationStatus.reverse ? 0 : 1;
+        }
+      });
+    }
+    final Animation<double> eased = animation.drive(
+      CurveTween(curve: AppMotion.out),
+    );
+    final source = captured;
+    if (source == null) {
+      return FadeTransition(
+        opacity: reduced ? const AlwaysStoppedAnimation<double>(1) : eased,
+        child: child,
+      );
+    }
+    final Size screen = MediaQuery.sizeOf(context);
+    final Size fitted = applyBoxFit(
+      BoxFit.contain,
+      source.rect.size,
+      screen,
+    ).destination;
+    final Rect destination = Alignment.center.inscribe(
+      fitted,
+      Offset.zero & screen,
+    );
+    return AnimatedBuilder(
+      key: ChatPage.mediaTransitionKey,
+      animation: eased,
+      child: child,
+      builder: (context, child) {
+        final double progress = reduced ? 1 : eased.value;
+        final bool fly = progress < 1 && originValid();
+        final double reveal = fly
+            ? ((progress - 0.45) / 0.55).clamp(0, 1)
+            : progress;
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: ColoredBox(
+                color: fly
+                    ? Colors.black.withValues(alpha: progress)
+                    : Colors.transparent,
+              ),
+            ),
+            Positioned.fill(
+              child: Opacity(opacity: reveal, child: child),
+            ),
+            if (fly)
+              Positioned.fromRect(
+                rect: Rect.lerp(source.rect, destination, progress)!,
+                child: IgnorePointer(
+                  child: RawImage(image: source.image, fit: BoxFit.contain),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    captured?.image.dispose();
+    super.dispose();
+  }
+}
+
 class _ChatTimeline extends ListView {
   _ChatTimeline({
     super.key,
