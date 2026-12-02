@@ -175,6 +175,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('text zoom keeps the latest message above the composer', (
+    WidgetTester tester,
+  ) async {
+    final scale = ValueNotifier(1.0);
+    addTearDown(scale.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: scale,
+          child: child,
+          builder: (context, value, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(value)),
+            child: child!,
+          ),
+        ),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final ScrollPosition position = tester
+        .widget<ListView>(find.byKey(ChatPage.listKey))
+        .controller!
+        .position;
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    scale.value = 1.3;
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+    expect(find.text('消息 $_historyLength').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('new messages in history show a counted pill instead of moving '
       'the list, and the pill returns to the latest', (
     WidgetTester tester,
