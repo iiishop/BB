@@ -1083,6 +1083,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   );
   double _swipeDx = 0;
   bool _swiping = false;
+  final Set<int> _swipePointers = <int>{};
+  int? _replySwipePointer;
+  bool _swipeReleased = false;
   bool _desktopMenuOpen = false;
   int? _secondaryPointer;
   Offset? _secondaryDownPosition;
@@ -1105,6 +1108,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }
 
   void _resetSwipe({double velocity = 0}) {
+    _swipeReleased = false;
     _swipeDx = 0;
     if (_swiping) setState(() => _swiping = false);
     final double offset = _swipePosition.value;
@@ -1123,6 +1127,20 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         snapToEnd: true,
       ),
     );
+  }
+
+  void _beginSwipePointer(PointerEvent event) {
+    _markdownDrag.begin(event.position);
+    _replySwipePointer = _swipePointers.isEmpty ? event.pointer : null;
+    _swipePointers.add(event.pointer);
+    _swipeReleased = false;
+    if (_replySwipePointer == null && _swiping) _resetSwipe();
+  }
+
+  void _endSwipePointer(PointerEvent event, {required bool released}) {
+    if (!_swipePointers.remove(event.pointer)) return;
+    _swipeReleased = released && event.pointer == _replySwipePointer;
+    _replySwipePointer = null;
   }
 
   bool _useMobileSheet(BuildContext context) {
@@ -1467,15 +1485,17 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         behavior: HitTestBehavior.translucent,
         onPointerDown: (PointerDownEvent event) {
           if ((event.buttons & kPrimaryButton) != 0) {
-            _markdownDrag.begin(event.position);
+            _beginSwipePointer(event);
           }
           if ((event.buttons & kSecondaryMouseButton) != 0) {
             _secondaryPointer = event.pointer;
             _secondaryDownPosition = event.position;
           }
         },
-        onPointerPanZoomStart: (event) => _markdownDrag.begin(event.position),
+        onPointerPanZoomStart: _beginSwipePointer,
+        onPointerPanZoomEnd: (event) => _endSwipePointer(event, released: true),
         onPointerUp: (PointerUpEvent event) {
+          _endSwipePointer(event, released: true);
           if (_secondaryPointer == event.pointer) {
             final Offset? downPos = _secondaryDownPosition;
             _secondaryPointer = null;
@@ -1487,6 +1507,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
           }
         },
         onPointerCancel: (PointerCancelEvent event) {
+          _endSwipePointer(event, released: false);
           if (_secondaryPointer == event.pointer) {
             _secondaryPointer = null;
             _secondaryDownPosition = null;
@@ -1508,7 +1529,8 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
               ? null
               : (DragUpdateDetails details) {
                   if (_markdownDrag.move(details.delta.dx) ||
-                      widget.onReply == null) {
+                      widget.onReply == null ||
+                      _replySwipePointer == null) {
                     return;
                   }
                   _swipeDx = (_swipeDx + details.delta.dx).clamp(-100.0, 24.0);
@@ -1520,12 +1542,16 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
               ? null
               : (DragEndDetails details) {
                   final VoidCallback? reply = widget.onReply;
+                  // Accepted Flutter drags also end on PointerCancel.
                   final bool shouldReply =
+                      _swipeReleased &&
                       reply != null &&
                       !_markdownDrag.claimed &&
                       _swiping &&
                       _swipeDx <= -_swipeCommitThreshold;
-                  _resetSwipe(velocity: details.primaryVelocity ?? 0);
+                  _resetSwipe(
+                    velocity: _swipeReleased ? details.primaryVelocity ?? 0 : 0,
+                  );
                   if (shouldReply) reply();
                 },
           onHorizontalDragCancel: !_hasHorizontalDrag ? null : _resetSwipe,
