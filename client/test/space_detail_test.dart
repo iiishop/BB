@@ -403,11 +403,14 @@ void main() {
     await openDetail(tester, 'post-1');
     await tester.tap(find.byKey(const Key('space-comment-reply-root-1')));
     await tester.pump();
-    await tester.enterText(
-      find.byKey(const Key('space-detail-input')),
-      '还没发出去的话',
+    final Finder input = find.byKey(const Key('space-detail-input'));
+    final Finder editable = find.descendant(
+      of: input,
+      matching: find.byType(EditableText),
     );
+    await tester.enterText(input, '还没发出去的话');
     await tester.pump();
+    expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
     expect(find.byKey(SpaceDetailView.replyChipKey), findsOneWidget);
 
     final int visits = gateway.getPostCalls.length;
@@ -420,12 +423,14 @@ void main() {
       remount: false,
     );
     expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
-    expect(find.byKey(SpacePage.feedListKey), findsOneWidget);
+    expect(find.byKey(SpacePage.feedListKey), findsNothing);
+    expect(find.byKey(SpaceDetailView.articleScrollKey), findsOneWidget);
     expect(find.byKey(SpaceDetailView.replyChipKey), findsOneWidget);
     final TextField field = tester.widget<TextField>(
       find.byKey(const Key('space-detail-input')),
     );
     expect(field.controller!.text, '还没发出去的话');
+    expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
     expect(gateway.getPostCalls.length, visits);
 
     // Collapsing back to one pane keeps the same state.
@@ -438,7 +443,8 @@ void main() {
       remount: false,
     );
     expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
-    expect(find.byKey(const Key('space-detail-input')), findsOneWidget);
+    expect(input, findsOneWidget);
+    expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
     expect(gateway.getPostCalls.length, visits);
   });
 

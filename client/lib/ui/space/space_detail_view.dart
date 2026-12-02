@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../app.dart';
 import '../../models/space_models.dart';
-import 'space_avatars.dart';
 import '../../services/space_download_log.dart';
+import 'space_avatars.dart';
+import 'space_detail_columns.dart';
 import 'space_detail_controller.dart';
+import 'space_follow_button.dart';
+import 'space_follow_store.dart';
 import 'space_format.dart';
 import 'space_image_viewer.dart';
 import 'space_layout.dart';
@@ -21,10 +24,12 @@ class SpaceDetailView extends StatefulWidget {
     required this.images,
     required this.downloads,
     required this.layout,
+    required this.followStore,
     required this.onClose,
     required this.onBack,
     required this.onOpenReference,
     this.showClose = true,
+    this.sourceLabel = '空间',
     this.historyDepth = 1,
   });
 
@@ -36,6 +41,8 @@ class SpaceDetailView extends StatefulWidget {
   final SpaceImageLoader images;
   final SpaceDownloadLog downloads;
   final SpaceLayout layout;
+  final SpaceFollowStore followStore;
+  final String sourceLabel;
   final VoidCallback onClose;
   final VoidCallback onBack;
   final void Function(String postId) onOpenReference;
@@ -46,7 +53,12 @@ class SpaceDetailView extends StatefulWidget {
   final int historyDepth;
 
   static const Key detailKey = Key('space-detail');
+  static const Key articleScrollKey = Key('space-detail-article-scroll');
+  static const Key commentsHeaderKey = Key('space-detail-comments-header');
+  static const Key jumpToCommentsKey = Key('space-detail-jump-comments');
+  static const Key followKey = Key('space-detail-follow');
   static const Key bodyKey = Key('space-detail-body');
+  static const Key discussionPaneKey = Key('space-detail-discussion-pane');
   static const Key commentsKey = Key('space-detail-comments');
   static const Key composerKey = Key('space-detail-composer');
   static const Key sendKey = Key('space-detail-send');
@@ -67,6 +79,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   late final TextEditingController _text;
   String? _replyToId;
   final GlobalKey _focusKey = GlobalKey();
+  final GlobalKey _commentsAnchor = GlobalKey();
+  final GlobalKey _composerState = GlobalKey();
+  final ScrollController _discussionScroll = ScrollController();
+  final FocusNode _commentsFocus = FocusNode(skipTraversal: true);
+  final FocusNode _composerFocus = FocusNode();
   String? _scrolledFor;
   bool _sending = false;
   String? _sendError;
@@ -81,6 +98,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     _replyToId = buffer?.replyToId;
     _text.addListener(_remember);
     _detail.addListener(_onDetailChanged);
+    _scheduleFocus();
   }
 
   @override
@@ -98,6 +116,9 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     _text.removeListener(_remember);
     _remember();
     _text.dispose();
+    _discussionScroll.dispose();
+    _commentsFocus.dispose();
+    _composerFocus.dispose();
     super.dispose();
   }
 
@@ -121,14 +142,38 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     _scrolledFor = target;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final BuildContext? targetContext = _focusKey.currentContext;
-      if (targetContext != null) {
+      if (mounted && targetContext != null) {
         Scrollable.ensureVisible(
           targetContext,
-          duration: const Duration(milliseconds: 220),
+          duration: _readingScrollDuration,
           alignment: 0.3,
         );
       }
     });
+  }
+
+  Duration get _readingScrollDuration => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 220);
+
+  void _jumpToComments() {
+    final BuildContext? anchor = _commentsAnchor.currentContext;
+    if (anchor == null) {
+      return;
+    }
+    _commentsFocus.requestFocus();
+    final Duration duration = _readingScrollDuration;
+    if (!_discussionScroll.hasClients) {
+      Scrollable.ensureVisible(
+        anchor,
+        duration: duration,
+        curve: Curves.easeOut,
+      );
+    } else if (duration == Duration.zero) {
+      _discussionScroll.jumpTo(0);
+    } else {
+      _discussionScroll.animateTo(0, duration: duration, curve: Curves.easeOut);
+    }
   }
 
   Future<void> _send() async {
@@ -288,219 +333,368 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
 
   @override
   Widget build(BuildContext context) {
-    final SpaceDetailController detail = widget.controller;
-    final SpacePost? post = detail.post;
+    final SpacePost? post = _detail.post;
     final TextTheme text = Theme.of(context).textTheme;
-    if (post == null) {
-      if (detail.phase == SpacePhase.error || detail.deleted) {
-        return SpaceStateView(
-          key: SpaceDetailView.detailKey,
-          icon: detail.deleted
-              ? Icons.delete_outline_rounded
-              : Icons.cloud_off_rounded,
-          title: detail.deleted ? '内容已删除' : '详情加载失败',
-          message: detail.error ?? '请稍后重试',
-          actionLabel: detail.deleted ? null : '重试',
-          onAction: detail.deleted ? null : detail.load,
-        );
-      }
-      return const Center(
-        key: SpaceDetailView.detailKey,
-        child: CircularProgressIndicator(),
-      );
-    }
-
-    final Widget comments = SingleChildScrollView(
-      key: SpaceDetailView.commentsKey,
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.sm,
-        AppSpacing.md,
-        AppSpacing.lg,
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (detail.offline)
-                const SpaceInlineBanner(
-                  message: '当前离线，评论和计数可能不是最新',
-                  icon: Icons.cloud_off_rounded,
-                ),
-              if (detail.actionError != null)
-                SpaceInlineBanner(
-                  message: detail.actionError!,
-                  tone: AppColors.danger,
-                  background: AppColors.dangerSurface,
-                  icon: Icons.error_outline_rounded,
-                ),
-              Row(
-                children: <Widget>[
-                  SpaceAvatar(author: post.author, size: 44),
-                  const SizedBox(width: AppSpacing.sm + 2),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(post.author.username, style: text.titleMedium),
-                        Text(
-                          spaceExactTime(post.createdAt),
-                          style: text.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (post.canDelete)
-                    IconButton(
-                      key: SpaceDetailView.deletePostKey,
-                      onPressed: _deletePost,
-                      tooltip: '删除说说',
-                      icon: const Icon(Icons.delete_outline_rounded),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                post.text,
-                key: SpaceDetailView.bodyKey,
-                style: text.bodyLarge?.copyWith(
-                  color: AppColors.ink,
-                  fontSize: 16,
-                ),
-              ),
-              if (post.images.isNotEmpty) ...<Widget>[
-                const SizedBox(height: AppSpacing.md),
-                SpaceImageGrid(
-                  images: post.images,
-                  loader: widget.images,
-                  onOpen: (int index) => _openViewer(post, index),
-                ),
-              ],
-              if (post.reference != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.md),
-                SpaceReferenceCard(
-                  reference: post.reference!,
-                  onOpen: () => widget.onOpenReference(post.reference!.postId),
-                ),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  TextButton.icon(
-                    key: SpaceDetailView.likeKey,
-                    onPressed: detail.likePending ? null : detail.toggleLike,
-                    icon: Icon(
-                      post.liked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      size: 18,
-                      color: post.liked ? AppColors.accent : AppColors.inkMuted,
-                    ),
-                    label: Text(post.liked ? '取消赞' : '赞'),
-                  ),
-                  TextButton.icon(
-                    key: SpaceDetailView.likesKey,
-                    onPressed: _openLikes,
-                    icon: const Icon(Icons.people_outline_rounded, size: 18),
-                    label: Text('${post.likeCount} 人赞过'),
-                  ),
-                  TextButton.icon(
-                    key: SpaceDetailView.visitorsKey,
-                    onPressed: _openVisitors,
-                    icon: const Icon(Icons.visibility_outlined, size: 18),
-                    label: Text('浏览 ${post.viewCount}'),
-                  ),
-                  if (post.canListVisitors)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                      child: Text(
-                        '访客明细仅作者可见',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.inkMuted,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const Divider(height: AppSpacing.lg),
-              Row(
-                children: <Widget>[
-                  Text('评论', style: text.titleMedium),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text('${post.commentCount}', style: text.bodySmall),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              ..._buildComments(context),
-              if (detail.rootsHasMore)
-                Center(
-                  child: TextButton(
-                    key: SpaceDetailView.moreRootsKey,
-                    onPressed: detail.loadMoreRoots,
-                    child: const Text('加载更多评论'),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-
     return Container(
       key: SpaceDetailView.detailKey,
       color: AppColors.surface,
       child: Column(
         children: <Widget>[
-          _header(post, text),
+          _header(text),
           const Divider(height: 1),
-          Expanded(child: comments),
-          if (!detail.deleted) _composer(text),
+          Expanded(
+            child: post == null
+                ? _unavailable()
+                : LayoutBuilder(
+                    builder:
+                        (BuildContext context, BoxConstraints constraints) {
+                          final bool folded =
+                              widget.layout.verticalHingeX != null;
+                          final bool split =
+                              folded ||
+                              constraints.maxWidth >=
+                                  SpaceBreakpoints.masterDetail;
+                          return _readingBody(
+                            post,
+                            text,
+                            split: split,
+                            folded: folded,
+                          );
+                        },
+                  ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _header(SpacePost post, TextTheme text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs,
+  Widget _unavailable() {
+    if (_detail.phase != SpacePhase.error && !_detail.deleted) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return SpaceStateView(
+      icon: _detail.deleted
+          ? Icons.delete_outline_rounded
+          : Icons.cloud_off_rounded,
+      title: _detail.deleted ? '内容已删除' : '详情加载失败',
+      message: _detail.error ?? '请稍后重试',
+      actionLabel: _detail.deleted ? null : '重试',
+      onAction: _detail.deleted ? null : _detail.load,
+    );
+  }
+
+  Widget _readingBody(
+    SpacePost post,
+    TextTheme text, {
+    required bool split,
+    required bool folded,
+  }) {
+    final Widget article = _article(post, text, compact: !split || folded);
+    final Widget heading = Focus(
+      key: _commentsAnchor,
+      focusNode: _commentsFocus,
+      child: Semantics(
+        header: true,
+        child: Wrap(
+          key: SpaceDetailView.commentsHeaderKey,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.sm,
+          children: <Widget>[
+            Text('评论', style: text.titleMedium),
+            Text('${post.commentCount}', style: text.bodySmall),
+          ],
+        ),
       ),
-      child: Row(
+    );
+    final List<Widget> comments = <Widget>[
+      ..._buildComments(),
+      if (_detail.rootsHasMore)
+        Center(
+          child: OutlinedButton(
+            key: SpaceDetailView.moreRootsKey,
+            onPressed: _detail.loadMoreRoots,
+            child: const Text('加载更多评论'),
+          ),
+        ),
+    ];
+    final Widget? composer = _detail.deleted
+        ? null
+        : KeyedSubtree(
+            key: _composerState,
+            child: _composer(
+              text,
+              background: split ? AppColors.paper : AppColors.surface,
+            ),
+          );
+    if (!split) {
+      return Column(
         children: <Widget>[
-          if (widget.historyDepth > 1)
-            IconButton(
-              key: SpaceDetailView.backKey,
-              onPressed: widget.onBack,
-              tooltip: '返回上一条',
-              icon: const Icon(Icons.arrow_back_rounded),
-            )
-          else if (widget.showClose)
-            IconButton(
-              key: SpaceDetailView.closeKey,
-              onPressed: widget.onClose,
-              tooltip: '关闭详情',
-              icon: const Icon(Icons.close_rounded),
+          Expanded(
+            child: SingleChildScrollView(
+              key: SpaceDetailView.commentsKey,
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.xl,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      article,
+                      const Divider(height: AppSpacing.xl),
+                      heading,
+                      ...comments,
+                    ],
+                  ),
+                ),
+              ),
             ),
-          Expanded(child: Text('说说详情', style: text.titleMedium)),
-          if (widget.layout.masterDetail)
-            const Icon(
-              Icons.vertical_split_rounded,
-              size: 18,
-              color: AppColors.inkMuted,
-            ),
+          ),
+          ?composer,
         ],
+      );
+    }
+
+    final double readingInset = folded ? AppSpacing.lg - 2 : AppSpacing.xl;
+    final double discussionInset = folded ? readingInset : AppSpacing.md + 2;
+    return SpaceDetailColumns(
+      layout: widget.layout,
+      article: SingleChildScrollView(
+        key: SpaceDetailView.articleScrollKey,
+        primary: false,
+        padding: EdgeInsets.fromLTRB(
+          readingInset,
+          AppSpacing.lg,
+          readingInset,
+          AppSpacing.xl,
+        ),
+        child: article,
+      ),
+      discussion: DecoratedBox(
+        key: SpaceDetailView.discussionPaneKey,
+        decoration: const BoxDecoration(
+          color: AppColors.paper,
+          border: Border(left: BorderSide(color: AppColors.border)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 1),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  discussionInset,
+                  AppSpacing.md,
+                  discussionInset,
+                  AppSpacing.sm,
+                ),
+                child: heading,
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: SpaceDetailView.commentsKey,
+                  controller: _discussionScroll,
+                  padding: EdgeInsets.fromLTRB(
+                    discussionInset,
+                    AppSpacing.xs,
+                    discussionInset,
+                    AppSpacing.md,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: comments,
+                  ),
+                ),
+              ),
+              ?composer,
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _composer(TextTheme text) {
+  Widget _article(SpacePost post, TextTheme text, {required bool compact}) {
+    final SpaceDetailController detail = _detail;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (detail.offline)
+          const SpaceInlineBanner(
+            message: '当前离线，评论和计数可能不是最新',
+            icon: Icons.cloud_off_rounded,
+          ),
+        if (detail.actionError != null)
+          SpaceInlineBanner(
+            message: detail.actionError!,
+            tone: AppColors.danger,
+            background: AppColors.dangerSurface,
+            icon: Icons.error_outline_rounded,
+          ),
+        Row(
+          children: <Widget>[
+            SpaceAvatar(author: post.author, size: 48),
+            const SizedBox(width: AppSpacing.sm + 2),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(post.author.username, style: text.titleMedium),
+                  Text(spaceExactTime(post.createdAt), style: text.bodySmall),
+                ],
+              ),
+            ),
+            if (!widget.followStore.isSelf(post.author.account))
+              _followButton(post),
+            if (post.canDelete)
+              IconButton(
+                key: SpaceDetailView.deletePostKey,
+                onPressed: _deletePost,
+                tooltip: '删除说说',
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          post.text,
+          key: SpaceDetailView.bodyKey,
+          style: text.bodyLarge?.copyWith(
+            color: AppColors.ink,
+            fontSize: compact ? 16.5 : 17,
+            height: compact ? 1.78 : 1.8,
+          ),
+        ),
+        if (post.images.isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.lg - AppSpacing.xs),
+          SpaceImageGrid(
+            images: post.images,
+            loader: widget.images,
+            onOpen: (int index) => _openViewer(post, index),
+          ),
+        ],
+        if (post.reference != null) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          SpaceReferenceCard(
+            reference: post.reference!,
+            onOpen: () => widget.onOpenReference(post.reference!.postId),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            TextButton.icon(
+              key: SpaceDetailView.likeKey,
+              onPressed: detail.likePending ? null : detail.toggleLike,
+              icon: Icon(
+                post.liked
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                size: 18,
+                color: post.liked ? AppColors.accent : AppColors.inkMuted,
+              ),
+              label: Text(post.liked ? '取消赞' : '赞'),
+            ),
+            TextButton.icon(
+              key: SpaceDetailView.jumpToCommentsKey,
+              onPressed: _jumpToComments,
+              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+              label: Text('评论 ${post.commentCount}'),
+            ),
+            TextButton.icon(
+              key: SpaceDetailView.visitorsKey,
+              onPressed: _openVisitors,
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+              label: Text('浏览 ${post.viewCount}'),
+            ),
+            TextButton(
+              key: SpaceDetailView.likesKey,
+              onPressed: _openLikes,
+              child: Text('${post.likeCount} 人赞过'),
+            ),
+            if (post.canListVisitors)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                child: Text(
+                  '访客明细仅作者可见',
+                  style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _followButton(SpacePost post) {
+    final SpaceFollowStore follows = widget.followStore;
+    final String account = post.author.account;
+    return ListenableBuilder(
+      listenable: follows,
+      builder: (BuildContext context, Widget? child) {
+        final bool? following = follows.stateFor(account);
+        if (following == null) {
+          return const SizedBox.shrink();
+        }
+        return SpaceFollowButton(
+          key: SpaceDetailView.followKey,
+          compact: true,
+          following: following,
+          busy: follows.isWriting(account),
+          onPressed: () => toggleSpaceFollow(
+            context,
+            store: follows,
+            account: account,
+            name: post.author.username,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _header(TextTheme text) {
+    final bool nested = widget.historyDepth > 1;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Row(
+          children: <Widget>[
+            if (nested || widget.showClose)
+              Tooltip(
+                message: nested ? '返回上一条' : '关闭详情',
+                child: TextButton.icon(
+                  key: nested
+                      ? SpaceDetailView.backKey
+                      : SpaceDetailView.closeKey,
+                  onPressed: nested ? widget.onBack : widget.onClose,
+                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                  label: Text(nested ? '上一条' : widget.sourceLabel),
+                ),
+              ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text('说说详情', style: text.titleMedium),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(TextTheme text, {required Color background}) {
     return Container(
       key: SpaceDetailView.composerKey,
       padding: EdgeInsets.fromLTRB(
@@ -509,73 +703,95 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
         AppSpacing.md,
         AppSpacing.sm + MediaQuery.of(context).viewInsets.bottom,
       ),
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        color: background,
+        border: const Border(top: BorderSide(color: AppColors.border)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          if (_replyToId != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              child: InputChip(
-                key: SpaceDetailView.replyChipKey,
-                label: Text('回复 ${_replyName(_replyToId!)}'),
-                onDeleted: () => setState(() => _replyToId = null),
-              ),
-            ),
-          if (_sendError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              child: Text(
-                _sendError!,
-                style: text.bodySmall?.copyWith(color: AppColors.danger),
-              ),
-            ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: TextField(
-                  key: const Key('space-detail-input'),
-                  controller: _text,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: _replyToId == null
-                        ? '写下评论'
-                        : '回复 ${_replyName(_replyToId!)}',
-                    isDense: true,
+              if (_replyToId != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: InputChip(
+                    key: SpaceDetailView.replyChipKey,
+                    label: Text('回复 ${_replyName(_replyToId!)}'),
+                    onDeleted: () {
+                      setState(() => _replyToId = null);
+                      _remember();
+                    },
                   ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              IconButton.filled(
-                key: SpaceDetailView.sendKey,
-                onPressed: _sending ? null : _send,
-                tooltip: '发送评论',
-                icon: _sending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send_rounded),
+              if (_sendError != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: Text(
+                    _sendError!,
+                    style: text.bodySmall?.copyWith(color: AppColors.danger),
+                  ),
+                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      key: const Key('space-detail-input'),
+                      controller: _text,
+                      focusNode: _composerFocus,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.newline,
+                      decoration: InputDecoration(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.sm + 2,
+                        ),
+                        hintText: _replyToId == null
+                            ? '写下评论'
+                            : '回复 ${_replyName(_replyToId!)}',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  IconButton.filled(
+                    key: SpaceDetailView.sendKey,
+                    onPressed: _sending ? null : _send,
+                    tooltip: '发送评论',
+                    style: IconButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.field),
+                      ),
+                    ),
+                    icon: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send_rounded),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  List<Widget> _buildComments(BuildContext context) {
+  List<Widget> _buildComments() {
     final SpaceDetailController detail = widget.controller;
     final List<Widget> result = <Widget>[];
     for (final SpaceComment root in detail.roots) {
+      if (result.isNotEmpty) {
+        result.add(const Divider(height: 1));
+      }
       result.add(
         Padding(
           padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -584,11 +800,25 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       );
       final List<SpaceComment> branch =
           detail.replies[root.commentId] ?? const <SpaceComment>[];
-      for (final SpaceComment reply in branch) {
+      if (branch.isNotEmpty) {
         result.add(
           Padding(
-            padding: const EdgeInsets.only(left: AppSpacing.lg, top: 2),
-            child: _commentTile(reply, isRoot: false),
+            padding: const EdgeInsets.only(left: AppSpacing.md),
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                border: Border(left: BorderSide(color: AppColors.border)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.only(left: AppSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (final SpaceComment reply in branch)
+                      _commentTile(reply, isRoot: false),
+                  ],
+                ),
+              ),
+            ),
           ),
         );
       }
@@ -656,7 +886,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
             children: <Widget>[
               SpaceAvatar(author: comment.author, size: 24),
               const SizedBox(width: AppSpacing.xs + 2),
-              Flexible(
+              Expanded(
                 child: Text.rich(
                   TextSpan(
                     children: <InlineSpan>[
@@ -667,6 +897,29 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
+                      if (comment.author.account ==
+                          _detail.post?.author.account)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Container(
+                            margin: const EdgeInsets.only(left: AppSpacing.xs),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xs,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.accentSoft,
+                              borderRadius: BorderRadius.circular(
+                                AppSpacing.xs,
+                              ),
+                            ),
+                            child: Text(
+                              '作者',
+                              style: text.labelSmall?.copyWith(
+                                color: AppColors.accentDeep,
+                              ),
+                            ),
+                          ),
+                        ),
                       if (!isRoot && comment.replyToAuthor != null)
                         TextSpan(
                           text: ' 回复 ${comment.replyToAuthor!.username}',
@@ -678,6 +931,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                   ),
                 ),
               ),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 spaceRelativeTime(comment.createdAt),
                 style: text.bodySmall?.copyWith(fontSize: 11),
@@ -708,8 +962,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               if (!comment.deleted)
                 TextButton(
                   key: Key('space-comment-reply-${comment.commentId}'),
-                  onPressed: () =>
-                      setState(() => _replyToId = comment.commentId),
+                  onPressed: () {
+                    setState(() => _replyToId = comment.commentId);
+                    _remember();
+                    _composerFocus.requestFocus();
+                  },
                   style: TextButton.styleFrom(
                     minimumSize: const Size(44, 30),
                     padding: EdgeInsets.zero,

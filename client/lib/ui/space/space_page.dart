@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../../services/profile_service.dart';
+import '../home_navigation.dart';
 import 'space_avatars.dart';
 import 'space_compose_page.dart';
 import 'space_controller.dart';
@@ -35,6 +36,9 @@ class SpacePage extends StatefulWidget {
     required this.store,
     required this.followStore,
     this.active = true,
+    this.sourceLeadingInset = 0,
+    this.onDetailVisibilityChanged,
+    this.detailNavigation,
     this.profile,
     this.onSessionExpired,
     this.pollInterval = const Duration(seconds: 20),
@@ -51,6 +55,11 @@ class SpacePage extends StatefulWidget {
   /// Whether the Space main area is the visible primary section. Leaving and
   /// re-entering ends the Space session (the scope switch is not remembered).
   final bool active;
+
+  /// Space given back by the shell rail while a detail is open.
+  final double sourceLeadingInset;
+  final ValueChanged<bool>? onDetailVisibilityChanged;
+  final HomeNavigationActions? detailNavigation;
 
   /// Existing authorized avatar entry. When absent, author avatars keep the
   /// deterministic initials (standalone widget tests, profile-less clients).
@@ -82,8 +91,6 @@ class _SpacePageState extends State<SpacePage> {
   final ScrollController _feedScroll = ScrollController();
   final Map<SpaceFeedScope, double> _scopeOffsets = <SpaceFeedScope, double>{};
   PageStorageBucket _feedStorage = PageStorageBucket();
-  PageStorageBucket _splitFeedStorage = PageStorageBucket();
-  bool _detailWasOpen = false;
   SpaceAvatarStore? _avatars;
 
   @override
@@ -115,7 +122,6 @@ class _SpacePageState extends State<SpacePage> {
       // parked browse positions.
       _scopeOffsets.clear();
       _feedStorage = PageStorageBucket();
-      _splitFeedStorage = PageStorageBucket();
       unawaited(_space.resetSession());
     }
   }
@@ -132,20 +138,10 @@ class _SpacePageState extends State<SpacePage> {
 
   void _onChanged() {
     if (mounted) {
-      final bool detailOpen = _space.detailOpen;
-      if (detailOpen &&
-          !_detailWasOpen &&
-          _space.section == SpaceSection.feed &&
-          _feedScroll.hasClients) {
-        // Save the source offset before the feed is replaced or laid out at
-        // split width, where shorter cards can reduce its scroll extent.
-        final ScrollPosition position = _feedScroll.position;
-        final BuildContext context = position.context.storageContext;
-        _feedStorage.writeState(context, position.pixels);
-        _splitFeedStorage.writeState(context, position.pixels);
-      }
-      _detailWasOpen = detailOpen;
       setState(() {});
+      if (widget.active) {
+        widget.onDetailVisibilityChanged?.call(_space.detailOpen);
+      }
     }
   }
 
@@ -218,6 +214,7 @@ class _SpacePageState extends State<SpacePage> {
       profile: widget.profile,
       localStore: widget.store,
       downloads: _space.downloads,
+      detailNavigation: widget.detailNavigation,
     );
   }
 
@@ -284,46 +281,43 @@ class _SpacePageState extends State<SpacePage> {
   @override
   Widget build(BuildContext context) {
     final SpaceLayout layout = SpaceLayout.of(context);
-    final bool split = layout.masterDetail && _space.detailOpen;
-    final Widget left = switch (_space.section) {
-      SpaceSection.feed => _feedPane(layout, dense: split),
+    final bool detailOpen = _space.detailOpen;
+    final Widget source = switch (_space.section) {
+      SpaceSection.feed => _feedPane(layout),
       SpaceSection.notifications => SpaceNotificationsView(space: _space),
       SpaceSection.drafts => SpaceDraftsView(
         space: _space,
         onOpenDraft: (SpaceDraft draft) => _openCompose(draft: draft),
       ),
     };
-    final Widget content;
-    if (split) {
-      final ({double leftWidth, double rightWidth}) panes = layout.panes();
-      content = Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          SizedBox(width: panes.leftWidth, child: left),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: _detailPane(
-              layout,
-              key: ValueKey<String>(_space.selectedPostId ?? ''),
+
+    // Keep the source laid out at its original width while the detail covers
+    // it. Closing by either route restores the same scroll position.
+    final Widget content = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Visibility(
+          visible: !detailOpen,
+          maintainState: true,
+          child: Padding(
+            padding: EdgeInsets.only(left: widget.sourceLeadingInset),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: _space.section == SpaceSection.feed ? 720 : 760,
+                ),
+                child: source,
+              ),
             ),
           ),
-        ],
-      );
-    } else if (_space.detailOpen) {
-      content = _detailPane(
-        layout,
-        key: ValueKey<String>(_space.selectedPostId ?? ''),
-      );
-    } else {
-      content = Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: _space.section == SpaceSection.feed ? 720 : 760,
-          ),
-          child: left,
         ),
-      );
-    }
+        if (detailOpen)
+          _detailPane(
+            layout,
+            key: ValueKey<String>(_space.selectedPostId ?? ''),
+          ),
+      ],
+    );
 
     final Widget page = PopScope(
       canPop: !_space.detailOpen && _space.section == SpaceSection.feed,
@@ -361,6 +355,7 @@ class _SpacePageState extends State<SpacePage> {
       images: _space.images,
       downloads: _space.downloads,
       layout: layout,
+      followStore: widget.followStore,
       historyDepth: _space.detailHistory.length,
       onClose: _space.closeDetail,
       onBack: _space.backDetail,
@@ -368,8 +363,8 @@ class _SpacePageState extends State<SpacePage> {
     );
   }
 
-  Widget _feedPane(SpaceLayout layout, {required bool dense}) {
-    final double inset = dense || layout.contentWidth < 355
+  Widget _feedPane(SpaceLayout layout) {
+    final double inset = layout.contentWidth < 355
         ? 12
         : (layout.compact ? 16 : 24);
     return Column(
@@ -378,7 +373,6 @@ class _SpacePageState extends State<SpacePage> {
         SpaceSectionHeader(
           title: 'BB 空间',
           subtitle: '本服务器所有人的说说，按发布时间倒序。',
-          dense: dense,
           feedStyle: true,
           unreadNotifications: _space.unreadNotifications,
           draftCount: _space.drafts.length,
@@ -391,7 +385,6 @@ class _SpacePageState extends State<SpacePage> {
           scope: _space.scope,
           onChanged: _switchScope,
           inset: inset,
-          dense: dense,
         ),
         if (_space.refreshing) const LinearProgressIndicator(minHeight: 2),
         if (_space.feedNotice != null)
@@ -429,14 +422,10 @@ class _SpacePageState extends State<SpacePage> {
           ),
         Expanded(
           child: PageStorage(
-            bucket: dense ? _splitFeedStorage : _feedStorage,
+            bucket: _feedStorage,
             child: KeyedSubtree(
               key: PageStorageKey<SpaceFeedScope>(_space.scope),
-              child: _feedBody(
-                inset: inset,
-                dense: dense,
-                compact: layout.compact,
-              ),
+              child: _feedBody(inset: inset, compact: layout.compact),
             ),
           ),
         ),
@@ -444,11 +433,7 @@ class _SpacePageState extends State<SpacePage> {
     );
   }
 
-  Widget _feedBody({
-    required double inset,
-    required bool dense,
-    required bool compact,
-  }) {
+  Widget _feedBody({required double inset, required bool compact}) {
     if (_space.unsupportedServer) {
       return SpaceStateView(
         key: SpacePage.capabilityKey,
@@ -495,9 +480,9 @@ class _SpacePageState extends State<SpacePage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           inset,
-          dense || compact ? 12 : 14,
+          compact ? 12 : 14,
           inset,
-          dense ? 32 : (compact ? 40 : AppSpacing.xxl),
+          compact ? 40 : AppSpacing.xxl,
         ),
         itemCount: _space.posts.length + (_space.hasMore ? 1 : 0),
         itemBuilder: (BuildContext context, int index) {
@@ -533,7 +518,7 @@ class _SpacePageState extends State<SpacePage> {
                 SpacePostCard(
                   post: post,
                   feedStyle: true,
-                  feedPadding: dense || compact ? 16 : 20,
+                  feedPadding: compact ? 16 : 20,
                   loader: _space.images,
                   following: ownAuthor
                       ? null
@@ -574,24 +559,17 @@ class _ScopeSwitch extends StatelessWidget {
     required this.scope,
     required this.onChanged,
     required this.inset,
-    required this.dense,
   });
 
   final SpaceFeedScope scope;
   final ValueChanged<SpaceFeedScope> onChanged;
   final double inset;
-  final bool dense;
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        inset,
-        dense ? 8 : (inset == 24 ? 14 : 12),
-        inset,
-        0,
-      ),
+      padding: EdgeInsets.fromLTRB(inset, inset == 24 ? 14 : 12, inset, 0),
       child: DecoratedBox(
         decoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -619,7 +597,7 @@ class _ScopeSwitch extends StatelessWidget {
                       ),
                     ),
                     child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: dense ? 8 : 10),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Text(
                         value.label,
                         style: text.labelLarge?.copyWith(
