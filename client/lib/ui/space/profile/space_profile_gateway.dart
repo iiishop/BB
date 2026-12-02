@@ -94,7 +94,7 @@ class SpaceProfileUnsupported implements Exception {
 
 /// UI-facing port for the author home page.
 ///
-/// The wire contract is `docs/contracts/dea485-profile-follow.md`. Every date
+/// The wire contract is `server/contract/space-v1.json`. Every date
 /// is rendered and grouped with one fixed browsing offset captured when the
 /// home page session opens; the same offset is sent to the directory and the
 /// timeline so an archived month always matches the visible date.

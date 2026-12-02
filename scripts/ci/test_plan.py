@@ -49,7 +49,7 @@ class PlanTests(unittest.TestCase):
             "admin-ui/package-lock.json": {"admin_ui"},
             "admin-ui/tests/contract/validate_execute_body.py": {"admin_ui"},
             "README.md": set(),
-            "docs/contracts/profile-step2.md": set(),
+            "DESIGN.md": set(),
             "scripts/ci/package-linux.sh": set(),
             ".github/workflows/release.yml": set(),
             "server-old/file.py": set(),

@@ -19,7 +19,7 @@ import 'support/space_fixtures.dart';
 /// Renders the home page at phone, PC and simulated-fold sizes.
 ///
 /// Opt-in because it writes files:
-///   QA_SPACE_PROFILE_SCREENSHOT_DIR=`<repo>/docs/evidence/dea485-client/screenshots` \
+///   QA_SPACE_PROFILE_SCREENSHOT_DIR=`/absolute/new/space-profile-screenshots` \
 ///   QA_CJK_FONT=/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc \
 ///   QA_ICON_FONT=$HOME/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf \
 ///   flutter test test/space_profile_screenshot_test.dart --update-goldens

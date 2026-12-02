@@ -5,3 +5,33 @@
 # Python bytecode from the launcher scripts
 __pycache__/
 *.pyc
+
+# Long-lived documentation belongs in the BB Multica knowledge base.
+*.[mM][dD]
+!/README.md
+!/AGENTS.md
+!/DESIGN.md
+!/admin-ui/README.md
+!/client/README.md
+!/client/CHANGELOG.md
+!/client/android/updater_test/README.md
+!/client/lib/services/mermaid_fonts/README.md
+!/server/README.md
+!/docs/RELEASE-NOTES.md
+!/server/contract/chat-app-v1.md
+!/server/contract/chat-markdown.md
+!/server/contract/federation-chat-v1.md
+!/server/contract/federation-directory-v1.md
+!/server/contract/federation-lifecycle-v1.md
+!/server/contract/federation-media-v1.md
+!/server/contract/federation-pairing-events-v1.md
+!/server/contract/federation-recovery-v1.md
+!/server/contract/federation-unpair-v1.md
+!/server/contract/federation-v1.md
+!/server/contract/mentions.md
+!/server/contract/profile-cover.md
+!/server/contract/replies.md
+
+# Evidence belongs on the Multica issue. Keep these rules aligned with check_docs.py.
+/[dD][oO][cC][sS]/[eE][vV][iI][dD][eE][nN][cC][eE]
+/[dD][oO][cC][sS]/[cC][oO][nN][tT][rR][aA][cC][tT][sS]/[dD][eE][aA]475-[oO][pP][eE][rR][aA][tT][iI][oO][nN]-[aA][sS][sS][oO][cC][iI][aA][tT][iI][oO][nN]-[eE][vV][iI][dD][eE][nN][cC][eE]

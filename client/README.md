@@ -5,7 +5,7 @@ Flutter 客户端，一套代码出 Linux/Windows 桌面与 Android APK（`linux
 **Profile（头像 / 昵称 / 签名）、三形态资料面板、六个 MCP 本地接口、服务端登出与心跳**；
 STEP-3 增加**注册用户主页、一对一有序图文/独立附件、媒体选择/封面/播放/另存为、
 幂等发送、异步下载、持久事件、展示凭据与消费 ACK**。STEP-3 细节见
-`docs/chat-step3-client.md`。
+[聊天、群聊、媒体与通知契约](https://multica.ai/deardeer/docs/de65a64b-0cef-4e31-ae8c-97c68ffdd782)。
 
 ```text
 client/
@@ -45,7 +45,7 @@ Android release 已在主 manifest 声明 `INTERNET`，并允许明文流量—�
 是局域网 HTTP，Android 从 API 28 起默认拒绝。对外可达的服务端请用 HTTPS 域名。
 
 客户端自更新（DEA-479）已接入 Forge 的共享契约，详见
-`docs/dea479-client-update.md`：进程根一次启动检查、Profile → 设置入口、Release 正文安全
+[客户端更新参考](https://multica.ai/deardeer/docs/9fbcc885-15e4-4af5-8824-2625299e4ad2)：进程根一次启动检查、Profile → 设置入口、Release 正文安全
 呈现与显式确认链接、下载/安装/取消/重试、Android 系统安装适配与跨进程结果恢复；未发送
 草稿和待发媒体在离开聊天页后仍会阻止安装。Windows 执行器与真机安装结果仍由各自负责人/
 固定候选验收，客户端自测不代表真机通过。
@@ -66,13 +66,13 @@ Android release 已在主 manifest 声明 `INTERNET`，并允许明文流量—�
 三形态共用新版封面、花边头像、昵称/账号、签名及主操作；头像、封面、昵称和签名均从
 「编辑资料」进入同一组编辑入口。面板内容按自身宽高排列，桌面关闭和手机/展开屏返回方式保留。
 折叠聊天的坐标反例、页面策略差异及真机最小采集项见
-[`docs/dea496-profile-fold-investigation.md`](docs/dea496-profile-fold-investigation.md)。
+[Flutter 客户端模块与集成参考](https://multica.ai/deardeer/docs/9fbcc885-15e4-4af5-8824-2625299e4ad2)。
 
 Linux 默认窗口 1180×780，Windows 同样 1180×780。Windows 构建/运行与 Android 运行在本
 环境均为 **NOT RUN**：Windows 没有 MSVC 工具链、Android 没有模拟器/真机；Linux 截图不代表
 这两个平台。Windows release 包由 CI `Windows test package` 工作流从固定源码自建最小
 FFmpeg（`ffmpeg/ffmpeg.exe`，LGPL-2.1+，仅内部解码组件 + zlib；应用目录解析、不依赖 PATH；
-包内含许可与源码/构建配置材料），见 `docs/dea477-windows-package.md`；CI 产包不等于 Windows
+包内含许可与源码/构建配置材料），见 [CI、打包与发布指南](https://multica.ai/deardeer/docs/c798d21e-3176-431c-9437-63ebb63bc329)；CI 产包不等于 Windows
 原生验收。
 
 ## 会话持久化与登出
@@ -111,7 +111,7 @@ FFmpeg（`ffmpeg/ffmpeg.exe`，LGPL-2.1+，仅内部解码组件 + zlib；应用
   Unicode code point），签名 trim 后 0–49，显式 `null` 表示清空。
 - 头像三来源（互斥，必须且只能一个）：本机绝对路径、http(s) URL（客户端下载、手动逐跳
   校验重定向、超时、≤5MB、仅 PNG/JPEG/WebP）、原始或 `data:image/...;base64,`。
-- 本机图片来源按平台区分（DEA-482，`docs/dea482-avatar-picker.md`）：Android 用系统相册
+- 本机图片来源按平台区分（DEA-482，[客户端资料接线](https://multica.ai/deardeer/docs/9fbcc885-15e4-4af5-8824-2625299e4ad2)）：Android 用系统相册
   选择器（`file_selector` 的 `ACTION_OPEN_DOCUMENT` + 图片类型过滤，不申请存储/相册权限，
   按选择结果读字节上传，不假定存在真实路径）；桌面保留手填绝对路径并新增「选择图片」原生
   文件对话框。两个入口共用同一读取、≤5MB/magic bytes 校验、真实解码预览与「应用」提交链：
@@ -171,7 +171,7 @@ FFmpeg（`ffmpeg/ffmpeg.exe`，LGPL-2.1+，仅内部解码组件 + zlib；应用
   `ChatMessage.operationId` 只用于本人、本对话的同 operation 合并，其他来源的已提交消息立即
   显示；无关联、不同 operation 或对端消息不参与本地回显匹配。重试复用同一 operation id；
   入场动画只给真正的新消息，历史/刷新/滚动不重播，`MediaQuery.disableAnimations` 时跳过；
-  用户停在历史时轮询新消息不强制拉底。设计与参数见 `docs/chat-bubble-visuals.md`。
+  用户停在历史时轮询新消息不强制拉底。设计与参数见 [批准的 Flutter 设计语言](https://multica.ai/deardeer/docs/a6e55db7-5218-48b1-92a6-beba014fe76e)。
 
 ## 本地控制接口（给 dsh-plugin）
 
@@ -323,7 +323,7 @@ QA_REQUIRE_INTEGRATION=1 QA_REQUIRE_WIDGET_TESTS=1 bash scripts/run_flutter_test
   “文件/图片 + 纯文本”，不读取第三方软件私有格式或仅存在于虚拟剪贴板的对象。
 - Windows 测试包（CI artifact）未做 Authenticode 签名，首次运行会弹 SmartScreen；免安装
   ZIP 删除目录即移除应用与随包 FFmpeg。真实 Windows 交互（Enter/Ctrl+Enter、IME、截图/
-  多文件粘贴、视频封面→发送）仍需用户实测，见 `docs/dea477-windows-package.md`。
+  多文件粘贴、视频封面→发送）仍需用户实测，见 [CI、打包与发布指南](https://multica.ai/deardeer/docs/c798d21e-3176-431c-9437-63ebb63bc329)。
 - Android 真机与 Windows 构建/运行 **NOT RUN**；折叠屏形态为注入 `DisplayFeature` 的
   widget 渲染验证，未在真实折叠设备运行。Android 剪贴板通道已实现，但未在真机验证；
   Linux/Windows 的在线流交给系统播放器，桌面 GUI 实际播放未在本环境人工验收；这两项均

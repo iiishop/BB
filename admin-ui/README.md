@@ -2,7 +2,7 @@
 
 DEA-469 阶段 C 的 `admin-ui/`。消费现行管理机器契约
 [`server/contract/admin-openapi.json`](../server/contract/admin-openapi.json)
-和 [`docs/contracts/dea469-admin-v1.md`](../docs/contracts/dea469-admin-v1.md)，
+和 [本机管理契约](https://multica.ai/deardeer/docs/daf73352-19cd-45e8-b8c9-9e6ab3ceb511)，
 不另造身份、任务或 wire 定义。
 
 - 构建产物：`dist/`（不提交），资源 base `/admin/`，API 相对 `/admin/api`。
