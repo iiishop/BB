@@ -39,6 +39,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: 检查 PR 文档边界
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci/check_docs.py "$BASE_SHA"
       - id: gate
         name: 探测子系统与版本
         env:
@@ -49,7 +54,7 @@ jobs:
       - name: 版本与发布策略回归
         if: steps.gate.outputs.version_only == 'true'
         working-directory: scripts/ci
-        run: python3 -m unittest -v test_plan test_release_meta
+        run: python3 -m unittest -v test_plan test_release_meta test_check_docs
       - name: 全部 CI 脚本回归
         if: steps.gate.outputs.version_only != 'true'
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v

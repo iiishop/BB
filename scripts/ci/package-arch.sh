@@ -8,7 +8,7 @@
 #
 # 说明：
 #   · 这是「本地/CI 直接产出的二进制包」，不是 AUR 提交物。AUR 只收 PKGBUILD 文本，
-#     要上 AUR 得把它单独推到 aur.archlinux.org，见 docs/CI-CD.md。
+#     要上 AUR 得把它单独推到 aur.archlinux.org，见 README 的 Multica CI、打包与发布指南。
 #   · Flutter 的 .so 不能被 strip 坏，所以 options 里关掉 strip/debug。
 #   · 需要在 Arch 环境跑（makepkg + fakeroot）。CI 里用 archlinux 容器。
 set -euo pipefail

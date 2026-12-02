@@ -1,4 +1,4 @@
-"""Small local QA evidence gate; only stdlib. See docs/QA-EVIDENCE.md."""
+"""Small local QA evidence gate; only stdlib. See the BB testing and evidence guide in Multica."""
 import argparse
 import hashlib
 import json

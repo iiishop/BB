@@ -95,7 +95,7 @@ def schema(*, include_groups=True):
             name: {"status": code, "recovery": recovery}
             for name, (code, recovery) in errors.items()
         },
-        "x-bb-contract": "docs/contracts/dea467-local-v2.md",
+        "x-bb-contract": "https://multica.ai/deardeer/docs/a7d6102a-46e5-496c-9c95-25c5dc4bbf55",
         "x-bb-local-business-policy": "Only protected /v2 business routes; no unguarded fallback or legacy alias migration.",
         "x-bb-auth-bootstrap": ["/auth/register", "/auth/login"],
         "x-bb-retired-local-routes": RETIRED_ROUTES,

@@ -2,8 +2,9 @@ import 'dart:typed_data';
 
 /// STEP-2 Profile wire models.
 ///
-/// The shapes mirror `docs/contracts/profile-step2.md` and
-/// `server/contract/profile-local-schema.json` exactly:
+/// The payload shapes come from
+/// `server/contract/src/bb_auth_contract/profile.py`. The guarded local API
+/// wraps its results as defined in `server/contract/chat-v2-openapi.json`:
 /// * server Profile `{account, username, signature, avatar_url, avatar_version}`
 /// * avatar mutation `{avatar_url, avatar_version}`
 /// * local view_avatar `{account, mime_type, data, avatar_version}`
