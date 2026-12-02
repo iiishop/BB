@@ -8,7 +8,7 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:highlight/highlight.dart' as syntax;
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../config/app_colors.dart';
+import '../../app.dart';
 import '../../services/chat_markdown_syntax.dart';
 import '../../services/mermaid_snapshot.dart';
 
@@ -87,7 +87,7 @@ class ChatMarkdown extends StatelessWidget {
       for (final node in nodes)
         if (node is! md.Element || node.type != 'linkReferenceDefinition')
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.micro),
             child: _block(node),
           ),
     ],
@@ -112,8 +112,16 @@ class ChatMarkdown extends StatelessWidget {
         return _paragraph(
           children,
           style.copyWith(
-            fontWeight: FontWeight.w700,
-            fontSize: (style.fontSize ?? 16) + (7 - level) * 0.8,
+            fontWeight: FontWeight.w600,
+            fontSize:
+                (style.fontSize ?? 16) +
+                switch (level) {
+                  1 => 8,
+                  2 => 4,
+                  3 => 2,
+                  _ => 0,
+                },
+            height: 1.35,
           ),
         );
       case 'blockquote':
@@ -237,6 +245,7 @@ class ChatMarkdown extends StatelessWidget {
       children: [for (final node in nodes) _inline(node, style)],
     ),
     softWrap: softWrap,
+    textAlign: TextAlign.left,
   );
 
   InlineSpan _inline(md.Node node, TextStyle style) {
@@ -300,7 +309,8 @@ class ChatMarkdown extends StatelessWidget {
           text: node.textContent,
           style: style.copyWith(
             fontFamily: 'monospace',
-            fontSize: (style.fontSize ?? 16) - 1.5,
+            fontSize: 14,
+            height: 1.5,
             backgroundColor: AppColors.paper,
           ),
         );
@@ -358,11 +368,14 @@ class _BlockFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: AppColors.surface.withValues(alpha: 0.56),
+      color: AppColors.paper,
       border: Border.all(color: AppColors.border),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(AppRadius.media),
     ),
-    child: ClipRRect(borderRadius: BorderRadius.circular(10), child: child),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.media),
+      child: child,
+    ),
   );
 }
 
@@ -378,7 +391,11 @@ class _CodeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final codeStyle = style.copyWith(fontFamily: 'monospace', fontSize: 13);
+    final codeStyle = style.copyWith(
+      fontFamily: 'monospace',
+      fontSize: 14,
+      height: 1.5,
+    );
     final displayed = code.endsWith('\n')
         ? code.substring(0, code.length - 1)
         : code;
@@ -402,17 +419,14 @@ class _CodeBlock extends StatelessWidget {
         children: [
           Row(
             children: [
-              const SizedBox(width: 9),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
                   language.isEmpty ? 'TEXT' : language.toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.inkMuted,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               IconButton(
@@ -430,7 +444,7 @@ class _CodeBlock extends StatelessWidget {
           const Divider(height: 1, color: AppColors.border),
           MarkdownHorizontal(
             child: Padding(
-              padding: const EdgeInsets.all(9),
+              padding: const EdgeInsets.all(AppSpacing.sm),
               child: Text.rich(
                 TextSpan(
                   style: codeStyle,
@@ -438,6 +452,7 @@ class _CodeBlock extends StatelessWidget {
                   children: tokens?.map(_token).toList(),
                 ),
                 softWrap: false,
+                textAlign: TextAlign.left,
               ),
             ),
           ),

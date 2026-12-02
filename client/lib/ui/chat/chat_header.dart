@@ -24,9 +24,9 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     this.groupNumber,
     this.groupCounts,
     this.groupCountsLoading = false,
-    this.groupCountsChangeTick = 0,
     this.peerPresence,
     this.embedded = false,
+    this.toolbarHeight = headerHeight,
     this.leading,
   });
 
@@ -49,26 +49,40 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final String? groupNumber;
   final GroupMemberCounts? groupCounts;
   final bool groupCountsLoading;
-  final int groupCountsChangeTick;
   final Presence? peerPresence;
   final bool embedded;
+  final double toolbarHeight;
   final Widget? leading;
 
   @override
-  Size get preferredSize => const Size.fromHeight(headerHeight);
+  Size get preferredSize => Size.fromHeight(toolbarHeight);
+
+  static double heightFor(BuildContext context) {
+    final TextScaler scale = MediaQuery.textScalerOf(context);
+    final TextTheme text = Theme.of(context).textTheme;
+    final TextStyle title = text.headlineSmall!;
+    final TextStyle meta = text.labelMedium!;
+    return math.max(
+      headerHeight,
+      scale.scale(title.fontSize!) * (title.height ?? 1.35) +
+          scale.scale(meta.fontSize!) * (meta.height ?? 1.4) +
+          AppSpacing.micro +
+          AppSpacing.md,
+    );
+  }
 
   double get _titleInset {
     if (leading != null) {
-      return 8;
+      return AppSpacing.sm;
     }
-    return embedded ? 16 : 8;
+    return embedded ? AppSpacing.md : AppSpacing.sm;
   }
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return AppBar(
-      toolbarHeight: headerHeight,
+      toolbarHeight: toolbarHeight,
       backgroundColor: AppColors.surface,
       surfaceTintColor: AppColors.surface,
       elevation: 0,
@@ -91,7 +105,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
             semanticLabel: avatarSemanticLabel,
             onTap: onAvatarTap,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: AppSpacing.smPlus),
           Expanded(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -106,34 +120,29 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                       child: Text(
                         displayName,
                         key: headerNameKey,
-                        style: text.titleLarge?.copyWith(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: text.headlineSmall,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (isGroup) ...<Widget>[
-                      const SizedBox(width: 6),
-                      GroupCountBadge(
-                        key: headerGroupCountKey,
-                        counts: groupCounts,
-                        loading: groupCountsLoading,
-                        changeTick: groupCountsChangeTick,
+                      const SizedBox(width: AppSpacing.sm),
+                      Flexible(
+                        child: GroupCountBadge(
+                          key: headerGroupCountKey,
+                          counts: groupCounts,
+                          loading: groupCountsLoading,
+                        ),
                       ),
                     ],
                   ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: AppSpacing.micro),
                 if (isGroup)
                   Text(
                     '群号 ${groupNumber ?? ''}',
                     key: headerStatusKey,
-                    style: text.bodySmall?.copyWith(
-                      fontSize: 12.5,
-                      color: AppColors.inkMuted,
-                    ),
+                    style: text.labelMedium,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   )
@@ -141,8 +150,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                   Text(
                     peerPresence == Presence.online ? '在线' : '离线',
                     key: headerStatusKey,
-                    style: text.bodySmall?.copyWith(
-                      fontSize: 12.5,
+                    style: text.labelMedium?.copyWith(
                       color: peerPresence == Presence.online
                           ? AppColors.accent
                           : AppColors.inkMuted,
@@ -165,64 +173,18 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// Non-interactive group online/total badge (DEA-512 selected variant A).
-class GroupCountBadge extends StatefulWidget {
+class GroupCountBadge extends StatelessWidget {
   const GroupCountBadge({
     super.key,
     required this.counts,
     this.loading = false,
-    this.changeTick = 0,
   });
 
   final GroupMemberCounts? counts;
   final bool loading;
-  final int changeTick;
 
   static const Color zeroBackground = Color(0xFFF1EFEA);
   static const Color unknownBorder = Color(0xFFC2CFCC);
-
-  @override
-  State<GroupCountBadge> createState() => _GroupCountBadgeState();
-}
-
-class _GroupCountBadgeState extends State<GroupCountBadge>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _enterController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-    value: 1,
-  );
-  late final Animation<double> _enterOpacity = Tween<double>(
-    begin: 0.3,
-    end: 1.0,
-  ).animate(CurvedAnimation(parent: _enterController, curve: Curves.easeOut));
-  late final Animation<double> _enterOffsetY = Tween<double>(
-    begin: 2.0,
-    end: 0.0,
-  ).animate(CurvedAnimation(parent: _enterController, curve: Curves.easeOut));
-
-  @override
-  void didUpdateWidget(covariant GroupCountBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.counts == null) {
-      _enterController.value = 1;
-      return;
-    }
-    if (widget.changeTick != oldWidget.changeTick) {
-      final bool reducedMotion =
-          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reducedMotion) {
-        _enterController.value = 1;
-      } else {
-        _enterController.forward(from: 0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _enterController.dispose();
-    super.dispose();
-  }
 
   String _semanticLabel(GroupMemberCounts? counts) {
     if (counts == null) {
@@ -236,13 +198,11 @@ class _GroupCountBadgeState extends State<GroupCountBadge>
 
   @override
   Widget build(BuildContext context) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final GroupMemberCounts? counts = widget.counts;
+    final GroupMemberCounts? counts = this.counts;
     final bool isUnknown = counts == null;
     final bool isZero = counts != null && counts.online == 0;
     final Color foreground = isUnknown || isZero
-        ? AppColors.inkMuted
+        ? AppColors.inkMutedOnTint
         : AppColors.accentDeep;
     final Color background = isUnknown
         ? Colors.transparent
@@ -273,7 +233,7 @@ class _GroupCountBadgeState extends State<GroupCountBadge>
                   text: '/',
                   style: TextStyle(
                     fontWeight: FontWeight.w500,
-                    color: foreground.withValues(alpha: 0.55),
+                    color: foreground,
                   ),
                 ),
                 TextSpan(text: totalText),
@@ -281,6 +241,7 @@ class _GroupCountBadgeState extends State<GroupCountBadge>
             ),
             maxLines: 1,
             softWrap: false,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ),
@@ -295,38 +256,30 @@ class _GroupCountBadgeState extends State<GroupCountBadge>
               dashWidth: 3.5,
               dashGap: 2.5,
             ),
-            child: content,
           )
         : DecoratedBox(
             decoration: BoxDecoration(
               color: background,
               borderRadius: BorderRadius.circular(7),
             ),
-            child: content,
           );
 
     return Semantics(
       container: true,
       label: _semanticLabel(counts),
+      value: loading ? '正在刷新' : null,
       excludeSemantics: true,
-      child: AnimatedOpacity(
-        opacity: widget.loading ? 0.45 : 1.0,
-        duration: reducedMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 120),
-        child: AnimatedBuilder(
-          animation: _enterController,
-          builder: (BuildContext context, Widget? child) {
-            return Opacity(
-              opacity: _enterOpacity.value,
-              child: Transform.translate(
-                offset: Offset(0, _enterOffsetY.value),
-                child: child,
-              ),
-            );
-          },
-          child: framed,
-        ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedOpacity(
+              opacity: loading ? 0.45 : 1,
+              duration: AppMotion.duration(context, AppMotion.frequentState),
+              child: framed,
+            ),
+          ),
+          content,
+        ],
       ),
     );
   }
@@ -355,11 +308,6 @@ class _HeaderRefreshButtonState extends State<_HeaderRefreshButton>
   );
 
   @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _syncAnimation();
@@ -374,9 +322,11 @@ class _HeaderRefreshButtonState extends State<_HeaderRefreshButton>
   }
 
   void _syncAnimation() {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (widget.loading && !reducedMotion) {
+    final bool animate =
+        !AppMotion.isReduced(context) &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (widget.loading && animate) {
       if (!_spinController.isAnimating) {
         _spinController.repeat();
       }
@@ -395,17 +345,18 @@ class _HeaderRefreshButtonState extends State<_HeaderRefreshButton>
 
   @override
   Widget build(BuildContext context) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     Widget icon = const Icon(Icons.refresh_rounded);
-    if (widget.loading && reducedMotion) {
-      icon = Opacity(opacity: 0.5, child: icon);
+    if (widget.loading && AppMotion.isReduced(context)) {
+      icon = const Opacity(
+        opacity: 0.5,
+        child: Icon(Icons.pending_outlined, color: AppColors.ink),
+      );
     } else if (widget.loading) {
       icon = RotationTransition(turns: _spinController, child: icon);
     }
     return IconButton(
       key: widget.buttonKey,
-      tooltip: '刷新消息',
+      tooltip: widget.loading ? '正在刷新消息' : '刷新消息',
       onPressed: widget.onPressed,
       icon: icon,
     );

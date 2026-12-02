@@ -6,6 +6,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../../app.dart';
@@ -45,20 +46,24 @@ class MessageEntrance extends StatefulWidget {
 class _MessageEntranceState extends State<MessageEntrance>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
+  bool _resolvedEntrance = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_controller != null) {
-      return;
+    final bool reduced = AppMotion.isReduced(context);
+    final controller = _controller;
+    if (reduced && controller != null && controller.isAnimating) {
+      controller.value = 1;
     }
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    // Decide once per element: a later rebuild (pending -> committed, parent
-    // setState, scroll) must not restart or cancel a running entrance.
-    if (widget.animate && !reducedMotion) {
-      _controller = AnimationController(vsync: this, duration: widget.duration)
-        ..forward();
+    if (!_resolvedEntrance) {
+      _resolvedEntrance = true;
+      if (widget.animate && !reduced) {
+        _controller = AnimationController(
+          vsync: this,
+          duration: widget.duration,
+        )..forward();
+      }
     }
   }
 
@@ -273,7 +278,7 @@ class MessageBubble extends StatelessWidget {
         ? AppColors.warning
         : failed
         ? AppColors.danger
-        : AppColors.inkMuted;
+        : AppColors.inkMutedOnTint;
     final double maxWidth =
         bubbleMaxWidth ??
         math.min(340, MediaQuery.sizeOf(context).width * 0.74);
@@ -284,42 +289,24 @@ class MessageBubble extends StatelessWidget {
                 : AppColors.dangerBorder,
           )
         : highlightKind == MessageHighlightKind.quote
-        ? Border.all(color: const Color(0xFFB98A2E), width: 2)
+        ? Border.all(color: AppColors.warning, width: 2)
         : highlightKind == MessageHighlightKind.alert
         ? Border.all(color: AppColors.accent, width: 2)
         : composingReplyTarget
         ? Border.all(
-            color: const Color(0xFF8A5B00).withValues(alpha: 0.5),
+            color: AppColors.warning.withValues(alpha: 0.5),
             width: 1.5,
           )
         : null;
-    final List<BoxShadow>? highlightShadow =
-        highlightKind == MessageHighlightKind.quote
-        ? <BoxShadow>[
-            BoxShadow(
-              color: const Color(0xFFB98A2E).withValues(alpha: 0.28),
-              blurRadius: 10,
-              spreadRadius: 1,
-            ),
-          ]
-        : highlightKind == MessageHighlightKind.alert
-        ? <BoxShadow>[
-            BoxShadow(
-              color: AppColors.accent.withValues(alpha: 0.24),
-              blurRadius: 10,
-              spreadRadius: 1,
-            ),
-          ]
-        : null;
-
     final markdown = message.bodyFormat == 'markdown';
     final Widget content = Container(
-      padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
         color: fill,
         borderRadius: BorderRadius.circular(18),
-        border: bubbleBorder,
-        boxShadow: highlightShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -355,7 +342,7 @@ class MessageBubble extends StatelessWidget {
                 mediaMaxWidth: mediaMaxWidth,
               )
             else if (markdown)
-              _markdownBody(textColor, interactive)
+              _markdownBody(context, textColor, interactive)
             else
               ..._bodyContent(context, textColor, interactive),
             if (sending || failed) ...<Widget>[
@@ -363,8 +350,6 @@ class MessageBubble extends StatelessWidget {
               Align(
                 alignment: Alignment.centerRight,
                 child: _StatusSlot(
-                  message: message,
-                  mine: mine,
                   sending: sending,
                   failed: failed,
                   unconfirmed: unconfirmed,
@@ -386,6 +371,20 @@ class MessageBubble extends StatelessWidget {
       clipBehavior: Clip.none,
       children: <Widget>[
         bubble,
+        if (bubbleBorder != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              key: highlightKind == null
+                  ? null
+                  : MessageBubble.highlightKeyFor(message.identity),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: bubbleBorder,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+            ),
+          ),
         if (showAvatar)
           Positioned(
             top: 9,
@@ -400,35 +399,28 @@ class MessageBubble extends StatelessWidget {
       ],
     );
 
-    final Widget tailedBubble = KeyedSubtree(
-      key: highlightKind != null
-          ? MessageBubble.highlightKeyFor(message.identity)
+    final Widget tailedBubble = _BubbleActionSurface(
+      message: message,
+      authorLabel: mine ? '我' : _resolvedSenderLabel(),
+      onTap: failed ? onRetry : null,
+      onReply: interactive ? onReply : null,
+      onDownload: interactive ? onDownload : null,
+      onPlay:
+          interactive &&
+              onPlay != null &&
+              message.isAttachmentKind(AttachmentKind.video)
+          ? onPlay
           : null,
-      child: _BubbleActionSurface(
-        message: message,
-        selfAccount: selfAccount,
-        authorLabel: mine ? '我' : _resolvedSenderLabel(),
-        interactive: interactive,
-        onTap: failed ? onRetry : null,
-        onReply: interactive ? onReply : null,
-        onDownload: interactive ? onDownload : null,
-        onPlay:
-            interactive &&
-                onPlay != null &&
-                message.isAttachmentKind(AttachmentKind.video)
-            ? onPlay
-            : null,
-        onSaveAs: interactive ? onSaveAs : null,
-        semanticsLabel: failed
-            ? unconfirmed
-                  ? '消息状态待确认，点按重试'
-                  : '消息未发送，点按重试'
-            : sending
-            ? '消息发送中'
-            : null,
-        semanticsButton: failed,
-        child: tailed,
-      ),
+      onSaveAs: interactive ? onSaveAs : null,
+      semanticsLabel: failed
+          ? unconfirmed
+                ? '消息状态待确认，点按重试'
+                : '消息未发送，点按重试'
+          : sending
+          ? '消息发送中'
+          : null,
+      semanticsButton: failed,
+      child: tailed,
     );
     final List<Widget> headerTags = <Widget>[
       if (!mine && unreadAlert?.mention == true)
@@ -577,39 +569,41 @@ class MessageBubble extends StatelessWidget {
               ),
             ),
           ),
-        KeyedSubtree(
-          key: highlightKind != null
-              ? MessageBubble.highlightKeyFor(message.identity)
-              : null,
-          child: _BubbleActionSurface(
-            message: message,
-            selfAccount: selfAccount,
-            authorLabel: mine ? '我' : _resolvedSenderLabel(),
-            interactive: interactive,
-            onReply: interactive ? onReply : null,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: highlightKind == MessageHighlightKind.quote
-                    ? Border.all(color: const Color(0xFFB98A2E), width: 2)
-                    : highlightKind == MessageHighlightKind.alert
-                    ? Border.all(color: AppColors.accent, width: 2)
-                    : null,
-              ),
-              child: Column(
+        _BubbleActionSurface(
+          message: message,
+          authorLabel: mine ? '我' : _resolvedSenderLabel(),
+          onReply: interactive ? onReply : null,
+          child: Stack(
+            children: [
+              Column(
                 crossAxisAlignment: mine
                     ? CrossAxisAlignment.end
                     : CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: blocks,
               ),
-            ),
+              if (highlightKind != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    key: MessageBubble.highlightKeyFor(message.identity),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: highlightKind == MessageHighlightKind.quote
+                              ? AppColors.warning
+                              : AppColors.accent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         if (sending || failed)
           _StatusSlot(
-            message: message,
-            mine: mine,
             sending: sending,
             failed: failed,
             unconfirmed: unconfirmed,
@@ -657,12 +651,24 @@ class MessageBubble extends StatelessWidget {
     return compactViewport || touchPlatform;
   }
 
-  Widget _markdownBody(Color textColor, bool interactive) {
+  TextStyle _readingStyle(BuildContext context, Color color) =>
+      Theme.of(context).textTheme.bodyLarge!.copyWith(
+        color: color,
+        fontSize: 16,
+        height: 1.5,
+        fontWeight: FontWeight.w400,
+      );
+
+  Widget _markdownBody(
+    BuildContext context,
+    Color textColor,
+    bool interactive,
+  ) {
     final objects = MarkdownObjects(
       message.parts.whereType<TextPart>().map((part) => part.text).join(),
     );
     final text = StringBuffer();
-    final style = TextStyle(fontSize: 15.5, height: 1.45, color: textColor);
+    final style = _readingStyle(context, textColor);
     for (final (index, part) in message.parts.indexed) {
       switch (part) {
         case MentionPart():
@@ -736,12 +742,7 @@ class MessageBubble extends StatelessWidget {
     bool interactive,
   ) {
     final bool allowTextSelection = interactive && !_useMobileSheet(context);
-    final TextStyle textStyle = TextStyle(
-      fontSize: 15.5,
-      height: 1.45,
-      fontWeight: FontWeight.w400,
-      color: textColor,
-    );
+    final TextStyle textStyle = _readingStyle(context, textColor);
     final List<Widget> children = <Widget>[];
     for (int index = 0; index < message.parts.length; index += 1) {
       final MessagePart part = message.parts[index];
@@ -762,6 +763,7 @@ class MessageBubble extends StatelessWidget {
                         EditableTextState _,
                       ) => const SizedBox.shrink(),
                       style: textStyle,
+                      textAlign: TextAlign.left,
                     ),
                   ),
           ),
@@ -987,26 +989,27 @@ class _BubbleReplyQuote extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Text(
-                            author,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              height: 1.35,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.accentDeep,
+                          Flexible(
+                            child: Text(
+                              author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.accentDeep,
+                                  ),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: AppSpacing.xs),
                           Flexible(
+                            flex: 2,
                             child: Text(
                               preview,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                height: 1.35,
-                                color: AppColors.inkMuted,
-                              ),
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(color: AppColors.inkMutedOnTint),
                             ),
                           ),
                           if (onTap != null) ...<Widget>[
@@ -1037,9 +1040,7 @@ class _BubbleReplyQuote extends StatelessWidget {
 class _BubbleActionSurface extends StatefulWidget {
   const _BubbleActionSurface({
     required this.message,
-    required this.selfAccount,
     required this.authorLabel,
-    required this.interactive,
     required this.child,
     this.onTap,
     this.onReply,
@@ -1051,9 +1052,7 @@ class _BubbleActionSurface extends StatefulWidget {
   });
 
   final ChatMessage message;
-  final String selfAccount;
   final String authorLabel;
-  final bool interactive;
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onReply;
@@ -1079,58 +1078,51 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   late final FocusNode _focusNode = FocusNode(
     debugLabel: 'chat-bubble-${widget.message.identity}',
   );
-  late final AnimationController _springController = AnimationController(
+  late final AnimationController _swipePosition = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 160),
   );
-
   double _swipeDx = 0;
-  double _springStartOffset = 0;
   bool _swiping = false;
+  bool _desktopMenuOpen = false;
   int? _secondaryPointer;
   Offset? _secondaryDownPosition;
 
   @override
-  void initState() {
-    super.initState();
-    _springController.addListener(_onSpringTick);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool canAnimate =
+        !AppMotion.isReduced(context) && TickerMode.valuesOf(context).enabled;
+    if (!canAnimate && _swipePosition.isAnimating) {
+      _swipePosition.value = 0;
+    }
   }
 
   @override
   void dispose() {
-    _springController
-      ..removeListener(_onSpringTick)
-      ..dispose();
+    _swipePosition.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
-  void _onSpringTick() {
-    if (!mounted) {
+  void _resetSwipe({double velocity = 0}) {
+    _swipeDx = 0;
+    if (_swiping) setState(() => _swiping = false);
+    final double offset = _swipePosition.value;
+    if (offset == 0 || AppMotion.isReduced(context)) {
+      _swipePosition.value = 0;
       return;
     }
-    setState(() {
-      final double t = Curves.easeOutCubic.transform(_springController.value);
-      _swipeDx = _springStartOffset * (1 - t);
-    });
-  }
-
-  void _resetSwipe({required bool animate}) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (!animate || reducedMotion || _swipeDx == 0) {
-      _springController.stop();
-      setState(() {
-        _swipeDx = 0;
-        _swiping = false;
-      });
-      return;
-    }
-    _springStartOffset = _swipeDx;
-    _swiping = false;
-    _springController
-      ..value = 0
-      ..forward();
+    // Stay within the visual cap and approach zero without crossing it.
+    final double speed = velocity.clamp(offset * 18, -offset * 18);
+    _swipePosition.animateWith(
+      SpringSimulation(
+        AppMotion.springSettle,
+        offset,
+        0,
+        speed,
+        snapToEnd: true,
+      ),
+    );
   }
 
   bool _useMobileSheet(BuildContext context) {
@@ -1191,18 +1183,26 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }
 
   void _showDesktopMenu(BuildContext context, Offset position) {
-    if (!_hasAnyMenuAction) {
+    if (!_hasAnyMenuAction || _desktopMenuOpen) {
       return;
     }
     final RenderBox overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final String? copyText = _copyText;
+    final Offset anchor = overlay.globalToLocal(position);
+    _desktopMenuOpen = true;
     showMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(position, position),
-        Offset.zero & overlay.size,
+      position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
+      color: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.media),
       ),
+      menuPadding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      requestFocus: true,
       items: <PopupMenuEntry<String>>[
         if (widget.onReply != null)
           PopupMenuItem<String>(
@@ -1241,7 +1241,10 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         if (widget.onSaveAs != null)
           const PopupMenuItem<String>(value: 'save', child: Text('另存为')),
       ],
-    ).then((String? value) => _handleAction(value, returnFocusOnDismiss: true));
+    ).then((String? value) {
+      _desktopMenuOpen = false;
+      _handleAction(value, returnFocusOnDismiss: true);
+    });
   }
 
   Future<void> _showMobileSheet(BuildContext context) async {
@@ -1259,6 +1262,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         from: context,
         to: navigator.context,
       ),
+      reduced: AppMotion.isReduced(context),
       barrierLabel: localizations.scrimLabel,
       barrierOnTapHint: localizations.scrimOnTapHint(
         localizations.bottomSheetLabel,
@@ -1441,12 +1445,24 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
 
   @override
   Widget build(BuildContext context) {
-    final double visualOffset = _swipeDx < 0
-        ? math.max(-_swipeVisualCap, _swipeDx * 0.58)
-        : 0;
-    final bool showSwipeIcon = _swiping && _swipeDx <= -12;
+    final bool showSwipeIcon = _swiping;
     return Focus(
       focusNode: _focusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent ||
+            !(event.logicalKey == LogicalKeyboardKey.contextMenu ||
+                event.logicalKey == LogicalKeyboardKey.f10 &&
+                    HardwareKeyboard.instance.isShiftPressed) ||
+            !_hasAnyMenuAction) {
+          return KeyEventResult.ignored;
+        }
+        final RenderBox box = context.findRenderObject()! as RenderBox;
+        _showDesktopMenu(
+          context,
+          box.localToGlobal(box.size.center(Offset.zero)),
+        );
+        return KeyEventResult.handled;
+      },
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (PointerDownEvent event) {
@@ -1484,11 +1500,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
           onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
-                  _springController.stop();
-                  setState(() {
-                    _swipeDx = 0;
-                    _swiping = false;
-                  });
+                  _swipePosition.stop();
+                  _swipeDx = _swipePosition.value.clamp(-_swipeVisualCap, 0);
+                  if (_swiping) setState(() => _swiping = false);
                 },
           onHorizontalDragUpdate: !_hasHorizontalDrag
               ? null
@@ -1497,33 +1511,24 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                       widget.onReply == null) {
                     return;
                   }
-                  setState(() {
-                    _swipeDx = (_swipeDx + details.delta.dx).clamp(
-                      -100.0,
-                      24.0,
-                    );
-                    if (_swipeDx <= -12) {
-                      _swiping = true;
-                    }
-                  });
+                  _swipeDx = (_swipeDx + details.delta.dx).clamp(-100.0, 24.0);
+                  _swipePosition.value = _swipeDx.clamp(-_swipeVisualCap, 0);
+                  final bool show = _swipeDx <= -12;
+                  if (_swiping != show) setState(() => _swiping = show);
                 },
           onHorizontalDragEnd: !_hasHorizontalDrag
               ? null
-              : (_) {
+              : (DragEndDetails details) {
+                  final VoidCallback? reply = widget.onReply;
                   final bool shouldReply =
+                      reply != null &&
                       !_markdownDrag.claimed &&
                       _swiping &&
                       _swipeDx <= -_swipeCommitThreshold;
-                  if (shouldReply) {
-                    _resetSwipe(animate: false);
-                    widget.onReply!.call();
-                  } else {
-                    _resetSwipe(animate: true);
-                  }
+                  _resetSwipe(velocity: details.primaryVelocity ?? 0);
+                  if (shouldReply) reply();
                 },
-          onHorizontalDragCancel: !_hasHorizontalDrag
-              ? null
-              : () => _resetSwipe(animate: true),
+          onHorizontalDragCancel: !_hasHorizontalDrag ? null : _resetSwipe,
           child: Semantics(
             button: widget.semanticsButton,
             label: widget.semanticsLabel,
@@ -1554,11 +1559,18 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                       ),
                     ),
                   ),
-                Transform.translate(
-                  offset: Offset(visualOffset, 0),
+                AnimatedBuilder(
+                  animation: _swipePosition,
                   child: MarkdownDragScope(
                     drag: _markdownDrag,
                     child: widget.child,
+                  ),
+                  builder: (context, child) => Transform.translate(
+                    offset: Offset(
+                      _swipePosition.value.clamp(-_swipeVisualCap, 0),
+                      0,
+                    ),
+                    child: child,
                   ),
                 ),
               ],
@@ -1576,7 +1588,14 @@ class _MessageActionSheetRoute extends ModalBottomSheetRoute<String> {
     required super.capturedThemes,
     required super.barrierLabel,
     required super.barrierOnTapHint,
+    required bool reduced,
   }) : super(
+         sheetAnimationStyle: AnimationStyle(
+           duration: reduced ? AppMotion.instant : AppMotion.sheetEnter,
+           reverseDuration: reduced ? AppMotion.instant : AppMotion.sheetExit,
+           curve: AppMotion.drawer,
+           reverseCurve: AppMotion.drawer.flipped,
+         ),
          isScrollControlled: false,
          backgroundColor: AppColors.surface,
          shape: const RoundedRectangleBorder(
@@ -1589,21 +1608,47 @@ class _MessageActionSheetRoute extends ModalBottomSheetRoute<String> {
 
   @override
   ImageFilter get filter => _blur;
+
+  @override
+  Curve get barrierCurve => AppMotion.drawer;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final motion = controller!;
+    motion.duration = AppMotion.duration(context, AppMotion.sheetEnter);
+    motion.reverseDuration = AppMotion.duration(context, AppMotion.sheetExit);
+    if (AppMotion.isReduced(context) && motion.isAnimating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            AppMotion.isReduced(context) &&
+            motion.isAnimating) {
+          motion.value = motion.status == AnimationStatus.reverse ? 0 : 1;
+        }
+      });
+    }
+    return super.buildTransitions(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+  }
 }
 
 /// Time or local send feedback in one fixed-height slot.
 class _StatusSlot extends StatelessWidget {
   const _StatusSlot({
-    required this.message,
-    required this.mine,
     required this.sending,
     required this.failed,
     required this.unconfirmed,
     required this.mutedColor,
   });
 
-  final ChatMessage message;
-  final bool mine;
   final bool sending;
   final bool failed;
   final bool unconfirmed;
@@ -1611,28 +1656,28 @@ class _StatusSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reducedMotion = AppMotion.isReduced(context);
+    final TextStyle? labelStyle = Theme.of(context).textTheme.labelMedium;
     final Widget child;
     if (sending) {
       child = Row(
         key: MessageBubble.sendingKey,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          SizedBox(
-            width: 9,
-            height: 9,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.4,
-              color: mutedColor,
+          if (reducedMotion)
+            Icon(Icons.pending_outlined, size: 12, color: mutedColor)
+          else
+            SizedBox(
+              width: 9,
+              height: 9,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.4,
+                color: mutedColor,
+              ),
             ),
-          ),
           const SizedBox(width: 4),
           Flexible(
-            child: Text(
-              '发送中…',
-              style: TextStyle(fontSize: 11, color: mutedColor),
-            ),
+            child: Text('发送中…', style: labelStyle?.copyWith(color: mutedColor)),
           ),
         ],
       );
@@ -1653,7 +1698,7 @@ class _StatusSlot extends StatelessWidget {
           Flexible(
             child: Text(
               unconfirmed ? '状态待确认 · 点按重试' : '未发送 · 点按重试',
-              style: TextStyle(fontSize: 11, color: color),
+              style: labelStyle?.copyWith(color: color),
             ),
           ),
         ],
@@ -1665,17 +1710,19 @@ class _StatusSlot extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 14),
       child: AnimatedSwitcher(
-        duration: reducedMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 150),
+        duration: AppMotion.duration(context, AppMotion.frequentState),
+        layoutBuilder: (currentChild, _) =>
+            currentChild ?? const SizedBox.shrink(),
+        transitionBuilder: (child, animation) {
+          if (child.key == const ValueKey('failed')) return child;
+          return FadeTransition(
+            opacity: animation,
+            alwaysIncludeSemantics: true,
+            child: child,
+          );
+        },
         child: KeyedSubtree(
-          key: ValueKey<String>(
-            sending
-                ? 'sending'
-                : failed
-                ? 'failed'
-                : 'sent',
-          ),
+          key: ValueKey<String>(sending ? 'sending' : 'failed'),
           child: child,
         ),
       ),
@@ -2086,7 +2133,7 @@ class _MessageAvatar extends StatelessWidget {
   }
 }
 
-/// Tactile press (`0.94` over 120 ms) and hover ring for clickable message
+/// Tactile press and hover ring for clickable message
 /// avatars, collapsing to instant feedback when reduced motion is enabled.
 class _PressableMessageAvatar extends StatefulWidget {
   const _PressableMessageAvatar({required this.child, this.prepareMention});
@@ -2106,11 +2153,11 @@ class _PressableMessageAvatarState extends State<_PressableMessageAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final Duration duration = reducedMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 120);
+    final bool reducedMotion = AppMotion.isReduced(context);
+    final Duration duration = AppMotion.duration(
+      context,
+      _pressed ? AppMotion.pressIn : AppMotion.pressOut,
+    );
     final prepareMention = widget.prepareMention;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2121,9 +2168,9 @@ class _PressableMessageAvatarState extends State<_PressableMessageAvatar> {
         onPointerUp: (_) => setState(() => _pressed = false),
         onPointerCancel: (_) => setState(() => _pressed = false),
         child: AnimatedScale(
-          scale: _pressed && !reducedMotion ? 0.94 : 1.0,
+          scale: _pressed && !reducedMotion ? AppMotion.pressScale : 1.0,
           duration: duration,
-          curve: Curves.easeOut,
+          curve: AppMotion.out,
           child: AnimatedContainer(
             duration: duration,
             decoration: BoxDecoration(

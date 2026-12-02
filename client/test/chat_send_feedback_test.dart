@@ -516,46 +516,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('entrance plays only for messages that were not on screen', (
-    WidgetTester tester,
-  ) async {
-    final _Harness harness = _Harness(thread: <ChatMessage>[_message(1)]);
-    await harness.pump(tester);
+  testWidgets(
+    'ordinary arrivals and recovered history are rendered without entrance',
+    (WidgetTester tester) async {
+      final _Harness harness = _Harness(thread: <ChatMessage>[_message(1)]);
+      await harness.pump(tester);
 
-    expect(
-      tester
+      expect(
+        tester
+            .widgetList<MessageEntrance>(find.byType(MessageEntrance))
+            .where((MessageEntrance entrance) => entrance.animate),
+        isEmpty,
+        reason: 'history load must not animate',
+      );
+
+      harness.chat.conversations[_bob.account]!.add(
+        _message(2, text: '刚到的新消息'),
+      );
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.pump();
+
+      final Iterable<MessageEntrance> animating = tester
           .widgetList<MessageEntrance>(find.byType(MessageEntrance))
-          .where((MessageEntrance entrance) => entrance.animate),
-      isEmpty,
-      reason: 'history load must not animate',
-    );
+          .where((MessageEntrance entrance) => entrance.animate);
+      expect(animating, isEmpty);
+      expect(find.text('刚到的新消息'), findsOneWidget);
+      expect(find.byKey(MessageEntrance.animationKey), findsNothing);
 
-    harness.chat.conversations[_bob.account]!.add(_message(2, text: '刚到的新消息'));
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump();
-    await tester.pump();
-
-    final Iterable<MessageEntrance> animating = tester
-        .widgetList<MessageEntrance>(find.byType(MessageEntrance))
-        .where((MessageEntrance entrance) => entrance.animate);
-    expect(animating, hasLength(1));
-    expect(
-      tester.widget<MessageEntrance>(find.byType(MessageEntrance).last).animate,
-      isTrue,
-    );
-
-    // Refresh rebuilds from history: nothing may replay as new.
-    await tester.tap(find.byKey(ChatPage.refreshKey));
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widgetList<MessageEntrance>(find.byType(MessageEntrance))
-          .where((MessageEntrance entrance) => entrance.animate),
-      isEmpty,
-      reason: 'refresh and history rebuilds are not new messages',
-    );
-    expect(tester.takeException(), isNull);
-  });
+      // Refresh rebuilds from history: nothing may replay as new.
+      await tester.tap(find.byKey(ChatPage.refreshKey));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<MessageEntrance>(find.byType(MessageEntrance))
+            .where((MessageEntrance entrance) => entrance.animate),
+        isEmpty,
+        reason: 'refresh and history rebuilds are not new messages',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('system reduce-motion keeps the new message without entrance', (
     WidgetTester tester,

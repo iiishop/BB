@@ -1,10 +1,12 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/models/group_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/ui/chat/chat_header.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/widgets/profile_avatar.dart';
@@ -105,6 +107,55 @@ void main() {
       tester.widget<Text>(find.byKey(ChatPage.headerStatusKey)).data ?? '';
   Color? headerStatusColor(WidgetTester tester) =>
       tester.widget<Text>(find.byKey(ChatPage.headerStatusKey)).style?.color;
+
+  testWidgets('a running group refresh settles when reduced motion changes', (
+    WidgetTester tester,
+  ) async {
+    final reduced = ValueNotifier(false);
+    addTearDown(reduced.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: reduced,
+          child: child,
+          builder: (context, value, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: value),
+            child: child!,
+          ),
+        ),
+        home: Scaffold(
+          appBar: ChatHeader(
+            displayName: '纸舟读书会',
+            isGroup: true,
+            avatarBytes: null,
+            avatarLoading: false,
+            avatarSemanticLabel: '查看群资料',
+            onAvatarTap: () {},
+            onRefresh: () {},
+            groupCounts: const GroupMemberCounts(online: 3, total: 12),
+            groupCountsLoading: true,
+          ),
+        ),
+      ),
+    );
+    final Finder spin = find.descendant(
+      of: find.byKey(ChatHeader.refreshKey),
+      matching: find.byType(RotationTransition),
+    );
+    final Finder badge = find.byKey(ChatHeader.headerGroupCountKey);
+    await tester.pump(const Duration(milliseconds: 70));
+    final Rect badgeRect = tester.getRect(badge);
+    expect(spin, findsOneWidget);
+    reduced.value = true;
+    await tester.pumpAndSettle();
+    expect(spin, findsNothing);
+    expect(find.byIcon(Icons.pending_outlined), findsOneWidget);
+    expect(tester.getRect(badge), badgeRect);
+    reduced.value = false;
+    await tester.pump();
+    expect(spin, findsOneWidget);
+  });
 
   testWidgets('the phone header is back, avatar, name over status, refresh', (
     WidgetTester tester,

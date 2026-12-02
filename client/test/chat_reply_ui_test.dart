@@ -698,6 +698,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
 
+      // Cancel and re-grab while the settle is in progress.
+      final Finder selfText = find.text('我自己的消息也能左滑引用');
+      final Offset rest = tester.getTopLeft(selfText);
+      final Offset start = tester.getCenter(selfText);
+      final TestGesture first = await tester.startGesture(start);
+      await first.moveBy(const Offset(-24, 0));
+      await first.moveBy(const Offset(-22, 0));
+      await tester.pump();
+      await first.cancel();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      final double settlingLeft = tester.getTopLeft(selfText).dx;
+      expect(settlingLeft, lessThan(rest.dx - 5));
+      final TestGesture grab = await tester.startGesture(start);
+      await grab.moveBy(const Offset(-22, 0));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(selfText).dx,
+        lessThanOrEqualTo(settlingLeft),
+        reason: 'a second drag takes over from the rendered offset',
+      );
+      await grab.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(selfText), rest);
+      expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
+
       // Left-swipe -80px on own message -> enters reply mode targeting own message.
       await tester.timedDrag(
         selfBubble,
