@@ -256,16 +256,10 @@ class ChatMarkdown extends StatelessWidget {
       case 'bbObject':
         final content = objects?[node.attributes['key']];
         if (content == null) return const TextSpan();
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: content,
-        );
+        return _inlineWidget(content);
       case 'inlineMath':
       case 'displayMath':
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: _math(node, display: false),
-        );
+        return _inlineWidget(_math(node, display: false));
       case 'link':
       case 'autolink':
       case 'image':
@@ -291,9 +285,8 @@ class ChatMarkdown extends StatelessWidget {
           color: AppColors.accentDeep,
           decoration: TextDecoration.underline,
         );
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Semantics(
+        return _inlineWidget(
+          Semantics(
             link: true,
             child: InkWell(
               onTap: () => unawaited(_openExternal(uri)),
@@ -332,6 +325,12 @@ class ChatMarkdown extends StatelessWidget {
             ],
           );
   }
+
+  WidgetSpan _inlineWidget(Widget child) => WidgetSpan(
+    alignment: PlaceholderAlignment.middle,
+    // Text.rich already applies its font's scaling to the whole placeholder.
+    child: MediaQuery.withNoTextScaling(child: child),
+  );
 
   Widget _math(md.Element node, {required bool display}) {
     final formula = Math.tex(
