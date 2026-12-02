@@ -831,6 +831,17 @@ Future<void> _waitFor(
   }
 }
 
+Future<void> _tapGroupProfileAction(WidgetTester tester, String label) async {
+  final action = find.text(label).hitTestable();
+  await _waitFor(
+    tester,
+    () => action.evaluate().isNotEmpty,
+    reason: 'group profile action "$label" to be visible and tappable',
+  );
+  expect(find.byType(GroupProfilePanel), findsOneWidget);
+  await tester.tap(action);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1180,8 +1191,7 @@ void main() {
       // then pop to UsersListView and verify list updates before re-entering.
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      expect(find.byType(GroupProfilePanel), findsOneWidget);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(find.byType(TextFormField).first, 'Renamed group');
       await tester.tap(find.text('保存群资料'));
@@ -1214,8 +1224,7 @@ void main() {
 
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      expect(find.byType(GroupProfilePanel), findsOneWidget);
-      await tester.tap(find.text('允许所有成员邀请'));
+      await _tapGroupProfileAction(tester, '允许所有成员邀请');
       await _settle(tester);
       expect(server.group1AllowMemberInvites, isTrue);
 
@@ -1819,7 +1828,7 @@ void main() {
 
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(
         find.byType(TextFormField).first,
@@ -1871,7 +1880,7 @@ void main() {
 
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(
         find.byType(TextFormField).first,
@@ -1914,7 +1923,7 @@ void main() {
 
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.tap(find.byKey(const Key('group-edit-avatar-reset')));
       await tester.tap(find.text('保存群资料'));
@@ -1967,7 +1976,7 @@ void main() {
 
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(
         find.byType(TextFormField).first,
@@ -2008,7 +2017,7 @@ void main() {
       Future<void> saveName(String name) async {
         await tester.tap(find.byKey(ChatPage.headerProfileKey));
         await _settle(tester);
-        await tester.tap(find.text('编辑群资料'));
+        await _tapGroupProfileAction(tester, '编辑群资料');
         await _settle(tester);
         await tester.enterText(find.byType(TextFormField).first, name);
         await tester.tap(find.text('保存群资料'));
@@ -2053,7 +2062,7 @@ void main() {
       Future<void> saveName(String name) async {
         await tester.tap(find.byKey(ChatPage.headerProfileKey));
         await _settle(tester);
-        await tester.tap(find.text('编辑群资料'));
+        await _tapGroupProfileAction(tester, '编辑群资料');
         await _settle(tester);
         await tester.enterText(find.byType(TextFormField).first, name);
         await tester.tap(find.text('保存群资料'));
@@ -2101,7 +2110,7 @@ void main() {
       server.holdUpdate = first;
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(find.byType(TextFormField).first, 'First edit');
       await tester.tap(find.text('保存群资料'));
@@ -2178,7 +2187,7 @@ void main() {
       await tester.tap(find.byKey(ChatPage.headerProfileKey));
       await _settle(tester);
       expect(server.beforeRead, isNull);
-      await tester.tap(find.text('编辑群资料'));
+      await _tapGroupProfileAction(tester, '编辑群资料');
       await _settle(tester);
       await tester.enterText(find.byType(TextFormField).first, 'First edit');
       await tester.tap(find.text('保存群资料'));

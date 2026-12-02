@@ -591,7 +591,14 @@ class _UsersListViewState extends State<UsersListView> {
           children: <Widget>[
             // The switch stays outside the list body so it is still operable
             // while the filtered result is empty (or loading/erroring).
-            _filterBar(context, gutter),
+            // During a fold transition the pane can be shorter than the filter.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight),
+              child: SingleChildScrollView(
+                primary: false,
+                child: _filterBar(context, gutter),
+              ),
+            ),
             Expanded(
               child: _content(
                 context,
@@ -642,6 +649,18 @@ class _UsersListViewState extends State<UsersListView> {
     );
   }
 
+  Widget _directoryStatus(List<Widget> children) {
+    return Center(
+      child: SingleChildScrollView(
+        primary: false,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(mainAxisSize: MainAxisSize.min, children: children),
+        ),
+      ),
+    );
+  }
+
   Widget _content(
     BuildContext context,
     List<ChatUser> visible, {
@@ -653,86 +672,58 @@ class _UsersListViewState extends State<UsersListView> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null && _users.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Icon(
-                Icons.cloud_off_rounded,
-                size: 36,
-                color: AppColors.inkMuted,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                _error!,
-                key: UsersListView.errorKey,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: AppColors.inkMuted),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              OutlinedButton(
-                key: UsersListView.refreshKey,
-                onPressed: _refresh,
-                child: const Text('重新加载'),
-              ),
-            ],
-          ),
+      return _directoryStatus(<Widget>[
+        const Icon(
+          Icons.cloud_off_rounded,
+          size: 36,
+          color: AppColors.inkMuted,
         ),
-      );
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          _error!,
+          key: UsersListView.errorKey,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: AppColors.inkMuted),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        OutlinedButton(
+          key: UsersListView.refreshKey,
+          onPressed: _refresh,
+          child: const Text('重新加载'),
+        ),
+      ]);
     }
     // Filter precedence: with the phone switch on, an empty result is the
     // online-empty state even when the directory itself has no other users.
     if (filtering && visible.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Icon(
-                Icons.people_outline_rounded,
-                size: 36,
-                color: AppColors.inkMuted,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                '暂无在线联系人',
-                key: UsersListView.onlineEmptyKey,
-                style: const TextStyle(color: AppColors.inkMuted),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              TextButton(onPressed: _refresh, child: const Text('刷新')),
-            ],
-          ),
+      return _directoryStatus(<Widget>[
+        const Icon(
+          Icons.people_outline_rounded,
+          size: 36,
+          color: AppColors.inkMuted,
         ),
-      );
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          '暂无在线联系人',
+          key: UsersListView.onlineEmptyKey,
+          style: const TextStyle(color: AppColors.inkMuted),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextButton(onPressed: _refresh, child: const Text('刷新')),
+      ]);
     }
     if (_users.isEmpty && _groups.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Icon(
-                Icons.group_outlined,
-                size: 36,
-                color: AppColors.inkMuted,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                '服务器上还没有其他注册用户',
-                key: UsersListView.emptyKey,
-                style: const TextStyle(color: AppColors.inkMuted),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              TextButton(onPressed: _refresh, child: const Text('刷新')),
-            ],
-          ),
+      return _directoryStatus(<Widget>[
+        const Icon(Icons.group_outlined, size: 36, color: AppColors.inkMuted),
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          '服务器上还没有其他注册用户',
+          key: UsersListView.emptyKey,
+          style: const TextStyle(color: AppColors.inkMuted),
         ),
-      );
+        const SizedBox(height: AppSpacing.sm),
+        TextButton(onPressed: _refresh, child: const Text('刷新')),
+      ]);
     }
     final List<GroupConversationItem> visibleGroups = filtering
         ? const <GroupConversationItem>[]
