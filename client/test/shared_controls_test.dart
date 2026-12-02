@@ -100,6 +100,102 @@ void main() {
   });
 
   testWidgets(
+    'keyboard tooltip survives a visit to the adjacent mouse target',
+    (tester) async {
+      final focus = FocusNode();
+      final adjacentFocus = FocusNode();
+      addTearDown(focus.dispose);
+      addTearDown(adjacentFocus.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: AppTooltipGroup(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppTooltip(
+                      message: '找用户',
+                      child: IconButton(
+                        focusNode: focus,
+                        icon: const Icon(Icons.search),
+                        onPressed: () {},
+                      ),
+                    ),
+                    AppTooltip(
+                      message: '添加',
+                      child: IconButton(
+                        focusNode: adjacentFocus,
+                        icon: const Icon(Icons.add),
+                        onPressed: () {},
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('找用户'), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.add)));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(find.text('添加'), findsOneWidget);
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('添加'), findsNothing);
+      expect(find.text('找用户'), findsOneWidget);
+
+      // Leaving before the next dwell finishes cannot clear the focus tip.
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.add)));
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(find.text('找用户'), findsOneWidget);
+      expect(find.text('添加'), findsNothing);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 125));
+      expect(find.text('找用户'), findsOneWidget);
+      expect(find.text('添加'), findsNothing);
+
+      // Activation clears both the visible hover and the stored keyboard tip.
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.add)));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(find.text('添加'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('找用户'), findsNothing);
+      expect(find.text('添加'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(adjacentFocus.hasPrimaryFocus, isTrue);
+      expect(find.text('添加'), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.search)));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(find.text('找用户'), findsOneWidget);
+      adjacentFocus.unfocus();
+      await tester.pump();
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(adjacentFocus.hasPrimaryFocus, isFalse);
+      expect(find.text('找用户'), findsNothing);
+      expect(find.text('添加'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'anchored menu dismisses, redirects and restores keyboard focus',
     (tester) async {
       int choices = 0;

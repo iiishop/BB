@@ -29,9 +29,11 @@ class _AppTooltipGroupState extends State<AppTooltipGroup>
       }
     });
 
-  _AppTooltipState? _requested;
+  _AppTooltipState? _focused;
+  _AppTooltipState? _hovered;
   _AppTooltipState? _shown;
-  Timer? _timer;
+  Timer? _hoverTimer;
+  Timer? _touchTimer;
   bool _browsing = false;
 
   @override
@@ -47,69 +49,125 @@ class _AppTooltipGroupState extends State<AppTooltipGroup>
       // The portal can only be updated outside the layout/build pass.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !AppMotion.isReduced(context)) return;
-        _animation.value = _requested == null ? 0 : 1;
+        _animation.value = _animation.status == AnimationStatus.reverse ? 0 : 1;
       });
     }
   }
 
-  void _request(
-    _AppTooltipState target, {
-    bool hover = false,
-    bool touch = false,
-  }) {
-    _requested = target;
-    _timer?.cancel();
-    void show() {
-      if (!mounted || _requested != target || !target.mounted) return;
-      final bool handoff = hover && _browsing && _shown != target;
-      _browsing = hover;
-      if (_shown != target) _shown?._portal.hide();
+  void _show(_AppTooltipState target, {bool immediately = false}) {
+    if (!target.mounted) return;
+    _touchTimer?.cancel();
+    if (_shown != target) {
+      _shown?._portal.hide();
       _shown = target;
       target._portal.show();
-      if (handoff || AppMotion.isReduced(context)) {
-        _animation.value = 1;
-      } else {
-        _animation.forward();
-      }
-      if (touch) _timer = Timer(_touchHold, _clear);
     }
-
-    if (hover && !_browsing) {
-      _timer = Timer(_hoverDelay, show);
+    if (immediately || AppMotion.isReduced(context)) {
+      _animation.value = 1;
     } else {
-      show();
+      _animation.forward();
     }
   }
 
-  void _leave(_AppTooltipState target) {
-    if (_requested == target) _clear(keepBrowsing: true);
-  }
-
-  void _clear({bool keepBrowsing = false}) {
-    _timer?.cancel();
-    _requested = null;
-    if (!keepBrowsing) _browsing = false;
-    if (_shown != null) {
-      if (!keepBrowsing || _animation.value == 0) {
-        _shown?._portal.hide();
-        _shown = null;
-        _animation.value = 0;
-      } else {
-        _animation.reverse();
+  void _focusChanged(_AppTooltipState target, bool eligible) {
+    if (eligible) {
+      _focused = target;
+      if (!_browsing || _hovered == null) _show(target);
+    } else if (_focused == target) {
+      _focused = null;
+      if (_shown == target && !(_browsing && _hovered == target)) {
+        _hide();
       }
     }
+  }
+
+  void _enterHover(_AppTooltipState target) {
+    _hovered = target;
+    _hoverTimer?.cancel();
+    if (_browsing) {
+      _show(target, immediately: true);
+    } else {
+      _hoverTimer = Timer(_hoverDelay, () {
+        if (!mounted || _hovered != target || !target.mounted) return;
+        _browsing = true;
+        _show(target);
+      });
+    }
+  }
+
+  void _leaveHover(_AppTooltipState target) {
+    if (_hovered != target) return;
+    _hovered = null;
+    _hoverTimer?.cancel();
+    // A direct move between tools dispatches exit before the next enter.
+    scheduleMicrotask(() {
+      if (mounted && _hovered == null && _browsing) _restoreFocus();
+    });
+  }
+
+  void _leaveGroup() {
+    final bool hadHover = _hovered != null || _browsing;
+    _hovered = null;
+    _hoverTimer?.cancel();
+    _browsing = false;
+    if (hadHover) _restoreFocus();
+  }
+
+  void _restoreFocus() {
+    final target = _focused;
+    if (target != null && target.mounted) {
+      _show(target, immediately: true);
+    } else {
+      _hide();
+    }
+  }
+
+  void _showTouch(_AppTooltipState target) {
+    _show(target);
+    _touchTimer = Timer(_touchHold, _restoreFocus);
+  }
+
+  void _dismiss() {
+    _focused = null;
+    _hovered = null;
+    _browsing = false;
+    _hoverTimer?.cancel();
+    _hide(immediately: true);
+  }
+
+  void _hide({bool immediately = false}) {
+    _touchTimer?.cancel();
+    if (_shown == null) return;
+    if (immediately || _animation.value == 0) {
+      _shown?._portal.hide();
+      _shown = null;
+      _animation.value = 0;
+    } else {
+      _animation.reverse();
+    }
+  }
+
+  void _forget(_AppTooltipState target) {
+    if (_focused == target) _focused = null;
+    _leaveHover(target);
+    if (_shown == target) _restoreFocus();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _hoverTimer?.cancel();
+    _touchTimer?.cancel();
     _animation.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      MouseRegion(onExit: (_) => _clear(), child: widget.child);
+  Widget build(BuildContext context) => MouseRegion(
+    onExit: (event) {
+      if (event.kind == PointerDeviceKind.mouse) _leaveGroup();
+    },
+    child: widget.child,
+  );
 }
 
 class AppTooltip extends StatefulWidget {
@@ -124,6 +182,7 @@ class AppTooltip extends StatefulWidget {
 
 class _AppTooltipState extends State<AppTooltip> {
   final _portal = OverlayPortalController();
+  late _AppTooltipGroupState _group;
   bool _pointerActivation = false;
   int _pointerGeneration = 0;
 
@@ -138,8 +197,17 @@ class _AppTooltipState extends State<AppTooltip> {
   }
 
   @override
+  void dispose() {
+    final group = _group;
+    scheduleMicrotask(() {
+      if (group.mounted) group._forget(this);
+    });
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final _AppTooltipGroupState group = context
+    final group = _group = context
         .findAncestorStateOfType<_AppTooltipGroupState>()!;
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: _portal,
@@ -192,32 +260,32 @@ class _AppTooltipState extends State<AppTooltip> {
                 (event.logicalKey == LogicalKeyboardKey.enter ||
                     event.logicalKey == LogicalKeyboardKey.space ||
                     event.logicalKey == LogicalKeyboardKey.escape)) {
-              group._clear();
+              group._dismiss();
             }
             return KeyEventResult.ignored;
           },
-          onFocusChange: (focused) {
-            if (focused &&
+          onFocusChange: (focused) => group._focusChanged(
+            this,
+            focused &&
                 !_pointerActivation &&
                 FocusManager.instance.highlightMode ==
-                    FocusHighlightMode.traditional) {
-              group._request(this);
-            } else {
-              group._leave(this);
-            }
-          },
+                    FocusHighlightMode.traditional,
+          ),
           child: MouseRegion(
             onEnter: (event) {
               if (event.kind == PointerDeviceKind.mouse) {
-                group._request(this, hover: true);
+                group._enterHover(this);
               }
             },
-            onExit: (_) => group._leave(this),
+            onExit: (event) {
+              if (event.kind == PointerDeviceKind.mouse)
+                group._leaveHover(this);
+            },
             child: Listener(
               onPointerDown: (_) {
                 _pointerActivation = true;
                 _pointerGeneration++;
-                group._clear();
+                group._dismiss();
               },
               onPointerUp: _endPointerActivation,
               onPointerCancel: _endPointerActivation,
@@ -226,7 +294,7 @@ class _AppTooltipState extends State<AppTooltip> {
                   PointerDeviceKind.touch,
                   PointerDeviceKind.stylus,
                 },
-                onLongPress: () => group._request(this, touch: true),
+                onLongPress: () => group._showTouch(this),
                 child: widget.child,
               ),
             ),
