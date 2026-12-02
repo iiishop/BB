@@ -194,8 +194,8 @@ class HomeBottomNavBar extends StatefulWidget {
   static const Key thumbKey = Key('home-bottom-nav-thumb');
   static const Key thumbMarkKey = Key('home-bottom-nav-thumb-mark');
   static const Key pendingBadgeKey = Key('home-nav-pending-badge');
-  static const Duration slideDuration = Duration(milliseconds: 200);
-  static const Curve slideCurve = Cubic(0.2, 0.8, 0.2, 1.0);
+  static const Duration slideDuration = AppMotion.navigationIndicator;
+  static const Curve slideCurve = AppMotion.navOut;
 
   @override
   State<HomeBottomNavBar> createState() => _HomeBottomNavBarState();
@@ -208,9 +208,17 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
     'home-bottom-nav',
   );
 
+  int? _keyboardTarget;
+
+  void _select(int index, {bool keyboard = false}) {
+    _keyboardTarget = keyboard ? index : null;
+    widget.onSelected(index);
+  }
+
   @override
   void didUpdateWidget(HomeBottomNavBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != _keyboardTarget) _keyboardTarget = null;
     if (oldWidget.items.length != widget.items.length) {
       for (final FocusNode node in _focusNodes) {
         node.dispose();
@@ -236,7 +244,7 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
   @override
   Widget build(BuildContext context) {
     final EdgeInsets safe = MediaQuery.paddingOf(context);
-    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final bool reduceMotion = AppMotion.isReduced(context);
     final int count = widget.items.length;
     const double gap = 2;
 
@@ -274,9 +282,13 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                     children: <Widget>[
                       if (count > 0)
                         AnimatedPositioned(
-                          duration: reduceMotion
-                              ? Duration.zero
-                              : HomeBottomNavBar.slideDuration,
+                          key: ValueKey(reduceMotion),
+                          duration: _keyboardTarget == widget.selectedIndex
+                              ? AppMotion.instant
+                              : AppMotion.duration(
+                                  context,
+                                  HomeBottomNavBar.slideDuration,
+                                ),
                           curve: HomeBottomNavBar.slideCurve,
                           left: thumbLeft,
                           top: 3,
@@ -333,10 +345,10 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                                 hoverColor: const Color(0x09161D1E),
                                 pressColor: const Color(0x0F161D1E),
                                 pillInset: const EdgeInsets.all(3),
-                                onTap: () => widget.onSelected(i),
+                                onTap: () => _select(i),
                                 onMoveAndSelect: (int target) {
                                   _focusNodes[target].requestFocus();
-                                  widget.onSelected(target);
+                                  _select(target, keyboard: true);
                                 },
                                 builder:
                                     (BuildContext context, Color inkColor) {
@@ -490,6 +502,19 @@ class HomeRailFrame extends StatefulWidget {
 class _HomeRailFrameState extends State<HomeRailFrame> {
   final LayerLink _navLink = LayerLink();
 
+  int? _keyboardTarget;
+
+  @override
+  void didUpdateWidget(covariant HomeRailFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != _keyboardTarget) _keyboardTarget = null;
+  }
+
+  void _select(int index, {bool keyboard = false}) {
+    _keyboardTarget = keyboard ? index : null;
+    widget.onSelected(index);
+  }
+
   @override
   Widget build(BuildContext context) {
     final double width = widget.width;
@@ -509,7 +534,8 @@ class _HomeRailFrameState extends State<HomeRailFrame> {
                   width: width,
                   items: widget.items,
                   selectedIndex: widget.selectedIndex,
-                  onSelected: widget.onSelected,
+                  onSelected: _select,
+                  onKeyboardSelected: (index) => _select(index, keyboard: true),
                   navLink: _navLink,
                   footer: widget.footer,
                 ),
@@ -548,6 +574,7 @@ class _HomeRailFrameState extends State<HomeRailFrame> {
                       child: HomeRailSpineMark(
                         itemCount: widget.items.length,
                         selectedIndex: widget.selectedIndex,
+                        immediate: _keyboardTarget == widget.selectedIndex,
                       ),
                     ),
                   ),
@@ -572,12 +599,14 @@ class HomeDesktopNavRail extends StatefulWidget {
     required this.onSelected,
     required this.navLink,
     required this.footer,
+    this.onKeyboardSelected,
   });
 
   final double width;
   final List<HomeNavItem> items;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
+  final ValueChanged<int>? onKeyboardSelected;
   final LayerLink navLink;
   final Widget footer;
 
@@ -623,7 +652,7 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
-    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final bool reduceMotion = AppMotion.isReduced(context);
     final int count = widget.items.length;
 
     return Container(
@@ -674,7 +703,9 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                         onTap: () => widget.onSelected(i),
                         onMoveAndSelect: (int target) {
                           _focusNodes[target].requestFocus();
-                          widget.onSelected(target);
+                          (widget.onKeyboardSelected ?? widget.onSelected)(
+                            target,
+                          );
                         },
                         builder: (BuildContext context, Color inkColor) {
                           final bool selected = i == widget.selectedIndex;
@@ -746,18 +777,20 @@ class HomeRailSpineMark extends StatelessWidget {
     super.key,
     required this.itemCount,
     required this.selectedIndex,
+    this.immediate = false,
   });
 
   final int itemCount;
   final int selectedIndex;
+  final bool immediate;
 
   static const Key markKey = Key('home-rail-mark');
-  static const Duration slideDuration = Duration(milliseconds: 160);
-  static const Curve slideCurve = Cubic(0.2, 0.8, 0.2, 1.0);
+  static const Duration slideDuration = AppMotion.navigationIndicator;
+  static const Curve slideCurve = AppMotion.navOut;
 
   @override
   Widget build(BuildContext context) {
-    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final bool reduceMotion = AppMotion.isReduced(context);
     final double totalHeight = itemCount > 0
         ? itemCount * HomeDesktopNavRail.itemHeight +
               (itemCount - 1) * HomeDesktopNavRail.itemGap
@@ -773,7 +806,10 @@ class HomeRailSpineMark extends StatelessWidget {
       child: Stack(
         children: <Widget>[
           AnimatedPositioned(
-            duration: reduceMotion ? Duration.zero : slideDuration,
+            key: ValueKey(reduceMotion),
+            duration: immediate
+                ? AppMotion.instant
+                : AppMotion.duration(context, slideDuration),
             curve: slideCurve,
             left: 0,
             top: markTop,
@@ -847,9 +883,6 @@ class _NavInteractionTarget extends StatefulWidget {
   final ValueChanged<int> onMoveAndSelect;
   final Widget Function(BuildContext context, Color inkColor) builder;
 
-  static const Duration interactionDuration = Duration(milliseconds: 120);
-  static const Duration colorDuration = Duration(milliseconds: 140);
-
   @override
   State<_NavInteractionTarget> createState() => _NavInteractionTargetState();
 }
@@ -861,13 +894,14 @@ class _NavInteractionTargetState extends State<_NavInteractionTarget> {
 
   @override
   Widget build(BuildContext context) {
-    final Color backgroundColor = widget.selected
-        ? Colors.transparent
-        : _pressed
+    final Color backgroundColor = _pressed
         ? widget.pressColor
-        : _hovered
+        : _hovered && !widget.selected
         ? widget.hoverColor
         : Colors.transparent;
+    final Duration stateDuration = _pressed
+        ? AppMotion.instant
+        : AppMotion.duration(context, AppMotion.micro);
     final Color targetInkColor = (widget.selected || _hovered || _pressed)
         ? AppColors.ink
         : AppColors.inkMuted;
@@ -958,10 +992,9 @@ class _NavInteractionTargetState extends State<_NavInteractionTarget> {
                   child: Padding(
                     padding: widget.pillInset,
                     child: AnimatedContainer(
-                      duration: widget.reduceMotion
-                          ? Duration.zero
-                          : _NavInteractionTarget.interactionDuration,
-                      curve: Curves.ease,
+                      key: ValueKey(widget.reduceMotion),
+                      duration: stateDuration,
+                      curve: AppMotion.out,
                       decoration: BoxDecoration(
                         color: backgroundColor,
                         borderRadius: BorderRadius.circular(AppRadius.brand),
@@ -971,10 +1004,12 @@ class _NavInteractionTargetState extends State<_NavInteractionTarget> {
                 ),
                 TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: targetInkColor),
-                  duration: widget.reduceMotion
-                      ? Duration.zero
-                      : _NavInteractionTarget.colorDuration,
-                  curve: Curves.ease,
+                  key: ValueKey(widget.reduceMotion),
+                  duration: AppMotion.duration(
+                    context,
+                    AppMotion.frequentState,
+                  ),
+                  curve: AppMotion.out,
                   builder: (BuildContext context, Color? color, Widget? _) {
                     return widget.builder(context, color ?? targetInkColor);
                   },

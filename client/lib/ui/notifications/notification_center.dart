@@ -4,6 +4,7 @@ import 'dart:ui' show DisplayFeature;
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_overlays.dart';
 import '../display_features.dart';
 
 /// Presentation values only. The integration maps the shared server contract
@@ -218,7 +219,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     if (actions.isEmpty) {
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
       isScrollControlled: true,

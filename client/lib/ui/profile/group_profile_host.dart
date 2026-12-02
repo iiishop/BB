@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_overlays.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
@@ -1454,7 +1455,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     required String content,
     required String confirmLabel,
     bool destructive = false,
-  }) => showDialog<bool>(
+  }) => showAppDialog<bool>(
     context: context,
     builder: (BuildContext dialogContext) => AlertDialog(
       title: Text(title),
@@ -1464,13 +1465,20 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
           onPressed: () => Navigator.of(dialogContext).pop(false),
           child: const Text('取消'),
         ),
-        TextButton(
-          style: destructive
-              ? TextButton.styleFrom(foregroundColor: AppColors.danger)
-              : null,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(confirmLabel),
-        ),
+        if (destructive)
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: AppColors.onAccent,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          )
+        else
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          ),
       ],
     ),
   );

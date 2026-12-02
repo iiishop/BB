@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../app.dart';
 import '../../validation/auth_rules.dart';
+import 'app_primary_button.dart';
+import 'app_status.dart';
 
 /// The small square BB monogram used by both layouts.
 class BrandMark extends StatelessWidget {
@@ -98,46 +100,7 @@ class AuthErrorBanner extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      label: '错误：$message',
-      child: ExcludeSemantics(
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: AppColors.dangerSurface,
-            borderRadius: BorderRadius.circular(AppRadius.field),
-            border: Border.all(color: AppColors.dangerBorder),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Icon(
-                Icons.error_outline,
-                size: 18,
-                color: AppColors.danger,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  message,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.danger,
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusBanner.error(message: message);
 }
 
 /// Informational / warning notice with an optional retry action.
@@ -160,60 +123,12 @@ class AuthNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color foreground = isError ? AppColors.danger : AppColors.warning;
-    return Semantics(
-      liveRegion: true,
-      label: '${isError ? '错误' : '提示'}：$message',
-      child: ExcludeSemantics(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.sm + AppSpacing.xs,
-            AppSpacing.sm,
-            AppSpacing.sm + AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: isError ? AppColors.dangerSurface : AppColors.warningSurface,
-            borderRadius: BorderRadius.circular(AppRadius.field),
-            border: Border.all(
-              color: isError ? AppColors.dangerBorder : AppColors.warningBorder,
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: <Widget>[
-              Icon(
-                isError ? Icons.error_outline : Icons.wifi_off_outlined,
-                size: 18,
-                color: foreground,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  message,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: foreground, fontSize: 13, height: 1.45),
-                ),
-              ),
-              if (onRetry != null) ...<Widget>[
-                const SizedBox(width: AppSpacing.xs),
-                TextButton(
-                  onPressed: onRetry,
-                  style: TextButton.styleFrom(
-                    foregroundColor: foreground,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                    ),
-                    minimumSize: const Size(48, 40),
-                  ),
-                  child: Text(retryLabel),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
+    final Widget? action = onRetry == null
+        ? null
+        : TextButton(onPressed: onRetry, child: Text(retryLabel));
+    return isError
+        ? AppStatusBanner.error(message: message, action: action)
+        : AppStatusBanner.offline(message: message, action: action);
   }
 }
 
@@ -232,26 +147,11 @@ class AuthPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton(
-      onPressed: busy ? null : onPressed,
-      child: busy
-          ? Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.surface,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm + AppSpacing.xs),
-                Text(label),
-              ],
-            )
-          : Text(label),
+    return AppPrimaryButton(
+      label: label,
+      busy: busy,
+      minHeight: 56,
+      onPressed: onPressed,
     );
   }
 }
@@ -313,14 +213,11 @@ class AuthTextField extends StatelessWidget {
       onFieldSubmitted: nextFocusNode != null
           ? (String _) => nextFocusNode!.requestFocus()
           : (String _) => onSubmitted?.call(),
-      style: const TextStyle(
-        color: AppColors.ink,
-        fontSize: 16,
-        fontWeight: FontWeight.w500,
-        letterSpacing: 0.3,
-      ),
+      style: Theme.of(context).textTheme.bodyLarge
+          ?.copyWith(fontWeight: FontWeight.w500),
       decoration: InputDecoration(
         labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         hintText: hint,
         counterText: '',
         prefixIcon: prefixIcon,

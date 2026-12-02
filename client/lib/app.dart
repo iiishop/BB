@@ -42,6 +42,24 @@ abstract final class AppRadius {
   static const double panel = 28;
 }
 
+/// Shared Material state colors used by controls with custom geometry.
+abstract final class AppControlState {
+  static WidgetStateProperty<Color?> overlay(Color ink) =>
+      WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) return Colors.transparent;
+        if (states.contains(WidgetState.pressed)) {
+          return ink.withValues(alpha: 0.12);
+        }
+        if (states.contains(WidgetState.focused)) {
+          return ink.withValues(alpha: 0.10);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return ink.withValues(alpha: 0.08);
+        }
+        return Colors.transparent;
+      });
+}
+
 /// Material 3 theme for the BB client.
 ThemeData buildAppTheme({bool reduceMotion = false}) {
   final ColorScheme scheme =
@@ -103,6 +121,60 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
   final Duration stateDuration = reduceMotion
       ? AppMotion.instant
       : AppMotion.frequentState;
+  const Size buttonSize = Size(48, 48);
+  final RoundedRectangleBorder buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppRadius.button),
+  );
+  ButtonStyle buttonStyle(
+    Color foreground, {
+    Color? background,
+    BorderSide? side,
+    bool platformPadding = false,
+  }) {
+    return ButtonStyle(
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.disabled)
+            ? AppColors.inkMuted.withValues(alpha: 0.65)
+            : foreground,
+      ),
+      backgroundColor: background == null
+          ? null
+          : WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? AppColors.accentSoft
+                  : background,
+            ),
+      minimumSize: const WidgetStatePropertyAll(buttonSize),
+      padding: platformPadding
+          ? null
+          : const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+            ),
+      shape: WidgetStatePropertyAll(buttonShape),
+      side: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled) && side != null) {
+          return const BorderSide(color: AppColors.border);
+        }
+        if (states.contains(WidgetState.focused)) {
+          return BorderSide(
+            color: background == null ? AppColors.accent : AppColors.ink,
+            width: 2,
+          );
+        }
+        return side ?? BorderSide.none;
+      }),
+      overlayColor: AppControlState.overlay(foreground),
+      splashFactory: NoSplash.splashFactory,
+      textStyle: WidgetStatePropertyAll(label),
+      animationDuration: stateDuration,
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
+  }
+
   final OutlineInputBorder idleBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(AppRadius.field),
     borderSide: const BorderSide(color: AppColors.controlOutline),
@@ -160,46 +232,34 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
         borderSide: const BorderSide(color: AppColors.danger, width: 2),
       ),
       labelStyle: label.copyWith(color: AppColors.inkMuted),
-      floatingLabelStyle: secondary.copyWith(
-        color: AppColors.accent,
-        fontWeight: FontWeight.w600,
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+        (states) => secondary.copyWith(
+          color: states.contains(WidgetState.error)
+              ? AppColors.danger
+              : states.contains(WidgetState.focused)
+              ? AppColors.accent
+              : AppColors.inkMuted,
+          fontWeight: FontWeight.w600,
+        ),
       ),
       hintStyle: body.copyWith(color: AppColors.inkMuted),
       errorStyle: meta.copyWith(color: AppColors.danger),
       errorMaxLines: 3,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: AppColors.accent,
-        foregroundColor: AppColors.onAccent,
-        minimumSize: const Size.fromHeight(56),
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.button),
-        ),
-        textStyle: label,
-        animationDuration: stateDuration,
-      ),
+      style: buttonStyle(
+        AppColors.onAccent,
+        background: AppColors.accent,
+      ).copyWith(elevation: const WidgetStatePropertyAll(0)),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.accentDeep,
-        minimumSize: const Size.fromHeight(52),
+      style: buttonStyle(
+        AppColors.accentDeep,
         side: const BorderSide(color: AppColors.controlOutline),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.button),
-        ),
-        textStyle: label,
-        animationDuration: stateDuration,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        foregroundColor: AppColors.accent,
-        minimumSize: const Size(48, 48),
-        textStyle: label,
-        animationDuration: stateDuration,
-      ),
+      style: buttonStyle(AppColors.accentDeep, platformPadding: true),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.ink,
@@ -209,10 +269,31 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
         borderRadius: BorderRadius.circular(AppRadius.brand),
       ),
     ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      actionsPadding: EdgeInsetsDirectional.fromSTEB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        AppSpacing.lg,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.card)),
+      ),
+    ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.media)),
+      ),
+    ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: AppColors.inkMuted,
-        minimumSize: const Size(48, 48),
+      style: buttonStyle(AppColors.inkMuted).copyWith(
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(AppSpacing.sm)),
+        shape: const WidgetStatePropertyAll(CircleBorder()),
+        iconSize: const WidgetStatePropertyAll(24),
       ),
     ),
   );
