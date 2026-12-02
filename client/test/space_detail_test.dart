@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
+import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_space_gateway.dart';
+import 'support/fake_space_profile_gateway.dart';
+import 'support/profile_test_harness.dart';
 import 'support/space_fixtures.dart';
 import 'support/space_test_harness.dart';
 
@@ -155,7 +158,7 @@ void main() {
   });
 
   testWidgets(
-    'feed preview shows five roots and three replies with separate counts',
+    'profile preview keeps the existing branches and separate counts',
     (WidgetTester tester) async {
       final List<SpaceBranch> branches = <SpaceBranch>[
         for (int i = 0; i < 5; i++)
@@ -187,17 +190,21 @@ void main() {
             remainingReplies: i == 0 ? 1 : 0,
           ),
       ];
-      final FakeSpaceGateway gateway = gatewayWithPost(
-        spacePost(
-          postId: 'post-1',
-          text: '评论预览',
-          previewComments: branches,
-          remainingRoots: 1,
-          rootCount: 6,
-          commentCount: 20,
-        ),
+      final FakeSpaceProfileGateway profile = FakeSpaceProfileGateway();
+      final SpacePost post = spacePost(
+        postId: 'post-1',
+        text: '评论预览',
+        previewComments: branches,
+        remainingRoots: 1,
+        rootCount: 6,
+        commentCount: 20,
       );
-      await pumpSpacePage(tester, gateway: gateway);
+      profile.putPage(
+        items: <SpaceProfileEntry>[
+          SpaceProfileEntry(post: post, timelineAt: post.createdAt),
+        ],
+      );
+      await pumpProfilePage(tester, profile: profile);
 
       for (int i = 0; i < 5; i++) {
         expect(find.byKey(Key('space-preview-root-root-$i')), findsOneWidget);

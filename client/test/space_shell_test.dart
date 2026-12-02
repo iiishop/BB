@@ -116,6 +116,7 @@ Future<void> _verifyDetailRail(
   await tester.pumpAndSettle();
   expect(tester.getSize(rail).width, 92);
   final Rect sourceRect = tester.getRect(feed);
+  expect(sourceRect.width, 720);
 
   for (final bool systemBack in <bool>[false, true]) {
     await tester.tap(open);
@@ -441,6 +442,140 @@ void main() {
     expect(find.byKey(SpaceDetailView.detailKey), findsNothing);
     expect(find.byKey(SpacePage.feedListKey), findsOneWidget);
   });
+
+  for (final viewport in [
+    (
+      name: 'phone',
+      size: spacePhone,
+      features: <DisplayFeature>[],
+      photoTail: false,
+    ),
+    (
+      name: 'unfolded',
+      size: spaceFold,
+      features: [verticalHinge(512, 768)],
+      photoTail: false,
+    ),
+    (
+      name: 'desktop',
+      size: spaceWide,
+      features: <DisplayFeature>[],
+      photoTail: false,
+    ),
+    (
+      name: 'desktop at the end of a photo-heavy feed',
+      size: spaceWide,
+      features: <DisplayFeature>[],
+      photoTail: true,
+    ),
+  ]) {
+    testWidgets('${viewport.name} Space returns to the fifth feed post', (
+      WidgetTester tester,
+    ) async {
+      final FakeSpaceGateway gateway = FakeSpaceGateway();
+      final SpaceAuthor author = spaceAuthor(
+        account: spacePeerAccount,
+        username: '山坡来信',
+      );
+      final List<SpacePost> posts = List<SpacePost>.generate(
+        viewport.photoTail ? 5 : 12,
+        (int index) {
+          final int i = index + 1;
+          final int imageCount = viewport.photoTail
+              ? 9
+              : (i == 1 || i == 5 ? 2 : 0);
+          return spacePost(
+            postId: 'post-$i',
+            author: author,
+            text: !viewport.photoTail && i == 3
+                ? '书店楼梯拐角的旧书。' * 20
+                : '第 $i 条说说',
+            images: <SpaceImage>[
+              for (int n = 0; n < imageCount; n++)
+                spaceImage(imageId: 'photo-$i-$n'),
+            ],
+          );
+        },
+      );
+      for (final SpacePost post in posts) {
+        gateway.posts[post.postId] = post;
+      }
+      gateway.postPages[''] = spacePagePost(posts);
+      await pumpHome(
+        tester,
+        gateway: gateway,
+        size: viewport.size,
+        features: viewport.features,
+      );
+      await tester.tap(
+        viewport.size == spacePhone
+            ? find.text('BB空间')
+            : find.byKey(HomeView.navSpaceKey),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder feed = find.byKey(SpacePage.feedListKey);
+      final Finder scrollable = find.descendant(
+        of: feed,
+        matching: find.byType(Scrollable),
+      );
+      final Finder card = find.byKey(const Key('space-post-post-5'));
+      final Finder detailEntry = find.byKey(
+        viewport.photoTail
+            ? const Key('space-post-comment-post-5')
+            : const Key('space-post-body-post-5'),
+      );
+      final Finder authorLink = find.byKey(
+        const Key('space-post-author-post-5'),
+      );
+      double offset() => tester.widget<ListView>(feed).controller!.offset;
+
+      await tester.scrollUntilVisible(card, 220, scrollable: scrollable.first);
+      if (viewport.photoTail) {
+        // Verify the lower scroll boundary as well as a mid-list return.
+        await tester.drag(feed, const Offset(0, -2000));
+      } else {
+        await Scrollable.ensureVisible(tester.element(card), alignment: 0.15);
+      }
+      await tester.pumpAndSettle();
+      final double initialOffset = offset();
+      final double initialTop = tester.getTopLeft(card).dy;
+      expect(initialOffset, greaterThan(0));
+      expect(detailEntry.hitTestable(), findsOneWidget);
+
+      await tester.tap(detailEntry);
+      await tester.pumpAndSettle();
+      expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
+      expect(gateway.getPostCalls.last.postId, 'post-5');
+      await tester.tap(find.byKey(SpaceDetailView.closeKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(SpaceDetailView.detailKey), findsNothing);
+      expect(
+        offset(),
+        closeTo(initialOffset, 0.5),
+        reason: 'after closing detail',
+      );
+      expect(detailEntry.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(card).dy, closeTo(initialTop, 0.5));
+
+      if (!viewport.photoTail) {
+        await tester.tap(authorLink);
+        await tester.pumpAndSettle();
+        expect(find.byKey(SpaceProfilePage.identityKey), findsOneWidget);
+        expect(gateway.profileCalls.last.target, author.account);
+        await tester.tap(find.byKey(SpaceProfilePage.backKey));
+        await tester.pumpAndSettle();
+        expect(find.byKey(SpaceProfilePage.pageKey), findsNothing);
+        expect(
+          offset(),
+          closeTo(initialOffset, 0.5),
+          reason: 'after profile back',
+        );
+        expect(authorLink.hitTestable(), findsOneWidget);
+        expect(tester.getTopLeft(card).dy, closeTo(initialTop, 0.5));
+      }
+    });
+  }
 
   testWidgets('vertical hinge becomes the pane boundary', (
     WidgetTester tester,
