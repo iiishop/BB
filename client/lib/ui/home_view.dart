@@ -788,13 +788,9 @@ class _HomeViewState extends State<HomeView>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: reconnecting
-                    ? _ReconnectBanner(key: HomeView.reconnectingBannerKey)
-                    : const SizedBox(width: double.infinity),
-              ),
+              reconnecting
+                  ? const _ReconnectBanner(key: HomeView.reconnectingBannerKey)
+                  : const SizedBox.shrink(),
               Expanded(
                 child: ChatWorkspace(
                   chat: chat,
@@ -922,13 +918,9 @@ class _HomeViewState extends State<HomeView>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: reconnecting
-                  ? _ReconnectBanner(key: HomeView.reconnectingBannerKey)
-                  : const SizedBox(width: double.infinity),
-            ),
+            reconnecting
+                ? const _ReconnectBanner(key: HomeView.reconnectingBannerKey)
+                : const SizedBox.shrink(),
             if (widget.chat != null)
               Expanded(
                 child: Column(
@@ -1055,9 +1047,12 @@ class _HomeViewState extends State<HomeView>
               // hidden by a transition that can no longer be reversed.
               _scheduleFoldReset();
             }
+            final double foldProgress = AppMotion.isReduced(context)
+                ? (_foldController.status.isForwardOrCompleted ? 1.0 : 0.0)
+                : _foldController.value;
             final double cover = compact || _section != 0 || !foldCapable
                 ? 0.0
-                : _foldController.value.clamp(0.0, 1.0);
+                : foldProgress;
             final double railWidth = _section == 1 && _spaceDetailOpen
                 ? HomeRailFrame.spaceDetailWidth
                 : HomeView.railWidth;

@@ -1,9 +1,14 @@
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
+import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/ui/chat/chat_workspace.dart';
+import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/login_page.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
@@ -11,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
+import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
 
 const AuthUser _user = AuthUser(account: '40218765', username: 'muse.tester');
@@ -60,6 +66,7 @@ void main() {
     required FakeAuthGateway gateway,
     required HeartbeatController heartbeat,
     required VoidCallback onSignedOut,
+    FakeChatService? chat,
   }) {
     return MaterialApp(
       theme: buildAppTheme(),
@@ -68,6 +75,7 @@ void main() {
         profile: profile,
         auth: gateway,
         heartbeat: heartbeat,
+        chat: chat,
         onSignedOut: (LogoutResult? _) => onSignedOut(),
         onSessionExpired: onSignedOut,
       ),
@@ -115,6 +123,147 @@ void main() {
     await heartbeat.beatNow();
     await tester.pumpAndSettle();
     expect(find.byKey(HomeView.reconnectingBannerKey), findsNothing);
+  });
+
+  for (final double width in [390, 1080]) {
+    testWidgets(
+      'offline, recovery and offline preserve the list anchor at $width',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = Size(width, 840);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final HeartbeatController heartbeat = HeartbeatController(
+          auth: auth,
+          missedThreshold: 1,
+        );
+        addTearDown(heartbeat.dispose);
+        final FakeChatService chat = FakeChatService(
+          self: _user,
+          users: [
+            for (int index = 0; index < 30; index++)
+              ChatUser(
+                account: '${10000002 + index}',
+                username: '联系人 $index',
+                presence: Presence.online,
+                avatarUrl: '',
+                avatarVersion: '',
+              ),
+          ],
+        );
+        await tester.pumpWidget(
+          home(
+            profile: FakeProfileGateway(),
+            gateway: FakeAuthGateway(),
+            heartbeat: heartbeat,
+            onSignedOut: () => fail('the session expired'),
+            chat: chat,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder list = find.byKey(UsersListView.listKey);
+        final ScrollPosition scroll = tester
+            .state<ScrollableState>(
+              find.descendant(of: list, matching: find.byType(Scrollable)),
+            )
+            .position;
+        scroll.jumpTo(610);
+        await tester.pumpAndSettle();
+        final double initialTop = tester.getTopLeft(list).dy;
+        final double initialOffset = scroll.pixels;
+        final Finder banner = find.byKey(HomeView.reconnectingBannerKey);
+        for (final int status in [503, 200, 503]) {
+          api.heartbeatStatus = status;
+          await heartbeat.beatNow();
+          await tester.pump();
+          expect(scroll.pixels, initialOffset);
+          if (status == 503) {
+            expect(banner, findsOneWidget);
+            expect(
+              tester.getTopLeft(list).dy,
+              closeTo(initialTop + tester.getSize(banner).height, 0.5),
+            );
+          } else {
+            expect(banner, findsNothing);
+            expect(tester.getTopLeft(list).dy, closeTo(initialTop, 0.5));
+          }
+        }
+        expect(session.hasToken, isTrue);
+      },
+    );
+  }
+
+  testWidgets('the fold reverses from the rendered pane at 25%, 50% and 75%', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 840);
+    tester.view.devicePixelRatio = 1;
+    tester.view.displayFeatures = const [
+      DisplayFeature(
+        bounds: Rect.fromLTWH(500, 0, 0, 840),
+        type: DisplayFeatureType.fold,
+        state: DisplayFeatureState.postureFlat,
+      ),
+    ];
+    addTearDown(tester.view.reset);
+    final HeartbeatController heartbeat = HeartbeatController(auth: auth);
+    addTearDown(heartbeat.dispose);
+    await tester.pumpWidget(
+      home(
+        profile: FakeProfileGateway(),
+        gateway: FakeAuthGateway(),
+        heartbeat: heartbeat,
+        onSignedOut: () {},
+        chat: FakeChatService(
+          self: _user,
+          users: const [
+            ChatUser(
+              account: '10000002',
+              username: '星依 🌙',
+              presence: Presence.online,
+              avatarUrl: '',
+              avatarVersion: '',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder pane = find.byKey(ChatWorkspace.chatPaneKey);
+    final Finder list = find.byKey(ChatWorkspace.listPaneKey);
+    final Finder grip = find.byKey(ChatWorkspace.toggleKey);
+    final double openLeft = tester.getTopLeft(pane).dx;
+    double left(Finder finder) => tester.getTopLeft(finder).dx;
+    for (final int milliseconds in [90, 180, 270]) {
+      await tester.tap(grip);
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: milliseconds));
+      final double paneBefore = left(pane);
+      final double railBefore = left(list);
+      // Dispatch the existing action directly to hit the exact frame even when
+      // the grip is temporarily invisible between its endpoint positions.
+      tester.widget<InkWell>(grip).onTap!();
+      await tester.pump();
+      expect(left(pane), closeTo(paneBefore, 0.5));
+      expect(left(list), closeTo(railBefore, 0.5));
+      await tester.pumpAndSettle();
+      expect(left(pane), closeTo(openLeft, 0.5));
+    }
+
+    await tester.tap(grip);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    expect(left(pane), closeTo(0, 0.5));
+    expect(left(list), closeTo(0, 0.5));
+    await tester.pump();
+    await tester.tap(grip);
+    await tester.pump();
+    expect(left(pane), closeTo(openLeft, 0.5));
+    expect(left(list), closeTo(HomeView.railWidth, 0.5));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the header avatar opens Profile in the phone layout', (
