@@ -88,6 +88,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(activations, 1);
+    expect(find.text('添加 add'), findsNothing);
 
     await tester.longPress(find.byKey(second));
     await tester.pump(AppMotion.tooltipEnter);
@@ -104,7 +105,9 @@ void main() {
       int choices = 0;
       int outsideTaps = 0;
       final reduce = ValueNotifier(false);
+      final outsideFocus = FocusNode();
       addTearDown(reduce.dispose);
+      addTearDown(outsideFocus.dispose);
       const trigger = Key('menu-trigger');
       await tester.pumpWidget(
         MaterialApp(
@@ -123,20 +126,29 @@ void main() {
                 Align(
                   alignment: Alignment.bottomLeft,
                   child: TextButton(
+                    focusNode: outsideFocus,
                     onPressed: () => outsideTaps++,
                     child: const Text('outside'),
                   ),
                 ),
                 Align(
                   alignment: Alignment.topRight,
-                  child: AppMenuButton(
-                    key: trigger,
-                    icon: Icons.add_rounded,
-                    actions: [
-                      (label: 'disabled choice', onPressed: null),
-                      (label: 'enabled choice', onPressed: () => choices++),
-                      (label: 'third choice', onPressed: () => choices += 5),
-                    ],
+                  child: AppTooltipGroup(
+                    child: AppTooltip(
+                      message: '添加',
+                      child: AppMenuButton(
+                        key: trigger,
+                        icon: Icons.add_rounded,
+                        actions: [
+                          (label: 'disabled choice', onPressed: null),
+                          (label: 'enabled choice', onPressed: () => choices++),
+                          (
+                            label: 'third choice',
+                            onPressed: () => choices += 5,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -201,8 +213,23 @@ void main() {
       expect(item, findsNothing);
       expect(focus.hasFocus, isTrue);
 
-      await tester.tap(button);
+      outsideFocus.requestFocus();
+      await tester.pump();
+      final TestGesture mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final Offset center = tester.getCenter(button);
+      await mouse.moveTo(center);
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
+      expect(find.text('添加'), findsOneWidget);
+      await mouse.down(center);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(item, findsOneWidget);
+      expect(find.text('添加'), findsNothing);
       await tester.tap(find.text('outside'));
       await tester.pumpAndSettle();
       expect(outsideTaps, 0);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app.dart';
 
@@ -123,6 +124,18 @@ class AppTooltip extends StatefulWidget {
 
 class _AppTooltipState extends State<AppTooltip> {
   final _portal = OverlayPortalController();
+  bool _pointerActivation = false;
+  int _pointerGeneration = 0;
+
+  void _endPointerActivation(PointerEvent _) {
+    final int generation = _pointerGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && generation == _pointerGeneration) {
+        _pointerActivation = false;
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -174,8 +187,18 @@ class _AppTooltipState extends State<AppTooltip> {
         tooltip: widget.message,
         child: Focus(
           canRequestFocus: false,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent &&
+                (event.logicalKey == LogicalKeyboardKey.enter ||
+                    event.logicalKey == LogicalKeyboardKey.space ||
+                    event.logicalKey == LogicalKeyboardKey.escape)) {
+              group._clear();
+            }
+            return KeyEventResult.ignored;
+          },
           onFocusChange: (focused) {
             if (focused &&
+                !_pointerActivation &&
                 FocusManager.instance.highlightMode ==
                     FocusHighlightMode.traditional) {
               group._request(this);
@@ -191,7 +214,13 @@ class _AppTooltipState extends State<AppTooltip> {
             },
             onExit: (_) => group._leave(this),
             child: Listener(
-              onPointerDown: (_) => group._clear(),
+              onPointerDown: (_) {
+                _pointerActivation = true;
+                _pointerGeneration++;
+                group._clear();
+              },
+              onPointerUp: _endPointerActivation,
+              onPointerCancel: _endPointerActivation,
               child: GestureDetector(
                 supportedDevices: const {
                   PointerDeviceKind.touch,
