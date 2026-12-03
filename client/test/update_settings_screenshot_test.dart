@@ -169,13 +169,28 @@ void main() {
       (wide, 'wide'),
     ]) {
       await pump(ready, size, onInstall: () {});
-      expect(
-        find.byKey(UpdateSettingsPage.installButtonKey).hitTestable(),
-        findsOneWidget,
+      final Finder install = find.byKey(UpdateSettingsPage.installButtonKey);
+      final Finder history = find.text('更早的更新（21）');
+      final Finder log = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
       );
-      expect(find.text('更早的更新（21）').hitTestable(), findsOneWidget);
+      final Rect action = tester.getRect(install);
+      expect(install.hitTestable(), findsOneWidget);
       expect(find.text('BB 0.4.3'), findsNothing);
       await capture('update-ready-$suffix.png');
+      await tester.scrollUntilVisible(history, 180, scrollable: log);
+      expect(history.hitTestable(), findsOneWidget);
+      expect(find.text('BB 0.4.3'), findsNothing);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(find.text('BB 0.4.3'), findsOneWidget);
+      expect(tester.getRect(install), action);
+      expect(install.hitTestable(), findsOneWidget);
     }
 
     await pump(
