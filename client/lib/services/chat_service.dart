@@ -3378,10 +3378,8 @@ class ChatService {
       token: captured.token,
       mediaId: mediaId,
     );
-    if (!session.isCurrent(captured) ||
-        _mediaDenialVersions[mediaId] != requestVersion) {
-      throw unauthenticated;
-    }
+    if (!session.isCurrent(captured)) throw unauthenticated;
+    if (_mediaDenialVersions[mediaId] != requestVersion) throw staleIdentity;
     if (media.bytes.length <= _maxCachedMediaBytes) {
       _mediaCache[cacheKey] = media.bytes;
       _mediaCacheOrder.add(cacheKey);
@@ -3425,10 +3423,8 @@ class ChatService {
       token: captured.token,
       mediaId: mediaId,
     );
-    if (!session.isCurrent(captured) ||
-        _mediaDenialVersions[mediaId] != requestVersion) {
-      throw unauthenticated;
-    }
+    if (!session.isCurrent(captured)) throw unauthenticated;
+    if (_mediaDenialVersions[mediaId] != requestVersion) throw staleIdentity;
     _mediaMetadata[key] = metadata;
     _mediaMetadataOrder.add(key);
     while (_mediaMetadataOrder.length > _maxCachedMetadataEntries) {
@@ -3455,10 +3451,8 @@ class ChatService {
       mediaId: mediaId,
       variant: 'thumb',
     );
-    if (!session.isCurrent(captured) ||
-        _mediaDenialVersions[mediaId] != requestVersion) {
-      throw unauthenticated;
-    }
+    if (!session.isCurrent(captured)) throw unauthenticated;
+    if (_mediaDenialVersions[mediaId] != requestVersion) throw staleIdentity;
     if (media.bytes.length <= _maxCachedThumbnailBytes) {
       _thumbnailCache[cacheKey] = media.bytes;
       _thumbnailCacheOrder.add(cacheKey);

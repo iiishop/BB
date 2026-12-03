@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -24,6 +25,8 @@ class _FakeMediaApi extends ChatApiClient {
   int thumbCalls = 0;
   bool failThumb = false;
   int? deniedStatus;
+  Completer<void>? thumbRequested;
+  Completer<void>? thumbResponse;
 
   @override
   Future<MediaResponse> fetchMedia({
@@ -43,6 +46,8 @@ class _FakeMediaApi extends ChatApiClient {
     }
     if (variant == 'thumb') {
       thumbCalls += 1;
+      thumbRequested?.complete();
+      await thumbResponse?.future;
       if (failThumb) {
         throw const AuthFailure(
           status: 503,
@@ -208,6 +213,54 @@ void main() {
     expect(prior.invalidated, isTrue);
     expect(await open().loadListPreview(), isNotEmpty);
   });
+
+  test(
+    'a concurrent media refusal does not deny a different conversation',
+    () async {
+      final session = AuthSession()
+        ..establish(
+          token: 'token',
+          user: const AuthUser(account: '10000001', username: 'alice'),
+        );
+      final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+        ..thumbRequested = Completer<void>()
+        ..thumbResponse = Completer<void>();
+      final chat = _chat(api, session);
+      addTearDown(chat.dispose);
+      final first = ChatMediaAccess(
+        chat: chat,
+        mediaId: 'image',
+        conversation: ConversationRef.direct('10000001', '10000002'),
+      );
+      final second = ChatMediaAccess(
+        chat: chat,
+        mediaId: 'image',
+        conversation: ConversationRef.direct('10000001', '10000003'),
+      );
+      final pending = expectLater(
+        second.loadListPreview(),
+        throwsA(
+          isA<AuthFailure>().having((failure) => failure.status, 'status', 409),
+        ),
+      );
+      await api.thumbRequested!.future;
+      api.deniedStatus = 403;
+      await expectLater(
+        first.read(() => chat.fetchOriginalMedia('image')),
+        throwsA(
+          isA<AuthFailure>().having((failure) => failure.status, 'status', 403),
+        ),
+      );
+      api.deniedStatus = null;
+      api.thumbResponse!.complete();
+      await pending;
+      api.thumbRequested = null;
+      api.thumbResponse = null;
+      expect(first.invalidated, isTrue);
+      expect(second.invalidated, isFalse);
+      expect(await second.loadListPreview(), isNotEmpty);
+    },
+  );
 
   for (final missing in ['conversation', 'server', 'viewer']) {
     test(
