@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/chat_models.dart';
 import '../../services/profile_service.dart';
+import '../../services/avatar_reads.dart';
 
 /// Avatar bytes for one open conversation, shared by the AppBar and every
 /// message bubble.
@@ -30,6 +31,7 @@ class ChatAvatarController extends ChangeNotifier {
   final Map<String, bool> _loading = <String, bool>{};
   final Set<String> _failed = <String>{};
   final Map<String, Future<void>> _requests = <String, Future<void>>{};
+  final _observations = <AvatarObservation>[];
   bool _disposed = false;
 
   Uint8List? bytesFor(String account) => _bytes[account];
@@ -63,32 +65,40 @@ class ChatAvatarController extends ChangeNotifier {
       return ensureLoaded(user.account);
     }
     final String key = user.identityKey;
-    return _requests[key] ??= _request(
-      key,
-      load: () => gateway.loadDirectoryAvatar(user),
-    );
+    return _requests[key] ??= _request(key, directoryUser: user);
   }
 
-  Future<void> _request(
-    String account, {
-    Future<Uint8List> Function()? load,
-  }) async {
+  Future<void> _request(String account, {ChatUser? directoryUser}) async {
     _loading[account] = true;
     _notify();
+    final observation = profile.watchAvatar(
+      account: account,
+      directoryUser: directoryUser,
+      thumb: true,
+      changed: (bytes) {
+        if (_disposed) return;
+        final wasLoading = _loading[account] == true;
+        final previous = _bytes[account];
+        if (bytes == null) {
+          _bytes.remove(account);
+          _failed.add(account);
+        } else {
+          _bytes[account] = bytes;
+          _failed.remove(account);
+        }
+        _loading[account] = false;
+        if (wasLoading || !identical(previous, bytes)) _notify();
+      },
+    );
+    _observations.add(observation);
     try {
-      final Uint8List bytes = load == null
-          ? (await profile.loadAvatar(account: account, thumb: true)).bytes
-          : await load();
-      if (bytes.isNotEmpty) _bytes[account] = bytes;
-      _failed.remove(account);
+      await observation.settled;
     } catch (_) {
-      // Avatars are supplementary. The explicit ProfileAvatar placeholder is
-      // the terminal state for this visit; never fall back to initials and
-      // never spin forever.
-      _failed.add(account);
-    } finally {
-      _loading[account] = false;
-      _notify();
+      if (!_disposed && _loading[account] == true) {
+        _loading[account] = false;
+        _failed.add(account);
+        _notify();
+      }
     }
   }
 
@@ -101,6 +111,9 @@ class ChatAvatarController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final observation in _observations) {
+      observation.cancel();
+    }
     super.dispose();
   }
 }

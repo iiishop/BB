@@ -70,6 +70,9 @@ class FakeAuthBackend {
       <({String method, String path, String? authorization})>[];
 
   /// Every `If-None-Match` value seen on an avatar request.
+  Future<int?> Function(String account, String? ifNoneMatch)?
+  beforeAvatarResponse;
+
   final List<String?> avatarIfNoneMatch = <String?>[];
 
   /// `If-None-Match` values per avatar account, in request order.
@@ -334,6 +337,11 @@ class FakeAuthBackend {
     avatarIfNoneMatchByAccount
         .putIfAbsent(account, () => <String?>[])
         .add(ifNoneMatch);
+    final status = await beforeAvatarResponse?.call(account, ifNoneMatch);
+    if (status != null) {
+      await _write(request, status, _error('avatar_denied', '无权访问头像'));
+      return;
+    }
     final String version = avatarVersionsByAccount[account] ?? avatarVersion;
     final Uint8List bytes = avatarBytesByAccount[account] ?? avatarBytes;
     final String etag = '"$version"';

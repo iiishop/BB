@@ -10,6 +10,7 @@ import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_service.dart';
+import '../../services/avatar_reads.dart';
 import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
@@ -875,18 +876,57 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
   bool _editResetAvatar = false;
   _ProfileSubPage _page = _ProfileSubPage.details;
   int _profileLoadTicket = 0;
-  int _avatarLoadTicket = 0;
+  AvatarObservation? _avatarObservation;
+  (String, String, String)? _avatarTarget;
   int _membersLoadTicket = 0;
   @override
   void initState() {
     super.initState();
     _group = widget.initialProfile;
+    if (_group case final group?) _observeAvatar(group);
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _avatarObservation?.cancel();
+    super.dispose();
+  }
+
+  void _observeAvatar(GroupProfile group) {
+    final target = (
+      group.conversation.id,
+      group.avatarUrl,
+      group.avatarVersion,
+    );
+    if (target == _avatarTarget) return;
+    _avatarObservation?.cancel();
+    _avatarTarget = target;
+    if (group.avatarUrl.isEmpty || group.isDissolved) {
+      if (_avatar != null) setState(() => _avatar = null);
+      return;
+    }
+    final observation = widget.groups.observeGroupAvatar(
+      groupNumber: group.groupNumber,
+      conversation: group.conversation,
+      avatarUrl: group.avatarUrl,
+      thumb: true,
+      changed: (bytes) {
+        if (mounted && !identical(_avatar, bytes)) {
+          setState(() => _avatar = bytes);
+        }
+      },
+    );
+    _avatarObservation = observation;
+    unawaited(
+      observation.settled.catchError((Object _) {
+        if (identical(_avatarObservation, observation)) _avatarTarget = null;
+      }),
+    );
   }
 
   Future<void> _load() async {
     final int profileTicket = ++_profileLoadTicket;
-    final int avatarTicket = ++_avatarLoadTicket;
     setState(() {
       _loading = _group == null;
       _error = null;
@@ -909,7 +949,6 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       }
       final bool canViewMembers = loaded.role != null && !loaded.isDissolved;
       setState(() {
-        if (_group?.avatarVersion != loaded.avatarVersion) _avatar = null;
         _group = loaded;
         _viewerUserId = viewerUserId;
         _loading = false;
@@ -929,23 +968,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       if (canViewMembers) {
         unawaited(_preloadMembersSummary(loaded.conversation));
       }
-      if (loaded.avatarUrl.isNotEmpty) {
-        try {
-          final GroupAvatarImage image = await widget.groups.loadGroupAvatar(
-            groupNumber: loaded.groupNumber,
-            conversation: loaded.conversation,
-            avatarUrl: loaded.avatarUrl,
-            thumb: true,
-          );
-          if (mounted &&
-              _profileLoadTicket == profileTicket &&
-              _avatarLoadTicket == avatarTicket) {
-            setState(() => _avatar = Uint8List.fromList(image.bytes));
-          }
-        } catch (_) {
-          // Keep the existing avatar or the emblem while the image is unavailable.
-        }
-      }
+      _observeAvatar(loaded);
     } on AuthFailure catch (failure) {
       if (!mounted || _profileLoadTicket != profileTicket) {
         return;
@@ -1304,7 +1327,8 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       final bool avatarChanged = _editAvatar != null || _editResetAvatar;
       _profileLoadTicket += 1;
       if (avatarChanged) {
-        _avatarLoadTicket += 1;
+        _avatarObservation?.cancel();
+        _avatarTarget = null;
       }
       setState(() {
         _group = updated;
@@ -1317,6 +1341,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         _editResetAvatar = false;
         _page = _ProfileSubPage.details;
       });
+      _observeAvatar(updated);
       unawaited(_load());
       widget.onGroupsChanged?.call();
       _snack('已保存群资料');

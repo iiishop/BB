@@ -1,5 +1,14 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
+import 'package:bb_client/services/auth_api_client.dart';
+import 'package:bb_client/services/auth_service.dart';
+import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/avatar_cache.dart';
+import 'package:bb_client/services/profile_api_client.dart';
+import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/ui/space/space_avatars.dart';
 import 'package:bb_client/ui/space/space_page.dart';
 import 'package:bb_client/ui/space/space_people_sheets.dart';
@@ -7,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_profile_gateway.dart';
+import 'support/avatar_fixtures.dart';
 import 'support/fake_space_gateway.dart';
 import 'support/space_fixtures.dart';
 import 'support/space_test_harness.dart';
@@ -26,7 +36,78 @@ SpaceAuthor authorWithAvatar(String account, String username) => spaceAuthor(
   avatarUrl: '/avatars/$account.png',
 );
 
+class _HeldAvatarApi extends ProfileApiClient {
+  _HeldAvatarApi(Uri uri) : super(baseUri: uri);
+
+  final requests = <String?>[];
+  final response = Completer<AvatarFetch>();
+
+  @override
+  Future<AvatarFetch> fetchAvatar({
+    required String token,
+    required String account,
+    String? ifNoneMatch,
+    bool thumb = false,
+    String? avatarUrl,
+  }) {
+    requests.add(ifNoneMatch);
+    expect(thumb, isTrue);
+    return response.future;
+  }
+}
+
 void main() {
+  testWidgets(
+    'feed avatar renders before revalidation and keeps its image for 304',
+    (tester) async {
+      const account = '40000002';
+      final gateway = feedWith([
+        spacePost(postId: 'cached', author: authorWithAvatar(account, 'bob')),
+      ]);
+      final session = AuthSession()
+        ..establish(
+          token: 'token',
+          user: AuthUser(account: gateway.account, username: 'me'),
+        );
+      final uri = gateway.serverUri!;
+      final api = _HeldAvatarApi(uri);
+      final cache = AvatarCache();
+      final original = peerIdenticon;
+      await cache.write(account, original, 'cached-tag', thumb: true);
+      final profile = ProfileService(
+        api: api,
+        auth: AuthService(
+          api: AuthApiClient(baseUri: uri),
+          session: session,
+        ),
+        cache: cache,
+      );
+      await pumpSpacePage(tester, gateway: gateway, profile: profile);
+      final image = find.descendant(
+        of: find.byKey(const Key('space-post-cached')),
+        matching: find.byType(Image),
+      );
+      expect(api.requests, ['cached-tag']);
+      expect(image, findsOneWidget);
+      final before = tester.widget<Image>(image);
+      expect((before.image as MemoryImage).bytes, same(original));
+
+      api.response.complete(
+        AvatarFetch(
+          notModified: true,
+          bytes: Uint8List(0),
+          version: 'cached-tag',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Image>(image), same(before));
+
+      session.clear();
+      await tester.pump();
+      expect(image, findsNothing);
+    },
+  );
+
   testWidgets('feed avatar renders the authorized Profile bytes, once', (
     WidgetTester tester,
   ) async {

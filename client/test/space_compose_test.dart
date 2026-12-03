@@ -76,7 +76,212 @@ class ComposeHarness {
   }
 }
 
+class _GatedDraftGateway extends FakeSpaceGateway {
+  Completer<void>? readGate;
+
+  @override
+  Future<SpaceDraft> getDraft(String draftId) async {
+    await readGate?.future;
+    return super.getDraft(draftId);
+  }
+}
+
 void main() {
+  for (final (name, previouslyRead, remoteVersion) in [
+    ('reopened at the same version', true, 3),
+    ('reopened after another writer saves', true, 4),
+    ('opened with no local baseline', false, 4),
+  ]) {
+    testWidgets('editing during reconciliation: $name', (tester) async {
+      const id = 'draft-1';
+      final image = spaceImage();
+      final gateway = _GatedDraftGateway()
+        ..drafts[id] = spaceDraft(
+          draftId: id,
+          version: 3,
+          text: 'old text',
+          images: [image],
+        );
+      final page = ComposeHarness(gateway);
+      final field = find.byKey(SpaceComposePage.textKey);
+      final publish = find.byKey(SpaceComposePage.publishKey);
+      if (previouslyRead) {
+        await page.pump(tester, draftId: id);
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+        expect(page.store.draft(id)?.dirty, isFalse);
+        expect(page.store.draft(id)?.version, 3);
+      }
+
+      final remoteText = remoteVersion == 3 ? 'old text' : 'other writer';
+      gateway.drafts[id] = spaceDraft(
+        draftId: id,
+        version: remoteVersion,
+        text: remoteText,
+        images: [image],
+      );
+      final gate = Completer<void>();
+      gateway.readGate = gate;
+      await page.pump(tester, draftId: id);
+      await tester.enterText(field, 'local edit');
+      await tester.pump(const Duration(seconds: 2));
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+      expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      if (remoteVersion == 3) {
+        expect(gateway.updateOperationIds, hasLength(1));
+        expect(gateway.drafts[id]!.text, 'local edit');
+        expect(gateway.drafts[id]!.images.single.imageId, image.imageId);
+        expect(find.text('已保存到服务器'), findsOneWidget);
+        return;
+      }
+      expect(gateway.drafts[id]!.text, 'other writer');
+      expect(gateway.drafts[id]!.version, 4);
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(tester.widget<TextField>(field).controller!.text, 'local edit');
+      expect(find.byKey(SpaceComposePage.conflictKey), findsOneWidget);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+      expect(page.store.draft(id)?.version, previouslyRead ? 3 : null);
+
+      // A second open may not silently make the conflicting version writable.
+      await tester.tap(find.byKey(SpaceComposePage.closeKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open-compose'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.widget<TextField>(field).controller!.text, 'local edit');
+      expect(gateway.updateOperationIds, isEmpty);
+
+      gateway.failNext('get_draft', upstreamTimeout);
+      await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
+      await tester.pumpAndSettle();
+      await page.type(tester, 'local edit after the reload timed out');
+      expect(gateway.drafts[id]!.text, 'other writer');
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(find.byKey(SpaceComposePage.conflictKey), findsOneWidget);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+
+      await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, 'other writer');
+      expect(gateway.updateOperationIds, isEmpty);
+      await page.type(tester, 'edit after reviewing the server copy');
+      expect(gateway.drafts[id]!.text, 'edit after reviewing the server copy');
+      expect(gateway.updateOperationIds, hasLength(1));
+    });
+  }
+
+  for (final advanced in [false, true]) {
+    testWidgets(
+      'new draft uses the creation receipt while its read waits (advanced=$advanced)',
+      (tester) async {
+        final gate = Completer<void>();
+        final gateway = _GatedDraftGateway()..readGate = gate;
+        final page = ComposeHarness(gateway);
+        await page.pump(tester);
+        final id = gateway.drafts.keys.single;
+        final field = find.byKey(SpaceComposePage.textKey);
+        await tester.enterText(field, 'first local input');
+        if (advanced) {
+          gateway.drafts[id] = spaceDraft(
+            draftId: id,
+            version: 2,
+            text: 'other writer',
+          );
+        }
+        expect(gateway.updateOperationIds, isEmpty);
+
+        gate.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'first local input',
+        );
+        expect(
+          gateway.drafts[id]!.text,
+          advanced ? 'other writer' : 'first local input',
+        );
+        expect(gateway.updateOperationIds, hasLength(advanced ? 0 : 1));
+        expect(
+          find.byKey(SpaceComposePage.conflictKey),
+          advanced ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
+
+  for (final timesOut in [false, true]) {
+    testWidgets(
+      'reopen restores unpublished input while draft read waits (timeout=$timesOut)',
+      (tester) async {
+        final gateway = _GatedDraftGateway()
+          ..drafts['draft-1'] = spaceDraft(
+            draftId: 'draft-1',
+            version: 3,
+            text: '服务端',
+          );
+        final harness = ComposeHarness(gateway);
+        await harness.pump(tester, draftId: 'draft-1');
+        await tester.enterText(
+          find.byKey(SpaceComposePage.textKey),
+          '本机尚未提交的输入',
+        );
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+        expect(gateway.drafts['draft-1']!.text, '服务端');
+
+        final gate = Completer<void>();
+        gateway.readGate = gate;
+        await harness.pump(tester, draftId: 'draft-1');
+        final field = find.byKey(SpaceComposePage.textKey);
+        final publish = find.byKey(SpaceComposePage.publishKey);
+        expect(tester.widget<TextField>(field).controller!.text, '本机尚未提交的输入');
+        expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+        expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+        expect(find.text('已保存到服务器'), findsNothing);
+
+        await tester.enterText(field, '对账期间追加的输入');
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(gateway.updateOperationIds, isEmpty);
+        expect(gateway.publishOperationIds, isEmpty);
+        expect(gateway.drafts['draft-1']!.version, 3);
+        expect(
+          SpaceLocalStore(scopeKey: gateway.scopeKey).draft('draft-1'),
+          isNull,
+        );
+
+        if (timesOut) {
+          gate.completeError(upstreamTimeout);
+        } else {
+          gate.complete();
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, '对账期间追加的输入');
+        expect(find.text('已保存到服务器'), findsNothing);
+        expect(
+          tester.widget<FilledButton>(publish).onPressed == null,
+          timesOut,
+        );
+        if (timesOut) {
+          expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+        } else {
+          expect(find.byKey(SpaceComposePage.discardKey), findsOneWidget);
+        }
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets('draft autosaves, images reorder and publish returns a post id', (
     WidgetTester tester,
   ) async {
@@ -468,6 +673,120 @@ void main() {
     expect(gateway.posts[harness.popped]!.reference!.postId, 'post-source');
   });
 
+  for (final afterReceipt in [false, true]) {
+    testWidgets(
+      'image retry preserves draft conflict (afterReceipt=$afterReceipt)',
+      (tester) async {
+        const id = 'draft-1';
+        final gateway = FakeSpaceGateway()
+          ..drafts[id] = spaceDraft(draftId: id, version: 3, text: 'previous');
+        final page = ComposeHarness(gateway);
+        final field = find.byKey(SpaceComposePage.textKey);
+        final conflict = find.byKey(SpaceComposePage.conflictKey);
+        final addImage = find.byKey(SpaceComposePage.addImageKey);
+        final retry = find.byKey(const Key('space-compose-retry-retry.png'));
+        await page.pump(tester, draftId: id);
+        await tester.enterText(field, 'unsaved local text');
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+
+        gateway.drafts[id] = spaceDraft(
+          draftId: id,
+          version: 4,
+          text: 'other writer',
+        );
+        await page.pump(
+          tester,
+          draftId: id,
+          picker: () async =>
+              PickedSpaceImage(bytes: spaceTinyPng, filename: 'retry.png'),
+        );
+        expect(conflict, findsOneWidget);
+        expect(gateway.updateOperationIds, isEmpty);
+
+        if (afterReceipt) {
+          gateway.addImageCommitted = Completer<SpaceOperation>();
+          gateway.addImageGate = Completer<void>();
+          await tester.tap(addImage);
+          await tester.pump();
+          expect(gateway.addImageCommitted!.isCompleted, isTrue);
+          gateway.failNext('get_draft', upstreamUnavailable);
+          gateway.addImageGate!.complete();
+          await tester.pumpAndSettle();
+
+          // A failed confirmation retry must keep the same conflict and offer
+          // another read without resending the already committed upload.
+          expect(conflict, findsOneWidget);
+          gateway.failNext('get_draft', upstreamUnavailable);
+          await tester.ensureVisible(retry);
+          await tester.tap(retry);
+          await tester.pumpAndSettle();
+        } else {
+          gateway.failNext('add_image', upstreamUnavailable);
+          await tester.tap(addImage);
+          await tester.pumpAndSettle();
+        }
+        expect(retry, findsOneWidget);
+        expect(conflict, findsOneWidget);
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'unsaved local text',
+        );
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(SpaceComposePage.publishKey))
+              .onPressed,
+          isNull,
+        );
+        expect(gateway.updateOperationIds, isEmpty);
+
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+
+        expect(gateway.drafts[id]!.text, 'other writer');
+        expect(gateway.updateOperationIds, isEmpty);
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'unsaved local text',
+        );
+        expect(conflict, findsOneWidget);
+        expect(find.text('草稿已在别处更新；本机输入已保留，不会被覆盖'), findsOneWidget);
+        expect(retry, findsNothing);
+        expect(gateway.addImageOperationIds, hasLength(afterReceipt ? 1 : 2));
+        expect(gateway.drafts[id]!.images.single.filename, 'retry.png');
+        expect(gateway.drafts[id]!.version, 5);
+        expect(page.store.draft(id)?.version, 3);
+
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open-compose'));
+        await tester.pumpAndSettle();
+        expect(conflict, findsOneWidget);
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'unsaved local text',
+        );
+        expect(gateway.updateOperationIds, isEmpty);
+
+        await tester.ensureVisible(
+          find.byKey(SpaceComposePage.reloadServerKey),
+        );
+        await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'other writer',
+        );
+        expect(conflict, findsNothing);
+        await page.type(tester, 'intentionally edited after reload');
+        expect(gateway.drafts[id]!.text, 'intentionally edited after reload');
+      },
+    );
+  }
+
   testWidgets('upload failure blocks publishing until retry succeeds', (
     WidgetTester tester,
   ) async {
@@ -478,6 +797,8 @@ void main() {
       picker: () async =>
           PickedSpaceImage(bytes: spaceTinyPng, filename: 'retry.png'),
     );
+    final field = find.byKey(SpaceComposePage.textKey);
+    await tester.enterText(field, 'ordinary draft edit');
     gateway.failNext('add_image', upstreamUnavailable);
     await tester.tap(find.byKey(SpaceComposePage.addImageKey));
     await tester.pumpAndSettle();
@@ -491,7 +812,14 @@ void main() {
 
     await tester.tap(find.byKey(const Key('space-compose-retry-retry.png')));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(find.text('上传失败'), findsNothing);
+    expect(find.byKey(SpaceComposePage.conflictKey), findsNothing);
+    final draft = gateway.drafts.values.single;
+    expect(draft.text, 'ordinary draft edit');
+    expect(draft.images.single.filename, 'retry.png');
+    expect(gateway.updateOperationIds, hasLength(1));
     expect(gateway.addImageOperationIds.length, 2);
     expect(
       gateway.addImageOperationIds.first,

@@ -151,6 +151,7 @@ class AvatarFace extends StatelessWidget {
                 data,
                 fit: BoxFit.cover,
                 filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
                 errorBuilder: (context, error, stack) => initials != null
                     ? _placeholder(context)
                     : ColoredBox(

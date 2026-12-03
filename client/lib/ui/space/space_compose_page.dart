@@ -74,14 +74,12 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       picker: widget.picker ?? defaultSpaceImagePicker,
     );
     _compose.addListener(_onChanged);
-    _compose.text.addListener(_compose.onTextChanged);
     unawaited(_compose.start());
   }
 
   @override
   void dispose() {
     _compose.removeListener(_onChanged);
-    _compose.text.removeListener(_compose.onTextChanged);
     _compose.dispose();
     super.dispose();
   }
@@ -314,6 +312,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
     return TextField(
       key: SpaceComposePage.textKey,
       controller: _compose.text,
+      onChanged: (_) => _compose.onTextChanged(),
       maxLines: null,
       minLines: 6,
       maxLength: 20000,

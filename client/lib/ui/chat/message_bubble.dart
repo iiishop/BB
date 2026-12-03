@@ -15,9 +15,11 @@ import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
+import '../../services/conversation_access.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_avatars.dart';
 import '../media/photo_format.dart';
+import '../media/thumbnail_image.dart';
 import 'chat_format.dart';
 import 'chat_markdown.dart';
 import 'chat_reply_helpers.dart';
@@ -128,6 +130,8 @@ class MessageBubble extends StatelessWidget {
     this.highlightKind,
     this.composingReplyTarget = false,
     this.localMediaPreview,
+    this.mediaConversation,
+    this.mediaAccess,
     this.busy = false,
     this.sendState,
     this.onRetry,
@@ -147,6 +151,8 @@ class MessageBubble extends StatelessWidget {
   final String? senderAvatarKey;
   final String peerUsername;
   final ChatService chat;
+  final ConversationRef? mediaConversation;
+  final ConversationAccessController? mediaAccess;
 
   /// One request per account per chat visit, shared with the AppBar.
   final ChatAvatarController avatars;
@@ -331,6 +337,8 @@ class MessageBubble extends StatelessWidget {
             if (message.kind == ChatMessageKind.attachment)
               _AttachmentCard(
                 message: message,
+                conversation: mediaConversation ?? message.conversation,
+                access: mediaAccess,
                 chat: chat,
                 mine: mine,
                 busy: busy,
@@ -544,6 +552,8 @@ class MessageBubble extends StatelessWidget {
               key: originKeyFor?.call(message, index),
               child: _BodyPhoto(
                 chat: chat,
+                conversation: mediaConversation ?? message.conversation,
+                access: mediaAccess,
                 mediaId: part.mediaId,
                 localBytes: localMediaPreview?.call(part.mediaId),
                 maxWidth: maxWidth,
@@ -731,6 +741,8 @@ class MessageBubble extends StatelessWidget {
         key: originKeyFor?.call(message, index),
         child: _BodyPhoto(
           chat: chat,
+          conversation: mediaConversation ?? message.conversation,
+          access: mediaAccess,
           mediaId: part.mediaId,
           localBytes: localMediaPreview?.call(part.mediaId),
           maxWidth: 220,
@@ -1757,6 +1769,8 @@ class _StatusSlot extends StatelessWidget {
 class _AttachmentCard extends StatelessWidget {
   const _AttachmentCard({
     required this.message,
+    required this.conversation,
+    required this.access,
     required this.chat,
     required this.mine,
     required this.busy,
@@ -1772,6 +1786,8 @@ class _AttachmentCard extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final ConversationRef? conversation;
+  final ConversationAccessController? access;
   final ChatService chat;
   final bool mine;
   final bool busy;
@@ -1819,6 +1835,8 @@ class _AttachmentCard extends StatelessWidget {
                         if (attachment.coverMediaId != null)
                           _MediaImage(
                             chat: chat,
+                            conversation: conversation,
+                            access: access,
                             mediaId: attachment.coverMediaId!,
                             localBytes: localMediaPreview?.call(
                               attachment.coverMediaId!,
@@ -2006,19 +2024,81 @@ class _TinyAction extends StatelessWidget {
   }
 }
 
-/// Lazily fetches an authorized media image from the client service.
-class _MediaImage extends StatefulWidget {
-  const _MediaImage({
+abstract class _ChatImage extends StatefulWidget {
+  const _ChatImage({
     required this.chat,
+    required this.conversation,
+    required this.access,
     required this.mediaId,
     this.localBytes,
+  });
+
+  final ChatService chat;
+  final ConversationRef? conversation;
+  final ConversationAccessController? access;
+  final String mediaId;
+  final Uint8List? localBytes;
+}
+
+abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
+  late ChatMediaAccess _access;
+  Future<Uint8List>? _preview;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mediaId != widget.mediaId ||
+        oldWidget.chat != widget.chat ||
+        oldWidget.conversation != widget.conversation ||
+        oldWidget.access != widget.access) {
+      _access.removeListener(_onAccessChanged);
+      _bind();
+    } else if (oldWidget.localBytes != widget.localBytes) {
+      _preview = null;
+    }
+  }
+
+  void _bind() {
+    _preview = null;
+    _access = ChatMediaAccess(
+      chat: widget.chat,
+      mediaId: widget.mediaId,
+      conversation: widget.conversation,
+      access: widget.access,
+    )..addListener(_onAccessChanged);
+  }
+
+  void _onAccessChanged() {
+    if (mounted && _access.invalidated) setState(() {});
+  }
+
+  Future<Uint8List> _previewFuture() => _preview ??= _access.loadListPreview();
+
+  @override
+  void dispose() {
+    _access.removeListener(_onAccessChanged);
+    super.dispose();
+  }
+}
+
+/// Lazily fetches an authorized media image from the client service.
+class _MediaImage extends _ChatImage {
+  const _MediaImage({
+    required super.chat,
+    required super.conversation,
+    required super.access,
+    required super.mediaId,
+    super.localBytes,
     this.width,
     this.height,
   });
 
-  final ChatService chat;
-  final String mediaId;
-  final Uint8List? localBytes;
   final double? width;
   final double? height;
 
@@ -2026,39 +2106,20 @@ class _MediaImage extends StatefulWidget {
   State<_MediaImage> createState() => _MediaImageState();
 }
 
-class _MediaImageState extends State<_MediaImage> {
-  /// One request per media id.
-  ///
-  /// Creating this future inside `build` re-fetched every visible image on any
-  /// ancestor setState — presence ticks, the 3s poll, avatar arrival — which is
-  /// what made opening a conversation with photos feel like it loaded
-  /// everything at once.
-  Future<Uint8List>? _preview;
-
-  /// Lazily created, and never when a local preview already covers the bubble:
-  /// an unused error future would otherwise surface as an unhandled async error.
-  ///
-  /// `Future.sync` so a loader that throws before returning a future (a fake, or
-  /// a synchronous validation failure) still arrives as a failed future the
-  /// builder can render instead of exploding during build.
-  Future<Uint8List> _previewFuture() => _preview ??= Future<Uint8List>.sync(
-    () => widget.chat.loadListPreview(widget.mediaId),
-  );
-
-  @override
-  void didUpdateWidget(covariant _MediaImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mediaId != widget.mediaId) {
-      _preview = null;
-    }
-  }
-
+class _MediaImageState extends _ChatImageState<_MediaImage> {
   @override
   Widget build(BuildContext context) {
+    if (_access.invalidated) {
+      return _placeholder(
+        widget.width ?? 220,
+        widget.height ?? 120,
+        Icons.image_not_supported_outlined,
+      );
+    }
     final Uint8List? local = widget.localBytes;
     if (local != null && local.isNotEmpty) {
-      return Image.memory(
-        local,
+      return Image(
+        image: thumbnailImage(context, local, width: widget.width ?? 220),
         width: widget.width,
         height: widget.height,
         fit: widget.height == null ? BoxFit.contain : BoxFit.cover,
@@ -2073,13 +2134,14 @@ class _MediaImageState extends State<_MediaImage> {
       );
     }
     return FutureBuilder<Uint8List>(
+      key: ObjectKey(_access),
       future: _previewFuture(),
       builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
         final double w = widget.width ?? 220;
         final double h = widget.height ?? 120;
         if (snapshot.hasData) {
-          return Image.memory(
-            snapshot.data!,
+          return Image(
+            image: thumbnailImage(context, snapshot.data!, width: w),
             width: w,
             height: widget.height,
             fit: widget.height == null ? BoxFit.contain : BoxFit.cover,
@@ -2325,19 +2387,18 @@ int _u32(Uint8List bytes, int offset) =>
     bytes[offset + 3];
 
 /// A body photo: original ratio, rounded on the photo itself, no bubble fill.
-class _BodyPhoto extends StatefulWidget {
+class _BodyPhoto extends _ChatImage {
   const _BodyPhoto({
-    required this.chat,
-    required this.mediaId,
+    required super.chat,
+    required super.conversation,
+    required super.access,
+    required super.mediaId,
     required this.maxWidth,
-    this.localBytes,
+    super.localBytes,
     this.animateResize = false,
   });
 
-  final ChatService chat;
-  final String mediaId;
   final double maxWidth;
-  final Uint8List? localBytes;
 
   /// True for a full-bleed transcript photo; false inside a text bubble, where
   /// an intrinsic-width parent cannot measure an animated size.
@@ -2351,51 +2412,23 @@ class _BodyPhoto extends StatefulWidget {
   State<_BodyPhoto> createState() => _BodyPhotoState();
 }
 
-class _BodyPhotoState extends State<_BodyPhoto> {
-  /// One request per media id per occurrence, exactly like the old thumbnail
-  /// tile: ancestor rebuilds (presence ticks, polls, avatars) must not refetch.
-  Future<Uint8List>? _bytes;
-
-  @override
-  void initState() {
-    super.initState();
-    _bytes = _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant _BodyPhoto oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mediaId != widget.mediaId) {
-      _bytes = _load();
-    }
-  }
-
-  Future<Uint8List> _load() {
-    final Uint8List? local = widget.localBytes;
-    if (local != null && local.isNotEmpty) {
-      _BodyPhoto._ratios.putIfAbsent(
-        widget.mediaId,
-        () => imageAspectRatioOf(local),
-      );
-      return Future<Uint8List>.value(local);
-    }
-    return Future<Uint8List>.sync(() async {
-      final Uint8List bytes = await widget.chat.loadListPreview(widget.mediaId);
-      _BodyPhoto._ratios.putIfAbsent(
-        widget.mediaId,
-        () => imageAspectRatioOf(bytes),
-      );
-      return bytes;
-    });
-  }
-
+class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
   @override
   Widget build(BuildContext context) {
     final bool reducedMotion = AppMotion.isReduced(context);
+    final invalidated = _access.invalidated;
+    final local = invalidated ? null : widget.localBytes;
     return FutureBuilder<Uint8List>(
-      future: _bytes,
+      key: ObjectKey(_access),
+      future: invalidated || (local?.isNotEmpty ?? false)
+          ? null
+          : _previewFuture(),
       builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
-        final Uint8List? bytes = snapshot.hasData ? snapshot.data : null;
+        final Uint8List? bytes = invalidated
+            ? null
+            : (local?.isNotEmpty ?? false)
+            ? local
+            : snapshot.data;
         final double ratio = bytes == null
             ? (_BodyPhoto._ratios[widget.mediaId] ?? 4 / 3)
             : _BodyPhoto._ratios.putIfAbsent(
@@ -2408,8 +2441,13 @@ class _BodyPhotoState extends State<_BodyPhoto> {
         if (bytes != null) {
           content = ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: Image.memory(
-              bytes,
+            child: Image(
+              image: thumbnailImage(
+                context,
+                bytes,
+                width: width,
+                height: height,
+              ),
               width: width,
               height: height,
               fit: BoxFit.cover,
@@ -2423,7 +2461,7 @@ class _BodyPhotoState extends State<_BodyPhoto> {
                       ),
             ),
           );
-        } else if (snapshot.hasError) {
+        } else if (invalidated || snapshot.hasError) {
           content = _photoPlaceholder(
             width,
             height,

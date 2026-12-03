@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
@@ -45,6 +47,7 @@ Future<void> pumpChat(
   WidgetTester tester,
   FakeChatService chat, {
   void Function(List<ChatMessage> messages)? onMessages,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -60,10 +63,126 @@ Future<void> pumpChat(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    for (int frame = 0; frame < 20; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+}
+
+class _BlockedTimeSeedChat extends FakeChatService {
+  _BlockedTimeSeedChat(this.boundary)
+    : super(
+        self: _self,
+        users: const [_bob],
+        conversations: {_bob.account: thousandMessages()},
+        pageSize: 100,
+      );
+
+  final int boundary;
+  final seedReleased = Completer<void>();
+  final seedRequested = Completer<void>();
+
+  @override
+  Future<MessagePage> loadConversation({
+    required String peerAccount,
+    int? afterPosition,
+    int? beforePosition,
+    int limit = 50,
+  }) async {
+    if (beforePosition == boundary && !seedRequested.isCompleted) {
+      seedRequested.complete();
+      await seedReleased.future;
+    }
+    return super.loadConversation(
+      peerAccount: peerAccount,
+      afterPosition: afterPosition,
+      beforePosition: beforePosition,
+      limit: limit,
+    );
+  }
 }
 
 void main() {
+  for (final status in [null, 403, 504]) {
+    testWidgets(
+      'latest authorized page renders with time seed held (status=$status)',
+      (tester) async {
+        final chat = _BlockedTimeSeedChat(901);
+        List<ChatMessage> shown = [];
+        await pumpChat(
+          tester,
+          chat,
+          onMessages: (messages) => shown = messages,
+          settle: false,
+        );
+        expect(chat.seedRequested.isCompleted, isTrue);
+        expect(find.text('m1000'), findsOneWidget);
+        final positions = List.generate(100, (index) => 901 + index);
+        expect(shown.map((message) => message.position), positions);
+        final alreadyViewed = chat.viewedMessageIds.toSet();
+        expect(alreadyViewed, isNotEmpty);
+        expect(alreadyViewed, isNot(contains('m889')));
+
+        if (status == null) {
+          chat.seedReleased.complete();
+        } else {
+          chat.seedReleased.completeError(
+            AuthFailure(
+              status: status,
+              code: 'seed_failed',
+              message: 'seed failed',
+            ),
+          );
+        }
+        await tester.pumpAndSettle();
+        final list = tester.widget<ListView>(find.byKey(ChatPage.listKey));
+        final rows =
+            (list.childrenDelegate as SliverChildListDelegate).children;
+        final seedLabel = const ValueKey('chat-time-column-m910@910');
+        expect(rows.any((row) => row.key == seedLabel), status == null);
+        expect(shown.map((message) => message.position), positions);
+        expect(chat.viewedMessageIds, unorderedEquals(alreadyViewed));
+        expect(find.text('m1000'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('an older page appears while its own time seed is held', (
+    tester,
+  ) async {
+    final chat = _BlockedTimeSeedChat(801);
+    await pumpChat(tester, chat);
+    final list = find.byKey(ChatPage.listKey);
+    final controller = tester.widget<ListView>(list).controller!;
+    controller.jumpTo(1);
+    await tester.pumpAndSettle();
+    expect(chat.seedRequested.isCompleted, isTrue);
+    List<Key?> rows() =>
+        (tester.widget<ListView>(list).childrenDelegate
+                as SliverChildListDelegate)
+            .children
+            .map((row) => row.key)
+            .toList();
+    final keys = rows();
+    expect(
+      keys,
+      containsAllInOrder([
+        const ValueKey('chat-column-m801@801'),
+        const ValueKey('chat-column-m900@900'),
+        const ValueKey('chat-column-m901@901'),
+        const ValueKey('chat-column-m1000@1000'),
+      ]),
+    );
+    expect(chat.viewedMessageIds, isNot(contains('m790')));
+    chat.seedReleased.complete();
+    await tester.pumpAndSettle();
+    expect(rows(), contains(const ValueKey('chat-time-column-m811@811')));
+    expect(chat.viewedMessageIds, isNot(contains('m790')));
+  });
+
   testWidgets(
     'time labels keep their message IDs across a shifted first page',
     (WidgetTester tester) async {

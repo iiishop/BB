@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../models/profile_models.dart';
+import '../../services/avatar_reads.dart';
 import '../../services/profile_service.dart';
 
 /// Avatar bytes for one Space page, loaded through the existing authorized
@@ -25,6 +25,8 @@ class SpaceAvatarStore extends ChangeNotifier {
   final Map<String, Uint8List> _bytes = <String, Uint8List>{};
   final Set<String> _failed = <String>{};
   final Map<String, Future<void>> _requests = <String, Future<void>>{};
+  final _observations = <String, AvatarObservation>{};
+  int _generation = 0;
   bool _disposed = false;
 
   Uint8List? bytesFor(String account) => _bytes[account];
@@ -40,9 +42,11 @@ class SpaceAvatarStore extends ChangeNotifier {
     if (account.isEmpty) {
       return Future<void>.value();
     }
-    return _requests[account] ??= Future<void>.microtask(
-      () => _request(account),
-    );
+    final generation = _generation;
+    return _requests[account] ??= Future<void>.microtask(() async {
+      if (_disposed || _generation != generation) return;
+      await _request(account, generation);
+    });
   }
 
   /// Drops every per-visit result so the next build revalidates each author
@@ -53,43 +57,67 @@ class SpaceAvatarStore extends ChangeNotifier {
   /// changed their avatar while this page stayed open. Revalidation is cheap —
   /// [ProfileGateway.loadAvatar] sends `If-None-Match`, so an unchanged avatar
   /// costs a 304 and keeps the cached bytes.
-  void reset() {
+  void reset({bool keepVisible = false}) {
     if (_bytes.isEmpty && _failed.isEmpty && _requests.isEmpty) {
       return;
     }
-    _bytes.clear();
+    if (keepVisible) {
+      _generation++;
+    } else {
+      _cancelObservations();
+      _bytes.clear();
+    }
     _failed.clear();
     _requests.clear();
-    if (!_disposed) {
-      notifyListeners();
-    }
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> _request(String account) async {
-    try {
-      final AvatarImage image = await profile.loadAvatar(
-        account: account,
-        thumb: true,
-      );
-      if (image.bytes.isEmpty) {
-        _failed.add(account);
-      } else {
-        _bytes[account] = image.bytes;
-        _failed.remove(account);
-      }
-    } catch (_) {
-      // Avatars are supplementary. Keep the deterministic initials instead of
-      // spinning or retrying every frame.
-      _failed.add(account);
+  void _cancelObservations() {
+    _generation++;
+    for (final observation in _observations.values) {
+      observation.cancel();
     }
-    if (!_disposed) {
-      notifyListeners();
+    _observations.clear();
+  }
+
+  Future<void> _request(String account, int generation) async {
+    _observations[account]?.cancel();
+    final observation = profile.watchAvatar(
+      account: account,
+      thumb: true,
+      changed: (bytes) {
+        if (_disposed) return;
+        final previous = _bytes[account];
+        final wasFailed = _failed.contains(account);
+        if (bytes == null) {
+          _bytes.remove(account);
+          _failed.add(account);
+        } else {
+          _bytes[account] = bytes;
+          _failed.remove(account);
+        }
+        if (!identical(previous, bytes) || wasFailed != (bytes == null)) {
+          notifyListeners();
+        }
+      },
+    );
+    _observations[account] = observation;
+    try {
+      await observation.settled;
+    } catch (_) {
+      if (!_disposed &&
+          generation == _generation &&
+          !_bytes.containsKey(account) &&
+          _failed.add(account)) {
+        notifyListeners();
+      }
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _cancelObservations();
     super.dispose();
   }
 }

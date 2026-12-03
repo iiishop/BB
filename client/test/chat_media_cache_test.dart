@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -8,10 +9,12 @@ import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
+import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/media_disk_cache.dart';
 import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/ui/chat/chat_photo_source.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:bb_client/ui/media/photo_page.dart';
 
 class _FakeMediaApi extends ChatApiClient {
   _FakeMediaApi(Uri base) : super(baseUri: base);
@@ -21,6 +24,9 @@ class _FakeMediaApi extends ChatApiClient {
   int originalCalls = 0;
   int thumbCalls = 0;
   bool failThumb = false;
+  int? deniedStatus;
+  Completer<void>? thumbRequested;
+  Completer<void>? thumbResponse;
 
   @override
   Future<MediaResponse> fetchMedia({
@@ -31,8 +37,17 @@ class _FakeMediaApi extends ChatApiClient {
     void Function(int received, int? total)? onProgress,
   }) async {
     variants.add(variant);
+    if (deniedStatus case final status?) {
+      throw AuthFailure(
+        status: status,
+        code: 'media_denied',
+        message: 'media denied',
+      );
+    }
     if (variant == 'thumb') {
       thumbCalls += 1;
+      thumbRequested?.complete();
+      await thumbResponse?.future;
       if (failThumb) {
         throw const AuthFailure(
           status: 503,
@@ -103,6 +118,150 @@ class _ObservedDisk extends MediaDiskCache {
 }
 
 void main() {
+  for (final status in [401, 403, 404]) {
+    test(
+      'Chat cache-only read and authority withdrawal on HTTP $status',
+      () async {
+        final root = await Directory.systemTemp.createTemp('bb-chat-photo-');
+        addTearDown(() => root.delete(recursive: true));
+        final disk = MediaDiskCache(directory: root);
+        final session = AuthSession()
+          ..establish(
+            token: 'token',
+            user: const AuthUser(account: '10000001', username: 'alice'),
+          );
+        final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+          ..failThumb = true;
+        final chat = _chat(api, session);
+        addTearDown(chat.dispose);
+        final conversation = ConversationRef.direct('10000001', '10000002');
+        final message = ChatMessage(
+          id: 'photo',
+          position: 1,
+          createdAt: DateTime.utc(2026),
+          conversation: conversation,
+          kind: ChatMessageKind.body,
+          parts: const [ImagePart('photo')],
+        );
+        final source = ChatPhotoSource(
+          item: ChatMediaItem(
+            message: message,
+            kind: ChatMediaKind.image,
+            mediaId: 'photo',
+            senderLabel: 'bob',
+          ),
+          chat: chat,
+          disk: disk,
+        );
+        addTearDown(source.dispose);
+        final page = PhotoPageController(source: source);
+        addTearDown(page.dispose);
+        final access = ChatMediaAccess(
+          chat: chat,
+          mediaId: 'photo',
+          conversation: conversation,
+          disk: disk,
+        );
+        final original = Uint8List.fromList([9, 8, 7]);
+        await disk.write(source.diskKey!, original);
+        expect(await access.loadListPreview(), original);
+        await page.start();
+        expect(page.bytes, original);
+        expect(page.phase, PhotoPhase.ready);
+        expect(api.metadataCalls, isEmpty);
+        expect(api.variants, isEmpty);
+
+        api.deniedStatus = status;
+        await page.loadOriginal();
+        expect(page.bytes, isNull);
+        expect(page.phase, PhotoPhase.failed);
+        expect(await disk.read(source.diskKey!), isNull);
+        await expectLater(
+          access.loadListPreview(),
+          throwsA(isA<AuthFailure>()),
+        );
+        expect(api.variants, [null]);
+      },
+    );
+  }
+
+  test('a media denial from an earlier group membership cannot block re-authorized reads', () async {
+    final session = AuthSession()
+      ..establish(
+        token: 'token',
+        user: const AuthUser(account: '10000001', username: 'alice'),
+      );
+    final api = _FakeMediaApi(Uri.parse('https://bb.test'))..deniedStatus = 403;
+    final chat = _chat(api, session);
+    addTearDown(chat.dispose);
+    final access = ConversationAccessController();
+    final conversation = ConversationRef.group('group:${'a' * 32}');
+    ChatMediaAccess open() => ChatMediaAccess(
+      chat: chat,
+      access: access,
+      conversation: conversation,
+      mediaId: 'image',
+    );
+    access.grant('10000001', conversation.id, membershipRevision: 1);
+    final prior = open();
+    await expectLater(prior.loadListPreview(), throwsA(isA<AuthFailure>()));
+    expect(open().invalidated, isTrue);
+
+    await access.revoke('10000001', conversation.id, membershipRevision: 2);
+    access.grant('10000001', conversation.id, membershipRevision: 3);
+    api.deniedStatus = null;
+    expect(prior.invalidated, isTrue);
+    expect(await open().loadListPreview(), isNotEmpty);
+  });
+
+  test(
+    'a concurrent media refusal does not deny a different conversation',
+    () async {
+      final session = AuthSession()
+        ..establish(
+          token: 'token',
+          user: const AuthUser(account: '10000001', username: 'alice'),
+        );
+      final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+        ..thumbRequested = Completer<void>()
+        ..thumbResponse = Completer<void>();
+      final chat = _chat(api, session);
+      addTearDown(chat.dispose);
+      final first = ChatMediaAccess(
+        chat: chat,
+        mediaId: 'image',
+        conversation: ConversationRef.direct('10000001', '10000002'),
+      );
+      final second = ChatMediaAccess(
+        chat: chat,
+        mediaId: 'image',
+        conversation: ConversationRef.direct('10000001', '10000003'),
+      );
+      final pending = expectLater(
+        second.loadListPreview(),
+        throwsA(
+          isA<AuthFailure>().having((failure) => failure.status, 'status', 409),
+        ),
+      );
+      await api.thumbRequested!.future;
+      api.deniedStatus = 403;
+      await expectLater(
+        first.read(() => chat.fetchOriginalMedia('image')),
+        throwsA(
+          isA<AuthFailure>().having((failure) => failure.status, 'status', 403),
+        ),
+      );
+      api.deniedStatus = null;
+      api.thumbResponse!.complete();
+      await pending;
+      api.thumbRequested = null;
+      api.thumbResponse = null;
+      expect(first.invalidated, isTrue);
+      expect(second.invalidated, isFalse);
+      expect(await second.loadListPreview(), isNotEmpty);
+    },
+  );
+
   for (final missing in ['conversation', 'server', 'viewer']) {
     test(
       'photo source skips disk reads and writes without a $missing',

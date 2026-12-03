@@ -19,6 +19,7 @@ import '../../models/mention_models.dart';
 import '../../services/client_identity.dart';
 import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
+import '../../services/avatar_reads.dart';
 import '../../services/conversation_access.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
@@ -302,7 +303,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     r'\r\n|[\r\n\u000B\u000C\u001C-\u001E\u0085\u2028\u2029]',
   );
   StreamSubscription<GroupProfile>? _groupUpdatesSub;
-  int _groupAvatarTicket = 0;
+  AvatarObservation? _groupAvatarObservation;
   Uint8List? _groupAvatarBytes;
   Timer? _pollTimer;
   MentionRecipientController? _ownedAlerts;
@@ -593,32 +594,35 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadGroupAvatar() async {
-    final GroupConversationItem? group = widget.group;
-    final GroupService? groups = widget.groups;
-    final int ticket = ++_groupAvatarTicket;
-    final String avatarUrl = _groupAvatarUrl;
+    _groupAvatarObservation?.cancel();
+    final group = widget.group;
+    final groups = widget.groups;
+    final avatarUrl = _groupAvatarUrl;
     if (group == null || groups == null || avatarUrl.isEmpty) {
-      if (mounted && _groupAvatarBytes != null && avatarUrl.isEmpty) {
+      if (mounted && _groupAvatarBytes != null) {
         setState(() => _groupAvatarBytes = null);
       }
       return;
     }
+    final observation = groups.observeGroupAvatar(
+      groupNumber: group.groupNumber,
+      conversation: group.conversation,
+      avatarUrl: avatarUrl,
+      thumb: true,
+      changed: (bytes) {
+        if (mounted &&
+            !_revoked &&
+            _scopeId == group.conversation.id &&
+            !identical(_groupAvatarBytes, bytes)) {
+          setState(() => _groupAvatarBytes = bytes);
+        }
+      },
+    );
+    _groupAvatarObservation = observation;
     try {
-      final GroupAvatarImage image = await groups.loadGroupAvatar(
-        groupNumber: group.groupNumber,
-        conversation: group.conversation,
-        avatarUrl: avatarUrl,
-        thumb: true,
-      );
-      if (mounted &&
-          !_revoked &&
-          _scopeId == group.conversation.id &&
-          _groupAvatarTicket == ticket &&
-          _groupAvatarUrl == avatarUrl) {
-        setState(() => _groupAvatarBytes = Uint8List.fromList(image.bytes));
-      }
+      await observation.settled;
     } catch (_) {
-      // Group avatar fallback stays cleanly without errors.
+      // The avatar can stay available during a transient connection failure.
     }
   }
 
@@ -718,7 +722,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _mentionedAccounts.clear();
       _mentionedUserIds = const <String, String?>{};
       _duplicateMentionNames = const <String, String>{};
-      _groupAvatarTicket += 1;
+      _groupAvatarObservation?.cancel();
       _groupAvatarBytes = null;
       _lookupGeneration.clear();
       _lookupInFlight.clear();
@@ -801,6 +805,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _groupAvatarObservation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _clearAlertViewport();
     _viewportAlertTimer?.cancel();
@@ -856,9 +861,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     int? afterPosition,
     int? beforePosition,
     int limit = _historyWindow,
+    bool resolveViewer = true,
   }) async {
     final ConversationRef? conversation = _conversation;
-    if (widget.chat.api.application) {
+    if (resolveViewer && widget.chat.api.application) {
       final int epoch = _pageEpoch;
       final String id = await widget.chat.applicationUserId();
       if (!mounted || epoch != _pageEpoch) throw staleIdentity;
@@ -906,8 +912,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Number-based labels depend on the nearest date/gap label or history start.
   Future<void> _prepareTimeLabelSeed(
     MessagePage page, {
-    required bool Function() isCurrent,
+    required int epoch,
+    required String scope,
   }) async {
+    final chat = widget.chat;
+    final identity = chat.session.identity;
+    bool isCurrent() =>
+        mounted &&
+        !_revoked &&
+        _pageEpoch == epoch &&
+        _scopeId == scope &&
+        widget.chat == chat &&
+        chat.session.isCurrent(identity);
     if (!isCurrent() || page.items.isEmpty) {
       return;
     }
@@ -929,7 +945,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!hasMore) {
         break;
       }
-      final MessagePage older = await _fetchHistory(beforePosition: before);
+      final MessagePage older;
+      try {
+        older = await _fetchHistory(
+          beforePosition: before,
+          resolveViewer: false,
+        );
+      } catch (_) {
+        // The already-authorized page remains usable without its time seed.
+        return;
+      }
       if (!isCurrent()) {
         return;
       }
@@ -938,7 +963,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         break;
       }
       if (older.items.isEmpty || older.items.last.position >= before) {
-        throw upstreamMalformed;
+        return;
       }
       for (final ChatMessage earlier in older.items.reversed) {
         if (earlier.isSystem) {
@@ -958,20 +983,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       before = older.items.first.position;
     }
-    for (final int start in startsWithoutPreviousBubble) {
-      _timeLabelSeeds[start] = (
-        previousTime: null,
-        previousSender: null,
-        count: 0,
-      );
-    }
-    for (final MapEntry(key: start, value: entry) in starts.entries) {
-      _timeLabelSeeds[start] = (
-        previousTime: entry.previous.createdAt,
-        previousSender: entry.previous.senderAccount,
-        // Count only the bubbles after the anchor and before this page.
-        count: math.max(0, scanned - entry.scanned - 1) % _timeLabelInterval,
-      );
+    final bool followEnd =
+        _scrollController.hasClients &&
+        _scrollController.position.extentAfter < 1;
+    setState(() {
+      for (final int start in startsWithoutPreviousBubble) {
+        _timeLabelSeeds[start] = (
+          previousTime: null,
+          previousSender: null,
+          count: 0,
+        );
+      }
+      for (final MapEntry(key: start, value: entry) in starts.entries) {
+        _timeLabelSeeds[start] = (
+          previousTime: entry.previous.createdAt,
+          previousSender: entry.previous.senderAccount,
+          // Count only the bubbles after the anchor and before this page.
+          count: math.max(0, scanned - entry.scanned - 1) % _timeLabelInterval,
+        );
+      }
+    });
+    if (followEnd && !_loading) {
+      _scrollToBottom(force: true);
     }
   }
 
@@ -1154,10 +1187,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         beforePosition: _historyCeiling,
         limit: _historyWindow,
       );
-      await _prepareTimeLabelSeed(
-        page,
-        isCurrent: () => _historyRequestCurrent(ticket, epoch, scope),
-      );
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
       }
@@ -1189,6 +1218,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _unseenNew = followEnd ? 0 : _unseenNew + newPeerMessages;
       });
       _stageDisplayed(page.items);
+      unawaited(_prepareTimeLabelSeed(page, epoch: epoch, scope: scope));
       _forgetCommittedPending();
       widget.onMessagesChanged?.call(List<ChatMessage>.unmodifiable(_messages));
       _retryUnresolvedLookups();
@@ -1256,10 +1286,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         beforePosition: _messages.first.position,
         limit: _historyWindow,
       );
-      await _prepareTimeLabelSeed(
-        page,
-        isCurrent: () => _historyRequestCurrent(ticket, epoch, scope),
-      );
       if (!_historyRequestCurrent(ticket, epoch, scope)) {
         return;
       }
@@ -1272,6 +1298,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _loadingOlder = false;
       });
       _stageDisplayed(page.items);
+      unawaited(_prepareTimeLabelSeed(page, epoch: epoch, scope: scope));
       if (hadClients) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scrollController.hasClients) {
@@ -2769,6 +2796,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
     if (index < 0 || !mounted || _openingMedia || _revoked) return;
     final int epoch = _pageEpoch;
+    final originAccess = ChatMediaAccess(
+      chat: widget.chat,
+      mediaId: items[index].mediaId,
+      conversation: _alertConversation,
+      access: _access,
+    );
+    if (originAccess.invalidated) return;
     final String token = _mediaOriginToken(message, partIndex);
     _openingMedia = true;
     try {
@@ -2777,6 +2811,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           : await _captureOrigin(token);
       if (!mounted ||
           _revoked ||
+          originAccess.invalidated ||
           epoch != _pageEpoch ||
           !_routeCurrent ||
           !widget.active) {
@@ -2795,7 +2830,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         onReload: _reloadMediaSequence,
         localPreviewFor: _localPreviewFor,
         inlineVideoSupported: widget.viewerInlineVideoSupported,
-        conversation: _conversation,
+        conversation: _alertConversation,
         access: _access,
         onItemChanged: (item) => currentKey = item.key,
       );
@@ -2808,6 +2843,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             originValid: () {
               if (!mounted ||
                   _revoked ||
+                  originAccess.invalidated ||
                   epoch != _pageEpoch ||
                   currentKey != initialKey ||
                   !_messages.any((item) => item.identity == message.identity)) {
@@ -3462,6 +3498,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ? message.senderUsername!
                 : _displayName,
             chat: widget.chat,
+            mediaConversation: _alertConversation,
+            mediaAccess: _access,
             avatars: _avatars,
             senderAvatarKey: !_isGroup && !_isMine(message)
                 ? widget._peer?.identityKey

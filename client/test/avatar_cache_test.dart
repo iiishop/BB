@@ -62,6 +62,27 @@ void main() {
     expect(cached?.version, 'v7');
   });
 
+  test('a cold disk read repopulates the memory LRU', () async {
+    final disk = AvatarCache.onDisk(directory: directory, scope: _scope);
+    await disk.write('12345678', _bytes(7), 'v7');
+    final reopened = AvatarCache.onDisk(directory: directory, scope: _scope);
+    final cold = await reopened.read('12345678');
+    expect(cold?.bytes, _bytes(7));
+    final record = await directory
+        .list(recursive: true)
+        .where((entry) => entry is File)
+        .single;
+    await record.delete();
+    expect(await reopened.read('12345678'), same(cold));
+    expect(
+      await AvatarCache.onDisk(
+        directory: directory,
+        scope: _scope,
+      ).read('12345678'),
+      isNull,
+    );
+  });
+
   test('legacy avatar files with a valid version are ignored', () async {
     final AvatarCache cache = AvatarCache.onDisk(
       directory: directory,

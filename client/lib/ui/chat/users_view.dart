@@ -12,11 +12,11 @@ import '../widgets/app_status.dart';
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
-import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
+import '../../services/avatar_reads.dart';
 import '../../services/presence_directory.dart';
 import '../../services/profile_service.dart';
 import '../widgets/app_list_row.dart';
@@ -1495,7 +1495,7 @@ class _GroupRow extends StatefulWidget {
 
 class _GroupRowState extends State<_GroupRow> {
   Uint8List? _avatar;
-  int _avatarTicket = 0;
+  AvatarObservation? _avatarObservation;
 
   @override
   void initState() {
@@ -1506,39 +1506,47 @@ class _GroupRowState extends State<_GroupRow> {
   @override
   void didUpdateWidget(covariant _GroupRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.group.avatarUrl != widget.group.avatarUrl ||
-        oldWidget.group.avatarVersion != widget.group.avatarVersion ||
-        oldWidget.group.groupNumber != widget.group.groupNumber) {
+    final changedTarget =
+        oldWidget.group.conversation != widget.group.conversation ||
+        oldWidget.groups != widget.groups;
+    if (changedTarget) _avatar = null;
+    if (changedTarget ||
+        oldWidget.group.avatarUrl != widget.group.avatarUrl ||
+        oldWidget.group.avatarVersion != widget.group.avatarVersion) {
       unawaited(_loadAvatar());
     }
   }
 
+  @override
+  void dispose() {
+    _avatarObservation?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadAvatar() async {
-    final GroupService? groups = widget.groups;
-    final int ticket = ++_avatarTicket;
-    final String groupNumber = widget.group.groupNumber;
-    final String avatarUrl = widget.group.avatarUrl;
-    if (groups == null || avatarUrl.isEmpty) {
-      if (mounted && _avatar != null && avatarUrl.isEmpty) {
-        setState(() => _avatar = null);
-      }
+    _avatarObservation?.cancel();
+    final group = widget.group;
+    final groups = widget.groups;
+    if (groups == null || group.avatarUrl.isEmpty) {
+      _avatar = null;
       return;
     }
+    final observation = groups.observeGroupAvatar(
+      groupNumber: group.groupNumber,
+      conversation: group.conversation,
+      avatarUrl: group.avatarUrl,
+      thumb: true,
+      changed: (bytes) {
+        if (mounted && !identical(_avatar, bytes)) {
+          setState(() => _avatar = bytes);
+        }
+      },
+    );
+    _avatarObservation = observation;
     try {
-      final GroupAvatarImage img = await groups.loadGroupAvatar(
-        groupNumber: groupNumber,
-        conversation: widget.group.conversation,
-        avatarUrl: avatarUrl,
-        thumb: true,
-      );
-      if (mounted &&
-          _avatarTicket == ticket &&
-          widget.group.groupNumber == groupNumber &&
-          widget.group.avatarUrl == avatarUrl) {
-        setState(() => _avatar = Uint8List.fromList(img.bytes));
-      }
+      await observation.settled;
     } catch (_) {
-      // Fallback placeholder cleanly without spinning.
+      // Keep the authorized cached avatar or the group emblem.
     }
   }
 

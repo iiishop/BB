@@ -14,6 +14,7 @@ import '../models/group_models.dart';
 import '../models/profile_models.dart';
 import '../services/auth_service.dart';
 import '../services/auth_session.dart';
+import '../services/avatar_reads.dart';
 import '../services/chat_api_client.dart';
 import '../services/chat_service.dart';
 import '../services/group_mention_controller.dart';
@@ -113,6 +114,7 @@ class _HomeViewState extends State<HomeView>
   bool _spaceDetailOpen = false;
   Profile? _profile;
   Uint8List? _avatar;
+  AvatarObservation? _avatarObservation;
   bool _loading = true;
   String? _error;
   bool _foldResetScheduled = false;
@@ -183,6 +185,12 @@ class _HomeViewState extends State<HomeView>
   @override
   void didUpdateWidget(HomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.profile != widget.profile ||
+        oldWidget.user.account != widget.user.account) {
+      _avatarObservation?.cancel();
+      _avatar = null;
+      unawaited(_load());
+    }
     if (oldWidget.groups != widget.groups) {
       _startPendingNoticeCount();
     }
@@ -205,6 +213,7 @@ class _HomeViewState extends State<HomeView>
 
   @override
   void dispose() {
+    _avatarObservation?.cancel();
     widget.heartbeat.removeListener(_onHeartbeatChanged);
     _groupEventsTimer?.cancel();
     unawaited(_groupEventsSub?.cancel());
@@ -424,16 +433,31 @@ class _HomeViewState extends State<HomeView>
     });
     try {
       final Profile profile = await widget.profile.loadProfile();
-      // Rail avatar is 48 px; the original can be hundreds of KB.
-      final AvatarImage image = await widget.profile.loadAvatar(thumb: true);
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
       setState(() {
         _profile = profile;
-        _avatar = image.bytes;
         _loading = false;
       });
+      _avatarObservation?.cancel();
+      final observation = widget.profile.watchAvatar(
+        thumb: true,
+        changed: (bytes) {
+          if (mounted && !identical(_avatar, bytes)) {
+            setState(() => _avatar = bytes);
+          }
+        },
+      );
+      _avatarObservation = observation;
+      unawaited(
+        observation.settled.catchError((Object failure) {
+          if (mounted &&
+              identical(_avatarObservation, observation) &&
+              failure is AuthFailure &&
+              failure.status == 401) {
+            widget.onSessionExpired();
+          }
+        }),
+      );
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
