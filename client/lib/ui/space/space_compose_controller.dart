@@ -48,6 +48,10 @@ class PendingDraftImage {
   /// baseline for local input.
   int? confirmedVersion;
 
+  /// Retained across confirmation retries after the upload receipt advances
+  /// the known server version.
+  int? _editBaselineAtAdmission;
+
   /// Local image intent when the upload started. A confirmation retry must
   /// reconcile against this snapshot, not against whatever _order holds by
   /// then, or an image removed during the upload is treated as "no change".
@@ -119,6 +123,10 @@ class SpaceComposeController extends ChangeNotifier {
   bool get busy =>
       phase == DraftSavePhase.creating || phase == DraftSavePhase.saving;
   bool get hasReference => referenceId != null;
+  bool get _hasEditableBaseline =>
+      phase != DraftSavePhase.conflict &&
+      _version != null &&
+      _baselineVersion == _version;
 
   /// True whenever there is something to publish.
   ///
@@ -153,6 +161,24 @@ class SpaceComposeController extends ChangeNotifier {
   String get _opId {
     _counter += 1;
     return 'space-draft-${DateTime.now().microsecondsSinceEpoch}-$_counter';
+  }
+
+  void _markConflict({String message = '草稿已在别处更新；本机输入已保留，不会被覆盖'}) {
+    if (phase == DraftSavePhase.conflict) return;
+    _debounce?.cancel();
+    phase = DraftSavePhase.conflict;
+    error = message;
+  }
+
+  void _setDraftFailure(Object failure, {String? offlineMessage}) {
+    if (phase == DraftSavePhase.conflict) return;
+    if (failure is AuthFailure && failure.code == 'version_conflict') {
+      _markConflict();
+      return;
+    }
+    final offline = isSpaceOffline(failure);
+    phase = offline ? DraftSavePhase.offline : DraftSavePhase.failed;
+    error = (offline ? offlineMessage : null) ?? spaceErrorText(failure);
   }
 
   Future<void> start() async {
@@ -236,10 +262,11 @@ class SpaceComposeController extends ChangeNotifier {
         final int? base = buffered.version ?? creationVersion;
         _baselineVersion = base;
         if (base != draft.version) {
-          phase = DraftSavePhase.conflict;
-          error = base == null
-              ? '草稿的编辑版本尚未确认；本机输入已保留，不会覆盖服务器版本'
-              : '草稿已在别处更新；本机输入已保留，不会被覆盖';
+          if (base == null) {
+            _markConflict(message: '草稿的编辑版本尚未确认；本机输入已保留，不会覆盖服务器版本');
+          } else {
+            _markConflict();
+          }
         } else {
           phase = DraftSavePhase.dirty;
         }
@@ -250,13 +277,7 @@ class SpaceComposeController extends ChangeNotifier {
       // Preserve local edits, but hide server-owned image projections after
       // an authoritative refusal to read the draft.
       if (failure is AuthFailure && failure.deniesAccess) _images = [];
-      if (isSpaceOffline(failure)) {
-        phase = DraftSavePhase.offline;
-        error = '无法连接服务器，输入会先保存在本机';
-      } else {
-        phase = DraftSavePhase.failed;
-        error = spaceErrorText(failure);
-      }
+      _setDraftFailure(failure, offlineMessage: '无法连接服务器，输入会先保存在本机');
     } finally {
       _reconciling = false;
       if (!_disposed) {
@@ -339,7 +360,7 @@ class SpaceComposeController extends ChangeNotifier {
 
   void _scheduleSave() {
     _debounce?.cancel();
-    if (_discarded) {
+    if (_discarded || !_hasEditableBaseline) {
       return;
     }
     _debounce = Timer(const Duration(milliseconds: 700), () {
@@ -370,14 +391,11 @@ class SpaceComposeController extends ChangeNotifier {
     final int? version = _version;
     if (id == null ||
         version == null ||
-        version != _baselineVersion ||
+        !_hasEditableBaseline ||
         _saving ||
         _reconciling ||
         _disposed ||
         _discarded) {
-      return;
-    }
-    if (phase == DraftSavePhase.conflict) {
       return;
     }
     _saving = true;
@@ -408,7 +426,7 @@ class SpaceComposeController extends ChangeNotifier {
         imageIds: savedOrder,
       );
       final int receiptVersion = operation.resourceVersion ?? version;
-      _version = receiptVersion;
+      if (receiptVersion > (_version ?? 0)) _version = receiptVersion;
       SpaceDraft? confirmed;
       // The receipt carries identity/version only; re-read the draft to keep
       // displayed facts on the server's copy.
@@ -417,6 +435,10 @@ class SpaceComposeController extends ChangeNotifier {
       } catch (_) {
         // The mutation already committed; a failed confirmation read must not
         // present the save as failed.
+      }
+      if (phase == DraftSavePhase.conflict) {
+        _persist(dirty: true);
+        return;
       }
       final bool localChanged =
           text.text != savedText || !listEquals(_order, savedOrder);
@@ -470,30 +492,12 @@ class SpaceComposeController extends ChangeNotifier {
           // Another writer advanced the draft while this save was in flight.
           _version = confirmed.version;
           _baselineVersion = receiptVersion;
-          phase = DraftSavePhase.conflict;
-          error = '草稿已在别处更新；本机输入已保留，不会被覆盖';
+          _markConflict();
           _persist(dirty: true);
         }
       }
-    } on AuthFailure catch (failure) {
-      if (failure.code == 'version_conflict') {
-        phase = DraftSavePhase.conflict;
-        error = '草稿已在别处更新；本机输入已保留，不会被覆盖';
-      } else if (isSpaceOffline(failure)) {
-        phase = DraftSavePhase.offline;
-        error = '暂时无法保存，输入已留在本机';
-      } else {
-        phase = DraftSavePhase.failed;
-        error = spaceErrorText(failure);
-      }
-      _persist(dirty: true);
     } catch (failure) {
-      phase = isSpaceOffline(failure)
-          ? DraftSavePhase.offline
-          : DraftSavePhase.failed;
-      error = isSpaceOffline(failure)
-          ? '暂时无法保存，输入已留在本机'
-          : spaceErrorText(failure);
+      _setDraftFailure(failure, offlineMessage: '暂时无法保存，输入已留在本机');
       _persist(dirty: true);
     } finally {
       _saving = false;
@@ -537,13 +541,7 @@ class SpaceComposeController extends ChangeNotifier {
       error = null;
       _persist(dirty: false);
     } catch (failure) {
-      // A failed reload has not replaced the input or its edit baseline.
-      if (phase != DraftSavePhase.conflict) {
-        phase = isSpaceOffline(failure)
-            ? DraftSavePhase.offline
-            : DraftSavePhase.failed;
-      }
-      error = spaceErrorText(failure);
+      _setDraftFailure(failure);
     }
     _notify();
   }
@@ -606,32 +604,14 @@ class SpaceComposeController extends ChangeNotifier {
     if (id == null) {
       return;
     }
-    final List<String> localOrder = List<String>.of(
-      item.localOrderAtAdmission,
-    );
-    final List<String> serverBefore = List<String>.of(
-      item.serverOrderAtAdmission,
-    );
     item.uploading = true;
     _notify();
     try {
       final SpaceDraft draft = await gateway.getDraft(id);
-      _version = draft.version;
-      _serverText = draft.text;
-      _serverOrder = draft.images.map((SpaceImage i) => i.imageId).toList();
-      pending.remove(item);
-      _reconcileAfterUpload(
-        draft: draft,
-        localOrder: localOrder,
-        serverBefore: serverBefore,
-        receiptVersion: item.confirmedVersion,
-      );
+      _reconcileAfterUpload(item, draft);
     } catch (failure) {
       item.error = '上传结果待确认';
-      error = spaceErrorText(failure);
-      phase = isSpaceOffline(failure)
-          ? DraftSavePhase.offline
-          : DraftSavePhase.failed;
+      _setDraftFailure(failure);
       _persist(dirty: true);
     } finally {
       item.uploading = false;
@@ -639,65 +619,50 @@ class SpaceComposeController extends ChangeNotifier {
     }
   }
 
-  /// Reconciles the confirmed draft after an upload without discarding local
-  /// intent: text that was already dirty before the upload stays, an image the
-  /// user removed or reordered meanwhile stays removed/reordered, and only
-  /// genuinely new server images are appended.
-  void _reconcileAfterUpload({
-    required SpaceDraft draft,
-    required List<String> localOrder,
-    required List<String> serverBefore,
-    int? receiptVersion,
-  }) {
+  /// An image receipt can extend the editor baseline only if that baseline
+  /// covered the version sent to the server and the read confirms the receipt.
+  /// Image reconciliation still runs while the editor is in conflict.
+  void _reconcileAfterUpload(PendingDraftImage item, SpaceDraft draft) {
+    if (draft.version < (_version ?? 0)) {
+      item.error = '上传结果待确认';
+      return;
+    }
+    pending.remove(item);
     final List<String> serverNow = draft.images
         .map((SpaceImage i) => i.imageId)
         .toList();
-    final List<String> intentOrder = _mergeUploadOrder(
-      _order,
-      serverBefore,
-      draft.images,
-    );
-    final bool advanced =
-        receiptVersion != null && draft.version > receiptVersion;
-    final bool localMatchesServer =
-        text.text == draft.text && listEquals(intentOrder, serverNow);
-    if (advanced && !localMatchesServer) {
-      // The upload receipt accepted one version; a confirmation read that sees
-      // a newer version means another writer committed afterwards. Adopting it
-      // as the local baseline would let the next autosave overwrite them.
-      _order = intentOrder;
+    _version = draft.version;
+    _serverOrder = serverNow;
+
+    final admittedBaseline = item._editBaselineAtAdmission;
+    final receiptExtendsBaseline =
+        phase != DraftSavePhase.conflict &&
+        admittedBaseline != null &&
+        admittedBaseline == _baselineVersion &&
+        item.confirmedVersion == draft.version;
+    if (!_hasEditableBaseline && !receiptExtendsBaseline) {
+      _order = _mergeUploadOrder(
+        _order,
+        item.serverOrderAtAdmission,
+        draft.images,
+      );
       _images = _imagesForOrder(draft.images, _order);
-      _version = draft.version;
-      _baselineVersion = receiptVersion;
-      phase = DraftSavePhase.conflict;
-      error = '草稿已在别处更新；本机输入已保留，不会被覆盖';
+      _markConflict();
       _persist(dirty: true);
       return;
     }
-    final bool textDirty = text.text != draft.text;
-    final bool orderChanged = !listEquals(_order, localOrder);
-    if (!textDirty && !orderChanged) {
-      _order = List<String>.of(_serverOrder);
-      _images = List<SpaceImage>.of(draft.images);
-      text.text = draft.text;
-      if (phase != DraftSavePhase.conflict) {
-        _baselineVersion = draft.version;
-        phase = DraftSavePhase.saved;
-      }
-      error = null;
-      _persist(dirty: phase != DraftSavePhase.saved);
-      return;
-    }
-    _order = orderChanged
-        ? _mergeUploadOrder(_order, serverBefore, draft.images)
-        : List<String>.of(_serverOrder);
+
+    _baselineVersion = draft.version;
+    _serverText = draft.text;
+    _order = listEquals(_order, item.localOrderAtAdmission)
+        ? List<String>.of(serverNow)
+        : _mergeUploadOrder(_order, item.serverOrderAtAdmission, draft.images);
     _images = _imagesForOrder(draft.images, _order);
-    if (phase != DraftSavePhase.conflict) {
-      _baselineVersion = draft.version;
-      phase = DraftSavePhase.dirty;
-      _scheduleSave();
-    }
-    _persist(dirty: true);
+    final dirty = text.text != draft.text || !listEquals(_order, serverNow);
+    phase = dirty ? DraftSavePhase.dirty : DraftSavePhase.saved;
+    error = null;
+    _persist(dirty: dirty);
+    if (dirty) _scheduleSave();
   }
 
   Future<void> _upload(PendingDraftImage item) async {
@@ -708,8 +673,7 @@ class SpaceComposeController extends ChangeNotifier {
       _notify();
       return;
     }
-    final List<String> localOrder = List<String>.of(_order);
-    final List<String> serverBefore = List<String>.of(_serverOrder);
+    item._editBaselineAtAdmission = _hasEditableBaseline ? version : null;
     item.localOrderAtAdmission = List<String>.of(_order);
     item.serverOrderAtAdmission = List<String>.of(_serverOrder);
     item.uploading = true;
@@ -724,40 +688,22 @@ class SpaceComposeController extends ChangeNotifier {
         bytes: item.bytes,
       );
       final int receiptVersion = operation.resourceVersion ?? version;
-      _version = receiptVersion;
+      if (receiptVersion > (_version ?? 0)) _version = receiptVersion;
       item.uploaded = true;
       item.confirmedVersion = receiptVersion;
       final SpaceDraft draft = await gateway.getDraft(id);
-      _version = draft.version;
-      _serverText = draft.text;
-      _serverOrder = draft.images.map((SpaceImage i) => i.imageId).toList();
-      pending.remove(item);
-      _reconcileAfterUpload(
-        draft: draft,
-        localOrder: localOrder,
-        serverBefore: serverBefore,
-        receiptVersion: receiptVersion,
-      );
-    } on AuthFailure catch (failure) {
-      if (failure.code == 'version_conflict') {
-        phase = DraftSavePhase.conflict;
-        item.error = '草稿已更新';
-        error = '草稿已在别处更新；本机输入已保留，不会被覆盖';
-      } else if (isSpaceOffline(failure)) {
-        phase = DraftSavePhase.offline;
-        item.error = '上传失败';
-        error = '图片上传失败，可点击重试';
-      } else {
-        item.error = spaceErrorText(failure);
-        error = item.error;
-      }
-      _persist(dirty: true);
+      _reconcileAfterUpload(item, draft);
     } catch (failure) {
-      item.error = '上传失败';
-      phase = isSpaceOffline(failure)
-          ? DraftSavePhase.offline
-          : DraftSavePhase.failed;
-      error = '图片上传失败，可点击重试';
+      if (item.uploaded) {
+        item.error = '上传结果待确认';
+      } else if (failure is AuthFailure && failure.code == 'version_conflict') {
+        item.error = '草稿已更新';
+      } else {
+        item.error = isSpaceOffline(failure) || failure is! AuthFailure
+            ? '上传失败'
+            : spaceErrorText(failure);
+      }
+      _setDraftFailure(failure, offlineMessage: '图片上传失败，可点击重试');
       _persist(dirty: true);
     } finally {
       item.uploading = false;
@@ -824,7 +770,7 @@ class SpaceComposeController extends ChangeNotifier {
       }
       await _awaitUploads();
       if (pending.any((PendingDraftImage p) => p.error != null)) {
-        error = '有图片上传失败，请重试或移除后再发布';
+        if (phase != DraftSavePhase.conflict) error = '有图片上传失败，请重试或移除后再发布';
         _notify();
         return false;
       }
@@ -840,7 +786,7 @@ class SpaceComposeController extends ChangeNotifier {
       final bool synced =
           _serverText == snapshotText &&
           listEquals(_serverOrder, snapshotOrder);
-      if (version == null || !synced) {
+      if (version == null || !_hasEditableBaseline || !synced) {
         // The save failed or another writer moved the draft. Surface the phase
         // the save left behind rather than publishing stale content.
         error ??= '草稿尚未同步，请重试';
@@ -864,9 +810,7 @@ class SpaceComposeController extends ChangeNotifier {
       return publishedPostId != null;
     } on AuthFailure catch (failure) {
       publishError = spaceErrorText(failure);
-      if (failure.code == 'version_conflict') {
-        phase = DraftSavePhase.conflict;
-      }
+      if (failure.code == 'version_conflict') _markConflict();
       _persist(dirty: true);
       return false;
     } catch (failure) {
@@ -920,7 +864,7 @@ class SpaceComposeController extends ChangeNotifier {
       }
       return true;
     } catch (failure) {
-      error = spaceErrorText(failure);
+      if (phase != DraftSavePhase.conflict) error = spaceErrorText(failure);
       _notify();
       return false;
     }
