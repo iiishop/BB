@@ -36,8 +36,14 @@ class SpaceFollowButton extends StatelessWidget {
       return SizedBox(
         width: feedStyle ? 72 : (compact ? 56 : 96),
         height: 32,
-        child: const Center(
-          child: SizedBox(width: 16, height: 16, child: AppBusyIndicator()),
+        child: Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: AppBusyIndicator(
+              semanticLabel: following ? '正在取消关注' : '正在关注',
+            ),
+          ),
         ),
       );
     }

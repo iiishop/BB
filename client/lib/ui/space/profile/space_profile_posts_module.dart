@@ -222,7 +222,7 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: AppBusyIndicator(),
+                        child: AppBusyIndicator(semanticLabel: '正在加载更早的说说'),
                       )
                     : const Text('加载更早的说说'),
               ),

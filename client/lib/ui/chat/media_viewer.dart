@@ -487,6 +487,7 @@ class _TopBar extends StatelessWidget {
                                         height: 12,
                                         child: AppBusyIndicator(
                                           color: Colors.white,
+                                          semanticLabel: '正在重新加载',
                                         ),
                                       )
                                     : const Text('重试加载'),

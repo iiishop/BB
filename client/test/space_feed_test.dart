@@ -70,6 +70,54 @@ void main() {
     }
   });
 
+  testWidgets('pagination stays named and disabled while a page is pending', (
+    WidgetTester tester,
+  ) async {
+    final FakeSpaceGateway gateway = FakeSpaceGateway();
+    gateway.postPages[''] = spacePagePost(
+      [spacePost(postId: 'first-page')],
+      nextCursor: 'c1',
+      hasMore: true,
+    );
+    gateway.postPages['c1'] = spacePagePost([
+      spacePost(postId: 'second-page', text: '第二页'),
+    ]);
+    final semantics = tester.ensureSemantics();
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    try {
+      await pumpSpacePage(tester, gateway: gateway);
+      final Finder button = find.byKey(SpacePage.loadMoreKey);
+      expect(tester.getSemantics(button).label, '加载更多说说');
+
+      final Completer<void> gate = Completer<void>();
+      gateway
+        ..holdListPosts = true
+        ..listPostsGate = gate;
+      await tester.tap(button);
+      await tester.pump();
+      expect(tester.getSemantics(button).label, '正在加载更多说说');
+      expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      expect(tester.getSemantics(button).label, '正在加载更多说说');
+      expect(find.bySemanticsLabel('正在加载更多说说'), findsOneWidget);
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+      await tester.tap(button);
+      expect(gateway.postCursors, [null, 'c1']);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('第二页'), findsOneWidget);
+      expect(button, findsNothing);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('empty, offline and old-server states are distinct', (
     WidgetTester tester,
   ) async {

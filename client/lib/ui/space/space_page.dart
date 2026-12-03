@@ -494,7 +494,7 @@ class _SpacePageState extends State<SpacePage> {
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: AppBusyIndicator(),
+                        child: AppBusyIndicator(semanticLabel: '正在加载更多说说'),
                       )
                     : const Text('加载更多说说'),
               ),

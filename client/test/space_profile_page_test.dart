@@ -96,6 +96,36 @@ void main() {
     },
   );
 
+  testWidgets('timeline pagination keeps an accessible loading label', (
+    WidgetTester tester,
+  ) async {
+    final gateway = FakeSpaceProfileGateway()
+      ..putPage(items: _shortHistory(1), nextCursor: 'c1', hasMore: true)
+      ..putPage(
+        cursor: 'c1',
+        items: [
+          profileEntry(postId: 'older', timelineAt: '2026-10-01T12:00:00Z'),
+        ],
+      );
+    final semantics = tester.ensureSemantics();
+    try {
+      await _pumpProfile(tester, gateway: gateway);
+      final Finder button = find.byKey(SpaceProfilePostsModule.loadMoreKey);
+      expect(tester.getSemantics(button).label, '加载更早的说说');
+
+      gateway.holdTimeline = true;
+      await tester.tap(button);
+      await tester.pump();
+      expect(tester.getSemantics(button).label, '正在加载更早的说说');
+      expect(tester.widget<TextButton>(button).onPressed, isNull);
+      gateway.timelineGates.single.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('space-post-older')), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('short phone timeline keeps its last action reachable', (
     WidgetTester tester,
   ) async {

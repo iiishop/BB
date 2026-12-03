@@ -1,7 +1,9 @@
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/profile/space_profile_page.dart';
+import 'package:bb_client/ui/space/space_follow_button.dart';
 import 'package:bb_client/ui/space/space_follow_store.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_space_gateway.dart';
@@ -10,6 +12,33 @@ import 'support/profile_test_harness.dart';
 import 'support/space_fixtures.dart';
 
 void main() {
+  testWidgets('a pending follow action announces the intended result', (
+    WidgetTester tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      for (final following in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SpaceFollowButton(
+                following: following,
+                busy: true,
+                onPressed: null,
+              ),
+            ),
+          ),
+        );
+        expect(
+          find.bySemanticsLabel(following ? '正在取消关注' : '正在关注'),
+          findsOneWidget,
+        );
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('follow persists only the authoritative result', (
     WidgetTester tester,
   ) async {
