@@ -33,6 +33,7 @@ void main() {
     VoidCallback? onReviewPendingWork,
     Size size = const Size(390, 844),
     double bottomInset = 0,
+    bool reduceMotion = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -44,7 +45,12 @@ void main() {
     addTearDown(tester.view.resetViewPadding);
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(),
+        theme: buildAppTheme(reduceMotion: reduceMotion),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reduceMotion),
+          child: child!,
+        ),
         home: UpdateSettingsPage(
           state: state,
           onCheck: onCheck,
@@ -184,6 +190,38 @@ void main() {
     );
     expect(progress.value, isNull);
     expect(find.text('2.0 KB'), findsOneWidget);
+  });
+
+  testWidgets('减弱动效仅停用未知进度动画，仍显示状态与真实下载进度', (tester) async {
+    final UpdateUiState downloading = const UpdateUiState(
+      currentVersion: '0.0.1+2',
+      latestVersion: '0.1.0+3',
+      phase: UpdateUiPhase.downloading,
+      receivedBytes: 2048,
+    );
+    final Finder progress = find.byKey(UpdateSettingsPage.progressKey);
+    await pumpPage(tester, downloading, reduceMotion: true);
+    expect(find.text('正在下载 0.1.0+3…'), findsOneWidget);
+    expect(find.text('2.0 KB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(progress, findsOneWidget);
+
+    await pumpPage(
+      tester,
+      downloading.copyWith(totalBytes: 8192),
+      reduceMotion: true,
+    );
+    expect(tester.widget<LinearProgressIndicator>(progress).value, 0.25);
+
+    for (final phase in [UpdateUiPhase.checking, UpdateUiPhase.verifying]) {
+      await pumpPage(
+        tester,
+        downloading.copyWith(phase: phase, totalBytes: 8192),
+        reduceMotion: true,
+      );
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+    }
   });
 
   testWidgets('校验阶段不提前打开安装界面', (WidgetTester tester) async {

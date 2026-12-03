@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_primary_button.dart';
+import '../widgets/app_status.dart';
 import 'release_notes_view.dart';
 import 'update_ui_state.dart';
 
@@ -82,7 +84,7 @@ class UpdateSettingsPage extends StatelessWidget {
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool compact = constraints.maxWidth < 720;
         final TextTheme text = Theme.of(context).textTheme;
-        final Widget info = _versionInfo(text);
+        final Widget info = _versionInfo(context, text);
         final Widget actions = _actionArea(text, compact: compact);
         return Scaffold(
           backgroundColor: AppColors.paper,
@@ -90,7 +92,7 @@ class UpdateSettingsPage extends StatelessWidget {
             backgroundColor: AppColors.paper,
             surfaceTintColor: Colors.transparent,
             scrolledUnderElevation: 0,
-            title: Text('设置', style: text.titleMedium),
+            title: Text('设置', style: text.headlineSmall),
           ),
           body: SafeArea(
             top: false,
@@ -168,7 +170,7 @@ class UpdateSettingsPage extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.lg,
-                        vertical: AppSpacing.sm + AppSpacing.xs,
+                        vertical: AppSpacing.smPlus,
                       ),
                       child: actions,
                     ),
@@ -180,7 +182,7 @@ class UpdateSettingsPage extends StatelessWidget {
     );
   }
 
-  Widget _versionInfo(TextTheme text) {
+  Widget _versionInfo(BuildContext context, TextTheme text) {
     final String? version = state.latestVersion;
     final (
       String label,
@@ -194,12 +196,7 @@ class UpdateSettingsPage extends StatelessWidget {
         AppColors.inkMuted,
         null,
       ),
-      UpdateUiPhase.checking => (
-        '正在检查更新…',
-        Icons.sync,
-        AppColors.accentDeep,
-        null,
-      ),
+      UpdateUiPhase.checking => ('正在检查更新…', Icons.sync, AppColors.info, null),
       UpdateUiPhase.upToDate => (
         '已是最新版本',
         Icons.check_circle_outline,
@@ -215,13 +212,13 @@ class UpdateSettingsPage extends StatelessWidget {
       UpdateUiPhase.downloading => (
         version == null ? '正在下载更新…' : '正在下载 $version…',
         Icons.download_rounded,
-        AppColors.accentDeep,
+        AppColors.info,
         null,
       ),
       UpdateUiPhase.verifying => (
         '正在校验下载完整性…',
         Icons.sync,
-        AppColors.accentDeep,
+        AppColors.info,
         null,
       ),
       UpdateUiPhase.ready => (
@@ -239,7 +236,7 @@ class UpdateSettingsPage extends StatelessWidget {
       UpdateUiPhase.installing => (
         '等待系统安装确认',
         Icons.system_update_alt,
-        AppColors.accentDeep,
+        AppColors.info,
         null,
       ),
       UpdateUiPhase.installed => (
@@ -267,24 +264,40 @@ class UpdateSettingsPage extends StatelessWidget {
         unsupportedKey,
       ),
     };
+    final bool downloading = state.phase == UpdateUiPhase.downloading;
+    final bool loading =
+        downloading ||
+        state.phase == UpdateUiPhase.checking ||
+        state.phase == UpdateUiPhase.verifying;
+    final double? progress = downloading ? state.downloadProgress : null;
+    final bool showStaticProgress =
+        loading && progress == null && AppMotion.isReduced(context);
     final List<Widget> details = _statusDetails(text);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
           '软件更新',
-          style: text.labelSmall?.copyWith(color: AppColors.accentDeep),
+          style: text.labelMedium?.copyWith(color: AppColors.accentDeep),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text('BB 客户端', key: currentVersionKey, style: text.titleLarge),
         Text('当前版本 ${state.currentVersion}', style: text.bodySmall),
-        const SizedBox(height: AppSpacing.sm + AppSpacing.xs),
+        const SizedBox(height: AppSpacing.smPlus),
         Semantics(
           liveRegion: true,
           child: Row(
             key: key,
-            children: <Widget>[
-              Icon(icon, color: color, size: 20),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showStaticProgress)
+                AppBusyIndicator(
+                  key: downloading ? progressKey : null,
+                  color: color,
+                  size: AppSpacing.lgPlus,
+                )
+              else
+                Icon(icon, color: color, size: AppSpacing.lgPlus),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
@@ -296,19 +309,21 @@ class UpdateSettingsPage extends StatelessWidget {
           ),
         ),
         for (final Widget detail in details) ...<Widget>[
-          const SizedBox(height: AppSpacing.xs),
+          SizedBox(
+            height: state.phase == UpdateUiPhase.failed
+                ? AppSpacing.sm
+                : AppSpacing.xs,
+          ),
           detail,
         ],
-        if (state.phase == UpdateUiPhase.checking ||
-            state.phase == UpdateUiPhase.verifying) ...<Widget>[
-          const SizedBox(height: AppSpacing.sm),
-          const LinearProgressIndicator(minHeight: 3),
-        ],
-        if (state.phase == UpdateUiPhase.downloading) ...<Widget>[
+        if (loading && !showStaticProgress) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
           LinearProgressIndicator(
-            key: progressKey,
-            value: state.downloadProgress,
+            key: downloading ? progressKey : null,
+            value: progress,
+            color: AppColors.accent,
+            backgroundColor: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(AppRadius.micro),
             minHeight: 4,
           ),
         ],
@@ -317,6 +332,14 @@ class UpdateSettingsPage extends StatelessWidget {
   }
 
   List<Widget> _statusDetails(TextTheme text) {
+    if (state.phase == UpdateUiPhase.failed) {
+      return [
+        AppStatusBanner.error(
+          key: errorKey,
+          message: state.errorMessage ?? '发生了未知错误，请稍后重试。',
+        ),
+      ];
+    }
     final String? detail = switch (state.phase) {
       UpdateUiPhase.idle => '每次启动会在后台检查一次更新；有新版本时这里会显示版本号和原始更新说明。',
       UpdateUiPhase.upToDate => '同版本或更旧的版本不会提示，也不会降级。',
@@ -337,7 +360,6 @@ class UpdateSettingsPage extends StatelessWidget {
             '安装由系统完成，BB 不会静默安装，也不会卸载当前应用；'
             '取消安装时旧版本保持可用。',
       UpdateUiPhase.installed => '重新打开应用后运行的就是新版本。',
-      UpdateUiPhase.failed => state.errorMessage ?? '发生了未知错误，请稍后重试。',
       UpdateUiPhase.blocked =>
         state.blockedReason ??
             '还有未完成的草稿或正在进行的发送/上传。安装前需要先处理它们，'
@@ -345,12 +367,7 @@ class UpdateSettingsPage extends StatelessWidget {
       _ => null,
     };
     return <Widget>[
-      if (detail != null)
-        Text(
-          detail,
-          key: state.phase == UpdateUiPhase.failed ? errorKey : null,
-          style: text.bodySmall,
-        ),
+      if (detail != null) Text(detail, style: text.bodySmall),
       if (state.phase == UpdateUiPhase.blocked)
         Text('更新包已下载并通过校验，处理完成后即可继续安装。', style: text.bodySmall),
     ];
@@ -359,10 +376,10 @@ class UpdateSettingsPage extends StatelessWidget {
   Widget _actionArea(TextTheme text, {required bool compact}) {
     final List<Widget> buttons = switch (state.phase) {
       UpdateUiPhase.idle => <Widget>[
-        FilledButton(
+        AppPrimaryButton(
           key: checkButtonKey,
           onPressed: onCheck,
-          child: const Text('检查更新'),
+          label: '检查更新',
         ),
       ],
       UpdateUiPhase.upToDate || UpdateUiPhase.installed => <Widget>[
@@ -396,10 +413,10 @@ class UpdateSettingsPage extends StatelessWidget {
         ),
       ],
       UpdateUiPhase.permissionRequired => <Widget>[
-        FilledButton(
+        AppPrimaryButton(
           key: permissionButtonKey,
           onPressed: onOpenInstallPermissionSettings,
-          child: const Text('打开安装权限设置'),
+          label: '打开安装权限设置',
         ),
         OutlinedButton(
           key: installButtonKey,
@@ -415,17 +432,13 @@ class UpdateSettingsPage extends StatelessWidget {
         ),
       ],
       UpdateUiPhase.failed when state.canRetry => <Widget>[
-        FilledButton(
-          key: retryButtonKey,
-          onPressed: onRetry,
-          child: const Text('重试'),
-        ),
+        AppPrimaryButton(key: retryButtonKey, onPressed: onRetry, label: '重试'),
       ],
       UpdateUiPhase.blocked when onReviewPendingWork != null => <Widget>[
-        FilledButton(
+        AppPrimaryButton(
           key: reviewPendingButtonKey,
           onPressed: onReviewPendingWork,
-          child: const Text('去处理未完成的操作'),
+          label: '去处理未完成的操作',
         ),
       ],
       _ => const <Widget>[],
