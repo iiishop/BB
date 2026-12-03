@@ -103,6 +103,7 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _submitted = true;
@@ -173,7 +174,6 @@ class _RegisterPageState extends State<RegisterPage> {
     final AuthUser? created = _created;
     if (created != null) {
       return AuthShell(
-        eyebrow: 'STEP-1 · 注册完成',
         title: '账号已创建',
         subtitle: '这是你的登录账号，请先保存再继续。',
         card: _AccountCreatedCard(
@@ -187,7 +187,6 @@ class _RegisterPageState extends State<RegisterPage> {
 
     final TextTheme text = Theme.of(context).textTheme;
     return AuthShell(
-      eyebrow: 'STEP-1 · 注册',
       title: '创建账号',
       subtitle: '设置用户名和密码，账号由服务端自动分配。',
       card: Form(
@@ -218,9 +217,8 @@ class _RegisterPageState extends State<RegisterPage> {
                 autofillHints: const <String>[AutofillHints.newUsername],
                 onChanged: (_) => _clearServerError('username'),
                 validator: _validateUsername,
-                prefixIcon: const Icon(Icons.person_outline, size: 20),
               ),
-              const SizedBox(height: AppSpacing.md - 2),
+              const SizedBox(height: AppSpacing.md),
               AuthTextField(
                 key: RegisterPage.passwordFieldKey,
                 controller: _passwordController,
@@ -238,9 +236,8 @@ class _RegisterPageState extends State<RegisterPage> {
                   setState(() {});
                 },
                 validator: _validatePassword,
-                prefixIcon: const Icon(Icons.lock_outline, size: 20),
               ),
-              const SizedBox(height: AppSpacing.sm + 2),
+              const SizedBox(height: AppSpacing.smPlus),
               PasswordRules(password: _passwordController.text),
               const SizedBox(height: AppSpacing.md),
               AuthTextField(
@@ -256,7 +253,6 @@ class _RegisterPageState extends State<RegisterPage> {
                     setState(() => _obscureConfirm = !_obscureConfirm),
                 onSubmitted: _submit,
                 validator: _validateConfirm,
-                prefixIcon: const Icon(Icons.verified_user_outlined, size: 20),
               ),
               const SizedBox(height: AppSpacing.lg),
               AuthPrimaryButton(
@@ -265,7 +261,7 @@ class _RegisterPageState extends State<RegisterPage> {
                 busy: _busy,
                 onPressed: _submit,
               ),
-              const SizedBox(height: AppSpacing.sm + 2),
+              const SizedBox(height: AppSpacing.smPlus),
               Text('注册成功后，服务端会分配一个唯一的 8 位账号。', style: text.bodySmall),
             ],
           ),
@@ -312,11 +308,17 @@ class _AccountCreatedCard extends StatelessWidget {
       children: <Widget>[
         Row(
           children: <Widget>[
-            const Icon(Icons.check_circle, color: AppColors.success, size: 20),
+            const Icon(
+              Icons.check_circle_rounded,
+              color: AppColors.success,
+              size: 20,
+            ),
             const SizedBox(width: AppSpacing.sm),
-            Text(
-              '注册成功',
-              style: text.titleMedium?.copyWith(color: AppColors.success),
+            Expanded(
+              child: Text(
+                '注册成功',
+                style: text.titleMedium?.copyWith(color: AppColors.success),
+              ),
             ),
           ],
         ),
@@ -326,7 +328,7 @@ class _AccountCreatedCard extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + AppSpacing.xs,
+            vertical: AppSpacing.smPlus,
           ),
           decoration: BoxDecoration(
             color: AppColors.accentSoft,
@@ -342,11 +344,8 @@ class _AccountCreatedCard extends StatelessWidget {
                   child: Text(
                     user.account,
                     key: RegisterPage.accountValueKey,
-                    style: text.displaySmall?.copyWith(
+                    style: text.headlineSmall?.copyWith(
                       color: AppColors.accentDeep,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 3,
                       fontFeatures: const <FontFeature>[
                         FontFeature.tabularFigures(),
                       ],
@@ -363,13 +362,13 @@ class _AccountCreatedCard extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: AppSpacing.sm + 2),
+        const SizedBox(height: AppSpacing.smPlus),
         Text('账号用于登录，请记住；用户名只作展示。', style: text.bodySmall),
         const SizedBox(height: AppSpacing.lg),
-        FilledButton(
+        AuthPrimaryButton(
           key: RegisterPage.goToLoginButtonKey,
           onPressed: onGoToLogin,
-          child: const Text('去登录'),
+          label: '去登录',
         ),
         const SizedBox(height: AppSpacing.sm),
         TextButton(

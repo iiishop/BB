@@ -9,6 +9,7 @@ import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/profile_models.dart';
 import '../../services/profile_service.dart';
+import '../widgets/app_status.dart';
 import '../widgets/profile_avatar.dart';
 import 'profile_artwork.dart';
 import 'profile_panel.dart';
@@ -96,11 +97,11 @@ Future<void> openPersonProfile(
   label: '个人资料',
   underStatusBar: true,
   slideFromLeftOnMobile: true,
-  dialogTransitionDuration: const Duration(milliseconds: 240),
-  dialogReverseTransitionDuration: const Duration(milliseconds: 200),
+  dialogTransitionDuration: AppMotion.dialogEnter,
+  dialogReverseTransitionDuration: AppMotion.dialogExit,
   dialogBarrierColor:
       resolveProfilePanelMode(context) == ProfilePanelMode.desktop
-      ? const Color(0x3D161D1E)
+      ? AppColors.ink.withAlpha(61)
       : Colors.transparent,
   desktopPreferredSize: const Size(440, 620),
   builder: (_) => PersonProfilePanel(
@@ -135,10 +136,7 @@ class PersonProfilePanel extends StatefulWidget {
   State<PersonProfilePanel> createState() => _PersonProfilePanelState();
 }
 
-class _PersonProfilePanelState extends State<PersonProfilePanel>
-    with SingleTickerProviderStateMixin {
-  static const Cubic _easeOutExpo = Cubic(0.16, 1, 0.3, 1);
-
+class _PersonProfilePanelState extends State<PersonProfilePanel> {
   int _profileGeneration = 0;
   int _coverGeneration = 0;
   Profile? _profile;
@@ -148,26 +146,10 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
   bool _coverLoading = false;
   Object? _error;
 
-  late final AnimationController _entrance = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
   @override
   void initState() {
     super.initState();
     unawaited(_load(notifyStart: false));
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context) &&
-        !_loading &&
-        _error == null &&
-        _entrance.value < 1.0) {
-      _entrance.value = 1.0;
-    }
   }
 
   @override
@@ -184,15 +166,8 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
       _loading = true;
       _coverLoading = false;
       _error = null;
-      _entrance.reset();
       unawaited(_load(notifyStart: false));
     }
-  }
-
-  @override
-  void dispose() {
-    _entrance.dispose();
-    super.dispose();
   }
 
   Future<void> _load({required bool notifyStart}) async {
@@ -249,11 +224,6 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
         _coverLoading = true;
         _error = null;
       });
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _entrance.value = 1.0;
-      } else {
-        unawaited(_entrance.forward(from: 0));
-      }
       unawaited(
         _loadCover(targetAccount: targetAccount, gateway: gateway, user: user),
       );
@@ -314,28 +284,6 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
     }
   }
 
-  double _interval(double begin, double end, {Curve curve = Curves.easeOut}) {
-    final double raw = ((_entrance.value - begin) / (end - begin)).clamp(
-      0.0,
-      1.0,
-    );
-    return curve.transform(raw);
-  }
-
-  Widget _fadeSlide({
-    required double begin,
-    required double end,
-    required double dy,
-    Curve curve = Curves.easeOut,
-    required Widget child,
-  }) {
-    final double t = _interval(begin, end, curve: curve);
-    return Opacity(
-      opacity: t,
-      child: Transform.translate(offset: Offset(0, (1 - t) * dy), child: child),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final ProfilePanelMode mode = resolveProfilePanelMode(context);
@@ -372,354 +320,221 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
               isMobile ? 52.0 : 44.0,
               effectiveCoverHeight * 0.25,
             );
-            final double nameFontSize = isMobile ? 24.0 : 22.0;
+            final TextTheme text = Theme.of(context).textTheme;
+            final double gutter = constraints.maxWidth < 360
+                ? AppSpacing.md
+                : AppSpacing.lg;
             final String signature = profile.signature ?? '';
             final bool hasSignature = signature.isNotEmpty;
 
-            return AnimatedBuilder(
-              animation: _entrance,
-              builder: (BuildContext context, Widget? _) {
-                final double coverT = reducedMotion
-                    ? 1.0
-                    : _interval(0.0, 1.0, curve: _easeOutExpo);
-                final double barT = reducedMotion
-                    ? 1.0
-                    : _interval(60 / 900, 440 / 900, curve: _easeOutExpo);
-                final double pillT = reducedMotion
-                    ? 1.0
-                    : _interval(340 / 900, 640 / 900);
-                final double plateT = reducedMotion
-                    ? 1.0
-                    : _interval(120 / 900, 680 / 900, curve: _easeOutExpo);
-                final double avatarT = reducedMotion
-                    ? 1.0
-                    : _interval(170 / 900, 690 / 900, curve: _easeOutExpo);
-                final double noteT = reducedMotion
-                    ? 1.0
-                    : _interval(620 / 900, 1.0);
-
-                final Widget coverLayer = ClipRect(
-                  child: Opacity(
-                    opacity: 0.45 + 0.55 * coverT,
-                    child: Transform.scale(
-                      scale: 1.08 - 0.08 * coverT,
-                      child: ProfileSeaCover(
-                        height: effectiveCoverHeight,
-                        imageBytes: cover?.bytes,
-                        imageMimeType: cover?.mimeType,
-                        loading: _coverLoading,
-                        fadeDuration: reducedMotion
-                            ? Duration.zero
-                            : const Duration(milliseconds: 280),
-                        topScrimHeightFactor: 0.64,
-                        topScrimMaxAlpha: 0.64,
-                        bottomScrimHeightFactor: 0.32,
-                        bottomScrimMaxAlpha: 0.30,
-                      ),
-                    ),
+            final Widget plate = Container(
+              key: PersonProfilePanel.plateKey,
+              margin: EdgeInsets.symmetric(horizontal: gutter),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.smPlus,
+              ),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: AppColors.ink.withAlpha(38),
+                    blurRadius: 30,
+                    offset: Offset(0, 14),
                   ),
-                );
-
-                final Widget overlayBar = Opacity(
-                  opacity: barT,
-                  child: Transform.translate(
-                    offset: Offset(0, (1 - barT) * -8),
-                    child: SizedBox(
-                      height: 50,
-                      child: Row(
-                        children: <Widget>[
-                          _GlassCloseButton(
-                            mode: mode,
-                            reducedMotion: reducedMotion,
-                            onPressed: () => Navigator.of(context).pop(),
+                ],
+              ),
+              child: Row(
+                children: <Widget>[
+                  ScallopedAvatar(
+                    key: ValueKey<String>('person-avatar-${profile.account}'),
+                    bytes: _avatar,
+                    size: avatarSize,
+                    playRing: false,
+                    semanticLabel: '${profile.username} 的头像',
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          profile.username,
+                          key: PersonProfilePanel.nicknameKey,
+                          style: text.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              '个人资料',
-                              style: TextStyle(
-                                fontSize: isMobile ? 16.5 : 16.0,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.surface,
-                                letterSpacing: 0.1,
-                                shadows: const <Shadow>[
-                                  Shadow(
-                                    color: Color(0x4D000000),
-                                    blurRadius: 3,
-                                    offset: Offset(0, 1),
-                                  ),
-                                ],
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Opacity(
-                            opacity: pillT,
-                            child: Transform.scale(
-                              scale: 0.88 + 0.12 * pillT,
-                              child: Container(
-                                key: PersonProfilePanel.readonlyPillKey,
-                                height: 26,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0x570B1020),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Icon(
-                                      Icons.lock_outline_rounded,
-                                      size: 11,
-                                      color: AppColors.surface,
-                                    ),
-                                    SizedBox(width: 5),
-                                    Text(
-                                      '仅可查看',
-                                      style: TextStyle(
-                                        color: AppColors.surface,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.3,
-                                      ),
-                                    ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        SelectableText.rich(
+                          TextSpan(
+                            text: 'BB号 ',
+                            children: <InlineSpan>[
+                              TextSpan(
+                                text: profile.account,
+                                style: const TextStyle(
+                                  fontFeatures: <FontFeature>[
+                                    FontFeature.tabularFigures(),
                                   ],
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                        ],
-                      ),
+                          key: PersonProfilePanel.accountKey,
+                          style: text.bodySmall,
+                        ),
+                      ],
                     ),
                   ),
-                );
+                ],
+              ),
+            );
 
-                final Widget plate = Opacity(
-                  opacity: plateT,
-                  child: Transform.translate(
-                    offset: Offset(0, (1 - plateT) * 24),
-                    child: Transform.scale(
-                      scale: 0.96 + 0.04 * plateT,
-                      child: Container(
-                        key: PersonProfilePanel.plateKey,
-                        margin: const EdgeInsets.symmetric(horizontal: 24),
-                        padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(22),
-                          boxShadow: const <BoxShadow>[
-                            BoxShadow(
-                              color: Color(0x26161D1E),
-                              blurRadius: 30,
-                              offset: Offset(0, 14),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: <Widget>[
-                            Opacity(
-                              opacity: avatarT,
-                              child: Transform.scale(
-                                scale: 0.82 + 0.18 * avatarT,
-                                child: DecoratedBox(
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    boxShadow: <BoxShadow>[
-                                      BoxShadow(
-                                        color: Color(0x33161D1E),
-                                        blurRadius: 16,
-                                        offset: Offset(0, 7),
-                                      ),
-                                    ],
-                                  ),
-                                  child: ScallopedAvatar(
-                                    key: ValueKey<String>(
-                                      'person-avatar-${profile.account}',
-                                    ),
-                                    bytes: _avatar,
-                                    size: avatarSize,
-                                    playRing: !reducedMotion,
-                                    semanticLabel: '${profile.username} 的头像',
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  _fadeSlide(
-                                    begin: reducedMotion ? 0 : 240 / 900,
-                                    end: reducedMotion ? 1 : 640 / 900,
-                                    dy: reducedMotion ? 0 : 10,
-                                    child: Text(
-                                      profile.username,
-                                      key: PersonProfilePanel.nicknameKey,
-                                      style: TextStyle(
-                                        fontSize: nameFontSize,
-                                        height: 1.2,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.35,
-                                        color: AppColors.ink,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  _fadeSlide(
-                                    begin: reducedMotion ? 0 : 300 / 900,
-                                    end: reducedMotion ? 1 : 700 / 900,
-                                    dy: reducedMotion ? 0 : 10,
-                                    child: SelectableText.rich(
-                                      TextSpan(
-                                        text: 'BB号 ',
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          height: 1.5,
-                                          color: AppColors.inkMuted,
-                                        ),
-                                        children: <InlineSpan>[
-                                          TextSpan(
-                                            text: profile.account,
-                                            style: const TextStyle(
-                                              letterSpacing: 1.15,
-                                              fontFeatures: <FontFeature>[
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      key: PersonProfilePanel.accountKey,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+            return SingleChildScrollView(
+              child: Stack(
+                children: <Widget>[
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: effectiveCoverHeight,
+                    child: ProfileSeaCover(
+                      height: effectiveCoverHeight,
+                      imageBytes: cover?.bytes,
+                      imageMimeType: cover?.mimeType,
+                      loading: _coverLoading,
+                      fadeDuration: AppMotion.duration(
+                        context,
+                        AppMotion.local,
                       ),
+                      topScrimHeightFactor: 0.64,
+                      topScrimMaxAlpha: 0.64,
+                      bottomScrimHeightFactor: 0.32,
+                      bottomScrimMaxAlpha: 0.30,
                     ),
                   ),
-                );
-
-                final Widget signatureBlock = Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 26, 24, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _fadeSlide(
-                        begin: reducedMotion ? 0 : 420 / 900,
-                        end: reducedMotion ? 1 : 800 / 900,
-                        dy: reducedMotion ? 0 : 10,
-                        child: const Text(
-                          '签名',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            height: 1.4,
-                            color: AppColors.inkMuted,
-                          ),
+                      SizedBox(height: effectiveCoverHeight - plateOverlap),
+                      TweenAnimationBuilder<double>(
+                        key: ValueKey<String>(profile.account),
+                        tween: Tween(begin: reducedMotion ? 1 : 0.88, end: 1),
+                        duration: AppMotion.duration(context, AppMotion.state),
+                        curve: AppMotion.out,
+                        child: plate,
+                        builder: (context, value, child) => Opacity(
+                          opacity: reducedMotion ? 1 : value,
+                          child: child,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      _fadeSlide(
-                        begin: reducedMotion ? 0 : 470 / 900,
-                        end: reducedMotion ? 1 : 890 / 900,
-                        dy: reducedMotion ? 0 : 10,
-                        child: hasSignature
-                            ? SelectableText(
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          gutter,
+                          AppSpacing.lg,
+                          gutter,
+                          0,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text('签名', style: text.labelMedium),
+                            const SizedBox(height: AppSpacing.sm),
+                            if (hasSignature)
+                              SelectableText(
                                 signature,
                                 key: PersonProfilePanel.signatureKey,
-                                style: const TextStyle(
-                                  fontSize: 16.5,
-                                  height: 1.7,
-                                  color: AppColors.ink,
-                                ),
+                                style: text.bodyLarge,
                               )
-                            : const Text(
+                            else
+                              Text(
                                 '还没有签名',
                                 key: PersonProfilePanel.signatureKey,
-                                style: TextStyle(
-                                  fontSize: 16.5,
-                                  height: 1.7,
+                                style: text.bodyLarge?.copyWith(
                                   color: AppColors.inkMuted,
                                   fontStyle: FontStyle.italic,
                                 ),
                               ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        key: PersonProfilePanel.readonlyNoteKey,
+                        padding: EdgeInsets.fromLTRB(
+                          gutter,
+                          AppSpacing.xl,
+                          gutter,
+                          AppSpacing.xl + insets.bottom,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            const Icon(
+                              Icons.lock_outline_rounded,
+                              size: AppSpacing.md,
+                              color: AppColors.inkMuted,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                '资料由对方维护，仅可查看',
+                                style: text.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                );
-
-                final Widget footnote = Opacity(
-                  opacity: noteT,
-                  child: Padding(
-                    key: PersonProfilePanel.readonlyNoteKey,
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      30,
-                      24,
-                      (isMobile ? 40.0 : 32.0) + insets.bottom,
-                    ),
-                    child: const Row(
+                  Positioned(
+                    top: isMobile ? insets.top + AppSpacing.sm : AppSpacing.sm,
+                    left: AppSpacing.xs,
+                    right: gutter,
+                    child: Row(
                       children: <Widget>[
-                        Icon(
-                          Icons.lock_outline_rounded,
-                          size: 13,
-                          color: AppColors.inkMuted,
+                        _CoverCloseButton(
+                          mode: mode,
+                          reducedMotion: reducedMotion,
+                          onPressed: () => Navigator.of(context).pop(),
                         ),
-                        SizedBox(width: 7),
+                        const SizedBox(width: AppSpacing.xs),
                         Expanded(
                           child: Text(
-                            '资料由对方维护，仅可查看',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.5,
-                              color: AppColors.inkMuted,
+                            '个人资料',
+                            style: text.titleMedium?.copyWith(
+                              color: AppColors.onAccent,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Padding(
+                          key: PersonProfilePanel.readonlyPillKey,
+                          padding: const EdgeInsets.only(left: AppSpacing.xs),
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(
+                              color: AppColors.ink.withValues(alpha: 0.7),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                                vertical: AppSpacing.xs,
+                              ),
+                              child: Text(
+                                '仅可查看',
+                                style: text.labelMedium?.copyWith(
+                                  color: AppColors.onAccent,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                );
-
-                return SingleChildScrollView(
-                  child: Stack(
-                    children: <Widget>[
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: effectiveCoverHeight,
-                        child: coverLayer,
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          SizedBox(height: effectiveCoverHeight - plateOverlap),
-                          plate,
-                          signatureBlock,
-                          footnote,
-                        ],
-                      ),
-                      Positioned(
-                        top: isMobile ? insets.top + 8 : 10,
-                        left: 4,
-                        right: isMobile ? 20 : 14,
-                        child: overlayBar,
-                      ),
-                    ],
-                  ),
-                );
-              },
+                ],
+              ),
             );
           },
         ),
@@ -732,33 +547,23 @@ class _PersonProfilePanelState extends State<PersonProfilePanel>
           AppBar(
             title: const Text('个人资料'),
             leading: _themedCloseButton(
+              key: ProfileDetails.closeButtonKey,
               mode: mode,
               onPressed: () => Navigator.of(context).pop(),
             ),
           ),
           Expanded(
             child: _error != null
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            _error is AuthFailure
-                                ? (_error! as AuthFailure).message
-                                : '资料加载失败，请重试',
-                          ),
-                          TextButton(
-                            onPressed: () =>
-                                unawaited(_load(notifyStart: true)),
-                            child: const Text('重试'),
-                          ),
-                        ],
-                      ),
+                ? AppStatusView(
+                    message: _error is AuthFailure
+                        ? (_error! as AuthFailure).message
+                        : '资料加载失败，请重试',
+                    action: TextButton(
+                      onPressed: () => unawaited(_load(notifyStart: true)),
+                      child: const Text('重试'),
                     ),
                   )
-                : const Center(child: CircularProgressIndicator()),
+                : const AppStatusView(message: '正在加载资料…', loading: true),
           ),
         ],
       ),
@@ -785,8 +590,8 @@ Widget _themedCloseButton({
   child: CloseButton(key: key, color: color, onPressed: onPressed),
 );
 
-class _GlassCloseButton extends StatefulWidget {
-  const _GlassCloseButton({
+class _CoverCloseButton extends StatefulWidget {
+  const _CoverCloseButton({
     required this.mode,
     required this.reducedMotion,
     required this.onPressed,
@@ -797,23 +602,24 @@ class _GlassCloseButton extends StatefulWidget {
   final VoidCallback onPressed;
 
   @override
-  State<_GlassCloseButton> createState() => _GlassCloseButtonState();
+  State<_CoverCloseButton> createState() => _CoverCloseButtonState();
 }
 
-class _GlassCloseButtonState extends State<_GlassCloseButton> {
+class _CoverCloseButtonState extends State<_CoverCloseButton> {
   bool _pressed = false;
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final bool isDesktop = widget.mode == ProfilePanelMode.desktop;
+    // C-01 / G-05: Preserve the close control contrast over the DEA-514 cover.
     final Color baseColor = isDesktop
         ? const Color(0x4D101A2A)
         : const Color(0x42101A2A);
     final Color fill = _hovered ? const Color(0x6B101A2A) : baseColor;
     final Duration duration = widget.reducedMotion
         ? Duration.zero
-        : const Duration(milliseconds: 120);
+        : AppMotion.micro;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -825,7 +631,7 @@ class _GlassCloseButtonState extends State<_GlassCloseButton> {
         child: AnimatedScale(
           scale: _pressed && !widget.reducedMotion ? 0.94 : 1.0,
           duration: duration,
-          curve: Curves.easeOut,
+          curve: AppMotion.out,
           child: AnimatedContainer(
             duration: duration,
             width: 44,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_list_row.dart';
 
 /// Renders the raw GitHub Release body for the update card.
 ///
@@ -129,9 +130,7 @@ class ReleaseNotesView extends StatelessWidget {
                   Text(
                     emptyPlaceholder,
                     key: const ValueKey<String>(emptyKey),
-                    style: text.bodySmall?.copyWith(
-                      fontStyle: FontStyle.italic,
-                    ),
+                    style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
                   )
                 else ...<Widget>[
                   Text('来自 Release 原始正文，未经过改写。', style: text.bodySmall),
@@ -143,37 +142,21 @@ class ReleaseNotesView extends StatelessWidget {
           ),
         ),
         if (older.isNotEmpty)
-          Material(
-            color: AppColors.surface,
+          _ReleaseHistory(
             shape: shape,
-            clipBehavior: Clip.antiAlias,
-            child: ExpansionTile(
-              shape: const Border(),
-              collapsedShape: const Border(),
-              title: Text('更早的更新（${older.length}）', style: text.titleMedium),
-              childrenPadding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                0,
-                AppSpacing.md,
-                AppSpacing.sm,
-              ),
+            label: '更早的更新（${older.length}）',
+            bodyBuilder: (context) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Builder(
-                  builder: (BuildContext context) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (int i = 0; i < older.length; i++) ...<Widget>[
-                        if (i > 0) const Divider(color: AppColors.border),
-                        ..._parseBlocks(
-                          context,
-                          lines
-                              .sublist(older[i], older.elementAtOrNull(i + 1))
-                              .join('\n'),
-                        ),
-                      ],
-                    ],
+                for (int i = 0; i < older.length; i++) ...<Widget>[
+                  if (i > 0) const Divider(color: AppColors.border),
+                  ..._parseBlocks(
+                    context,
+                    lines
+                        .sublist(older[i], older.elementAtOrNull(i + 1))
+                        .join('\n'),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -197,6 +180,7 @@ class ReleaseNotesView extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: AppSpacing.sm),
           child: Text.rich(
             TextSpan(children: _parseInline(paragraph.toString(), text)),
+            style: text.bodyLarge,
           ),
         ),
       );
@@ -236,7 +220,7 @@ class ReleaseNotesView extends StatelessWidget {
             padding: const EdgeInsets.all(AppSpacing.sm),
             decoration: BoxDecoration(
               color: AppColors.paper,
-              borderRadius: BorderRadius.circular(AppRadius.brand),
+              borderRadius: BorderRadius.circular(AppRadius.field),
               border: Border.all(color: AppColors.border),
             ),
             child: SingleChildScrollView(
@@ -245,11 +229,7 @@ class ReleaseNotesView extends StatelessWidget {
                 code.isEmpty ? ' ' : code.toString(),
                 style: text.bodySmall?.copyWith(
                   fontFamily: 'monospace',
-                  // Devices ship a monospace face; widget-test renders fall
-                  // back to the body family instead of drawing tofu.
-                  fontFamilyFallback: const <String>['Roboto'],
                   color: AppColors.ink,
-                  height: 1.45,
                 ),
                 textAlign: TextAlign.left,
               ),
@@ -272,8 +252,7 @@ class ReleaseNotesView extends StatelessWidget {
             ),
             child: Text(
               _plainText(heading.group(2)!),
-              style: (level <= 2 ? text.titleMedium : text.labelLarge)
-                  ?.copyWith(fontWeight: FontWeight.w700, color: AppColors.ink),
+              style: level <= 2 ? text.titleMedium : text.titleSmall,
             ),
           ),
         );
@@ -298,11 +277,7 @@ class ReleaseNotesView extends StatelessWidget {
           _ListItem(
             marker: '•',
             spans: _parseInline(bullet.group(1)!, text),
-            style: text.bodyMedium?.copyWith(
-              fontSize: 14,
-              height: 1.6,
-              color: AppColors.ink,
-            ),
+            style: text.bodyLarge,
           ),
         );
         index += 1;
@@ -317,11 +292,7 @@ class ReleaseNotesView extends StatelessWidget {
           _ListItem(
             marker: '${ordered.group(1)}.',
             spans: _parseInline(ordered.group(2)!, text),
-            style: text.bodyMedium?.copyWith(
-              fontSize: 14,
-              height: 1.6,
-              color: AppColors.ink,
-            ),
+            style: text.bodyLarge,
           ),
         );
         index += 1;
@@ -369,11 +340,7 @@ class ReleaseNotesView extends StatelessWidget {
   /// screen. Images are rendered as their alt text: the update surface does not
   /// fetch remote media.
   List<InlineSpan> _parseInline(String source, TextTheme text) {
-    final TextStyle base = (text.bodyMedium ?? const TextStyle()).copyWith(
-      fontSize: 14,
-      height: 1.6,
-      color: AppColors.ink,
-    );
+    final TextStyle base = text.bodyLarge ?? const TextStyle();
     final List<InlineSpan> spans = <InlineSpan>[];
     final StringBuffer literal = StringBuffer();
 
@@ -452,10 +419,7 @@ class ReleaseNotesView extends StatelessWidget {
           color: AppColors.accentDeep,
           fontWeight: FontWeight.w600,
         );
-        final TextStyle targetStyle = base.copyWith(
-          color: AppColors.inkMuted,
-          fontSize: 12.5,
-        );
+        final TextStyle? targetStyle = text.bodySmall;
         final void Function(String url)? opener = onOpenLink;
         if (opener == null) {
           spans.add(TextSpan(text: label, style: labelStyle));
@@ -470,9 +434,12 @@ class ReleaseNotesView extends StatelessWidget {
               alignment: PlaceholderAlignment.middle,
               child: InkWell(
                 onTap: () => opener(target),
-                borderRadius: BorderRadius.circular(4),
+                overlayColor: AppControlState.overlay(AppColors.accentDeep),
+                borderRadius: BorderRadius.circular(AppRadius.micro),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.micro,
+                  ),
                   child: Text.rich(
                     TextSpan(
                       children: <InlineSpan>[
@@ -515,6 +482,117 @@ class ReleaseNotesView extends StatelessWidget {
   }
 }
 
+class _ReleaseHistory extends StatefulWidget {
+  const _ReleaseHistory({
+    required this.shape,
+    required this.label,
+    required this.bodyBuilder,
+  });
+
+  final ShapeBorder shape;
+  final String label;
+  final WidgetBuilder bodyBuilder;
+
+  @override
+  State<_ReleaseHistory> createState() => _ReleaseHistoryState();
+}
+
+class _ReleaseHistoryState extends State<_ReleaseHistory>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _reveal = AnimationController(
+    vsync: this,
+    duration: AppMotion.local,
+  );
+  bool _expanded = false;
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = AppMotion.isReduced(context);
+    if (_reduceMotion) _reveal.value = _expanded ? 1 : 0;
+  }
+
+  void _toggle() {
+    setState(() => _expanded = !_expanded);
+    if (_reduceMotion) {
+      _reveal.value = _expanded ? 1 : 0;
+    } else if (_expanded) {
+      _reveal.animateTo(1, curve: AppMotion.out);
+    } else {
+      _reveal.animateBack(0, curve: AppMotion.out);
+    }
+  }
+
+  @override
+  void dispose() {
+    _reveal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surface,
+      shape: widget.shape,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Semantics(
+            expanded: _expanded,
+            child: TextButton(
+              onPressed: _toggle,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+              ),
+              child: AppListRow(
+                main: Text(widget.label),
+                trailing: RotationTransition(
+                  turns: _reveal.drive(Tween<double>(begin: 0, end: 0.5)),
+                  child: const Icon(Icons.expand_more, size: AppSpacing.lgPlus),
+                ),
+              ),
+            ),
+          ),
+          if (_expanded || !_reveal.isDismissed)
+            AnimatedBuilder(
+              animation: _reveal,
+              builder: (context, child) => !_expanded && _reveal.isDismissed
+                  ? const SizedBox.shrink()
+                  : child!,
+              child: SizeTransition(
+                sizeFactor: _reveal,
+                alignment: Alignment.topCenter,
+                child: ExcludeFocus(
+                  excluding: !_expanded,
+                  child: IgnorePointer(
+                    ignoring: !_expanded,
+                    child: ExcludeSemantics(
+                      excluding: !_expanded,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.md,
+                          0,
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                        ),
+                        child: widget.bodyBuilder(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ListItem extends StatelessWidget {
   const _ListItem({required this.marker, required this.spans, this.style});
 
@@ -532,7 +610,10 @@ class _ListItem extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SizedBox(width: 22, child: Text(marker, style: style)),
+          SizedBox(
+            width: MediaQuery.textScalerOf(context).scale(AppSpacing.xl),
+            child: Text(marker, style: style),
+          ),
           Expanded(
             child: Text.rich(
               TextSpan(style: style, children: spans),

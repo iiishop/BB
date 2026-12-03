@@ -8,6 +8,8 @@ import '../../models/chat_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/profile_service.dart';
 import '../profile/profile_panel.dart';
+import '../widgets/app_search_field.dart';
+import '../widgets/app_status.dart';
 import 'user_identity_row.dart';
 
 Future<List<ChatUser>?> openUserDirectoryPicker(
@@ -190,12 +192,9 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
           ),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
-            child: TextField(
+            child: AppSearchField(
               key: UserDirectoryPicker.searchKey,
-              decoration: const InputDecoration(
-                labelText: '昵称或BB号',
-                prefixIcon: Icon(Icons.search_rounded),
-              ),
+              label: '昵称或BB号',
               onChanged: _search,
               onSubmitted: widget.chat.api.application
                   ? (_) {
@@ -207,58 +206,21 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
           ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const AppStatusView(message: '正在载入用户', loading: true)
                 : _error != null
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(_error!, textAlign: TextAlign.center),
-                        TextButton(
-                          key: UserDirectoryPicker.retryKey,
-                          onPressed: _load,
-                          child: const Text('重试'),
-                        ),
-                      ],
+                ? AppStatusView(
+                    message: _error!,
+                    action: TextButton(
+                      key: UserDirectoryPicker.retryKey,
+                      onPressed: _load,
+                      child: const Text('重试'),
                     ),
                   )
                 : visible.isEmpty
-                ? Center(child: Text(_query.isEmpty ? '暂无可选择的用户' : '没有匹配的用户'))
-                : ListView.builder(
-                    key: UserDirectoryPicker.listKey,
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final ChatUser user = visible[index];
-                      final String id = user.identityKey;
-                      return UserIdentityRow(
-                        key: ValueKey<String>(id),
-                        user: user,
-                        profile: widget.profile,
-                        onOpenChat: widget.findUser
-                            ? () => Navigator.of(context).pop(user)
-                            : null,
-                        trailing: widget.findUser
-                            ? TextButton(
-                                onPressed: () =>
-                                    Navigator.of(context).pop(user),
-                                child: const Text('发消息'),
-                              )
-                            : null,
-                        selected: widget.findUser
-                            ? null
-                            : _selected.containsKey(id),
-                        onSelected: widget.findUser
-                            ? null
-                            : (value) => setState(() {
-                                if (value) {
-                                  _selected[id] = user;
-                                } else {
-                                  _selected.remove(id);
-                                }
-                              }),
-                      );
-                    },
-                  ),
+                ? AppStatusView(
+                    message: _query.isEmpty ? '暂无可选择的用户' : '没有匹配的用户',
+                  )
+                : _directory(visible),
           ),
           if (!widget.findUser)
             Padding(
@@ -281,6 +243,53 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _directory(List<ChatUser> visible) {
+    final Map<Key, int> indices = {
+      for (var index = 0; index < visible.length; index++)
+        ValueKey(visible[index].identityKey): index,
+    };
+    return ListView.builder(
+      key: UserDirectoryPicker.listKey,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      itemCount: visible.length,
+      findChildIndexCallback: (key) => indices[key],
+      itemBuilder: (context, index) {
+        final ChatUser user = visible[index];
+        final String id = user.identityKey;
+        return UserIdentityRow(
+          key: ValueKey<String>(id),
+          user: user,
+          profile: widget.profile,
+          onOpenChat: widget.findUser
+              ? () => Navigator.of(context).pop(user)
+              : null,
+          trailing: widget.findUser
+              ? TextButton(
+                  onPressed: () => Navigator.of(context).pop(user),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.sm,
+                    ),
+                  ),
+                  child: const Text('发消息'),
+                )
+              : null,
+          selected: widget.findUser ? null : _selected.containsKey(id),
+          onSelected: widget.findUser
+              ? null
+              : (value) => setState(() {
+                  if (value) {
+                    _selected[id] = user;
+                  } else {
+                    _selected.remove(id);
+                  }
+                }),
+        );
+      },
     );
   }
 }

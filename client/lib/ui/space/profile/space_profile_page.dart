@@ -12,6 +12,7 @@ import '../../../models/space_models.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/space_download_log.dart';
 import '../../home_navigation.dart';
+import '../../widgets/app_overlays.dart';
 import '../space_avatars.dart';
 import '../space_follow_button.dart';
 import '../space_follow_store.dart';
@@ -267,39 +268,36 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
   }
 
   Future<void> _openDirectorySheet() async {
-    final _DirectoryChoice? choice =
-        await showModalBottomSheet<_DirectoryChoice>(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
-          builder: (BuildContext context) {
-            return SafeArea(
-              child: FractionallySizedBox(
-                heightFactor: 0.72,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.panel),
-                  ),
-                  child: SpaceMonthDirectory(
-                    months: _controller.months,
-                    selected: _controller.anchoredMonth,
-                    visible: _controller.visibleMonth,
-                    atLatest: _controller.atLatest,
-                    loading: _controller.monthsLoading,
-                    error: _controller.monthsError,
-                    onSelect: (SpaceProfileMonth month) =>
-                        Navigator.of(context)
-                            .pop(_DirectoryChoice.month(month)),
-                    onLatest: () =>
-                        Navigator.of(context)
-                            .pop(const _DirectoryChoice.latest()),
-                    onBack: () => Navigator.of(context).pop(),
-                  ),
-                ),
+    final _DirectoryChoice? choice = await showAppSheet<_DirectoryChoice>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext context) {
+        return SafeArea(
+          child: FractionallySizedBox(
+            heightFactor: 0.72,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadius.panel),
               ),
-            );
-          },
+              child: SpaceMonthDirectory(
+                months: _controller.months,
+                selected: _controller.anchoredMonth,
+                visible: _controller.visibleMonth,
+                atLatest: _controller.atLatest,
+                loading: _controller.monthsLoading,
+                error: _controller.monthsError,
+                onSelect: (SpaceProfileMonth month) =>
+                    Navigator.of(context).pop(_DirectoryChoice.month(month)),
+                onLatest: () =>
+                    Navigator.of(context).pop(const _DirectoryChoice.latest()),
+                onBack: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ),
         );
+      },
+    );
     if (choice == null || !mounted) {
       return;
     }
@@ -382,18 +380,13 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       ..showSnackBar(SnackBar(content: Text(_controller.actionError!)));
   }
 
-  Future<void> _openViewer(SpacePost post, int index) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) => SpaceImageViewer(
-          images: post.images,
-          initialIndex: index,
-          loader: widget.images,
-          downloadLog: _downloads(),
-        ),
-      ),
-    );
-  }
+  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+    context,
+    images: post.images,
+    initialIndex: index,
+    loader: widget.images,
+    downloadLog: _downloads(),
+  );
 
   Future<void> _repost(SpacePost post) async {
     final SpaceLocalStore? store = widget.localStore;
@@ -526,11 +519,11 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
         tooltip: '返回',
         icon: const Icon(Icons.arrow_back_rounded),
         style: IconButton.styleFrom(
-          backgroundColor: const Color(0x66101620),
+          backgroundColor: AppColors.ink.withAlpha(102),
           foregroundColor: Colors.white,
           minimumSize: const Size.square(44),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.media),
           ),
         ),
       ),
@@ -556,8 +549,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
           Expanded(
             child: Text(
               _moduleTitle(),
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontSize: 15),
+              style: Theme.of(context).textTheme.titleMedium,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -579,10 +571,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.sm + 4,
                     ),
-                    textStyle: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    textStyle: Theme.of(context).textTheme.labelLarge,
                   ),
                   icon: const Icon(Icons.calendar_month_outlined, size: 18),
                   label: Text(

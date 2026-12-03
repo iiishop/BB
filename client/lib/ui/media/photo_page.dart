@@ -20,6 +20,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../config/media_policy.dart';
 import 'photo_format.dart';
@@ -240,7 +242,9 @@ class PhotoPageRegistry {
     if (existing != null) {
       return existing;
     }
-    final PhotoPageController controller = PhotoPageController(source: create());
+    final PhotoPageController controller = PhotoPageController(
+      source: create(),
+    );
     _controllers[key] = controller;
     unawaited(controller.start());
     return controller;
@@ -398,10 +402,7 @@ class _PhotoPageState extends State<PhotoPage> {
   Offset _clampOffset(Offset offset, double scale) {
     final double maxX = (_viewport.width * (scale - 1)) / 2;
     final double maxY = (_viewport.height * (scale - 1)) / 2;
-    return Offset(
-      offset.dx.clamp(-maxX, maxX),
-      offset.dy.clamp(-maxY, maxY),
-    );
+    return Offset(offset.dx.clamp(-maxX, maxX), offset.dy.clamp(-maxY, maxY));
   }
 
   @override
@@ -432,12 +433,11 @@ class _PhotoPageState extends State<PhotoPage> {
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.medium,
                         gaplessPlayback: true,
-                        errorBuilder:
-                            (
-                              BuildContext context,
-                              Object error,
-                              StackTrace? stackTrace,
-                            ) => const _PhotoBroken(label: '图片无法显示'),
+                        errorBuilder: (
+                          BuildContext context,
+                          Object error,
+                          StackTrace? stackTrace,
+                        ) => const _PhotoBroken(label: '图片无法显示'),
                       ),
                     ),
                   ),
@@ -457,10 +457,7 @@ class _PhotoPageState extends State<PhotoPage> {
           child: SizedBox(
             width: 26,
             height: 26,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: Colors.white70,
-            ),
+            child: AppBusyIndicator(color: Colors.white70),
           ),
         );
       },

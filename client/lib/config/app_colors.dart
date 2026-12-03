@@ -36,4 +36,8 @@ abstract final class AppColors {
   static const Color warningBorder = Color(0xFFEAD6A8);
   static const Color info = Color(0xFF365C79);
   static const Color infoSurface = Color(0xFFE8EFF3);
+
+  // C-01 / G-05: Dark chrome keeps controls legible over arbitrary media.
+  static const Color mediaBackdrop = Color(0xFF0B0F10);
+  static const Color mediaControlScrim = Color(0x99000000);
 }

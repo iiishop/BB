@@ -1,5 +1,6 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
@@ -202,6 +203,46 @@ void main() {
       );
     }
   }
+
+  testWidgets('enabling reduced motion settles a running discussion jump', (
+    WidgetTester tester,
+  ) async {
+    final FakeSpaceGateway gateway = _readingGateway();
+    await pumpSpacePage(tester, gateway: gateway);
+    final Finder source = find.byKey(SpacePage.feedListKey);
+    final Finder open = find.byKey(const Key('space-post-expand-$_target'));
+    await tester.scrollUntilVisible(
+      open,
+      280,
+      scrollable: _scrollableIn(source),
+    );
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open.hitTestable());
+    await tester.pumpAndSettle();
+    final Finder jump = find.byKey(SpaceDetailView.jumpToCommentsKey);
+    final Finder header = find.byKey(SpaceDetailView.commentsHeaderKey);
+    final Finder reading = find.byKey(SpaceDetailView.commentsKey);
+    await tester.ensureVisible(jump);
+    await tester.pumpAndSettle();
+    await tester.tap(jump.hitTestable());
+    await tester.pump();
+    await tester.pump(AppMotion.local ~/ 4);
+    expect(
+      tester.getTopLeft(header).dy,
+      greaterThan(tester.getTopLeft(reading).dy),
+    );
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      tester.getTopLeft(header).dy,
+      closeTo(tester.getTopLeft(reading).dy, 1),
+    );
+  });
 
   testWidgets('compact comment jump works with large text and reduced motion', (
     WidgetTester tester,

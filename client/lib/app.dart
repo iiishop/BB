@@ -33,13 +33,40 @@ abstract final class AppRadius {
   static const double micro = 6;
   static const double compact = 8;
   static const double media = 12;
-  static const double compactField = media;
   static const double brand = 14;
   static const double field = brand;
   static const double button = 16;
   static const double bubble = 18;
   static const double card = 20;
   static const double panel = 28;
+}
+
+/// Sizes for the text roles also available through the Material TextTheme.
+abstract final class AppFontSize {
+  static const double badge = 11;
+  static const double meta = 12;
+  static const double secondary = 13;
+  static const double body = 14;
+  static const double reading = 16;
+  static const double section = 16;
+}
+
+/// Shared Material state colors used by controls with custom geometry.
+abstract final class AppControlState {
+  static WidgetStateProperty<Color?> overlay(Color ink) =>
+      WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) return Colors.transparent;
+        if (states.contains(WidgetState.pressed)) {
+          return ink.withValues(alpha: 0.12);
+        }
+        if (states.contains(WidgetState.focused)) {
+          return ink.withValues(alpha: 0.10);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return ink.withValues(alpha: 0.08);
+        }
+        return Colors.transparent;
+      });
 }
 
 /// Material 3 theme for the BB client.
@@ -95,14 +122,76 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
   final TextStyle display = role(32, 1.2, weight: FontWeight.w700);
   final TextStyle pageTitle = role(24, 1.25, weight: FontWeight.w600);
   final TextStyle paneTitle = role(18, 1.35, weight: FontWeight.w600);
-  final TextStyle sectionTitle = role(16, 1.4, weight: FontWeight.w600);
-  final TextStyle body = role(14, 1.5);
-  final TextStyle label = role(14, 1.35, weight: FontWeight.w600);
-  final TextStyle meta = role(12, 1.4, color: AppColors.inkMuted);
-  final TextStyle secondary = role(13, 1.45, color: AppColors.inkMuted);
+  final TextStyle sectionTitle = role(
+    AppFontSize.section,
+    1.4,
+    weight: FontWeight.w600,
+  );
+  final TextStyle body = role(AppFontSize.body, 1.5);
+  final TextStyle label = role(AppFontSize.body, 1.35, weight: FontWeight.w600);
+  final TextStyle meta = role(AppFontSize.meta, 1.4, color: AppColors.inkMuted);
+  final TextStyle secondary = role(
+    AppFontSize.secondary,
+    1.45,
+    color: AppColors.inkMuted,
+  );
   final Duration stateDuration = reduceMotion
       ? AppMotion.instant
       : AppMotion.frequentState;
+  const Size buttonSize = Size(48, 48);
+  final RoundedRectangleBorder buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppRadius.button),
+  );
+  ButtonStyle buttonStyle(
+    Color foreground, {
+    Color? background,
+    BorderSide? side,
+    bool platformPadding = false,
+  }) {
+    return ButtonStyle(
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.disabled)
+            ? AppColors.inkMuted.withValues(alpha: 0.65)
+            : foreground,
+      ),
+      backgroundColor: background == null
+          ? null
+          : WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? AppColors.accentSoft
+                  : background,
+            ),
+      minimumSize: const WidgetStatePropertyAll(buttonSize),
+      padding: platformPadding
+          ? null
+          : const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+            ),
+      shape: WidgetStatePropertyAll(buttonShape),
+      side: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled) && side != null) {
+          return const BorderSide(color: AppColors.border);
+        }
+        if (states.contains(WidgetState.focused)) {
+          return BorderSide(
+            color: background == null ? AppColors.accent : AppColors.ink,
+            width: 2,
+          );
+        }
+        return side ?? BorderSide.none;
+      }),
+      overlayColor: AppControlState.overlay(foreground),
+      splashFactory: NoSplash.splashFactory,
+      textStyle: WidgetStatePropertyAll(label),
+      animationDuration: stateDuration,
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
+  }
+
   final OutlineInputBorder idleBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(AppRadius.field),
     borderSide: const BorderSide(color: AppColors.controlOutline),
@@ -134,13 +223,13 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
       headlineSmall: paneTitle,
       titleLarge: pageTitle,
       titleMedium: sectionTitle,
-      titleSmall: role(14, 1.4, weight: FontWeight.w600),
-      bodyLarge: role(16, 1.5),
+      titleSmall: role(AppFontSize.body, 1.4, weight: FontWeight.w600),
+      bodyLarge: role(AppFontSize.reading, 1.5),
       bodyMedium: body,
       bodySmall: secondary,
       labelLarge: label,
       labelMedium: meta,
-      labelSmall: role(11, 1.2, weight: FontWeight.w600),
+      labelSmall: role(AppFontSize.badge, 1.2, weight: FontWeight.w600),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -160,46 +249,34 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
         borderSide: const BorderSide(color: AppColors.danger, width: 2),
       ),
       labelStyle: label.copyWith(color: AppColors.inkMuted),
-      floatingLabelStyle: secondary.copyWith(
-        color: AppColors.accent,
-        fontWeight: FontWeight.w600,
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+        (states) => secondary.copyWith(
+          color: states.contains(WidgetState.error)
+              ? AppColors.danger
+              : states.contains(WidgetState.focused)
+              ? AppColors.accent
+              : AppColors.inkMuted,
+          fontWeight: FontWeight.w600,
+        ),
       ),
       hintStyle: body.copyWith(color: AppColors.inkMuted),
       errorStyle: meta.copyWith(color: AppColors.danger),
       errorMaxLines: 3,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: AppColors.accent,
-        foregroundColor: AppColors.onAccent,
-        minimumSize: const Size.fromHeight(56),
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.button),
-        ),
-        textStyle: label,
-        animationDuration: stateDuration,
-      ),
+      style: buttonStyle(
+        AppColors.onAccent,
+        background: AppColors.accent,
+      ).copyWith(elevation: const WidgetStatePropertyAll(0)),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.accentDeep,
-        minimumSize: const Size.fromHeight(52),
+      style: buttonStyle(
+        AppColors.accentDeep,
         side: const BorderSide(color: AppColors.controlOutline),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.button),
-        ),
-        textStyle: label,
-        animationDuration: stateDuration,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        foregroundColor: AppColors.accent,
-        minimumSize: const Size(48, 48),
-        textStyle: label,
-        animationDuration: stateDuration,
-      ),
+      style: buttonStyle(AppColors.accentDeep, platformPadding: true),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.ink,
@@ -209,10 +286,31 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
         borderRadius: BorderRadius.circular(AppRadius.brand),
       ),
     ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      actionsPadding: EdgeInsetsDirectional.fromSTEB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        AppSpacing.lg,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.card)),
+      ),
+    ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.media)),
+      ),
+    ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: AppColors.inkMuted,
-        minimumSize: const Size(48, 48),
+      style: buttonStyle(AppColors.inkMuted).copyWith(
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(AppSpacing.sm)),
+        shape: const WidgetStatePropertyAll(CircleBorder()),
+        iconSize: const WidgetStatePropertyAll(24),
       ),
     ),
   );

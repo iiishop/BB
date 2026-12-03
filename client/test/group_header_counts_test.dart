@@ -441,7 +441,7 @@ void main() {
           ),
         );
         final BoxDecoration decoration = box.decoration as BoxDecoration;
-        expect(decoration.color, GroupCountBadge.zeroBackground);
+        expect(decoration.color, AppColors.paper);
         expect(
           tester.getSemantics(find.byKey(ChatPage.headerGroupCountKey)).label,
           '当前无人在线，共 12 人',

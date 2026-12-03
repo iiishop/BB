@@ -29,7 +29,6 @@ class SignedInView extends StatelessWidget {
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return AuthShell(
-      eyebrow: restored ? 'STEP-1 · 已恢复登录' : 'STEP-1 · 已登录',
       title: restored ? '欢迎回来' : '登录成功',
       subtitle: '登录凭据保存在本机，重启后会自动验证；退出登录会清除本地凭据。',
       card: Column(
@@ -39,7 +38,7 @@ class SignedInView extends StatelessWidget {
           Row(
             children: <Widget>[
               const Icon(
-                Icons.check_circle,
+                Icons.check_circle_rounded,
                 color: AppColors.success,
                 size: 20,
               ),
@@ -55,14 +54,9 @@ class SignedInView extends StatelessWidget {
           Text(
             user.account,
             key: SignedInView.accountValueKey,
-            style: text.displaySmall?.copyWith(
-              color: AppColors.accentDeep,
-              fontSize: 34,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 3,
-            ),
+            style: text.headlineSmall?.copyWith(color: AppColors.accentDeep),
           ),
-          const SizedBox(height: AppSpacing.sm + 2),
+          const SizedBox(height: AppSpacing.smPlus),
           Text('后续的社交功能会使用这个账号。', style: text.bodySmall),
           const SizedBox(height: AppSpacing.lg),
           OutlinedButton(

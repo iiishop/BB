@@ -16,6 +16,8 @@ import '../chat/chat_format.dart';
 import '../chat/user_directory_picker.dart';
 import '../chat/user_identity_row.dart';
 import '../notifications/notification_center.dart';
+import '../widgets/app_overlays.dart';
+import '../widgets/app_status.dart';
 import 'avatar_picker.dart';
 import 'group_profile_panel.dart';
 import 'profile_panel.dart';
@@ -107,7 +109,7 @@ Future<void> openGroupProfileByNumber(
   slideFromLeftOnMobile: true,
   dialogBarrierColor:
       resolveProfilePanelMode(context) == ProfilePanelMode.desktop
-      ? const Color(0x42161D1E)
+      ? AppColors.ink.withAlpha(66)
       : Colors.transparent,
   builder: (_) => _GroupProfileHost(
     groupNumber: groupNumber,
@@ -765,7 +767,10 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
               children: <Widget>[
                 const Text(
                   '请输入完整的 8 位群号。',
-                  style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
+                  style: TextStyle(
+                    fontSize: AppFontSize.secondary,
+                    color: AppColors.inkMuted,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextField(
@@ -872,21 +877,11 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
   int _profileLoadTicket = 0;
   int _avatarLoadTicket = 0;
   int _membersLoadTicket = 0;
-  int _membersSubpageOpenEpoch = 0;
-  String? _removingAccount;
-  Timer? _removeCollapseTimer;
-
   @override
   void initState() {
     super.initState();
     _group = widget.initialProfile;
     unawaited(_load());
-  }
-
-  @override
-  void dispose() {
-    _removeCollapseTimer?.cancel();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -912,17 +907,28 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       if (!mounted || _profileLoadTicket != profileTicket) {
         return;
       }
-      if (loaded.role != null && !loaded.isDissolved) {
+      final bool canViewMembers = loaded.role != null && !loaded.isDissolved;
+      setState(() {
+        if (_group?.avatarVersion != loaded.avatarVersion) _avatar = null;
+        _group = loaded;
+        _viewerUserId = viewerUserId;
+        _loading = false;
+        if (!canViewMembers) {
+          _membersLoadTicket += 1;
+          _members = <GroupMember>[];
+          _memberCounts = null;
+          _membersLoading = false;
+          _membersError = null;
+          _membersFullyLoaded = false;
+          _page = _ProfileSubPage.details;
+        } else if (loaded.role != GroupRole.owner &&
+            _page == _ProfileSubPage.edit) {
+          _page = _ProfileSubPage.details;
+        }
+      });
+      if (canViewMembers) {
         unawaited(_preloadMembersSummary(loaded.conversation));
-      } else {
-        _membersLoadTicket += 1;
-        _members = <GroupMember>[];
-        _memberCounts = null;
-        _membersLoading = false;
-        _membersError = null;
-        _membersFullyLoaded = false;
       }
-      Uint8List? avatarBytes = _avatar;
       if (loaded.avatarUrl.isNotEmpty) {
         try {
           final GroupAvatarImage image = await widget.groups.loadGroupAvatar(
@@ -931,24 +937,15 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
             avatarUrl: loaded.avatarUrl,
             thumb: true,
           );
-          if (_avatarLoadTicket == avatarTicket) {
-            avatarBytes = Uint8List.fromList(image.bytes);
+          if (mounted &&
+              _profileLoadTicket == profileTicket &&
+              _avatarLoadTicket == avatarTicket) {
+            setState(() => _avatar = Uint8List.fromList(image.bytes));
           }
         } catch (_) {
-          // Avatar load failures leave initials/placeholder cleanly.
+          // Keep the existing avatar or the emblem while the image is unavailable.
         }
       }
-      if (!mounted || _profileLoadTicket != profileTicket) {
-        return;
-      }
-      setState(() {
-        _group = loaded;
-        _viewerUserId = viewerUserId;
-        if (_avatarLoadTicket == avatarTicket) {
-          _avatar = avatarBytes;
-        }
-        _loading = false;
-      });
     } on AuthFailure catch (failure) {
       if (!mounted || _profileLoadTicket != profileTicket) {
         return;
@@ -962,7 +959,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         _error = failure.message;
       });
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || _profileLoadTicket != profileTicket) {
         return;
       }
       setState(() {
@@ -1046,14 +1043,21 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     }
   }
 
+  bool _canViewMembers(ConversationRef conversation) {
+    final GroupProfile? group = _group;
+    return group != null &&
+        group.conversation == conversation &&
+        group.role != null &&
+        !group.isDissolved;
+  }
+
   Future<void> _openMembers() async {
     final GroupProfile? current = _group;
-    if (current == null || _busy) {
+    if (current == null || _busy || !_canViewMembers(current.conversation)) {
       return;
     }
     if (_membersFullyLoaded && _members.isNotEmpty) {
       setState(() {
-        _membersSubpageOpenEpoch += 1;
         _page = _ProfileSubPage.members;
       });
       unawaited(_refreshAllMembersQuietly(current.conversation));
@@ -1063,9 +1067,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     try {
       final ({List<GroupMember> items, GroupMemberCounts? counts}) all =
           await _fetchAllMembersWithCounts(current.conversation);
-      if (!mounted) {
-        return;
-      }
+      if (!mounted || !_canViewMembers(current.conversation)) return;
       _membersLoadTicket += 1;
       setState(() {
         _members = all.items;
@@ -1073,24 +1075,21 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         _membersFullyLoaded = true;
         _membersLoading = false;
         _membersError = null;
-        _busy = false;
-        _membersSubpageOpenEpoch += 1;
         _page = _ProfileSubPage.members;
       });
     } on AuthFailure catch (failure) {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      if (!mounted || !_canViewMembers(current.conversation)) return;
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
       } else {
         _snack(failure.message);
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _busy = false);
+      if (mounted && _canViewMembers(current.conversation)) {
+        _snack('成员名单加载失败');
       }
-      _snack('成员名单加载失败');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1099,7 +1098,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     try {
       final ({List<GroupMember> items, GroupMemberCounts? counts}) all =
           await _fetchAllMembersWithCounts(conv);
-      if (!mounted || ticket != _membersLoadTicket) {
+      if (!mounted || ticket != _membersLoadTicket || !_canViewMembers(conv)) {
         return;
       }
       setState(() {
@@ -1214,46 +1213,24 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     if (confirmed != true || !mounted) {
       return;
     }
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
     setState(() => _busy = true);
     try {
       final GroupProfile updated = await widget.groups.removeGroupMember(
         conversation: current.conversation,
         account: member.identityKey,
       );
+      if (!mounted) return;
       _profileLoadTicket += 1;
-      _membersLoadTicket += 1;
-      final ({List<GroupMember> items, GroupMemberCounts? counts}) reloaded =
-          await _fetchAllMembersWithCounts(updated.conversation);
-      if (!mounted) {
-        return;
-      }
-      if (!reducedMotion &&
-          _members.any(
-            (GroupMember m) => m.identityKey == member.identityKey,
-          )) {
-        final Completer<void> collapsed = Completer<void>();
-        _removeCollapseTimer?.cancel();
-        _removeCollapseTimer = Timer(const Duration(milliseconds: 260), () {
-          if (!collapsed.isCompleted) {
-            collapsed.complete();
-          }
-        });
-        setState(() => _removingAccount = member.identityKey);
-        await collapsed.future;
-        if (!mounted) {
-          return;
-        }
-      }
       setState(() {
-        _removingAccount = null;
         _group = updated;
-        _members = reloaded.items;
-        _memberCounts = reloaded.counts;
-        _membersFullyLoaded = true;
+        _members = _members
+            .where((entry) => entry.identityKey != member.identityKey)
+            .toList();
+        _memberCounts = null;
       });
       widget.onGroupsChanged?.call();
       _snack('已移除 ${member.username}');
+      await _refreshAllMembersQuietly(updated.conversation);
     } on AuthFailure catch (failure) {
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
@@ -1264,10 +1241,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       _snack('移除失败，请重试');
     } finally {
       if (mounted) {
-        setState(() {
-          _busy = false;
-          _removingAccount = null;
-        });
+        setState(() => _busy = false);
       }
     }
   }
@@ -1454,7 +1428,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     required String content,
     required String confirmLabel,
     bool destructive = false,
-  }) => showDialog<bool>(
+  }) => showAppDialog<bool>(
     context: context,
     builder: (BuildContext dialogContext) => AlertDialog(
       title: Text(title),
@@ -1464,13 +1438,20 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
           onPressed: () => Navigator.of(dialogContext).pop(false),
           child: const Text('取消'),
         ),
-        TextButton(
-          style: destructive
-              ? TextButton.styleFrom(foregroundColor: AppColors.danger)
-              : null,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(confirmLabel),
-        ),
+        if (destructive)
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: AppColors.onAccent,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          )
+        else
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          ),
       ],
     ),
   );
@@ -1505,7 +1486,9 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               elevation: 0,
               leading: const CloseButton(),
             ),
-            const Expanded(child: Center(child: CircularProgressIndicator())),
+            const Expanded(
+              child: AppStatusView(message: '正在加载群资料…', loading: true),
+            ),
           ],
         ),
       );
@@ -1524,14 +1507,9 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               leading: const CloseButton(),
             ),
             Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(_error!, textAlign: TextAlign.center),
-                    TextButton(onPressed: _load, child: const Text('重试')),
-                  ],
-                ),
+              child: AppStatusView(
+                message: _error!,
+                action: TextButton(onPressed: _load, child: const Text('重试')),
               ),
             ),
           ],
@@ -1539,7 +1517,6 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       );
     }
     final GroupProfile group = _group!;
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
     if (_page == _ProfileSubPage.edit) {
       final Uint8List? previewAvatar = _editResetAvatar
           ? null
@@ -1554,7 +1531,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               title: const Text(
                 '编辑群资料',
                 style: TextStyle(
-                  fontSize: 16.5,
+                  fontSize: AppFontSize.section,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,
                   color: AppColors.ink,
@@ -1583,7 +1560,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               child: Container(
                 padding: const EdgeInsets.only(bottom: AppSpacing.md),
                 decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: Color(0xFFECE7DE))),
+                  border: Border(bottom: BorderSide(color: AppColors.border)),
                 ),
                 child: SizedBox(
                   width: double.infinity,
@@ -1621,8 +1598,8 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFF66716E),
+                                    fontSize: AppFontSize.meta,
+                                    color: AppColors.inkMuted,
                                   ),
                                 ),
                               ],
@@ -1711,7 +1688,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               title: Text(
                 '群成员（$totalCount）',
                 style: const TextStyle(
-                  fontSize: 16.5,
+                  fontSize: AppFontSize.section,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,
                   color: AppColors.ink,
@@ -1731,7 +1708,12 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 6, 24, 8),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xs,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
               child: SizedBox(
                 width: double.infinity,
                 child: Wrap(
@@ -1764,8 +1746,17 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                   ? const Center(child: Text('无法加载成员资料'))
                   : ListView.builder(
                       key: const Key('group-members-list'),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                      ),
                       itemCount: _members.length,
+                      findChildIndexCallback: (Key key) {
+                        final String identity = (key as ValueKey<String>).value;
+                        final int index = _members.indexWhere(
+                          (member) => member.identityKey == identity,
+                        );
+                        return index < 0 ? null : index;
+                      },
                       itemBuilder: (BuildContext context, int index) {
                         final GroupMember member = _members[index];
                         final ChatUser user = ChatUser(
@@ -1785,9 +1776,8 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                             isOwner &&
                             !isSelf &&
                             member.role != GroupRole.owner;
-                        final bool removing =
-                            _removingAccount == member.identityKey;
-                        final Widget row = Column(
+                        return Column(
+                          key: ValueKey<String>(member.identityKey),
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             UserIdentityRow(
@@ -1842,19 +1832,9 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                                 thickness: 1,
                                 indent: 16,
                                 endIndent: 16,
-                                color: Color(0xFFECE7DE),
+                                color: AppColors.border,
                               ),
                           ],
-                        );
-
-                        return _MemberAnimatedItem(
-                          key: ValueKey<String>(
-                            'member-row-${member.identityKey}-$_membersSubpageOpenEpoch',
-                          ),
-                          index: index,
-                          removing: removing,
-                          reducedMotion: reducedMotion,
-                          child: row,
                         );
                       },
                     ),
@@ -1910,109 +1890,18 @@ class _MemberRoleBadge extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 18),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: highlight ? AppColors.accentSoft : const Color(0xFFEFEAE0),
+        color: highlight ? AppColors.accentSoft : AppColors.paper,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 9.5,
+          fontSize: AppFontSize.badge,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.2,
-          color: highlight ? AppColors.accentDeep : const Color(0xFF6D6659),
+          color: highlight ? AppColors.accentDeep : AppColors.inkMuted,
         ),
       ),
-    );
-  }
-}
-
-class _MemberAnimatedItem extends StatefulWidget {
-  const _MemberAnimatedItem({
-    super.key,
-    required this.index,
-    required this.removing,
-    required this.reducedMotion,
-    required this.child,
-  });
-
-  final int index;
-  final bool removing;
-  final bool reducedMotion;
-  final Widget child;
-
-  @override
-  State<_MemberAnimatedItem> createState() => _MemberAnimatedItemState();
-}
-
-class _MemberAnimatedItemState extends State<_MemberAnimatedItem>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _enter;
-  Timer? _delayTimer;
-  bool _entered = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.reducedMotion) {
-      _enter = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 340),
-      );
-      final int clampedIndex = math.min(widget.index, 8);
-      final Duration delay = Duration(milliseconds: 20 + clampedIndex * 30);
-      _delayTimer = Timer(delay, () {
-        if (mounted) {
-          _entered = true;
-          unawaited(_enter!.forward());
-        }
-      });
-    } else {
-      _entered = true;
-    }
-  }
-
-  @override
-  void dispose() {
-    _delayTimer?.cancel();
-    _enter?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    Widget content = widget.child;
-    if (!widget.reducedMotion && _enter != null) {
-      final Animation<double> curved = CurvedAnimation(
-        parent: _enter!,
-        curve: const Cubic(0.16, 1, 0.3, 1),
-      );
-      content = AnimatedBuilder(
-        animation: curved,
-        builder: (BuildContext context, Widget? child) {
-          final double t = _entered ? curved.value : 0.0;
-          return Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset((1 - t) * 12, 0),
-              child: child,
-            ),
-          );
-        },
-        child: content,
-      );
-    }
-
-    if (widget.reducedMotion) {
-      return widget.removing ? const SizedBox.shrink() : content;
-    }
-
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 260),
-      curve: const Cubic(0.22, 0.8, 0.24, 1),
-      alignment: Alignment.topCenter,
-      child: widget.removing
-          ? const SizedBox(width: double.infinity, height: 0)
-          : content,
     );
   }
 }

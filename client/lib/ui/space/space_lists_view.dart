@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import 'space_controller.dart';
@@ -58,7 +60,7 @@ class SpaceNotificationsView extends StatelessWidget {
           Expanded(
             child: switch (space.notificationsPhase) {
               SpacePhase.loading when items.isEmpty => const Center(
-                child: CircularProgressIndicator(),
+                child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
               ),
               SpacePhase.error when items.isEmpty => SpaceStateView(
                 key: errorKey,
@@ -193,7 +195,7 @@ class _NotificationTile extends StatelessWidget {
       ),
       trailing: Text(
         spaceRelativeTime(notification.createdAt),
-        style: text.bodySmall?.copyWith(fontSize: 11),
+        style: text.labelMedium,
       ),
     );
   }
@@ -239,7 +241,9 @@ class SpaceDraftsView extends StatelessWidget {
             ),
           Expanded(
             child: space.draftsLoading && space.drafts.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(
+                    child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+                  )
                 : space.drafts.isEmpty
                 ? const SpaceStateView(
                     icon: Icons.edit_note_rounded,
@@ -255,10 +259,12 @@ class SpaceDraftsView extends StatelessWidget {
                       final SpaceDraft draft = space.drafts[index];
                       return Material(
                         color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.brand),
+                        borderRadius: BorderRadius.circular(AppRadius.compact),
                         child: InkWell(
                           key: rowKey(draft.draftId),
-                          borderRadius: BorderRadius.circular(AppRadius.brand),
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.compact,
+                          ),
                           onTap: () => onOpenDraft(draft),
                           child: Padding(
                             padding: const EdgeInsets.all(AppSpacing.md),
@@ -275,11 +281,11 @@ class SpaceDraftsView extends StatelessWidget {
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      const SizedBox(height: 2),
+                                      const SizedBox(height: AppSpacing.micro),
                                       Text(
                                         '版本 ${draft.version}'
                                         '${draft.images.isEmpty ? '' : ' · ${draft.images.length} 张图片'}',
-                                        style: text.bodySmall,
+                                        style: text.labelMedium,
                                       ),
                                     ],
                                   ),

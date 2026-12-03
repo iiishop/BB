@@ -104,7 +104,7 @@ class ChatWorkspace extends StatefulWidget {
   static const double foldHandleWidth = 16;
   static const double foldHandleHeight = 56;
 
-  static const Duration foldDuration = Duration(milliseconds: 360);
+  static const Duration foldDuration = AppMotion.layoutMajor;
 
   /// True when the device gives a physical, non-touchable strip.
   ///
@@ -187,7 +187,9 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
   bool _autoSelected = false;
   bool _resetScheduled = false;
 
-  late bool _expanded = _fold.value > 0;
+  late bool _expanded = _fold.status.isForwardOrCompleted;
+  double _foldLegStart = 0;
+  double _paneLegStart = 0;
 
   AnimationController? _ownedFoldController;
   MentionRecipientController? _ownedAlerts;
@@ -376,18 +378,45 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
     _select(users.first, markViewed: false);
   }
 
+  double get _paneProgress {
+    final double target = _expanded ? 1 : 0;
+    final double remaining = target - _foldLegStart;
+    if (remaining == 0 || _fold.value == target) return target;
+    final double fraction = ((_fold.value - _foldLegStart) / remaining).clamp(
+      0.0,
+      1.0,
+    );
+    final Curve curve = _expanded ? Curves.easeOutBack : Curves.easeInOutCubic;
+    return _paneLegStart + (target - _paneLegStart) * curve.transform(fraction);
+  }
+
   void _toggleExpanded() {
-    final bool reducedMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    setState(() => _expanded = !_expanded);
-    if (reducedMotion) {
+    final double paneStart = _paneProgress;
+    setState(() {
+      _foldLegStart = _fold.value;
+      _paneLegStart = paneStart;
+      _expanded = !_expanded;
+    });
+    if (AppMotion.isReduced(context)) {
       _fold.value = _expanded ? 1 : 0;
-      return;
-    }
-    if (_expanded) {
+    } else if (_expanded) {
       _fold.forward();
     } else {
       _fold.reverse();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.isReduced(context) && _fold.isAnimating) {
+      // The host owns the shared controller. Settle after its build, so the
+      // rail and pane can already lay out at the same endpoint this frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && AppMotion.isReduced(context) && _fold.isAnimating) {
+          _fold.value = _expanded ? 1 : 0;
+        }
+      });
     }
   }
 
@@ -446,6 +475,8 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
           // chat was full screen. Give the rail back on the next frame instead
           // of leaving the host covering it with progress 1.
           _expanded = false;
+          _foldLegStart = 0;
+          _paneLegStart = 0;
           _scheduleFoldReset();
         }
         // The chat starts exactly at the pane boundary: the grip band floats
@@ -455,17 +486,11 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
         final double dualLeft = splitFeature != null
             ? ChatWorkspace.dividerFor(splitFeature).clamp(0.0, total)
             : listWidth;
-        final Curve curve = _expanded
-            ? Curves.easeOutBack
-            : Curves.easeInOutCubic;
-        final bool reducedMotion =
-            MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        final bool reducedMotion = AppMotion.isReduced(context);
 
         Widget buildPanes(BuildContext context, Widget? child) {
           final double progress = canExpand
-              ? (reducedMotion
-                    ? (_expanded ? 1.0 : 0.0)
-                    : curve.transform(_fold.value))
+              ? (reducedMotion ? (_expanded ? 1.0 : 0.0) : _paneProgress)
               : 0.0;
           // easeOutBack overshoots past 1: the chat's left edge travels a few
           // pixels beyond the screen edge, then settles back — a short jelly
@@ -483,6 +508,15 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               height / 2 - 28,
             ),
           );
+
+          final bool edgeGrip = progress >= 0.5;
+          final double dockOpacity = edgeGrip
+              ? ((ChatWorkspace.foldGap + 40 - chatLeft) / 40).clamp(0.0, 1.0)
+              : (1 - 2 * progress).clamp(0.0, 1.0);
+          // M-41: Keep the same reversal control visible through the handoff
+          // between the divider and the left edge.
+          const double minGripOpacity = 0.55;
+          final double gripOpacity = math.max(minGripOpacity, dockOpacity);
 
           return Stack(
             clipBehavior: Clip.hardEdge,
@@ -518,27 +552,16 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
                 child: _chatPane(desktopLayout: desktopLayout),
               ),
               // One grip, two homes: on the divider in the split state, hugging
-              // the left screen edge once the chat is full screen. It only
-              // fades in while the chat sweeps over (or off) the divider, so it
-              // never floats over messages mid-transition.
+              // the left screen edge once the chat is full screen. The fade
+              // keeps the grip actionable while it changes docks.
               if (canExpand)
                 Positioned(
-                  left: _expanded ? 0 : bandLeft,
+                  left: edgeGrip ? 0 : bandLeft,
                   top: bandTop,
                   width: ChatWorkspace.foldGap,
                   height: ChatWorkspace.foldHandleHeight,
                   child: Opacity(
-                    // Edge grip: only once the chat has almost reached the
-                    // screen edge, so it never floats over the rail or the list
-                    // mid-transition. Divider grip: full strength at rest,
-                    // fading out as the chat sweeps across the crease (and back
-                    // in while it retreats), so it never lingers over messages.
-                    opacity: _expanded
-                        ? ((ChatWorkspace.foldGap + 40 - chatLeft) / 40).clamp(
-                            0.0,
-                            1.0,
-                          )
-                        : (1 - progress).clamp(0.0, 1.0),
+                    opacity: gripOpacity,
                     child: _FoldHandle(
                       expanded: _expanded,
                       onTap: _toggleExpanded,

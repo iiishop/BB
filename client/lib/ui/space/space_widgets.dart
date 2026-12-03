@@ -2,26 +2,16 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/chat_format.dart';
+import '../widgets/profile_avatar.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
 import 'space_image_viewer.dart';
-
-Color _spaceAuthorColor(String account) {
-  const List<Color> palette = <Color>[
-    Color(0xFF0E6F68),
-    Color(0xFF7A4E00),
-    Color(0xFF3A5A8C),
-    Color(0xFF8C3A5A),
-    Color(0xFF4A6B2A),
-  ];
-
-  final int hash = account.codeUnits.fold(0, (int sum, int unit) => sum + unit);
-  return palette[hash % palette.length];
-}
 
 /// Author avatar from the authorized Profile entry, with deterministic initials
 /// only as the loading/failure placeholder.
@@ -75,63 +65,22 @@ class _SpaceAvatarState extends State<SpaceAvatar> {
   @override
   Widget build(BuildContext context) {
     final Uint8List? bytes = _store?.bytesFor(widget.author.account);
-    final Widget avatar = bytes == null || bytes.isEmpty
-        ? _initials()
-        : ClipOval(
-            child: SizedBox(
-              width: widget.size,
-              height: widget.size,
-              child: Image.memory(
-                bytes,
-                width: widget.size,
-                height: widget.size,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (
-                  BuildContext context,
-                  Object error,
-                  StackTrace? stack,
-                ) => _initials(),
-              ),
-            ),
-          );
+    final Widget avatar = AvatarFace(
+      bytes: bytes,
+      size: widget.size,
+      initials: initialsOf(widget.author.username),
+    );
     return Semantics(
       label: '${widget.author.username}的头像',
       child: widget.framed
           ? DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: _spaceAuthorColor(widget.author.account)
-                      .withValues(alpha: 0.26),
-                ),
+                border: Border.all(color: AppColors.border),
               ),
               child: Padding(padding: const EdgeInsets.all(3), child: avatar),
             )
           : avatar,
-    );
-  }
-
-  Widget _initials() {
-    final Color color = _spaceAuthorColor(widget.author.account);
-    return Container(
-      width: widget.size,
-      height: widget.size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        shape: BoxShape.circle,
-        border: Border.all(color: color.withValues(alpha: 0.24)),
-      ),
-      child: Text(
-        initialsOf(widget.author.username),
-        style: TextStyle(
-          color: color,
-          fontSize: widget.size * 0.34,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
     );
   }
 }
@@ -208,11 +157,8 @@ class SpaceImageGrid extends StatelessWidget {
                 alignment: Alignment.center,
                 child: Text(
                   '+$hidden',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(color: Colors.white),
                 ),
               ),
           ],
@@ -266,7 +212,7 @@ class _SpaceThumb extends StatelessWidget {
                         : const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: AppBusyIndicator(),
                           ),
                   ),
           ),
@@ -323,7 +269,7 @@ class SpaceReferenceCard extends StatelessWidget {
                           color: AppColors.accentDeep,
                         ),
                       ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: AppSpacing.micro),
                     Text(
                       referenceStateLabel(reference),
                       maxLines: 2,
@@ -339,7 +285,7 @@ class SpaceReferenceCard extends StatelessWidget {
               if (reference.image != null && !deleted) ...<Widget>[
                 const SizedBox(width: AppSpacing.sm),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.compact),
                   child: Container(
                     width: 48,
                     height: 48,
@@ -434,7 +380,6 @@ class SpacePostCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
-    final Color authorColor = _spaceAuthorColor(post.author.account);
     Widget inset(Widget child) => feedStyle
         ? Padding(
             padding: EdgeInsets.symmetric(horizontal: feedPadding - 1),
@@ -450,7 +395,7 @@ class SpacePostCard extends StatelessWidget {
               onTap: onOpenVisitors,
               child: Text(
                 '浏览 ${post.viewCount}',
-                style: text.bodySmall?.copyWith(fontSize: 12),
+                style: text.labelMedium,
                 overflow: TextOverflow.ellipsis,
                 maxLines: 1,
               ),
@@ -474,7 +419,7 @@ class SpacePostCard extends StatelessWidget {
                   time,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.bodySmall?.copyWith(fontSize: 12),
+                  style: text.labelMedium,
                 ),
               ),
               Padding(
@@ -533,25 +478,7 @@ class SpacePostCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(
-          color: feedStyle
-              ? Color.lerp(AppColors.border, authorColor, 0.16)!
-              : AppColors.border,
-        ),
-        boxShadow: feedStyle
-            ? const <BoxShadow>[
-                BoxShadow(
-                  color: Color(0x0A161D1E),
-                  blurRadius: 2,
-                  offset: Offset(0, 1),
-                ),
-                BoxShadow(
-                  color: Color(0x09161D1E),
-                  blurRadius: 30,
-                  offset: Offset(0, 14),
-                ),
-              ]
-            : null,
+        border: Border.all(color: AppColors.border),
       ),
       clipBehavior: feedStyle ? Clip.antiAlias : Clip.none,
       padding: feedStyle
@@ -616,7 +543,7 @@ class SpacePostCard extends StatelessWidget {
             ),
           ),
           if (!feedStyle || post.text.isNotEmpty) ...<Widget>[
-            SizedBox(height: feedStyle ? 13 : AppSpacing.sm + 2),
+            SizedBox(height: AppSpacing.smPlus),
             inset(
               InkWell(
                 key: bodyKey,
@@ -632,7 +559,7 @@ class SpacePostCard extends StatelessWidget {
             ),
           ],
           if (post.images.isNotEmpty) ...<Widget>[
-            SizedBox(height: feedStyle ? 15 : AppSpacing.sm + 2),
+            SizedBox(height: feedStyle ? AppSpacing.md : AppSpacing.smPlus),
             if (feedStyle)
               media
             else
@@ -645,7 +572,7 @@ class SpacePostCard extends StatelessWidget {
               ),
           ],
           if (post.reference != null) ...<Widget>[
-            const SizedBox(height: AppSpacing.sm + 2),
+            const SizedBox(height: AppSpacing.smPlus),
             inset(
               SpaceReferenceCard(
                 reference: post.reference!,
@@ -658,21 +585,31 @@ class SpacePostCard extends StatelessWidget {
           else if (!feedStyle &&
               (post.previewComments.isNotEmpty ||
                   post.remainingRoots > 0)) ...<Widget>[
-            const SizedBox(height: AppSpacing.sm + 2),
+            const SizedBox(height: AppSpacing.smPlus),
             _CommentPreview(post: post, onOpen: onComment),
           ],
           if (feedStyle) ...<Widget>[
-            const SizedBox(height: 14),
+            const SizedBox(height: AppSpacing.smPlus),
             inset(const Divider(height: 1)),
             inset(
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xs),
-                child: Wrap(spacing: 2, children: actions),
+                child: Wrap(spacing: AppSpacing.micro, children: actions),
               ),
             ),
           ] else ...<Widget>[
-            const SizedBox(height: AppSpacing.sm + 2),
-            Row(children: <Widget>[...actions, const Spacer(), visitors]),
+            const SizedBox(height: AppSpacing.smPlus),
+            Row(
+              children: <Widget>[
+                Expanded(child: Wrap(children: actions)),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: visitors,
+                  ),
+                ),
+              ],
+            ),
           ],
         ],
       ),
@@ -695,8 +632,7 @@ class _ClampedBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextStyle? style = Theme.of(context).textTheme.bodyLarge
-        ?.copyWith(color: AppColors.ink, height: feedStyle ? 1.68 : null);
+    final TextStyle? style = Theme.of(context).textTheme.bodyLarge;
     if (text.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -706,9 +642,8 @@ class _ClampedBody extends StatelessWidget {
           text: TextSpan(text: text, style: style),
           maxLines: SpacePostCard.previewLines,
           textDirection: Directionality.of(context),
-          textScaler: feedStyle
-              ? MediaQuery.textScalerOf(context)
-              : TextScaler.noScaling,
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
         )..layout(maxWidth: constraints.maxWidth);
         final bool clipped = painter.didExceedMaxLines;
         painter.dispose();
@@ -798,16 +733,13 @@ class _CountAction extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Icon(icon, size: feedStyle ? 18 : 19, color: color),
+                Icon(icon, size: 18, color: color),
                 if (count > 0) ...<Widget>[
-                  const SizedBox(width: 4),
+                  const SizedBox(width: AppSpacing.xs),
                   Text(
                     '$count',
-                    style: TextStyle(
-                      color: color,
-                      fontSize: feedStyle ? 12 : 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: color, fontWeight: FontWeight.w600),
                   ),
                 ],
               ],
@@ -876,7 +808,9 @@ class SpaceSectionHeader extends StatelessWidget {
     required bool narrow,
   }) {
     final TextTheme text = Theme.of(context).textTheme;
-    final double inset = dense || narrow ? 12 : (compact ? 16 : 24);
+    final double inset = dense || narrow
+        ? AppSpacing.smPlus
+        : (compact ? AppSpacing.md : AppSpacing.lg);
     final ButtonStyle? iconStyle = feedStyle
         ? IconButton.styleFrom(
             fixedSize: Size.square(narrow ? 36 : (compact ? 40 : 42)),
@@ -893,14 +827,7 @@ class SpaceSectionHeader extends StatelessWidget {
     );
     final Widget titleLabel = Text(
       title,
-      style: feedStyle
-          ? text.titleLarge?.copyWith(
-              fontSize: dense ? 16.5 : (narrow ? 24 : (compact ? 26 : 30)),
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.5,
-              height: 1.12,
-            )
-          : (dense ? text.titleMedium : text.titleLarge),
+      style: dense ? text.titleMedium : text.titleLarge,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -987,7 +914,7 @@ class SpaceSectionHeader extends StatelessWidget {
     ];
     // Give the masthead its own row when scaled text competes with actions.
     final bool stacked =
-        feedStyle && compact && MediaQuery.textScalerOf(context).scale(26) > 32;
+        feedStyle && compact && MediaQuery.textScalerOf(context).scale(24) > 30;
     final Widget mainRow = stacked
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1021,7 +948,9 @@ class SpaceSectionHeader extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         inset,
-        dense ? 8 : (compact ? 14 : 18),
+        dense
+            ? AppSpacing.sm
+            : (compact ? AppSpacing.smPlus : AppSpacing.lgPlus),
         inset,
         0,
       ),
@@ -1029,7 +958,10 @@ class SpaceSectionHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           mainRow,
-          if (!dense) ...<Widget>[const SizedBox(height: 6), subtitleLabel],
+          if (!dense) ...<Widget>[
+            const SizedBox(height: AppSpacing.xs),
+            subtitleLabel,
+          ],
         ],
       ),
     );
@@ -1125,7 +1057,11 @@ class SpaceInlineBanner extends StatelessWidget {
           Icon(icon, size: 18, color: tone),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
-            child: Text(message, style: TextStyle(color: tone, fontSize: 13.5)),
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: tone),
+            ),
           ),
           if (actionLabel != null && onAction != null)
             TextButton(
@@ -1172,11 +1108,11 @@ class _FeedCommentPreview extends StatelessWidget {
     }
     final TextStyle? style = Theme.of(context).textTheme.bodySmall;
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: AppSpacing.smPlus),
       child: InkWell(
         key: Key('space-feed-preview-${post.postId}'),
         onTap: onOpen,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppRadius.micro),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -1194,7 +1130,7 @@ class _FeedCommentPreview extends StatelessWidget {
                 children: <Widget>[
                   for (final SpaceComment comment in lines)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
+                      padding: const EdgeInsets.only(bottom: AppSpacing.micro),
                       child: Text.rich(
                         TextSpan(
                           children: <InlineSpan>[
@@ -1209,7 +1145,7 @@ class _FeedCommentPreview extends StatelessWidget {
                               TextSpan(
                                 text:
                                     ' 回复 ${comment.replyToAuthor?.username ?? '楼主'}',
-                                style: const TextStyle(fontSize: 11.5),
+                                style: Theme.of(context).textTheme.labelMedium,
                               ),
                             TextSpan(text: '：${comment.text ?? ''}'),
                           ],
@@ -1228,11 +1164,11 @@ class _FeedCommentPreview extends StatelessWidget {
                       child: Text(
                         '查看全部 ${post.commentCount} 条评论',
                         key: Key('space-feed-preview-all-${post.postId}'),
-                        style: style?.copyWith(
-                          color: AppColors.accentDeep,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: AppColors.accentDeep,
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ),
                 ],

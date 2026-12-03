@@ -38,6 +38,7 @@ class SpaceProfileHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
     final bool wide = expandedCoverHeight > 164;
     final bool narrow = timelineWidth <= 344;
     final double textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -46,10 +47,9 @@ class SpaceProfileHeader extends StatelessWidget {
     final double coverBudget = height * 0.32 / math.max(textScale, 1);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: collapsed ? 1 : 0),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
+      key: ValueKey<bool>(AppMotion.isReduced(context)),
+      duration: AppMotion.duration(context, AppMotion.local),
+      curve: AppMotion.standard,
       builder: (BuildContext context, double progress, Widget? _) {
         final double coverHeight = lerpDouble(
           math.max(54, math.min(expandedCoverHeight, coverBudget)),
@@ -80,15 +80,15 @@ class SpaceProfileHeader extends StatelessWidget {
                   right: 0,
                   bottom: 0,
                   height: lerpDouble(wide ? 54 : 46, 18, progress),
-                  child: const IgnorePointer(
+                  child: IgnorePointer(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: <Color>[
-                            Color(0x00F7F5F1),
-                            Color(0x99F7F5F1),
+                            AppColors.paper.withValues(alpha: 0),
+                            AppColors.paper.withValues(alpha: 0.6),
                             AppColors.paper,
                           ],
                           stops: <double>[0, 0.7, 1],
@@ -134,10 +134,10 @@ class SpaceProfileHeader extends StatelessWidget {
                       avatar: avatar,
                       overlap: fullAvatar / 2 * (1 - progress),
                       nameSize: lerpDouble(
-                        wide ? 26 : (narrow ? 18 : 21),
-                        16.5,
+                        (wide ? text.titleLarge : text.headlineSmall)?.fontSize,
+                        text.titleMedium?.fontSize,
                         progress,
-                      )!,
+                      ),
                       wide: wide,
                       details: !collapsed,
                       followBelow: followBelow,
@@ -156,7 +156,7 @@ class SpaceProfileHeader extends StatelessWidget {
     BuildContext context, {
     required double avatar,
     required double overlap,
-    required double nameSize,
+    required double? nameSize,
     required bool wide,
     required bool details,
     required bool followBelow,
@@ -178,11 +178,12 @@ class SpaceProfileHeader extends StatelessWidget {
                 minHeight: avatar,
                 maxHeight: avatar,
                 child: DecoratedBox(
+                  position: DecorationPosition.foreground,
                   decoration: const BoxDecoration(
                     shape: BoxShape.circle,
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(color: AppColors.paper, spreadRadius: 3),
-                    ],
+                    border: Border.fromBorderSide(
+                      BorderSide(color: AppColors.paper, width: 2),
+                    ),
                   ),
                   child: SpaceAvatar(author: author, size: avatar),
                 ),
@@ -208,21 +209,14 @@ class SpaceProfileHeader extends StatelessWidget {
                     if (details) ...<Widget>[
                       Text(
                         author.account,
-                        style: text.bodySmall?.copyWith(
-                          fontSize: wide ? 13.5 : 12,
-                          height: 1.45,
-                          letterSpacing: 0.8,
-                        ),
+                        style: text.labelMedium,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       if (signature.isNotEmpty)
                         Text(
                           signature,
-                          style: text.bodySmall?.copyWith(
-                            fontSize: wide ? 14 : 13,
-                            height: wide ? 1.55 : 1.5,
-                          ),
+                          style: text.bodySmall,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),

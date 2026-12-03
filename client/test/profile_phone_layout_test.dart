@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/profile_models.dart';
@@ -9,6 +11,7 @@ import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/profile/profile_artwork.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
@@ -16,6 +19,20 @@ import 'support/fake_profile_gateway.dart';
 import 'support/phone_profile.dart';
 
 const AuthUser _user = AuthUser(account: '40218765', username: 'muse.tester');
+
+class _DeferredTextSaveGateway extends FakeProfileGateway {
+  final Completer<void> firstResponse = Completer<void>();
+  int saveStarts = 0;
+
+  @override
+  Future<Profile> saveProfile(
+    ProfilePatch patch, {
+    AuthIdentity? captured,
+  }) async {
+    if (++saveStarts == 1) await firstResponse.future;
+    return super.saveProfile(patch, captured: captured);
+  }
+}
 
 /// DEA-492 phone Profile page: cover layout, avatar flight, ring sweep and the
 /// retained entry points.
@@ -28,16 +45,28 @@ void main() {
     lastResult = null;
   });
 
-  Widget host({double textScale = 1, bool disableAnimations = false}) {
+  Widget host({
+    double textScale = 1,
+    bool disableAnimations = false,
+    ValueNotifier<bool>? motion,
+  }) {
     return MaterialApp(
       theme: buildAppTheme(),
-      builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(textScale),
-          disableAnimations: disableAnimations,
-        ),
-        child: child!,
-      ),
+      builder: (BuildContext context, Widget? child) {
+        Widget withMotion(bool reduced) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            disableAnimations: reduced,
+          ),
+          child: child!,
+        );
+        return motion == null
+            ? withMotion(disableAnimations)
+            : ValueListenableBuilder<bool>(
+                valueListenable: motion,
+                builder: (_, reduced, _) => withMotion(reduced),
+              );
+      },
       home: Scaffold(
         body: Builder(
           builder: (BuildContext context) => Center(
@@ -269,6 +298,182 @@ void main() {
     expect(lastResult?.signedOut, isTrue);
   });
 
+  testWidgets(
+    'edit sheet settles when motion changes and restores its opener',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final ValueNotifier<bool> motion = ValueNotifier<bool>(false);
+      addTearDown(motion.dispose);
+      await tester.pumpWidget(host(motion: motion));
+      await tester.tap(find.text('open-profile'));
+      await tester.pumpAndSettle();
+      final Finder edit = find.byKey(ProfilePanel.editProfileKey);
+      final Finder sheet = find.byKey(ProfilePanel.editSheetKey);
+      final FocusNode focus = Focus.of(tester.element(find.text('编辑资料')));
+      focus.requestFocus();
+      await tester.pump();
+
+      for (final int progress in <int>[25, 50, 75]) {
+        await tester.tap(edit);
+        await tester.pump();
+        await tester.pump(AppMotion.sheetEnter * (progress / 100));
+        final ModalRoute<Object?> route = ModalRoute.of(tester.element(sheet))!;
+        expect(route.animation!.value, closeTo(progress / 100, 0.03));
+        expect(route.transitionDuration, AppMotion.sheetEnter);
+        expect(route.reverseTransitionDuration, AppMotion.sheetExit);
+
+        Navigator.of(tester.element(sheet)).pop();
+        await tester.pump();
+        expect(route.animation!.status, AnimationStatus.reverse);
+        motion.value = true;
+        await tester.pump();
+        await tester.pump();
+        expect(sheet, findsNothing);
+        expect(focus.hasPrimaryFocus, isTrue);
+        motion.value = false;
+        await tester.pump();
+      }
+
+      motion.value = true;
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      await tester.pump();
+      expect(sheet, findsOneWidget);
+      expect(
+        find.byKey(ProfilePanel.editNicknameKey).hitTestable(),
+        findsOneWidget,
+      );
+      final ModalRoute<Object?> route = ModalRoute.of(tester.element(sheet))!;
+      expect(route.transitionDuration, Duration.zero);
+      final Rect sheetRect = tester.getRect(sheet);
+      await tester.dragFrom(
+        Offset(sheetRect.center.dx, sheetRect.top - 12),
+        const Offset(0, 420),
+      );
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(gateway.patches, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'signature survives a failed save and can be retried or canceled',
+    (WidgetTester tester) async {
+      await pumpPhone(tester);
+      gateway.saveFailure = const AuthFailure(
+        status: 503,
+        code: 'temporarily_unavailable',
+        message: '暂时无法保存',
+      );
+      await openProfileEditSheet(tester);
+      await tester.tap(find.byKey(ProfilePanel.editSignatureKey));
+      await tester.pumpAndSettle();
+      final Finder field = find.byKey(const Key('profile-edit-field'));
+      final Finder save = find.byKey(const Key('profile-edit-save'));
+      const String draft = '旧金山 SF 🌉';
+      await tester.enterText(field, draft);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法保存'), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, draft);
+      expect(gateway.profile.signature, isNot(draft));
+
+      gateway.saveFailure = null;
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+      expect(gateway.patches.map((patch) => patch.signature), <String>[
+        draft,
+        draft,
+      ]);
+      expect(gateway.profile.signature, draft);
+
+      await openProfileEditSheet(tester);
+      await tester.tap(find.byKey(ProfilePanel.editSignatureKey));
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '取消本次编辑');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(gateway.patches, hasLength(2));
+      expect(gateway.profile.signature, draft);
+    },
+  );
+
+  final dismissals = <String, Future<void> Function(WidgetTester)>{
+    'Cancel': (tester) => tester.tap(find.text('取消')),
+    'Escape': (tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    },
+    'platform Back': (tester) async {
+      await tester.binding.handlePopRoute();
+    },
+    'barrier': (tester) => tester.tapAt(const Offset(10, 100)),
+  };
+  for (final (label, editKey) in [
+    ('nickname', ProfilePanel.editNicknameKey),
+    ('signature', ProfilePanel.editSignatureKey),
+  ]) {
+    for (final dismissal in dismissals.entries) {
+      testWidgets('$label keeps a late save failure after ${dismissal.key}', (
+        WidgetTester tester,
+      ) async {
+        final pending = _DeferredTextSaveGateway()
+          ..saveFailure = const AuthFailure(
+            status: 503,
+            code: 'temporarily_unavailable',
+            message: '暂时无法保存',
+          );
+        gateway = pending;
+        await pumpPhone(tester);
+        await openProfileEditSheet(tester);
+        await tester.tap(find.byKey(editKey));
+        await tester.pumpAndSettle();
+        final Finder field = find.byKey(const Key('profile-edit-field'));
+        final Finder save = find.byKey(const Key('profile-edit-save'));
+        const String draft = '林晓 Lin';
+        await tester.enterText(field, draft);
+        await tester.tap(save);
+        await tester.pump();
+        expect(pending.saveStarts, 1);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+
+        await dismissal.value(tester);
+        await tester.pump();
+        // A barrier dismissal also exercises a reply during the exit transition.
+        if (dismissal.key != 'barrier') {
+          await tester.pump(AppMotion.dialogEnter + AppMotion.dialogExit);
+          await tester.pump();
+          expect(field, findsNothing);
+        }
+        pending.firstResponse.complete();
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(find.text('暂时无法保存'), findsOneWidget);
+        expect(pending.saveStarts, 1);
+
+        pending.saveFailure = null;
+        await tester.tap(find.widgetWithText(SnackBarAction, '重试'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, draft);
+        expect(pending.saveStarts, 1);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(pending.saveStarts, 2);
+        expect(
+          label == 'nickname'
+              ? pending.profile.username
+              : pending.profile.signature,
+          draft,
+        );
+      });
+    }
+  }
+
   testWidgets('only the outline turns and it comes to rest', (
     WidgetTester tester,
   ) async {
@@ -280,29 +485,23 @@ void main() {
 
     await tester.tap(find.text('open-profile'));
     await tester.pump();
-    // Route fade/hero clock: the sweep waits for the landing.
-    await tester.pump(const Duration(milliseconds: 360));
-    final RotationTransition ring = tester.widget<RotationTransition>(
-      find.byKey(ScallopedAvatar.ringRotationKey),
-    );
-    final double start = ring.turns.value;
-    expect(start, lessThan(0));
+    final Finder ring = find.byKey(ScallopedAvatar.ringRotationKey);
+    final List<double> samples = <double>[];
+    for (int frame = 0; frame < 36; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (ring.evaluate().isNotEmpty) {
+        samples.add(tester.widget<RotationTransition>(ring).turns.value);
+      }
+    }
+    expect(samples.first, lessThan(0));
+    expect(samples, contains(inInclusiveRange(samples.first + 0.001, -0.001)));
     expect(
-      find.ancestor(
-        of: find.byKey(ScallopedAvatar.photoKey),
-        matching: find.byKey(ScallopedAvatar.ringRotationKey),
-      ),
+      find.ancestor(of: find.byKey(ScallopedAvatar.photoKey), matching: ring),
       findsNothing,
       reason: 'the photo must never rotate with the rim',
     );
-
-    await tester.pump(const Duration(milliseconds: 150));
-    final double mid = ring.turns.value;
-    expect(mid, greaterThan(start), reason: 'the rim sweeps toward rest');
-    expect(mid, lessThan(0));
-
     await tester.pumpAndSettle();
-    expect(ring.turns.value, 0);
+    expect(tester.widget<RotationTransition>(ring).turns.value, 0);
     expect(
       tester.binding.transientCallbackCount,
       0,

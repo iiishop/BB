@@ -1,11 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../models/profile_models.dart';
 import '../../services/profile_service.dart';
+import '../widgets/app_list_row.dart';
+import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
 
 /// Identity only: directory and member lists never inherit chat previews,
@@ -47,81 +48,57 @@ class UserIdentityRow extends StatelessWidget {
       child: Material(
         key: rowKey(user.identityKey),
         color: selected == true ? AppColors.accentSoft : Colors.transparent,
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Semantics(
-                onTap: onOpenChat,
-                child: Focus(
-                  canRequestFocus: false,
-                  onKeyEvent: (node, event) {
-                    if (desktop &&
-                        selected == null &&
-                        onOpenChat != null &&
-                        event is KeyDownEvent &&
-                        (event.logicalKey == LogicalKeyboardKey.enter ||
-                            event.logicalKey == LogicalKeyboardKey.space)) {
-                      onOpenChat!();
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
-                  child: InkWell(
-                    onTap: select ?? (desktop ? null : onOpenChat),
-                    onDoubleTap: desktop && selected == null
-                        ? onOpenChat
-                        : null,
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      child: Row(
-                        children: <Widget>[
-                          UserIdentityAvatar(
-                            user: user,
-                            profile: profile,
-                            online: user.presence == Presence.online,
-                            size: 48,
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  user.username,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                                Text(
-                                  'BB号 ${user.account} · ${user.presence == Presence.online ? '在线' : '离线'}',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+        child: AppListRow(
+          semanticTap: onOpenChat,
+          onKeyboardActivate: desktop && selected == null ? onOpenChat : null,
+          onTap: select ?? (desktop ? null : onOpenChat),
+          onDoubleTap: desktop && selected == null ? onOpenChat : null,
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            AppSpacing.md,
+            AppSpacing.smPlus,
+            AppSpacing.sm,
+            AppSpacing.smPlus,
+          ),
+          gap: AppSpacing.smPlus,
+          leading: UserIdentityAvatar(
+            user: user,
+            profile: profile,
+            online: user.presence == Presence.online,
+            size: 40,
+          ),
+          main: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                user.username,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              DefaultTextStyle.merge(
+                style: Theme.of(context).textTheme.bodySmall,
+                child: Wrap(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    Text('BB号 ${user.account}'),
+                    Text(user.presence == Presence.online ? '· 在线' : '· 离线'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          trailing: selected == null
+              ? trailing
+              : Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.sm),
+                  child: Checkbox(
+                    value: selected,
+                    onChanged: onSelected == null
+                        ? null
+                        : (bool? value) => onSelected!(value!),
+                    semanticLabel: '选择 ${user.username}',
                   ),
                 ),
-              ),
-            ),
-            if (selected == null)
-              ?trailing
-            else
-              Padding(
-                padding: const EdgeInsets.only(right: AppSpacing.sm),
-                child: Checkbox(
-                  value: selected,
-                  onChanged: onSelected == null
-                      ? null
-                      : (bool? value) => onSelected!(value!),
-                  semanticLabel: '选择 ${user.username}',
-                ),
-              ),
-          ],
         ),
       ),
     );
@@ -190,26 +167,15 @@ class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
     child: Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
-        Container(
-          key: widget.avatarKey,
-          width: widget.size,
-          height: widget.size,
-          decoration: BoxDecoration(
-            color: AppColors.accentSoft,
-            shape: BoxShape.circle,
-            border: Border.all(color: AppColors.border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: FutureBuilder<Uint8List>(
-            future: _future,
-            builder: (context, snapshot) => snapshot.hasData
-                ? Image.memory(
-                    snapshot.data!,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    errorBuilder: (context, error, stack) => _initials(),
-                  )
-                : _initials(),
+        FutureBuilder<Uint8List>(
+          key: ObjectKey(_future),
+          future: _future,
+          builder: (context, snapshot) => AvatarFace(
+            key: widget.avatarKey,
+            size: widget.size,
+            bytes: snapshot.data,
+            initials: initialsOf(widget.user.username),
+            outlined: true,
           ),
         ),
         if (widget.online)
@@ -228,17 +194,6 @@ class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
             ),
           ),
       ],
-    ),
-  );
-
-  Widget _initials() => Center(
-    child: Text(
-      initialsOf(widget.user.username),
-      style: TextStyle(
-        fontSize: widget.size * 0.36,
-        fontWeight: FontWeight.w700,
-        color: AppColors.accentDeep,
-      ),
     ),
   );
 }

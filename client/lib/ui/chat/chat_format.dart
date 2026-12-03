@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
-// The shared photo viewer needs the same byte formatting; one implementation
-// lives in ui/media and is re-exported here so existing imports keep working.
-export '../media/photo_format.dart' show formatBytes;
+import '../../config/app_colors.dart';
 
 /// Human-facing date/time formatting for the chat surface.
 String formatContactTime(DateTime? time, {DateTime? now}) {
@@ -128,9 +126,10 @@ String? unreadBadgeLabel(int count) {
 }
 
 /// Shared color hint for attachment icons.
+// G-05 / C-01: File-type icon colors distinguish media formats alongside their labels.
 Color attachmentColor(String mimeType) {
   if (mimeType.startsWith('image/')) {
-    return const Color(0xFF0E6F68);
+    return AppColors.accent;
   }
   if (mimeType.startsWith('video/')) {
     return const Color(0xFF7A4E9E);
@@ -141,7 +140,7 @@ Color attachmentColor(String mimeType) {
   if (mimeType == 'application/pdf') {
     return const Color(0xFFB3261E);
   }
-  return const Color(0xFF5C6A6B);
+  return AppColors.inkMuted;
 }
 
 IconData attachmentIcon(String mimeType) {

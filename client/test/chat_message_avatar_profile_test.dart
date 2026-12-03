@@ -1130,9 +1130,10 @@ void main() {
                   'chat-message-avatar-anim-',
                 ),
           )
+          .hitTestable()
           .first;
 
-      // Press feedback scales message avatar down to 0.94 over 120 ms, then back to 1.0 on release.
+      // Message avatars use the shared press scale and restore on release.
       final TestGesture gesture = await tester.startGesture(
         tester.getCenter(visibleAvatar),
       );
@@ -1148,7 +1149,7 @@ void main() {
             )
             .first,
       );
-      expect(pressedScale.scale, closeTo(0.94, 0.001));
+      expect(pressedScale.scale, AppMotion.pressScale);
       await gesture.up();
       await tester.pumpAndSettle();
 

@@ -322,7 +322,7 @@ void main() {
   );
 
   testWidgets(
-    'desktop rail matches v4 paper spine, sliding 160ms mark, hover/press, and keyboard',
+    'desktop rail matches v4 paper spine, sliding tokenized mark, hover/press, and keyboard',
     (WidgetTester tester) async {
       await pumpShell(
         tester,
@@ -357,10 +357,10 @@ void main() {
       expect(mark0.right, closeTo(99, 0.5));
       expect(mark0.center.dy, closeTo(chatRect.center.dy, 1.0));
 
-      // Slides over 160ms when switching to Notifications.
+      // Slides over the indicator duration when switching to Notifications.
       await tester.tap(find.byKey(HomeView.navNotificationsKey));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(AppMotion.navigationIndicator ~/ 2);
       final Rect markMid = tester.getRect(
         find.byKey(HomeRailSpineMark.markKey),
       );
@@ -421,6 +421,36 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a keyboard move settles a running paper spine immediately', (
+    tester,
+  ) async {
+    await pumpShell(tester, size: const Size(1180, 780));
+    final mark = find.byKey(HomeRailSpineMark.markKey);
+    final chat = find.byKey(HomeView.navChatKey);
+    final space = find.byKey(HomeView.navSpaceKey);
+    final notifications = find.byKey(HomeView.navNotificationsKey);
+    final double start = tester.getCenter(mark).dy;
+
+    await tester.tap(notifications);
+    await tester.pump();
+    await tester.pump(AppMotion.navigationIndicator ~/ 4);
+    final double mid = tester.getCenter(mark).dy;
+    expect(mid, greaterThan(start));
+    expect(mid, lessThan(tester.getCenter(notifications).dy));
+
+    await tester.tap(chat);
+    await tester.pump();
+    expect(tester.getCenter(mark).dy, closeTo(mid, 0.5));
+    await tester.pump(AppMotion.navigationIndicator ~/ 4);
+    expect(tester.getCenter(mark).dy, lessThan(mid));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(tester.getCenter(mark).dy, closeTo(tester.getCenter(space).dy, 1));
+    await tester.pumpAndSettle();
+    expect(find.text('空间里的说说'), findsOneWidget);
+  });
 
   FocusNode navFocusNode(WidgetTester tester, Key itemKey) {
     return tester

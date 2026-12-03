@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../app.dart';
 import '../../validation/auth_rules.dart';
+import 'app_primary_button.dart';
+import 'app_status.dart';
 
 /// The small square BB monogram used by both layouts.
 class BrandMark extends StatelessWidget {
@@ -21,43 +23,43 @@ class BrandMark extends StatelessWidget {
         color: onDark ? AppColors.surface : AppColors.accent,
         borderRadius: BorderRadius.circular(AppRadius.brand),
       ),
-      child: Text(
-        'BB',
-        style: TextStyle(
-          color: onDark ? AppColors.accentDeep : AppColors.surface,
-          fontSize: size * 0.34,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            'BB',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: onDark ? AppColors.accentDeep : AppColors.onAccent,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Wordmark row used above the form on narrow screens.
+/// Wordmark row shared by the compact header and desktop brand panel.
 class BrandHeader extends StatelessWidget {
-  const BrandHeader({super.key});
+  const BrandHeader({super.key, this.onDark = false});
+
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return Row(
       children: <Widget>[
-        const BrandMark(size: 40),
-        const SizedBox(width: AppSpacing.sm + AppSpacing.xs),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              'BB',
-              style: text.titleLarge?.copyWith(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-              ),
+        BrandMark(onDark: onDark, size: AppSpacing.xxl),
+        const SizedBox(width: AppSpacing.smPlus),
+        Expanded(
+          child: Text(
+            '私人社交',
+            style: text.bodySmall?.copyWith(
+              color: onDark ? AppColors.onAccent : AppColors.inkMuted,
             ),
-            Text('私人社交', style: text.bodySmall),
-          ],
+          ),
         ),
       ],
     );
@@ -66,25 +68,19 @@ class BrandHeader extends StatelessWidget {
 
 /// White content card shared by every auth step.
 class AuthCard extends StatelessWidget {
-  const AuthCard({super.key, required this.child});
+  const AuthCard({super.key, required this.padding, required this.child});
 
+  final double padding;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: AppColors.border),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x0F161D1E),
-            blurRadius: 28,
-            offset: Offset(0, 10),
-          ),
-        ],
       ),
       child: child,
     );
@@ -98,46 +94,7 @@ class AuthErrorBanner extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      label: '错误：$message',
-      child: ExcludeSemantics(
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: AppColors.dangerSurface,
-            borderRadius: BorderRadius.circular(AppRadius.field),
-            border: Border.all(color: AppColors.dangerBorder),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Icon(
-                Icons.error_outline,
-                size: 18,
-                color: AppColors.danger,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  message,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.danger,
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusBanner.error(message: message);
 }
 
 /// Informational / warning notice with an optional retry action.
@@ -160,60 +117,12 @@ class AuthNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color foreground = isError ? AppColors.danger : AppColors.warning;
-    return Semantics(
-      liveRegion: true,
-      label: '${isError ? '错误' : '提示'}：$message',
-      child: ExcludeSemantics(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.sm + AppSpacing.xs,
-            AppSpacing.sm,
-            AppSpacing.sm + AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: isError ? AppColors.dangerSurface : AppColors.warningSurface,
-            borderRadius: BorderRadius.circular(AppRadius.field),
-            border: Border.all(
-              color: isError ? AppColors.dangerBorder : AppColors.warningBorder,
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: <Widget>[
-              Icon(
-                isError ? Icons.error_outline : Icons.wifi_off_outlined,
-                size: 18,
-                color: foreground,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  message,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: foreground, fontSize: 13, height: 1.45),
-                ),
-              ),
-              if (onRetry != null) ...<Widget>[
-                const SizedBox(width: AppSpacing.xs),
-                TextButton(
-                  onPressed: onRetry,
-                  style: TextButton.styleFrom(
-                    foregroundColor: foreground,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                    ),
-                    minimumSize: const Size(48, 40),
-                  ),
-                  child: Text(retryLabel),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
+    final Widget? action = onRetry == null
+        ? null
+        : TextButton(onPressed: onRetry, child: Text(retryLabel));
+    return isError
+        ? AppStatusBanner.error(message: message, action: action)
+        : AppStatusBanner.offline(message: message, action: action);
   }
 }
 
@@ -222,7 +131,7 @@ class AuthPrimaryButton extends StatelessWidget {
   const AuthPrimaryButton({
     super.key,
     required this.label,
-    required this.busy,
+    this.busy = false,
     required this.onPressed,
   });
 
@@ -232,26 +141,11 @@ class AuthPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton(
-      onPressed: busy ? null : onPressed,
-      child: busy
-          ? Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.surface,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm + AppSpacing.xs),
-                Text(label),
-              ],
-            )
-          : Text(label),
+    return AppPrimaryButton(
+      label: label,
+      busy: busy,
+      minHeight: 56,
+      onPressed: onPressed,
     );
   }
 }
@@ -275,7 +169,6 @@ class AuthTextField extends StatelessWidget {
     this.maxLength,
     this.onChanged,
     this.onSubmitted,
-    this.prefixIcon,
   });
 
   final TextEditingController controller;
@@ -295,7 +188,6 @@ class AuthTextField extends StatelessWidget {
 
   /// Invoked when the keyboard's done/enter action is used on the last field.
   final VoidCallback? onSubmitted;
-  final Widget? prefixIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -313,17 +205,12 @@ class AuthTextField extends StatelessWidget {
       onFieldSubmitted: nextFocusNode != null
           ? (String _) => nextFocusNode!.requestFocus()
           : (String _) => onSubmitted?.call(),
-      style: const TextStyle(
-        color: AppColors.ink,
-        fontSize: 16,
-        fontWeight: FontWeight.w500,
-        letterSpacing: 0.3,
-      ),
+      style: Theme.of(context).textTheme.bodyMedium,
       decoration: InputDecoration(
         labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         hintText: hint,
         counterText: '',
-        prefixIcon: prefixIcon,
         suffixIcon: onToggleObscure == null
             ? null
             : IconButton(
@@ -331,8 +218,8 @@ class AuthTextField extends StatelessWidget {
                 tooltip: obscure ? '显示密码' : '隐藏密码',
                 icon: Icon(
                   obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
+                      ? Icons.visibility_rounded
+                      : Icons.visibility_off_rounded,
                   size: 20,
                 ),
               ),
@@ -362,14 +249,14 @@ class PasswordRules extends StatelessWidget {
       children: <Widget>[
         for (final (String code, String message) in _rules)
           Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
             child: Row(
               children: <Widget>[
                 Icon(
                   missing.contains(code)
-                      ? Icons.radio_button_unchecked
-                      : Icons.check_circle,
-                  size: 15,
+                      ? Icons.radio_button_unchecked_rounded
+                      : Icons.check_circle_rounded,
+                  size: 16,
                   color: missing.contains(code)
                       ? AppColors.inkMuted
                       : AppColors.success,

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import 'space_format.dart';
@@ -83,11 +85,16 @@ class _SpaceVisitorsSheetState extends State<SpaceVisitorsSheet> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: Text('访客明细', style: text.titleLarge),
+              child: Text('访客明细', style: text.headlineSmall),
             ),
             Expanded(
               child: _loading && _items.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(
+                      child: AppBusyIndicator(
+                        size: null,
+                        semanticLabel: '正在加载',
+                      ),
+                    )
                   : _error != null && _items.isEmpty
                   ? SpaceStateView(
                       icon: _offline
@@ -206,11 +213,16 @@ class _SpaceLikesSheetState extends State<SpaceLikesSheet> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: Text('点赞名单', style: text.titleLarge),
+              child: Text('点赞名单', style: text.headlineSmall),
             ),
             Expanded(
               child: _loading && _items.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Center(
+                      child: AppBusyIndicator(
+                        size: null,
+                        semanticLabel: '正在加载',
+                      ),
+                    )
                   : _error != null && _items.isEmpty
                   ? SpaceStateView(
                       icon: Icons.error_outline_rounded,

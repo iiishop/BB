@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../widgets/app_status.dart';
 
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../../services/space_download_log.dart';
+import '../widgets/app_overlays.dart';
 import 'space_avatars.dart';
 import 'space_detail_columns.dart';
 import 'space_detail_controller.dart';
@@ -85,6 +90,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   final FocusNode _commentsFocus = FocusNode(skipTraversal: true);
   final FocusNode _composerFocus = FocusNode();
   String? _scrolledFor;
+  Future<void> Function(Duration)? _activeReadingJump;
   bool _sending = false;
   String? _sendError;
 
@@ -134,6 +140,21 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     _scheduleFocus();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool reduced = AppMotion.isReduced(context);
+    final jump = _activeReadingJump;
+    if (!reduced || jump == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          AppMotion.isReduced(context) &&
+          _activeReadingJump == jump) {
+        unawaited(_runReadingJump(jump));
+      }
+    });
+  }
+
   void _scheduleFocus() {
     final String? target = _detail.highlightedCommentId;
     if (target == null || _scrolledFor == target) {
@@ -141,39 +162,57 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     }
     _scrolledFor = target;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final BuildContext? targetContext = _focusKey.currentContext;
-      if (mounted && targetContext != null) {
-        Scrollable.ensureVisible(
-          targetContext,
-          duration: _readingScrollDuration,
-          alignment: 0.3,
+      if (mounted && _detail.highlightedCommentId == target) {
+        unawaited(
+          _runReadingJump((duration) => _reveal(_focusKey, duration, 0.3)),
         );
       }
     });
   }
 
-  Duration get _readingScrollDuration => MediaQuery.disableAnimationsOf(context)
-      ? Duration.zero
-      : const Duration(milliseconds: 220);
+  Future<void> _runReadingJump(Future<void> Function(Duration) jump) async {
+    final Duration duration = AppMotion.duration(context, AppMotion.local);
+    _activeReadingJump = duration == AppMotion.instant ? null : jump;
+    try {
+      await jump(duration);
+    } finally {
+      if (_activeReadingJump == jump) _activeReadingJump = null;
+    }
+  }
+
+  Future<void> _reveal(
+    GlobalKey key,
+    Duration duration,
+    double alignment,
+  ) async {
+    final BuildContext? target = key.currentContext;
+    if (target == null) return;
+    await Scrollable.ensureVisible(
+      target,
+      duration: duration,
+      curve: AppMotion.standard,
+      alignment: alignment,
+    );
+  }
 
   void _jumpToComments() {
-    final BuildContext? anchor = _commentsAnchor.currentContext;
-    if (anchor == null) {
-      return;
-    }
+    if (_commentsAnchor.currentContext == null) return;
     _commentsFocus.requestFocus();
-    final Duration duration = _readingScrollDuration;
-    if (!_discussionScroll.hasClients) {
-      Scrollable.ensureVisible(
-        anchor,
-        duration: duration,
-        curve: Curves.easeOut,
-      );
-    } else if (duration == Duration.zero) {
-      _discussionScroll.jumpTo(0);
-    } else {
-      _discussionScroll.animateTo(0, duration: duration, curve: Curves.easeOut);
-    }
+    unawaited(
+      _runReadingJump((duration) async {
+        if (!_discussionScroll.hasClients) {
+          await _reveal(_commentsAnchor, duration, 0);
+        } else if (duration == AppMotion.instant) {
+          _discussionScroll.jumpTo(0);
+        } else {
+          await _discussionScroll.animateTo(
+            0,
+            duration: duration,
+            curve: AppMotion.standard,
+          );
+        }
+      }),
+    );
   }
 
   Future<void> _send() async {
@@ -281,49 +320,43 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     }
   }
 
-  void _openViewer(SpacePost post, int index) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) => SpaceImageViewer(
-          images: post.images,
-          initialIndex: index,
-          loader: widget.images,
-          downloadLog: widget.downloads,
-        ),
-      ),
-    );
-  }
+  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+    context,
+    images: post.images,
+    initialIndex: index,
+    loader: widget.images,
+    downloadLog: widget.downloads,
+  );
 
   Future<void> _openVisitors() async {
     final SpacePost? post = _detail.post;
     if (post == null) {
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (BuildContext context) => _withAvatars(
-        context,
         SpaceVisitorsSheet(load: _detail.loadVisitors, postId: post.postId),
       ),
     );
   }
 
   Future<void> _openLikes() async {
-    await showModalBottomSheet<void>(
+    await showAppSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (BuildContext context) =>
-          _withAvatars(context, SpaceLikesSheet(load: _detail.loadLikes)),
+          _withAvatars(SpaceLikesSheet(load: _detail.loadLikes)),
     );
   }
 
   /// A bottom sheet builds on the root Navigator, outside this page's
   /// [SpaceAvatarScope] subtree; hand the existing store to it explicitly so
   /// the like/visitor rows show the same authorized avatar bytes.
-  Widget _withAvatars(BuildContext sheetContext, Widget child) {
+  Widget _withAvatars(Widget child) {
     final SpaceAvatarStore? avatars = SpaceAvatarScope.read(context);
     if (avatars == null) {
       return child;
@@ -370,7 +403,9 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
 
   Widget _unavailable() {
     if (_detail.phase != SpacePhase.error && !_detail.deleted) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+      );
     }
     return SpaceStateView(
       icon: _detail.deleted
@@ -389,7 +424,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     required bool split,
     required bool folded,
   }) {
-    final Widget article = _article(post, text, compact: !split || folded);
+    final Widget article = _article(post, text);
     final Widget heading = Focus(
       key: _commentsAnchor,
       focusNode: _commentsFocus,
@@ -460,8 +495,8 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       );
     }
 
-    final double readingInset = folded ? AppSpacing.lg - 2 : AppSpacing.xl;
-    final double discussionInset = folded ? readingInset : AppSpacing.md + 2;
+    final double readingInset = folded ? AppSpacing.lgPlus : AppSpacing.xl;
+    final double discussionInset = folded ? readingInset : AppSpacing.lgPlus;
     return SpaceDetailColumns(
       layout: widget.layout,
       article: SingleChildScrollView(
@@ -520,7 +555,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     );
   }
 
-  Widget _article(SpacePost post, TextTheme text, {required bool compact}) {
+  Widget _article(SpacePost post, TextTheme text) {
     final SpaceDetailController detail = _detail;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -540,13 +575,13 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
         Row(
           children: <Widget>[
             SpaceAvatar(author: post.author, size: 48),
-            const SizedBox(width: AppSpacing.sm + 2),
+            const SizedBox(width: AppSpacing.smPlus),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(post.author.username, style: text.titleMedium),
-                  Text(spaceExactTime(post.createdAt), style: text.bodySmall),
+                  Text(spaceExactTime(post.createdAt), style: text.labelMedium),
                 ],
               ),
             ),
@@ -562,17 +597,9 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
           ],
         ),
         const SizedBox(height: AppSpacing.md),
-        Text(
-          post.text,
-          key: SpaceDetailView.bodyKey,
-          style: text.bodyLarge?.copyWith(
-            color: AppColors.ink,
-            fontSize: compact ? 16.5 : 17,
-            height: compact ? 1.78 : 1.8,
-          ),
-        ),
+        Text(post.text, key: SpaceDetailView.bodyKey, style: text.bodyLarge),
         if (post.images.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppSpacing.lg - AppSpacing.xs),
+          const SizedBox(height: AppSpacing.lgPlus),
           SpaceImageGrid(
             images: post.images,
             loader: widget.images,
@@ -622,12 +649,9 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               child: Text('${post.likeCount} 人赞过'),
             ),
             if (post.canListVisitors)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: Text(
-                  '访客明细仅作者可见',
-                  style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
-                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                child: Text('访客明细仅作者可见', style: text.labelMedium),
               ),
           ],
         ),
@@ -749,7 +773,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                       decoration: InputDecoration(
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: AppSpacing.md,
-                          vertical: AppSpacing.sm + 2,
+                          vertical: AppSpacing.smPlus,
                         ),
                         hintText: _replyToId == null
                             ? '写下评论'
@@ -772,7 +796,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: AppBusyIndicator(),
                           )
                         : const Icon(Icons.send_rounded),
                   ),
@@ -825,11 +849,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       if (detail.loadingReplies.contains(root.commentId)) {
         const Padding(
           padding: EdgeInsets.only(left: AppSpacing.lg, top: AppSpacing.xs),
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          child: SizedBox(width: 18, height: 18, child: AppBusyIndicator()),
         );
       }
       if (branch.isEmpty &&
@@ -909,11 +929,13 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                             decoration: BoxDecoration(
                               color: AppColors.accentSoft,
                               borderRadius: BorderRadius.circular(
-                                AppSpacing.xs,
+                                AppRadius.micro,
                               ),
                             ),
                             child: Text(
                               '作者',
+                              // The enclosing WidgetSpan already scales its child.
+                              textScaler: TextScaler.noScaling,
                               style: text.labelSmall?.copyWith(
                                 color: AppColors.accentDeep,
                               ),
@@ -934,11 +956,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               const SizedBox(width: AppSpacing.xs),
               Text(
                 spaceRelativeTime(comment.createdAt),
-                style: text.bodySmall?.copyWith(fontSize: 11),
+                style: text.labelMedium,
               ),
             ],
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: AppSpacing.micro),
           Padding(
             padding: const EdgeInsets.only(left: 30),
             child: comment.deleted
@@ -948,13 +970,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                       fontStyle: FontStyle.italic,
                     ),
                   )
-                : Text(
-                    comment.text ?? '',
-                    style: text.bodySmall?.copyWith(
-                      color: AppColors.ink,
-                      fontSize: 14.5,
-                    ),
-                  ),
+                : Text(comment.text ?? '', style: text.bodyMedium),
           ),
           Row(
             children: <Widget>[

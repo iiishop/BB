@@ -1,10 +1,16 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/models/mention_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/chat_ledger.dart';
+import 'package:bb_client/services/conversation_access.dart';
+import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/services/presence_directory.dart';
+import 'package:bb_client/ui/chat/chat_format.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_view.dart';
@@ -89,6 +95,65 @@ ChatMessage _message({
   );
 }
 
+const _groupId = 'group:11111111111141118111111111111111';
+const _longGroupName = '夜间研究小组 👩‍🔬 Release coordination across time zones';
+
+class _GroupDirectory extends SharedConversationService {
+  _GroupDirectory(FakeChatService chat)
+    : super(
+        api: chat.api,
+        session: chat.session,
+        access: ConversationAccessController(),
+      );
+
+  @override
+  Future<SharedConversationPage> listSharedConversations({
+    String afterId = '',
+    int limit = 50,
+    AuthIdentity? captured,
+  }) async => SharedConversationPage(
+    nextCursor: null,
+    items: [
+      GroupConversationItem(
+        conversation: ConversationRef.group(_groupId),
+        groupNumber: '20000001',
+        displayName: _longGroupName,
+        lastMessage: null,
+        lastActivityAt: _now,
+        latestPosition: 105,
+        historyThrough: 0,
+        membershipRevision: 1,
+        avatarUrl: '',
+        avatarVersion: '',
+      ),
+    ],
+  );
+
+  @override
+  Future<Map<String, int>> incomingUnreadByGroup({
+    required Iterable<GroupConversationItem> groups,
+    required ChatLedger ledger,
+    AuthIdentity? captured,
+  }) async => {_groupId: 105};
+
+  @override
+  Future<List<ClientAlertSummary>> listAllAlertSummaries({
+    AuthIdentity? captured,
+  }) async => [];
+}
+
+class _RowBuilds extends PresenceDirectory {
+  _RowBuilds({required super.chat});
+
+  final accounts = <String>{};
+
+  @override
+  Presence? valueFor(String account) {
+    accounts.add(account);
+    return super.valueFor(account);
+  }
+}
+
 void main() {
   late FakeChatService chat;
   late FakeProfileGateway profile;
@@ -115,9 +180,19 @@ void main() {
     profile = FakeProfileGateway();
   });
 
-  Widget listOnly({String? selected, required double width}) {
+  Widget listOnly({
+    String? selected,
+    required double width,
+    double textScale = 1,
+    PresenceDirectory? presence,
+  }) {
     return MaterialApp(
       theme: buildAppTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Scaffold(
         backgroundColor: AppColors.paper,
         body: Align(
@@ -129,6 +204,7 @@ void main() {
               chat: chat,
               profile: profile,
               selectedAccount: selected,
+              presence: presence,
               onOpenChat: (ChatUser user) async {},
             ),
           ),
@@ -141,12 +217,21 @@ void main() {
     WidgetTester tester, {
     String? selected,
     double width = 390,
+    double textScale = 1,
+    PresenceDirectory? presence,
   }) async {
     tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(listOnly(selected: selected, width: width));
+    await tester.pumpWidget(
+      listOnly(
+        selected: selected,
+        width: width,
+        textScale: textScale,
+        presence: presence,
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -156,6 +241,301 @@ void main() {
       return null;
     }
     return tester.widget<Text>(finder).data;
+  }
+
+  testWidgets(
+    'a 188 dp hinge pane keeps the group identity and unread count at 200%',
+    (WidgetTester tester) async {
+      final groups = _GroupDirectory(chat);
+      addTearDown(groups.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 188,
+                child: UsersListView(
+                  chat: chat,
+                  profile: profile,
+                  shared: groups,
+                  onOpenChat: (_) async {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final Finder row = find.byKey(UsersListView.groupRowKey(_groupId));
+      final Finder count = find.byKey(UsersListView.unreadKey(_groupId));
+      expect(find.text(_longGroupName), findsOneWidget);
+      expect(find.text('群聊'), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text(formatContactTime(_now))),
+        findsOneWidget,
+      );
+      expect(tester.widget<Text>(count).data, '99+');
+      expect(
+        tester.getRect(count).right,
+        lessThanOrEqualTo(tester.getRect(row).right),
+      );
+      final Text countText = tester.widget<Text>(count);
+      final textPainter = TextPainter(
+        text: TextSpan(text: countText.data, style: countText.style),
+        textDirection: TextDirection.ltr,
+        textScaler: const TextScaler.linear(2),
+      )..layout();
+      addTearDown(textPainter.dispose);
+      expect(
+        tester.getSize(count).width,
+        greaterThanOrEqualTo(textPainter.width),
+      );
+    },
+  );
+
+  for (final (count, name) in [
+    (1, 'a conversation promoted above the viewport keeps the visible row'),
+    (
+      19,
+      'a batch of conversations promoted above the viewport keeps the visible row',
+    ),
+    (60, 'a distant batch with different row heights preserves an active drag'),
+  ]) {
+    testWidgets(name, (WidgetTester tester) async {
+      final bool dragging = count == 60;
+      final int end = dragging ? 122 : 40;
+      chat.users
+        ..clear()
+        ..addAll([
+          for (var index = 2; index < end; index++)
+            _user(
+              '${10000000 + index}',
+              '测试联系人 $index 🌿',
+              Presence.online,
+              lastContactAt: _now.subtract(
+                Duration(
+                  days: dragging ? (index ~/ 4) * 120 : 0,
+                  minutes: index,
+                ),
+              ),
+            ),
+        ]);
+      await pumpList(
+        tester,
+        width: dragging ? 188 : 390,
+        textScale: dragging ? 2 : 1,
+      );
+      final Finder list = find.byKey(UsersListView.listKey);
+      final ScrollPosition scroll = tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)),
+          )
+          .position;
+      scroll.jumpTo(560);
+      await tester.pumpAndSettle();
+
+      final TestGesture? gesture;
+      if (dragging) {
+        gesture = await tester.startGesture(tester.getCenter(list));
+        await gesture.moveBy(const Offset(0, -45));
+        await tester.pump();
+        expect(scroll.isScrollingNotifier.value, isTrue);
+      } else {
+        gesture = null;
+      }
+      final double viewportTop = tester.getTopLeft(list).dy;
+      final Key anchor =
+          [
+            for (var index = 2; index < end; index++)
+              UsersListView.rowKey('${10000000 + index}'),
+          ].firstWhere((key) {
+            final Finder row = find.byKey(key);
+            return row.evaluate().isNotEmpty &&
+                tester.getRect(row).bottom > viewportTop;
+          });
+      final Finder anchorRow = find.byKey(anchor);
+      final double offset = tester.getTopLeft(anchorRow).dy - viewportTop;
+      final Element rowElement = tester.element(anchorRow);
+
+      final List<ChatUser> original = List.of(chat.users);
+      final int start = dragging ? 50 : 18;
+      final List<int> promoted = count == 1
+          ? [30]
+          : [for (var index = start; index < start + count; index++) index];
+      for (final int index in promoted) {
+        final ChatUser user = chat.users[index];
+        chat.users[index] = _user(
+          user.account,
+          user.username,
+          user.presence,
+          lastContactAt: _now.add(Duration(seconds: index)),
+        );
+      }
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+
+      expect(anchorRow, findsOneWidget);
+      expect(tester.element(anchorRow), same(rowElement));
+      expect(
+        tester.getTopLeft(anchorRow).dy - viewportTop,
+        closeTo(offset, 0.5),
+      );
+
+      if (gesture != null) {
+        expect(scroll.isScrollingNotifier.value, isTrue);
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+      }
+      final Finder newest = find.byKey(
+        UsersListView.rowKey(chat.users[promoted.last].account),
+      );
+      final double anchoredScroll = scroll.pixels;
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(newest, findsOneWidget);
+      expect(
+        tester.getTopLeft(newest).dy,
+        closeTo(viewportTop + AppSpacing.xs, 0.5),
+      );
+      if (count > 1) {
+        final Finder second = find.byKey(
+          UsersListView.rowKey(
+            chat.users[promoted[promoted.length - 2]].account,
+          ),
+        );
+        expect(
+          tester.getTopLeft(second).dy,
+          greaterThan(tester.getTopLeft(newest).dy),
+        );
+
+        scroll.jumpTo(anchoredScroll);
+        await tester.pumpAndSettle();
+        final Element anchoredElement = tester.element(anchorRow);
+        chat.users
+          ..clear()
+          ..addAll(original);
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+        expect(tester.element(anchorRow), same(anchoredElement));
+        expect(
+          tester.getTopLeft(anchorRow).dy - viewportTop,
+          closeTo(offset, 0.5),
+        );
+        scroll.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getTopLeft(
+                find.byKey(UsersListView.rowKey(original.first.account)),
+              )
+              .dy,
+          closeTo(viewportTop + AppSpacing.xs, 0.5),
+        );
+      }
+    });
+  }
+
+  for (final bool removeFirst in [false, true]) {
+    testWidgets(
+      removeFirst
+          ? 'a distant promotion anchors the next visible row if the first disappears'
+          : 'a distant promotion reuses measured offscreen row heights',
+      (WidgetTester tester) async {
+        final rowBuilds = _RowBuilds(chat: chat);
+        addTearDown(rowBuilds.dispose);
+        final DateTime activityTime = DateTime.utc(2020, 6, 1, 12);
+        chat.users
+          ..clear()
+          ..addAll([
+            for (var index = 2; index < 340; index++)
+              _user(
+                '${10000000 + index}',
+                '测试联系人 $index 🌿',
+                Presence.online,
+                lastContactAt: activityTime.subtract(Duration(minutes: index)),
+              ),
+          ]);
+        await pumpList(tester, presence: rowBuilds);
+        final Finder list = find.byKey(UsersListView.listKey);
+        final ScrollPosition scroll = tester
+            .state<ScrollableState>(
+              find.descendant(of: list, matching: find.byType(Scrollable)),
+            )
+            .position;
+        scroll.jumpTo(11900);
+        await tester.pumpAndSettle();
+
+        final Rect viewport = tester.getRect(list);
+        final visible =
+            [
+                  for (final ChatUser user in chat.users)
+                    find.byKey(UsersListView.rowKey(user.account)),
+                ]
+                .where(
+                  (row) =>
+                      row.evaluate().isNotEmpty &&
+                      tester.getRect(row).overlaps(viewport),
+                )
+                .toList();
+        final Finder anchor = visible[removeFirst ? 1 : 0];
+        final Element anchorElement = tester.element(anchor);
+        final double anchorY = tester.getTopLeft(anchor).dy;
+        final sampled = {
+          for (var index = 50; index < 120; index++) '${10000000 + index}',
+        };
+        expect(rowBuilds.accounts, containsAll(sampled));
+        rowBuilds.accounts.clear();
+
+        for (var index = 308; index < 327; index++) {
+          final ChatUser user = chat.users[index];
+          chat.users[index] = _user(
+            user.account,
+            user.username,
+            user.presence,
+            lastContactAt: activityTime.add(Duration(seconds: index)),
+          );
+        }
+        // Presence and a single-line preview can change without changing height.
+        final ChatUser unchangedHeight = chat.users[70];
+        chat.users[70] = _user(
+          unchangedHeight.account,
+          unchangedHeight.username,
+          Presence.offline,
+          lastContactAt: unchangedHeight.lastContactAt,
+          lastMessage: UserPreview(
+            id: 'new-preview',
+            senderAccount: unchangedHeight.account,
+            senderUsername: unchangedHeight.username,
+            previewBody: '一行摘要',
+          ),
+        );
+        if (removeFirst) {
+          final Key? removed = tester.widget(visible.first).key;
+          chat.users.removeWhere(
+            (user) => UsersListView.rowKey(user.account) == removed,
+          );
+        }
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+
+        expect(anchor, findsOneWidget);
+        expect(tester.element(anchor), same(anchorElement));
+        expect(tester.getTopLeft(anchor).dy, closeTo(anchorY, 0.5));
+        if (removeFirst) {
+          expect(visible.first, findsNothing);
+        } else {
+          expect(rowBuilds.accounts.intersection(sampled), isEmpty);
+        }
+      },
+    );
   }
 
   testWidgets('only the current conversation is wrapped in the note', (

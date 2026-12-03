@@ -6,6 +6,7 @@ import 'package:bb_client/ui/auth_shell.dart';
 import 'package:bb_client/ui/login_page.dart';
 import 'package:bb_client/ui/register_page.dart';
 import 'package:bb_client/ui/restoring_view.dart';
+import 'package:bb_client/ui/server_setup_page.dart';
 import 'package:bb_client/ui/signed_in_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -211,6 +212,81 @@ void main() {
 
     expect(find.byKey(LoginPage.submitButtonKey), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resizing the login form keeps its draft and focused field', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester, size: const Size(959, 844));
+    final Finder account = _editable(LoginPage.accountFieldKey);
+    await tester.enterText(account, '40218765');
+
+    for (final double width in <double>[960, 320, 1280]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpAndSettle();
+      final EditableText field = tester.widget<EditableText>(account);
+      expect(field.controller.text, '40218765');
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('reducing motion stops the active restore spinner', (
+    WidgetTester tester,
+  ) async {
+    final Completer<void> gate = Completer<void>();
+    gateway.restoreGate = gate;
+    await tester.pumpWidget(BbClientApp(authGateway: gateway));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text(RestoringView.title), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(LoginPage.accountFieldKey), findsOneWidget);
+  });
+
+  testWidgets('server save ignores a second keyboard submit and keeps retry', (
+    WidgetTester tester,
+  ) async {
+    final List<Uri> submissions = <Uri>[];
+    final Completer<void> save = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ServerSetupPage(
+          onSubmit: (Uri address) {
+            submissions.add(address);
+            return save.future;
+          },
+        ),
+      ),
+    );
+    final Finder field = _editable(ServerSetupPage.addressFieldKey);
+    const String address = 'bb.example.com';
+    await tester.enterText(field, address);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.showKeyboard(field);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    expect(submissions, <Uri>[Uri.parse('https://bb.example.com')]);
+    save.completeError(StateError('synthetic save failure'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ServerSetupPage.errorBannerKey), findsOneWidget);
+    expect(tester.widget<EditableText>(field).controller.text, address);
+    final Finder action = find.descendant(
+      of: find.byKey(ServerSetupPage.submitButtonKey),
+      matching: find.byType(FilledButton),
+    );
+    expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
   });
 
   testWidgets('invalid account format is rejected before any request', (

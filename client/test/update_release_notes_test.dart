@@ -1,6 +1,7 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/ui/updates/release_notes_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -8,6 +9,7 @@ void main() {
     WidgetTester tester,
     String body, {
     Size size = const Size(420, 900),
+    ValueNotifier<bool>? reduceMotion,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -16,6 +18,17 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(),
+        builder: reduceMotion == null
+            ? null
+            : (context, child) => ValueListenableBuilder<bool>(
+                valueListenable: reduceMotion,
+                child: child,
+                builder: (context, reduced, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(disableAnimations: reduced),
+                  child: child!,
+                ),
+              ),
         home: Scaffold(
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -126,5 +139,57 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('•'), findsWidgets);
+  });
+
+  testWidgets('历史折叠可中途反转，开启减弱动效时立即收束并保留焦点', (tester) async {
+    final reduceMotion = ValueNotifier<bool>(false);
+    addTearDown(reduceMotion.dispose);
+    await pumpNotes(
+      tester,
+      '## BB 0.4.4\n当前版本 🚀\n## BB 0.4.3\nEarlier release 历史。',
+      reduceMotion: reduceMotion,
+    );
+    final Finder header = find.text('更早的更新（1）');
+    final Finder history = find.text('BB 0.4.3');
+    final Finder container = find.ancestor(
+      of: history,
+      matching: find.byType(SizeTransition),
+    );
+    expect(history, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final double expandedHeight = tester.getSize(container).height;
+    expect(expandedHeight, greaterThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(history, findsNothing);
+
+    for (final int elapsed in <int>[50, 100, 150]) {
+      await tester.tap(header);
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: elapsed));
+      final double partialHeight = tester.getSize(container).height;
+      expect(partialHeight, greaterThan(0));
+      expect(partialHeight, lessThan(expandedHeight));
+      await tester.tap(header);
+      await tester.pump();
+      expect(tester.getSize(container).height, closeTo(partialHeight, 0.1));
+      await tester.pumpAndSettle();
+      expect(history, findsNothing);
+    }
+
+    await tester.tap(header);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    reduceMotion.value = true;
+    await tester.pump();
+    expect(tester.getSize(container).height, expandedHeight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(history, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(tester.getSize(container).height, expandedHeight);
   });
 }

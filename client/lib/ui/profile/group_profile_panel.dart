@@ -11,6 +11,8 @@ import '../../models/group_models.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
 import '../chat/user_identity_row.dart';
+import '../widgets/app_primary_button.dart';
+import '../widgets/profile_avatar.dart';
 import 'profile_details.dart';
 import 'profile_panel.dart';
 
@@ -88,36 +90,10 @@ class GroupProfilePanel extends StatefulWidget {
   State<GroupProfilePanel> createState() => _GroupProfilePanelState();
 }
 
-class _GroupProfilePanelState extends State<GroupProfilePanel>
-    with SingleTickerProviderStateMixin {
-  static const Cubic _easeOutExpo = Cubic(0.16, 1, 0.3, 1);
-  static const Cubic _facepileCurve = Cubic(0.2, 0.9, 0.3, 1);
-
-  late final AnimationController _entrance = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
-  bool _entranceStarted = false;
+class _GroupProfilePanelState extends State<GroupProfilePanel> {
   bool _descriptionExpanded = false;
   bool _copied = false;
   Timer? _copyResetTimer;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
-    if (!_entranceStarted) {
-      _entranceStarted = true;
-      if (reducedMotion) {
-        _entrance.value = 1.0;
-      } else {
-        unawaited(_entrance.forward(from: 0));
-      }
-    } else if (reducedMotion && _entrance.value < 1.0) {
-      _entrance.value = 1.0;
-    }
-  }
 
   @override
   void didUpdateWidget(covariant GroupProfilePanel oldWidget) {
@@ -134,42 +110,7 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
   @override
   void dispose() {
     _copyResetTimer?.cancel();
-    _entrance.dispose();
     super.dispose();
-  }
-
-  double _interval(double begin, double end, {Curve curve = _easeOutExpo}) {
-    final double raw = ((_entrance.value - begin) / (end - begin)).clamp(
-      0.0,
-      1.0,
-    );
-    return curve.transform(raw);
-  }
-
-  Widget _fadeRise({
-    required double begin,
-    required double end,
-    required double dy,
-    required bool reducedMotion,
-    double minScale = 1.0,
-    Curve curve = _easeOutExpo,
-    required Widget child,
-  }) {
-    if (reducedMotion) {
-      return child;
-    }
-    final double t = _interval(begin, end, curve: curve);
-    Widget result = Opacity(
-      opacity: t,
-      child: Transform.translate(offset: Offset(0, (1 - t) * dy), child: child),
-    );
-    if (minScale < 1.0) {
-      result = Transform.scale(
-        scale: minScale + (1 - minScale) * t,
-        child: result,
-      );
-    }
-    return result;
   }
 
   void _copyNumber() {
@@ -217,10 +158,10 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
   @override
   Widget build(BuildContext context) {
     final ProfilePanelMode mode = resolveProfilePanelMode(context);
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final double horizontalPadding = MediaQuery.sizeOf(context).width < 420
-        ? 22
-        : 24;
+    final bool reducedMotion = AppMotion.isReduced(context);
+    final double horizontalPadding = mode == ProfilePanelMode.desktop
+        ? AppSpacing.lg
+        : AppSpacing.md;
 
     return Material(
       color: AppColors.paper,
@@ -233,168 +174,98 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
             onBack: () => Navigator.of(context).pop(),
           ),
           Expanded(
-            child: AnimatedBuilder(
-              animation: _entrance,
-              builder: (BuildContext context, Widget? _) {
-                final double haloOuterT = reducedMotion
-                    ? 1.0
-                    : _interval(0.0, 1.0);
-                final double haloInnerT = reducedMotion
-                    ? 1.0
-                    : _interval(80 / 900, 880 / 900);
-
-                return ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPadding,
-                    6,
-                    horizontalPadding,
-                    28,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                6,
+                horizontalPadding,
+                28,
+              ),
+              children: <Widget>[
+                _IdentityHeader(
+                  name: widget.name,
+                  number: widget.number,
+                  avatar: widget.avatar,
+                  role: widget.role,
+                  dissolved: widget.dissolved,
+                  totalMembers: widget.dissolved ? null : _totalMemberCount,
+                  copied: _copied,
+                  reducedMotion: reducedMotion,
+                  onCopyNumber: _copyNumber,
+                ),
+                if (widget.dissolved)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: const _DissolvedBanner(),
                   ),
-                  children: <Widget>[
-                    _fadeRise(
-                      begin: 0.0,
-                      end: 520 / 900,
-                      dy: 12,
+                if (!widget.dissolved &&
+                    widget.role == GroupProfileRole.visitor)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: AppPrimaryButton(
+                      onPressed: widget.onApply,
+                      label: '申请加入',
+                    ),
+                  ),
+                if (!widget.dissolved &&
+                    widget.role != GroupProfileRole.visitor)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: _MemberSummaryCard(
+                      members: widget.members,
+                      totalCount: _totalMemberCount,
+                      onlineCount: _onlineMemberCount,
+                      loading: widget.membersLoading,
+                      error: widget.membersError,
+                      canInvite:
+                          widget.role == GroupProfileRole.owner ||
+                          widget.canInvite,
+                      profileGateway: widget.profileGateway,
                       reducedMotion: reducedMotion,
-                      child: _IdentityHeader(
-                        name: widget.name,
-                        number: widget.number,
-                        avatar: widget.avatar,
-                        role: widget.role,
-                        dissolved: widget.dissolved,
-                        totalMembers: widget.dissolved
-                            ? null
-                            : _totalMemberCount,
-                        copied: _copied,
-                        reducedMotion: reducedMotion,
-                        haloOuterT: haloOuterT,
-                        haloInnerT: haloInnerT,
-                        onCopyNumber: _copyNumber,
-                      ),
+                      onOpenMembers: widget.onMembers,
+                      onInvite: widget.onInvite,
+                      onRetry: widget.onRetryMembers,
                     ),
-                    if (widget.dissolved)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: _fadeRise(
-                          begin: 50 / 900,
-                          end: 470 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: const _DissolvedBanner(),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.visitor)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: _fadeRise(
-                          begin: 60 / 900,
-                          end: 560 / 900,
-                          dy: 14,
-                          minScale: 0.985,
-                          reducedMotion: reducedMotion,
-                          child: FilledButton(
-                            onPressed: widget.onApply,
-                            child: const Text('申请加入'),
-                          ),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role != GroupProfileRole.visitor)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: _fadeRise(
-                          begin: 60 / 900,
-                          end: 560 / 900,
-                          dy: 14,
-                          minScale: 0.985,
-                          reducedMotion: reducedMotion,
-                          child: _MemberSummaryCard(
-                            members: widget.members,
-                            totalCount: _totalMemberCount,
-                            onlineCount: _onlineMemberCount,
-                            loading: widget.membersLoading,
-                            error: widget.membersError,
-                            canInvite:
-                                widget.role == GroupProfileRole.owner ||
-                                widget.canInvite,
-                            profileGateway: widget.profileGateway,
-                            reducedMotion: reducedMotion,
-                            entranceValue: _entrance.value,
-                            facepileCurve: _facepileCurve,
-                            onOpenMembers: widget.onMembers,
-                            onInvite: widget.onInvite,
-                            onRetry: widget.onRetryMembers,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 24),
-                      child: _fadeRise(
-                        begin: 120 / 900,
-                        end: 600 / 900,
-                        dy: 12,
-                        reducedMotion: reducedMotion,
-                        child: _GroupIntroSection(
-                          description: widget.description,
-                          expanded: _descriptionExpanded,
-                          reducedMotion: reducedMotion,
-                          onToggle: () => setState(
-                            () => _descriptionExpanded = !_descriptionExpanded,
-                          ),
-                        ),
-                      ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 24),
+                  child: _GroupIntroSection(
+                    description: widget.description,
+                    expanded: _descriptionExpanded,
+                    reducedMotion: reducedMotion,
+                    onToggle: () => setState(
+                      () => _descriptionExpanded = !_descriptionExpanded,
                     ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.owner)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 26),
-                        child: _fadeRise(
-                          begin: 160 / 900,
-                          end: 640 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: _OwnerManageSection(
-                            allowMemberInvites: widget.allowMemberInvites,
-                            reducedMotion: reducedMotion,
-                            onEdit: widget.onEdit,
-                            onAllowMemberInvitesChanged:
-                                widget.onAllowMemberInvitesChanged,
-                            onDisband: widget.onDisband,
-                          ),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.member)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 28, bottom: 6),
-                        child: _fadeRise(
-                          begin: 160 / 900,
-                          end: 640 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: _LeaveGroupButton(
-                            reducedMotion: reducedMotion,
-                            onPressed: widget.onLeave,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 4),
-                      child: _fadeRise(
-                        begin: 200 / 900,
-                        end: 620 / 900,
-                        dy: 12,
-                        reducedMotion: reducedMotion,
-                        child: _RoleFootnote(
-                          role: widget.role,
-                          dissolved: widget.dissolved,
-                        ),
-                      ),
+                  ),
+                ),
+                if (!widget.dissolved && widget.role == GroupProfileRole.owner)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 26),
+                    child: _OwnerManageSection(
+                      allowMemberInvites: widget.allowMemberInvites,
+                      reducedMotion: reducedMotion,
+                      onEdit: widget.onEdit,
+                      onAllowMemberInvitesChanged:
+                          widget.onAllowMemberInvitesChanged,
+                      onDisband: widget.onDisband,
                     ),
-                  ],
-                );
-              },
+                  ),
+                if (!widget.dissolved && widget.role == GroupProfileRole.member)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 28, bottom: 6),
+                    child: _LeaveGroupButton(
+                      reducedMotion: reducedMotion,
+                      onPressed: widget.onLeave,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: _RoleFootnote(
+                    role: widget.role,
+                    dissolved: widget.dissolved,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -449,7 +320,7 @@ class _GroupPanelTopBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 16.5,
+                fontSize: AppFontSize.section,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.1,
                 color: AppColors.ink,
@@ -462,6 +333,7 @@ class _GroupPanelTopBar extends StatelessWidget {
   }
 }
 
+// C-01 / G-05: Keep the existing identity header halos and their geometry.
 class _IdentityHeader extends StatelessWidget {
   const _IdentityHeader({
     required this.name,
@@ -472,8 +344,6 @@ class _IdentityHeader extends StatelessWidget {
     required this.totalMembers,
     required this.copied,
     required this.reducedMotion,
-    required this.haloOuterT,
-    required this.haloInnerT,
     required this.onCopyNumber,
   });
 
@@ -485,8 +355,6 @@ class _IdentityHeader extends StatelessWidget {
   final int? totalMembers;
   final bool copied;
   final bool reducedMotion;
-  final double haloOuterT;
-  final double haloInnerT;
   final VoidCallback onCopyNumber;
 
   @override
@@ -502,27 +370,19 @@ class _IdentityHeader extends StatelessWidget {
             width: 330,
             height: 132,
             child: IgnorePointer(
-              child: Opacity(
+              child: const DecoratedBox(
                 key: GroupProfilePanel.haloKey,
-                opacity: haloOuterT,
-                child: Transform.scale(
-                  scale: 0.9 + 0.1 * haloOuterT,
-                  child: const DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(
-                        Radius.elliptical(165, 66),
-                      ),
-                      gradient: RadialGradient(
-                        center: Alignment(-0.66, -0.12),
-                        radius: 0.86,
-                        colors: <Color>[
-                          Color(0xFAE6F0EE),
-                          Color(0x8FE6F0EE),
-                          Color(0x00E6F0EE),
-                        ],
-                        stops: <double>[0.0, 0.46, 0.76],
-                      ),
-                    ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.all(Radius.elliptical(165, 66)),
+                  gradient: RadialGradient(
+                    center: Alignment(-0.66, -0.12),
+                    radius: 0.86,
+                    colors: <Color>[
+                      Color(0xFAE6F0EE),
+                      Color(0x8FE6F0EE),
+                      Color(0x00E6F0EE),
+                    ],
+                    stops: <double>[0.0, 0.46, 0.76],
                   ),
                 ),
               ),
@@ -534,22 +394,16 @@ class _IdentityHeader extends StatelessWidget {
             width: 78,
             height: 78,
             child: IgnorePointer(
-              child: Opacity(
-                opacity: haloInnerT,
-                child: Transform.scale(
-                  scale: 0.9 + 0.1 * haloInnerT,
-                  child: const DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: <Color>[
-                          Color(0x4D0E6F68),
-                          Color(0x1F0E6F68),
-                          Color(0x000E6F68),
-                        ],
-                        stops: <double>[0.0, 0.44, 0.72],
-                      ),
-                    ),
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: <Color>[
+                      Color(0x4D0E6F68),
+                      Color(0x1F0E6F68),
+                      Color(0x000E6F68),
+                    ],
+                    stops: <double>[0.0, 0.44, 0.72],
                   ),
                 ),
               ),
@@ -598,7 +452,7 @@ class _IdentityHeader extends StatelessWidget {
                           Text(
                             '$totalMembers 位成员',
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: AppFontSize.meta,
                               height: 1.5,
                               color: AppColors.inkMuted,
                             ),
@@ -620,6 +474,7 @@ class _IdentityHeader extends StatelessWidget {
 
 /// Group circular avatar: shows fetched group image bytes when available,
 /// otherwise renders the deep-teal crescent-and-waves emblem from DEA-516.
+// C-01 / G-05: The group emblem artwork has its own palette and proportions.
 class GroupAvatarBadge extends StatelessWidget {
   const GroupAvatarBadge({
     super.key,
@@ -794,7 +649,7 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
     final bool active = widget.copied || _hovered;
     final Duration duration = widget.reducedMotion
         ? Duration.zero
-        : const Duration(milliseconds: 150);
+        : AppMotion.state;
 
     return Semantics(
       button: true,
@@ -824,7 +679,7 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: AppFontSize.meta,
                         height: 1.4,
                         color: active
                             ? AppColors.accentDeep
@@ -836,31 +691,10 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  AnimatedSwitcher(
-                    duration: widget.reducedMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 160),
-                    transitionBuilder: (Widget child, Animation<double> anim) {
-                      if (widget.reducedMotion) {
-                        return child;
-                      }
-                      return FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween<double>(
-                            begin: 0.72,
-                            end: 1.0,
-                          ).animate(anim),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Icon(
-                      widget.copied ? Icons.check_rounded : Icons.copy_rounded,
-                      key: ValueKey<bool>(widget.copied),
-                      size: 13,
-                      color: active ? AppColors.accentDeep : AppColors.inkMuted,
-                    ),
+                  Icon(
+                    widget.copied ? Icons.check_rounded : Icons.copy_rounded,
+                    size: 13,
+                    color: active ? AppColors.accentDeep : AppColors.inkMuted,
                   ),
                 ],
               ),
@@ -883,7 +717,7 @@ class _DotSeparator extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Color(0xFFBDB6A9),
+          color: AppColors.border,
         ),
       ),
     );
@@ -911,7 +745,7 @@ class _RolePill extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 20),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFFEFEAE0) : AppColors.accentSoft,
+        color: muted ? AppColors.paper : AppColors.accentSoft,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -920,7 +754,7 @@ class _RolePill extends StatelessWidget {
           fontSize: 10,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.3,
-          color: muted ? const Color(0xFF6E675C) : AppColors.accentDeep,
+          color: muted ? AppColors.inkMuted : AppColors.accentDeep,
         ),
       ),
     );
@@ -936,12 +770,12 @@ class _DissolvedBanner extends StatelessWidget {
       key: GroupProfilePanel.dissolvedBannerKey,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFEAE0),
+        color: AppColors.paper,
         borderRadius: BorderRadius.circular(14),
       ),
       child: const Row(
         children: <Widget>[
-          Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFF8B8375)),
+          Icon(Icons.info_outline_rounded, size: 16, color: AppColors.inkMuted),
           SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -949,7 +783,7 @@ class _DissolvedBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 height: 1.5,
-                color: Color(0xFF6E675C),
+                color: AppColors.inkMuted,
               ),
             ),
           ),
@@ -969,8 +803,6 @@ class _MemberSummaryCard extends StatelessWidget {
     required this.canInvite,
     required this.profileGateway,
     required this.reducedMotion,
-    required this.entranceValue,
-    required this.facepileCurve,
     required this.onOpenMembers,
     required this.onInvite,
     required this.onRetry,
@@ -984,8 +816,6 @@ class _MemberSummaryCard extends StatelessWidget {
   final bool canInvite;
   final ProfileGateway? profileGateway;
   final bool reducedMotion;
-  final double entranceValue;
-  final Curve facepileCurve;
   final VoidCallback? onOpenMembers;
   final VoidCallback? onInvite;
   final VoidCallback? onRetry;
@@ -1032,9 +862,9 @@ class _MemberSummaryCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        boxShadow: const <BoxShadow>[
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Color(0x11161D1E),
+            color: AppColors.ink.withAlpha(17),
             blurRadius: 28,
             offset: Offset(0, 12),
           ),
@@ -1049,7 +879,7 @@ class _MemberSummaryCard extends StatelessWidget {
             semanticLabel: total != null ? '查看全部群成员，共 $total 人' : '查看全部群成员',
             reducedMotion: reducedMotion,
             onTap: onOpenMembers,
-            hoverColor: const Color(0xFFFBFAF7),
+            hoverColor: AppColors.paper,
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AppRadius.card),
             ),
@@ -1070,7 +900,7 @@ class _MemberSummaryCard extends StatelessWidget {
                               const Text(
                                 '群成员',
                                 style: TextStyle(
-                                  fontSize: 10.5,
+                                  fontSize: AppFontSize.meta,
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: 1.4,
                                   height: 1.4,
@@ -1083,7 +913,7 @@ class _MemberSummaryCard extends StatelessWidget {
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF66716E),
+                                    color: AppColors.inkMuted,
                                   ),
                                 ),
                             ],
@@ -1096,7 +926,7 @@ class _MemberSummaryCard extends StatelessWidget {
                             const Text(
                               '全部',
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: AppFontSize.meta,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.accentDeep,
                               ),
@@ -1119,9 +949,6 @@ class _MemberSummaryCard extends StatelessWidget {
                         totalCount: total ?? members.length,
                         loading: loading,
                         profileGateway: profileGateway,
-                        reducedMotion: reducedMotion,
-                        entranceValue: entranceValue,
-                        facepileCurve: facepileCurve,
                       ),
                       const SizedBox(height: 9),
                     ] else
@@ -1161,13 +988,13 @@ class _MemberSummaryCard extends StatelessWidget {
               );
             },
           ),
-          const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+          const Divider(height: 1, thickness: 1, color: AppColors.border),
           if (canInvite)
             _InteractiveRowSurface(
               key: GroupProfilePanel.inviteButtonKey,
               reducedMotion: reducedMotion,
               onTap: onInvite,
-              hoverColor: const Color(0xFFF6FBF9),
+              hoverColor: AppColors.accentSoft,
               builder: (BuildContext context, bool hovered) {
                 return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 50),
@@ -1202,7 +1029,7 @@ class _MemberSummaryCard extends StatelessWidget {
                         _SlidingChevron(
                           hovered: hovered,
                           reducedMotion: reducedMotion,
-                          color: const Color(0xFF7E8783),
+                          color: AppColors.inkMuted,
                           size: 16,
                         ),
                       ],
@@ -1222,7 +1049,7 @@ class _MemberSummaryCard extends StatelessWidget {
                     Icon(
                       Icons.lock_outline_rounded,
                       size: 13,
-                      color: Color(0xFF7D8784),
+                      color: AppColors.inkMuted,
                     ),
                     SizedBox(width: 8),
                     Expanded(
@@ -1230,7 +1057,7 @@ class _MemberSummaryCard extends StatelessWidget {
                         '群主已关闭成员邀请',
                         style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF7D8784),
+                          color: AppColors.inkMuted,
                         ),
                       ),
                     ),
@@ -1250,31 +1077,12 @@ class _MemberFacepile extends StatelessWidget {
     required this.totalCount,
     required this.loading,
     required this.profileGateway,
-    required this.reducedMotion,
-    required this.entranceValue,
-    required this.facepileCurve,
   });
 
   final List<GroupMember> members;
   final int totalCount;
   final bool loading;
   final ProfileGateway? profileGateway;
-  final bool reducedMotion;
-  final double entranceValue;
-  final Curve facepileCurve;
-
-  double _avatarAnim(int index) {
-    if (reducedMotion) {
-      return 1.0;
-    }
-    final double begin = (120 + index * 40) / 900;
-    final double end = (begin + 380 / 900).clamp(begin + 0.01, 1.0);
-    final double raw = ((entranceValue - begin) / (end - begin)).clamp(
-      0.0,
-      1.0,
-    );
-    return facepileCurve.transform(raw);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1292,7 +1100,7 @@ class _MemberFacepile extends StatelessWidget {
                   height: 40,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFFEDE9E1),
+                    color: AppColors.paper,
                     border: Border.all(color: AppColors.surface, width: 2),
                   ),
                 ),
@@ -1318,60 +1126,43 @@ class _MemberFacepile extends StatelessWidget {
           for (int i = 0; i < shown.length; i += 1)
             Positioned(
               left: i * 30.0,
-              child: _animatedSlot(
-                index: i,
-                child: _FacepileMemberAvatar(
-                  member: shown[i],
-                  profileGateway: profileGateway,
-                ),
+              child: _FacepileMemberAvatar(
+                member: shown[i],
+                profileGateway: profileGateway,
               ),
             ),
           if (extra > 0)
             Positioned(
               left: shown.length * 30.0,
-              child: _animatedSlot(
-                index: shown.length,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AppColors.accentSoft,
-                    border: Border.all(color: AppColors.surface, width: 2),
-                    boxShadow: const <BoxShadow>[
-                      BoxShadow(
-                        color: Color(0x1A161D1E),
-                        blurRadius: 4,
-                        offset: Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    '+$extra',
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                      color: AppColors.accentDeep,
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.accentSoft,
+                  border: Border.all(color: AppColors.surface, width: 2),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: AppColors.ink.withAlpha(26),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
                     ),
+                  ],
+                ),
+                child: Text(
+                  '+$extra',
+                  style: const TextStyle(
+                    fontSize: AppFontSize.badge,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                    color: AppColors.accentDeep,
                   ),
                 ),
               ),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _animatedSlot({required int index, required Widget child}) {
-    if (reducedMotion) {
-      return child;
-    }
-    final double t = _avatarAnim(index);
-    return Opacity(
-      opacity: t,
-      child: Transform.scale(scale: 0.78 + 0.22 * t, child: child),
     );
   }
 }
@@ -1385,24 +1176,13 @@ class _FacepileMemberAvatar extends StatelessWidget {
   final GroupMember member;
   final ProfileGateway? profileGateway;
 
-  static const List<({Color bg, Color fg})> _palette = <({Color bg, Color fg})>[
-    (bg: Color(0xFFE9DFCF), fg: Color(0xFF6D5637)),
-    (bg: Color(0xFFDCE8E2), fg: Color(0xFF2E5C4B)),
-    (bg: Color(0xFFE6E1EC), fg: Color(0xFF554A66)),
-    (bg: Color(0xFFEFE0D7), fg: Color(0xFF7A4C34)),
-    (bg: Color(0xFFDDE4EE), fg: Color(0xFF3C526E)),
-    (bg: Color(0xFFE7E8D8), fg: Color(0xFF5A5C32)),
-    (bg: Color(0xFFEDDFE4), fg: Color(0xFF6E4453)),
-    (bg: Color(0xFFDCEDE9), fg: Color(0xFF2E5E58)),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final bool online = member.presence == Presence.online;
-    final ({Color bg, Color fg}) tint =
-        _palette[member.account.hashCode.abs() % _palette.length];
     final ChatUser user = ChatUser(
       account: member.account,
+      userId: member.userId,
+      conversation: member.conversation,
       username: member.username,
       avatarUrl: member.avatarUrl,
       avatarVersion: member.avatarVersion,
@@ -1416,19 +1196,10 @@ class _FacepileMemberAvatar extends StatelessWidget {
             online: false,
             size: 36,
           )
-        : Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: tint.bg),
-            child: Text(
-              initialsOf(member.username),
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: tint.fg,
-              ),
-            ),
+        : AvatarFace(
+            size: 36,
+            bytes: null,
+            initials: initialsOf(member.username),
           );
 
     return SizedBox(
@@ -1441,12 +1212,12 @@ class _FacepileMemberAvatar extends StatelessWidget {
             width: 40,
             height: 40,
             padding: const EdgeInsets.all(2),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppColors.surface,
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x1A161D1E),
+                  color: AppColors.ink.withAlpha(26),
                   blurRadius: 4,
                   offset: Offset(0, 1),
                 ),
@@ -1491,7 +1262,7 @@ class _GroupIntroSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final String trimmed = description.trim();
     const TextStyle bodyStyle = TextStyle(
-      fontSize: 15.5,
+      fontSize: AppFontSize.reading,
       height: 1.72,
       color: AppColors.ink,
     );
@@ -1502,7 +1273,7 @@ class _GroupIntroSection extends StatelessWidget {
         const Text(
           '群介绍',
           style: TextStyle(
-            fontSize: 10.5,
+            fontSize: AppFontSize.meta,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.4,
             height: 1.4,
@@ -1514,9 +1285,9 @@ class _GroupIntroSection extends StatelessWidget {
           const Text(
             '暂无介绍',
             style: TextStyle(
-              fontSize: 14.5,
+              fontSize: AppFontSize.body,
               height: 1.6,
-              color: Color(0xFF66716E),
+              color: AppColors.inkMuted,
               fontStyle: FontStyle.italic,
             ),
           )
@@ -1576,8 +1347,8 @@ class _GroupIntroSection extends StatelessWidget {
                                 turns: expanded ? 0.5 : 0.0,
                                 duration: reducedMotion
                                     ? Duration.zero
-                                    : const Duration(milliseconds: 240),
-                                curve: const Cubic(0.22, 0.8, 0.24, 1),
+                                    : AppMotion.local,
+                                curve: AppMotion.standard,
                                 child: const Icon(
                                   Icons.keyboard_arrow_down_rounded,
                                   size: 16,
@@ -1625,12 +1396,12 @@ class _CollapsibleIntroBodyState extends State<_CollapsibleIntroBody>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 320),
+    duration: AppMotion.local,
     value: widget.expanded ? 1.0 : 0.0,
   );
   late final Animation<double> _curved = CurvedAnimation(
     parent: _controller,
-    curve: const Cubic(0.22, 0.8, 0.24, 1),
+    curve: AppMotion.standard,
   );
 
   @override
@@ -1714,7 +1485,7 @@ class _OwnerManageSection extends StatelessWidget {
         const Text(
           '群主管理',
           style: TextStyle(
-            fontSize: 10.5,
+            fontSize: AppFontSize.meta,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.4,
             height: 1.4,
@@ -1726,9 +1497,9 @@ class _OwnerManageSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadius.card),
-            boxShadow: const <BoxShadow>[
+            boxShadow: <BoxShadow>[
               BoxShadow(
-                color: Color(0x11161D1E),
+                color: AppColors.ink.withAlpha(17),
                 blurRadius: 28,
                 offset: Offset(0, 12),
               ),
@@ -1746,7 +1517,7 @@ class _OwnerManageSection extends StatelessWidget {
                 showChevron: true,
                 onTap: onEdit,
               ),
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+              const Divider(height: 1, thickness: 1, color: AppColors.border),
               _ManageSwitchRow(
                 key: GroupProfilePanel.allowInvitesSwitchKey,
                 icon: Icons.group_add_outlined,
@@ -1756,7 +1527,7 @@ class _OwnerManageSection extends StatelessWidget {
                 reducedMotion: reducedMotion,
                 onChanged: onAllowMemberInvitesChanged,
               ),
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+              const Divider(height: 1, thickness: 1, color: AppColors.border),
               _ManageActionRow(
                 key: GroupProfilePanel.disbandButtonKey,
                 icon: Icons.delete_outline_rounded,
@@ -1802,7 +1573,7 @@ class _ManageActionRow extends StatelessWidget {
       onTap: onTap,
       hoverColor: destructive
           ? AppColors.dangerSurface.withValues(alpha: 0.45)
-          : const Color(0xFFFBFAF7),
+          : AppColors.paper,
       builder: (BuildContext context, bool hovered) {
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 58),
@@ -1816,15 +1587,13 @@ class _ManageActionRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: destructive
                         ? AppColors.dangerSurface
-                        : const Color(0xFFF4F1EA),
+                        : AppColors.paper,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     icon,
                     size: 16,
-                    color: destructive
-                        ? AppColors.danger
-                        : const Color(0xFF6C7673),
+                    color: destructive ? AppColors.danger : AppColors.inkMuted,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1836,7 +1605,7 @@ class _ManageActionRow extends StatelessWidget {
                       Text(
                         label,
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: AppFontSize.body,
                           fontWeight: FontWeight.w500,
                           height: 1.35,
                           color: destructive ? AppColors.danger : AppColors.ink,
@@ -1846,9 +1615,9 @@ class _ManageActionRow extends StatelessWidget {
                       Text(
                         subtitle,
                         style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: AppFontSize.secondary,
                           height: 1.45,
-                          color: Color(0xFF66716E),
+                          color: AppColors.inkMuted,
                         ),
                       ),
                     ],
@@ -1859,7 +1628,7 @@ class _ManageActionRow extends StatelessWidget {
                   _SlidingChevron(
                     hovered: hovered,
                     reducedMotion: reducedMotion,
-                    color: const Color(0xFF7E8783),
+                    color: AppColors.inkMuted,
                     size: 16,
                   ),
                 ],
@@ -1900,7 +1669,7 @@ class _ManageSwitchRow extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onChanged == null ? null : () => onChanged!(!value),
-          hoverColor: const Color(0xFFFBFAF7),
+          hoverColor: AppColors.paper,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 58),
             child: Padding(
@@ -1911,10 +1680,10 @@ class _ManageSwitchRow extends StatelessWidget {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF4F1EA),
+                      color: AppColors.paper,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(icon, size: 16, color: const Color(0xFF6C7673)),
+                    child: Icon(icon, size: 16, color: AppColors.inkMuted),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1925,7 +1694,7 @@ class _ManageSwitchRow extends StatelessWidget {
                         Text(
                           label,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: AppFontSize.body,
                             fontWeight: FontWeight.w500,
                             height: 1.35,
                             color: AppColors.ink,
@@ -1935,9 +1704,9 @@ class _ManageSwitchRow extends StatelessWidget {
                         Text(
                           subtitle,
                           style: const TextStyle(
-                            fontSize: 11.5,
+                            fontSize: AppFontSize.secondary,
                             height: 1.45,
-                            color: Color(0xFF66716E),
+                            color: AppColors.inkMuted,
                           ),
                         ),
                       ],
@@ -1972,37 +1741,35 @@ class _SpringPillSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Duration duration = reducedMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 220);
+    final Duration duration = reducedMotion ? Duration.zero : AppMotion.local;
     return Opacity(
       opacity: enabled ? 1.0 : 0.55,
       child: AnimatedContainer(
         duration: duration,
-        curve: Curves.easeOut,
+        curve: AppMotion.out,
         width: 46,
         height: 28,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: value ? AppColors.accent : const Color(0xFFD8D4CC),
+          color: value ? AppColors.accent : AppColors.border,
           borderRadius: BorderRadius.circular(999),
-          border: value ? null : Border.all(color: const Color(0xFF9A9488)),
+          border: value ? null : Border.all(color: AppColors.controlOutline),
         ),
         child: AnimatedAlign(
           duration: duration,
           curve: reducedMotion
-              ? Curves.linear
+              ? AppMotion.linear
               : const Cubic(0.34, 1.45, 0.64, 1),
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
             width: 22,
             height: 22,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppColors.surface,
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x3D161D1E),
+                  color: AppColors.ink.withAlpha(61),
                   blurRadius: 3,
                   offset: Offset(0, 1),
                 ),
@@ -2043,7 +1810,7 @@ class _LeaveGroupButton extends StatelessWidget {
                   child: Text(
                     '退出群聊',
                     style: TextStyle(
-                      fontSize: 14.5,
+                      fontSize: AppFontSize.body,
                       fontWeight: FontWeight.w600,
                       color: AppColors.danger,
                     ),
@@ -2081,7 +1848,7 @@ class _RoleFootnote extends StatelessWidget {
           child: Icon(
             Icons.lock_outline_rounded,
             size: 14,
-            color: Color(0xFF66716E),
+            color: AppColors.inkMuted,
           ),
         ),
         const SizedBox(width: 7),
@@ -2089,9 +1856,9 @@ class _RoleFootnote extends StatelessWidget {
           child: Text(
             text,
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: AppFontSize.secondary,
               height: 1.55,
-              color: Color(0xFF66716E),
+              color: AppColors.inkMuted,
             ),
           ),
         ),
@@ -2117,10 +1884,8 @@ class _SlidingChevron extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSlide(
       offset: hovered && !reducedMotion ? const Offset(0.14, 0) : Offset.zero,
-      duration: reducedMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 160),
-      curve: Curves.easeOut,
+      duration: reducedMotion ? Duration.zero : AppMotion.state,
+      curve: AppMotion.out,
       child: Icon(Icons.chevron_right_rounded, size: size, color: color),
     );
   }
@@ -2166,9 +1931,7 @@ class _InteractiveRowSurfaceState extends State<_InteractiveRowSurface> {
             : null,
         child: AnimatedScale(
           scale: _pressed && active && !widget.reducedMotion ? 0.992 : 1.0,
-          duration: widget.reducedMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 120),
+          duration: widget.reducedMotion ? Duration.zero : AppMotion.micro,
           child: Material(
             color: Colors.transparent,
             child: InkWell(

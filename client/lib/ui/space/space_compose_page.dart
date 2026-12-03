@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/media_actions.dart';
@@ -310,14 +312,14 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       minLines: 6,
       maxLength: 20000,
       textInputAction: TextInputAction.newline,
-      style: text.bodyLarge?.copyWith(color: AppColors.ink, fontSize: 16),
-      decoration: const InputDecoration(
+      style: text.bodyLarge,
+      decoration: InputDecoration(
         hintText: '这一刻想说什么？发布后不能编辑，只能删除。',
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
         filled: false,
-        counterStyle: TextStyle(fontSize: 11, color: AppColors.inkMuted),
+        counterStyle: text.labelMedium,
       ),
     );
   }
@@ -403,7 +405,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 child: SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: AppBusyIndicator(),
                 ),
               );
       },
@@ -441,7 +443,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
               ),
             ),
             ClipRRect(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppRadius.compact),
               child: SizedBox(width: 52, height: 52, child: child),
             ),
             const SizedBox(width: AppSpacing.sm),
@@ -450,7 +452,8 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColors.ink),
               ),
             ),
             IconButton(
@@ -489,7 +492,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       child: Row(
         children: <Widget>[
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppRadius.compact),
             child: SizedBox(
               width: 52,
               height: 52,
@@ -508,10 +511,8 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 ),
                 Text(
                   item.uploading ? '上传中…' : item.error ?? '等待上传',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.warning,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: AppColors.warning),
                 ),
               ],
             ),

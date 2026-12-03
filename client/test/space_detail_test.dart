@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
@@ -296,6 +297,87 @@ void main() {
     expect(find.text('赞'), findsOneWidget);
     expect(find.textContaining('无法连接服务器'), findsWidgets);
   });
+
+  testWidgets(
+    'interrupting detail sheets preserves the focused comment draft',
+    (WidgetTester tester) async {
+      final FakeSpaceGateway gateway = gatewayWithPost(
+        spacePost(
+          postId: 'post-1',
+          text: 'Draft focus 🌿',
+          canListVisitors: true,
+        ),
+      );
+      await pumpSpacePage(tester, gateway: gateway);
+      await openDetail(tester, 'post-1');
+      final Finder input = find.byKey(const Key('space-detail-input'));
+      final Finder bottomSheet = find.byType(BottomSheet);
+      final FocusNode focus = tester.widget<TextField>(input).focusNode!;
+      const String draft = '继续写 🌿 Keep writing';
+      await tester.enterText(input, draft);
+      expect(focus.hasFocus, isTrue);
+
+      for (final Key entry in [
+        SpaceDetailView.likesKey,
+        SpaceDetailView.visitorsKey,
+      ]) {
+        for (final int quarter in [1, 2, 3]) {
+          await tester.tap(find.byKey(entry).hitTestable());
+          await tester.pump();
+          await tester.pump(AppMotion.sheetEnter * quarter ~/ 4);
+          final double partialTop = tester.getTopLeft(bottomSheet).dy;
+          expect(partialTop, lessThan(spacePhone.height));
+          expect(focus.hasFocus, isFalse);
+
+          await tester.binding.handlePopRoute();
+          await tester.pump();
+          expect(tester.getTopLeft(bottomSheet).dy, closeTo(partialTop, 1));
+          await tester.pumpAndSettle();
+          expect(bottomSheet, findsNothing);
+          expect(focus.hasFocus, isTrue);
+          expect(tester.widget<TextField>(input).controller!.text, draft);
+        }
+      }
+
+      await tester.tap(find.byKey(SpaceDetailView.likesKey).hitTestable());
+      await tester.pumpAndSettle();
+      final Offset top = tester.getTopLeft(bottomSheet);
+      final TestGesture gesture = await tester.startGesture(
+        top + Offset(tester.getSize(bottomSheet).width / 2, 20),
+      );
+      await gesture.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(bottomSheet), top);
+      await tester.dragFrom(
+        top + Offset(tester.getSize(bottomSheet).width / 2, 20),
+        const Offset(0, 370),
+      );
+      await tester.pumpAndSettle();
+      expect(bottomSheet, findsNothing);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.widget<TextField>(input).controller!.text, draft);
+
+      await tester.tap(find.byKey(SpaceDetailView.visitorsKey).hitTestable());
+      await tester.pump();
+      await tester.pump(AppMotion.sheetEnter ~/ 2);
+      final double currentTop = tester.getTopLeft(bottomSheet).dy;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(bottomSheet).dy, lessThan(currentTop));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(bottomSheet, findsNothing);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.widget<TextField>(input).controller!.text, draft);
+    },
+  );
 
   testWidgets('author sees visitor details; a non-author sees the denial', (
     WidgetTester tester,

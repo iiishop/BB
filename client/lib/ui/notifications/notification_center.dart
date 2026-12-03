@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../../app.dart';
 import '../display_features.dart';
+import '../widgets/app_list_row.dart';
+import '../widgets/app_menu_button.dart';
+import '../widgets/app_status.dart';
+import '../widgets/app_tooltip.dart';
 
 /// Presentation values only. The integration maps the shared server contract
 /// here; this widget never stores read/handled facts or invents action results.
@@ -90,8 +94,6 @@ class NotificationCenter extends StatefulWidget {
   static Key actionKey(String id, String action) =>
       ValueKey('notification-$id-action-$action');
   static Key moreKey(String id) => ValueKey('notification-$id-more');
-  static Key sheetActionKey(String id, String action) =>
-      ValueKey('notification-$id-sheet-$action');
 
   @override
   State<NotificationCenter> createState() => _NotificationCenterState();
@@ -108,37 +110,23 @@ class _TypeVisual {
 
 class _SecondaryAction {
   const _SecondaryAction({
-    required this.id,
     required this.label,
     required this.icon,
     required this.onPressed,
   });
 
-  final String id;
   final String label;
   final IconData icon;
   final VoidCallback onPressed;
 }
 
 class _NotificationCenterState extends State<NotificationCenter> {
-  static const Color _hairColor = Color(0xFFF1EDE6);
-  static const Color _neutralSoft = Color(0xFFF3F0EA);
-  static const Color _accentLine = Color(0xFFBFD9D5);
-  static const Color _unreadSurface = Color(0xFFFFFDF9);
-  static const Color _unreadBorder = Color(0xFFD8D2C8);
-  static const Color _infoBorder = Color(0xFFE7E2DA);
-  static const Color _readBorder = Color(0xFFE9E4DC);
-  static const Color _readBodyColor = Color(0xFF667273);
-  static const Color _ledeSeparator = Color(0xFFB4AEA4);
-
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
   final GlobalKey _scrollContentKey = GlobalKey();
   final GlobalKey _splitKey = GlobalKey();
   final GlobalKey _leftColumnKey = GlobalKey();
   final GlobalKey _rightColumnKey = GlobalKey();
-
-  BuildContext? _openSheetContext;
 
   @override
   void dispose() {
@@ -190,7 +178,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
     if (entry.onOpenDetails != null) {
       items.add(
         _SecondaryAction(
-          id: 'details',
           label: '查看资料',
           icon: Icons.arrow_forward_rounded,
           onPressed: entry.onOpenDetails!,
@@ -200,7 +187,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
     if (!entry.read && !entry.invalidated && entry.onMarkRead != null) {
       items.add(
         _SecondaryAction(
-          id: 'mark-read',
           label: '标为已读',
           icon: Icons.check_rounded,
           onPressed: entry.onMarkRead!,
@@ -208,113 +194,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
       );
     }
     return items;
-  }
-
-  Future<void> _openActionSheet(
-    BuildContext context,
-    NotificationEntry entry,
-    List<_SecondaryAction> actions,
-  ) async {
-    if (actions.isEmpty) {
-      return;
-    }
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 480),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (BuildContext sheetContext) {
-        _openSheetContext = sheetContext;
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: AppColors.border,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: Text(
-                    entry.title,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.ink,
-                    ),
-                  ),
-                ),
-                for (final _SecondaryAction item in actions)
-                  InkWell(
-                    key: NotificationCenter.sheetActionKey(entry.id, item.id),
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      item.onPressed();
-                    },
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(item.icon, size: 18, color: AppColors.accent),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              item.label,
-                              style: const TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                const Divider(height: 1, thickness: 1, color: _hairColor),
-                InkWell(
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(12),
-                  ),
-                  onTap: () => Navigator.of(sheetContext).pop(),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '取消',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.inkMuted,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ).whenComplete(() {
-      _openSheetContext = null;
-    });
   }
 
   double _computeStickyShift() {
@@ -409,23 +288,32 @@ class _NotificationCenterState extends State<NotificationCenter> {
                 final bool isStacked = width <= 960;
                 final double textScale = media.textScaler.scale(1.0);
 
-                if (!isMobile && _openSheetContext != null) {
-                  final BuildContext sheetCtx = _openSheetContext!;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (sheetCtx.mounted) {
-                      Navigator.of(sheetCtx).maybePop();
-                    }
-                  });
-                }
-
                 final EdgeInsets pagePadding = isNarrow
-                    ? const EdgeInsets.fromLTRB(16, 24, 16, 36)
+                    ? const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                        AppSpacing.xl,
+                      )
                     : isStacked
-                    ? const EdgeInsets.fromLTRB(20, 30, 20, 40)
-                    : const EdgeInsets.fromLTRB(32, 36, 32, 56);
+                    ? const EdgeInsets.fromLTRB(
+                        AppSpacing.lgPlus,
+                        AppSpacing.xl,
+                        AppSpacing.lgPlus,
+                        AppSpacing.xxl,
+                      )
+                    : const EdgeInsets.fromLTRB(
+                        AppSpacing.xl,
+                        AppSpacing.xl,
+                        AppSpacing.xl,
+                        AppSpacing.xxl,
+                      );
 
+                final bool hasContent =
+                    entries.isNotEmpty || widget.extraSection != null;
                 final bool showSummary =
-                    !widget.loading && widget.available && widget.error == null;
+                    widget.available &&
+                    (hasContent || (!widget.loading && widget.error == null));
 
                 return SingleChildScrollView(
                   controller: _scrollController,
@@ -436,23 +324,23 @@ class _NotificationCenterState extends State<NotificationCenter> {
                     children: <Widget>[
                       _buildPageHead(
                         isNarrow: isNarrow,
-                        showSummary: showSummary,
-                        allEmpty:
-                            entries.isEmpty &&
-                            pendingCount == 0 &&
-                            !widget.hasMore,
+                        showSummary:
+                            showSummary &&
+                            (entries.isNotEmpty ||
+                                pendingCount > 0 ||
+                                widget.hasMore),
                         pendingCount: pendingCount,
                         unreadCount: unreadCount,
                       ),
-                      SizedBox(height: isNarrow ? 22 : 26),
+                      const SizedBox(height: AppSpacing.lg),
                       if (showSummary && widget.topBanner != null) ...<Widget>[
                         widget.topBanner!,
-                        const SizedBox(height: 18),
+                        const SizedBox(height: AppSpacing.md),
                       ],
                       _buildBody(
                         context,
                         viewportHeight: constraints.maxHeight,
-                        isNarrow: isNarrow,
+                        hasContent: hasContent,
                         isMobile: isMobile,
                         isStacked: isStacked,
                         textScale: textScale,
@@ -475,7 +363,6 @@ class _NotificationCenterState extends State<NotificationCenter> {
   Widget _buildPageHead({
     required bool isNarrow,
     required bool showSummary,
-    required bool allEmpty,
     required int pendingCount,
     required int unreadCount,
   }) {
@@ -484,48 +371,22 @@ class _NotificationCenterState extends State<NotificationCenter> {
       children: <Widget>[
         Text(
           '通知',
-          style: TextStyle(
-            color: AppColors.ink,
-            fontSize: isNarrow ? 27 : 30,
-            height: 1.18,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.5,
-          ),
+          style: isNarrow
+              ? Theme.of(context).textTheme.headlineMedium
+              : Theme.of(context).textTheme.headlineLarge,
         ),
         if (showSummary) ...<Widget>[
-          const SizedBox(height: 7),
-          _buildLede(
-            allEmpty: allEmpty,
-            pendingCount: pendingCount,
-            unreadCount: unreadCount,
-          ),
+          const SizedBox(height: AppSpacing.sm),
+          _buildLede(pendingCount: pendingCount, unreadCount: unreadCount),
         ],
       ],
     );
   }
 
-  Widget _buildLede({
-    required bool allEmpty,
-    required int pendingCount,
-    required int unreadCount,
-  }) {
-    if (allEmpty) {
-      return const Text(
-        '暂无通知',
-        style: TextStyle(
-          color: AppColors.inkMuted,
-          fontSize: 13.5,
-          height: 1.4,
-        ),
-      );
-    }
+  Widget _buildLede({required int pendingCount, required int unreadCount}) {
     return Text.rich(
       TextSpan(
-        style: const TextStyle(
-          color: AppColors.inkMuted,
-          fontSize: 13.5,
-          height: 1.4,
-        ),
+        style: Theme.of(context).textTheme.bodySmall,
         children: <InlineSpan>[
           if (pendingCount == 0)
             const TextSpan(
@@ -543,10 +404,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-          const TextSpan(
-            text: '  ·  ',
-            style: TextStyle(color: _ledeSeparator),
-          ),
+          const TextSpan(text: '  ·  '),
           TextSpan(text: '$unreadCount 条未读'),
         ],
       ),
@@ -556,7 +414,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
   Widget _buildBody(
     BuildContext context, {
     required double viewportHeight,
-    required bool isNarrow,
+    required bool hasContent,
     required bool isMobile,
     required bool isStacked,
     required double textScale,
@@ -565,56 +423,45 @@ class _NotificationCenterState extends State<NotificationCenter> {
     required List<NotificationEntry> historyEntries,
     required int totalPendingCount,
   }) {
-    if (widget.loading) {
+    final Widget? retry = widget.onRetry == null
+        ? null
+        : TextButton(onPressed: widget.onRetry, child: const Text('重新加载'));
+    if (widget.loading && !hasContent) {
       return SizedBox(
         height: math.max(200, viewportHeight - 220),
-        child: const Center(child: CircularProgressIndicator()),
+        child: const AppStatusView(message: '正在加载通知…', loading: true),
       );
     }
 
-    if (!widget.available || widget.error != null) {
-      final String message = widget.error ?? '通知暂不可用';
-      return _buildEmptyCard(
-        context,
-        isNarrow: isNarrow,
-        icon: Icons.notifications_none_rounded,
-        positive: false,
-        title: message,
-        actionLabel: widget.onRetry != null ? '重新加载' : null,
-        onAction: widget.onRetry,
+    if (!widget.available) {
+      return AppStatusBanner.offline(
+        message: widget.error ?? '通知暂不可用',
+        action: retry,
       );
     }
+    if (widget.error != null && !hasContent) {
+      return AppStatusBanner.error(message: widget.error!, action: retry);
+    }
+
+    final Widget? refreshStatus = widget.loading
+        ? const AppStatusView(message: '正在刷新通知…', loading: true)
+        : widget.error == null
+        ? null
+        : AppStatusBanner.error(message: widget.error!, action: retry);
 
     final bool showFooter =
         widget.hasMore || widget.loadingMore || widget.loadMoreError != null;
 
     if (entries.isEmpty && totalPendingCount == 0) {
-      if (widget.extraSection != null) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            widget.extraSection!,
-            if (showFooter) ...<Widget>[
-              const SizedBox(height: 16),
-              _buildLoadMoreFooter(context),
-            ],
-          ],
-        );
-      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _buildEmptyCard(
-            context,
-            isNarrow: isNarrow,
-            icon: Icons.notifications_none_rounded,
-            positive: false,
-            title: '暂无通知',
-          ),
-          if (showFooter) ...<Widget>[
-            const SizedBox(height: 16),
-            _buildLoadMoreFooter(context),
-          ],
+          ?refreshStatus,
+          if (widget.extraSection != null)
+            widget.extraSection!
+          else if (!showFooter)
+            const AppStatusView(message: '暂无通知'),
+          if (showFooter) _buildLoadMoreFooter(),
         ],
       );
     }
@@ -629,6 +476,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         (widget.pendingCount != null || !widget.hasMore);
     final bool deferredPending = pendingEntries.isEmpty && !confirmedCleared;
     final Widget pendingSection = Column(
+      key: const ValueKey('pending-notifications'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _buildSectionHead('需要你处理', pendingSectionCount, hot: true),
@@ -640,25 +488,21 @@ class _NotificationCenterState extends State<NotificationCenter> {
             textScale: textScale,
           )
         else if (confirmedCleared)
-          _buildClearedBox()
+          const AppStatusView(message: '待处理已清空')
         else
           _buildDeferredPendingBox(context, totalPendingCount),
         if (deferredPending &&
             (widget.loadingMore || widget.loadMoreError != null))
-          _buildLoadMoreFooter(context),
+          _buildLoadMoreFooter(),
       ],
     );
 
     final Widget historySection = Column(
+      key: const ValueKey('notification-history'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _buildSectionHead('通知记录', historyEntries.length),
-        _buildHistoryPanel(
-          context,
-          historyEntries,
-          isMobile: isMobile,
-          textScale: textScale,
-        ),
+        _buildHistoryPanel(context, historyEntries, isMobile: isMobile),
       ],
     );
 
@@ -666,12 +510,13 @@ class _NotificationCenterState extends State<NotificationCenter> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          ?refreshStatus,
           pendingSection,
-          const SizedBox(height: 30),
+          const SizedBox(height: AppSpacing.xl),
           historySection,
           if (showFooter && !deferredPending) ...<Widget>[
             const SizedBox(height: 16),
-            _buildLoadMoreFooter(context),
+            _buildLoadMoreFooter(),
           ],
           if (widget.extraSection != null) ...<Widget>[
             const SizedBox(height: 28),
@@ -684,6 +529,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        ?refreshStatus,
         Row(
           key: _splitKey,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -712,7 +558,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         ),
         if (showFooter && !deferredPending) ...<Widget>[
           const SizedBox(height: 16),
-          _buildLoadMoreFooter(context),
+          _buildLoadMoreFooter(),
         ],
         if (widget.extraSection != null) ...<Widget>[
           const SizedBox(height: 28),
@@ -722,163 +568,30 @@ class _NotificationCenterState extends State<NotificationCenter> {
     );
   }
 
-  Widget _buildEmptyCard(
-    BuildContext context, {
-    required bool isNarrow,
-    required IconData icon,
-    required bool positive,
-    required String title,
-    String? actionLabel,
-    VoidCallback? onAction,
-  }) {
-    final TextStyle buttonStyle =
-        (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-        );
-    return Align(
-      alignment: Alignment.topLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
-        child: Container(
-          width: double.infinity,
-          padding: EdgeInsets.fromLTRB(
-            isNarrow ? 20 : 24,
-            isNarrow ? 44 : 54,
-            isNarrow ? 20 : 24,
-            isNarrow ? 40 : 50,
-          ),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: positive ? AppColors.successSurface : _neutralSoft,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  icon,
-                  size: 26,
-                  color: positive ? AppColors.success : AppColors.inkMuted,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: AppColors.ink,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.2,
-                ),
-              ),
-              if (actionLabel != null && onAction != null) ...<Widget>[
-                const SizedBox(height: 22),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.accentDeep,
-                    foregroundColor: AppColors.surface,
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    textStyle: buttonStyle,
-                  ),
-                  onPressed: onAction,
-                  child: Text(actionLabel),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildSectionHead(String title, int count, {bool hot = false}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 13),
+      padding: const EdgeInsets.only(bottom: AppSpacing.smPlus),
       child: Row(
         children: <Widget>[
-          Text(
-            title,
-            style: const TextStyle(
-              color: AppColors.ink,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.05,
-            ),
-          ),
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(width: 8),
           Container(
             constraints: const BoxConstraints(minWidth: 22, minHeight: 20),
             padding: const EdgeInsets.symmetric(horizontal: 7),
             decoration: BoxDecoration(
-              color: hot ? AppColors.accentSoft : _neutralSoft,
-              borderRadius: BorderRadius.circular(999),
+              color: hot ? AppColors.accentSoft : AppColors.paper,
+              borderRadius: BorderRadius.circular(AppRadius.compact),
             ),
             alignment: Alignment.center,
             child: Text(
               '$count',
-              style: TextStyle(
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: hot ? AppColors.accentDeep : AppColors.inkMuted,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildClearedBox() {
-    return CustomPaint(
-      painter: _DashedRRectPainter(color: _unreadBorder, radius: 16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
-        decoration: BoxDecoration(
-          color: AppColors.surface.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: <Widget>[
-            Container(
-              width: 32,
-              height: 32,
-              decoration: const BoxDecoration(
-                color: AppColors.successSurface,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_rounded,
-                size: 16,
-                color: AppColors.success,
-              ),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Text(
-                '待处理已清空',
-                style: TextStyle(
-                  color: AppColors.ink,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -894,7 +607,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         widget.loadMoreError == null;
     final TextStyle buttonStyle =
         (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
-          fontSize: 13.5,
+          fontSize: AppFontSize.body,
           fontWeight: FontWeight.w600,
         );
 
@@ -933,7 +646,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                   title,
                   style: const TextStyle(
                     color: AppColors.ink,
-                    fontSize: 14.5,
+                    fontSize: AppFontSize.body,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -997,92 +710,36 @@ class _NotificationCenterState extends State<NotificationCenter> {
         .toList(growable: false);
     final List<_SecondaryAction> secondary = _secondaryActions(entry);
 
-    return Semantics(
-      label: '${entry.read ? '已读' : '未读'} · ${entry.title}',
-      child: Container(
-        key: NotificationCenter.entryKey(entry.id),
-        padding: isMobile
-            ? const EdgeInsets.all(14)
-            : const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(isMobile ? 18 : 20),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(color: Color(0x06161D1E), offset: Offset(0, 1)),
-            BoxShadow(
-              color: Color(0x10161D1E),
-              blurRadius: 24,
-              spreadRadius: -14,
-              offset: Offset(0, 14),
-            ),
-          ],
+    return Container(
+      key: NotificationCenter.entryKey(entry.id),
+      padding: EdgeInsets.all(isMobile ? AppSpacing.smPlus : AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      child: AppListRow(
+        leading: _buildIconTile(visual, isMobile: isMobile),
+        main: _buildEntryText(
+          context,
+          entry,
+          showInlineTime: isMobile,
+          actions: isMobile
+              ? _buildMobileCardActions(
+                  context,
+                  entry,
+                  availableActions: availableActions,
+                  secondary: secondary,
+                  textScale: textScale,
+                )
+              : _buildDesktopCardActions(
+                  context,
+                  entry,
+                  availableActions: availableActions,
+                  secondary: secondary,
+                ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            _buildIconTile(
-              visual,
-              size: isMobile ? 36 : 44,
-              radius: isMobile ? 12 : 14,
-              iconSize: isMobile ? 18 : 20,
-            ),
-            SizedBox(width: isMobile ? 10 : 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  _buildMetaRow(entry),
-                  SizedBox(height: isMobile ? 6 : 8),
-                  Text(
-                    entry.title,
-                    style: TextStyle(
-                      color: AppColors.ink,
-                      fontSize: isMobile ? 15.5 : 17,
-                      height: 1.35,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.1,
-                    ),
-                  ),
-                  SizedBox(height: isMobile ? 3 : 5),
-                  Text(
-                    entry.body,
-                    style: TextStyle(
-                      color: entry.read ? _readBodyColor : AppColors.inkMuted,
-                      fontSize: isMobile ? 13 : 14,
-                      height: 1.55,
-                    ),
-                  ),
-                  if (availableActions.isNotEmpty ||
-                      secondary.isNotEmpty) ...<Widget>[
-                    SizedBox(height: isMobile ? 10 : 14),
-                    Container(
-                      width: double.infinity,
-                      padding: EdgeInsets.only(top: isMobile ? 10 : 13),
-                      decoration: const BoxDecoration(
-                        border: Border(top: BorderSide(color: _hairColor)),
-                      ),
-                      child: isMobile
-                          ? _buildMobileCardActions(
-                              context,
-                              entry,
-                              availableActions: availableActions,
-                              secondary: secondary,
-                              textScale: textScale,
-                            )
-                          : _buildDesktopCardActions(
-                              context,
-                              entry,
-                              availableActions: availableActions,
-                              secondary: secondary,
-                            ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
+        trailing: isMobile ? null : _buildTime(context, entry),
       ),
     );
   }
@@ -1148,8 +805,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                     ),
                 ],
               ),
-            if (secondary.isNotEmpty)
-              _buildMoreButton(context, entry, secondary),
+            if (secondary.isNotEmpty) _buildMoreButton(entry, secondary),
           ],
         ),
       );
@@ -1187,7 +843,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
           ),
         if (secondary.isNotEmpty) ...<Widget>[
           if (availableActions.isNotEmpty) const SizedBox(width: 6),
-          _buildMoreButton(context, entry, secondary),
+          _buildMoreButton(entry, secondary),
         ],
       ],
     );
@@ -1214,7 +870,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         style: OutlinedButton.styleFrom(
           backgroundColor: AppColors.surface,
           foregroundColor: AppColors.danger,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(48, 48),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           padding: padding,
           side: const BorderSide(color: AppColors.dangerBorder),
@@ -1232,7 +888,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.accentDeep,
         foregroundColor: AppColors.surface,
-        minimumSize: const Size(48, 44),
+        minimumSize: const Size(48, 48),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: padding,
         elevation: 0,
@@ -1253,7 +909,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     return TextButton.icon(
       style: TextButton.styleFrom(
         foregroundColor: AppColors.accentDeep,
-        minimumSize: const Size(48, 44),
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         textStyle: labelStyle,
@@ -1265,36 +921,23 @@ class _NotificationCenterState extends State<NotificationCenter> {
   }
 
   Widget _buildMoreButton(
-    BuildContext context,
     NotificationEntry entry,
     List<_SecondaryAction> secondary,
   ) {
-    return InkWell(
-      key: NotificationCenter.moreKey(entry.id),
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => _openActionSheet(context, entry, secondary),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 5),
-        alignment: Alignment.center,
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              '更多',
-              style: TextStyle(
-                color: AppColors.accentDeep,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            SizedBox(width: 2),
-            Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 14,
-              color: AppColors.accentDeep,
-            ),
-          ],
+    return AppTooltipGroup(
+      child: AppTooltip(
+        message: '更多操作',
+        child: SizedBox.square(
+          dimension: AppSpacing.xxl,
+          child: AppMenuButton(
+            key: NotificationCenter.moreKey(entry.id),
+            icon: Icons.more_horiz_rounded,
+            actions: [
+              for (final item in secondary)
+                (label: item.label, onPressed: item.onPressed),
+              (label: '取消', onPressed: () {}),
+            ],
+          ),
         ),
       ),
     );
@@ -1304,41 +947,27 @@ class _NotificationCenterState extends State<NotificationCenter> {
     BuildContext context,
     List<NotificationEntry> entries, {
     required bool isMobile,
-    required double textScale,
   }) {
     return Container(
       padding: EdgeInsets.fromLTRB(
-        isMobile ? 14 : 20,
-        2,
-        isMobile ? 14 : 20,
-        isMobile ? 2 : 4,
+        isMobile ? AppSpacing.smPlus : AppSpacing.md,
+        AppSpacing.micro,
+        isMobile ? AppSpacing.smPlus : AppSpacing.md,
+        AppSpacing.micro,
       ),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(isMobile ? 20 : 24),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: entries.isEmpty
-          ? const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Text(
-                '还没有通知记录。',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.inkMuted, fontSize: 13.5),
-              ),
-            )
+          ? const AppStatusView(message: '还没有通知记录。')
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 for (int i = 0; i < entries.length; i += 1) ...<Widget>[
-                  if (i > 0)
-                    const Divider(height: 1, thickness: 1, color: _hairColor),
-                  _buildHistoryRow(
-                    context,
-                    entries[i],
-                    isMobile: isMobile,
-                    textScale: textScale,
-                  ),
+                  if (i > 0) const Divider(height: 1, color: AppColors.border),
+                  _buildHistoryRow(context, entries[i], isMobile: isMobile),
                 ],
               ],
             ),
@@ -1349,139 +978,109 @@ class _NotificationCenterState extends State<NotificationCenter> {
     BuildContext context,
     NotificationEntry entry, {
     required bool isMobile,
-    required double textScale,
   }) {
-    final _TypeVisual visual = _typeVisual(entry);
-    final List<_SecondaryAction> secondary = _secondaryActions(entry);
-    final bool showMobileMore = isMobile && secondary.isNotEmpty;
-    final double trailingReserve = showMobileMore
-        ? (textScale > 1.35 ? 68 : 52)
-        : 0;
+    final visual = _typeVisual(entry);
+    final secondary = _secondaryActions(entry);
 
-    final Widget content = Padding(
-      padding: EdgeInsets.symmetric(vertical: isMobile ? 13 : 17),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _buildIconTile(
-            visual,
-            size: isMobile ? 32 : 36,
-            radius: isMobile ? 10 : 12,
-            iconSize: isMobile ? 16 : 18,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Padding(
-                  padding: EdgeInsets.only(right: trailingReserve),
-                  child: _buildMetaRow(entry),
-                ),
-                SizedBox(height: isMobile ? 4 : 6),
-                Padding(
-                  padding: EdgeInsets.only(right: trailingReserve),
-                  child: Text(
-                    entry.title,
-                    style: TextStyle(
-                      color: AppColors.ink,
-                      fontSize: isMobile ? 15 : 15.5,
-                      height: 1.4,
-                      fontWeight: entry.read
-                          ? FontWeight.w500
-                          : FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  entry.body,
-                  style: TextStyle(
-                    color: entry.read ? _readBodyColor : AppColors.inkMuted,
-                    fontSize: isMobile ? 13 : 13.5,
-                    height: 1.55,
-                  ),
-                ),
-                if (!isMobile && secondary.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 2,
-                    runSpacing: 2,
-                    children: <Widget>[
-                      for (final _SecondaryAction item in secondary)
-                        _buildLinkButton(context, item),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return Semantics(
-      label: '${entry.read ? '已读' : '未读'} · ${entry.title}',
-      child: KeyedSubtree(
-        key: NotificationCenter.entryKey(entry.id),
-        child: showMobileMore
-            ? Stack(
-                children: <Widget>[
-                  content,
-                  Positioned(
-                    top: 4,
-                    right: 0,
-                    child: _buildMoreButton(context, entry, secondary),
-                  ),
+    return AppListRow(
+      key: NotificationCenter.entryKey(entry.id),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.smPlus),
+      leading: _buildIconTile(visual, isMobile: isMobile),
+      main: _buildEntryText(
+        context,
+        entry,
+        showInlineTime: isMobile,
+        actions: !isMobile && secondary.isNotEmpty
+            ? Wrap(
+                spacing: AppSpacing.micro,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final item in secondary) _buildLinkButton(context, item),
                 ],
               )
-            : content,
+            : null,
       ),
+      trailing: isMobile
+          ? secondary.isEmpty
+                ? null
+                : _buildMoreButton(entry, secondary)
+          : _buildTime(context, entry),
     );
   }
 
-  Widget _buildIconTile(
-    _TypeVisual visual, {
-    required double size,
-    required double radius,
-    required double iconSize,
+  Widget _buildEntryText(
+    BuildContext context,
+    NotificationEntry entry, {
+    required bool showInlineTime,
+    Widget? actions,
   }) {
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildLifecycleTag(entry),
+            _buildReadTag(context, entry),
+            if (showInlineTime) _buildTime(context, entry, inline: true),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          entry.title,
+          style: textTheme.titleSmall?.copyWith(
+            fontWeight: entry.pending || !entry.read ? FontWeight.w700 : null,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.micro),
+        Text(entry.body, style: textTheme.bodySmall),
+        if (actions != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          actions,
+        ],
+      ],
+    );
+  }
+
+  Widget _buildIconTile(_TypeVisual visual, {required bool isMobile}) {
     final (Color bg, Color fg) = switch (visual.tone) {
       _TileTone.accent => (AppColors.accentSoft, AppColors.accentDeep),
       _TileTone.success => (AppColors.successSurface, AppColors.success),
-      _TileTone.neutral => (_neutralSoft, AppColors.inkMuted),
+      _TileTone.neutral => (AppColors.paper, AppColors.inkMutedOnTint),
     };
+    final double size = isMobile ? AppSpacing.xl : 40;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(AppRadius.compact),
       ),
-      child: Icon(visual.icon, size: iconSize, color: fg),
+      child: Icon(visual.icon, size: AppSpacing.lgPlus, color: fg),
     );
   }
 
-  Widget _buildMetaRow(NotificationEntry entry) {
-    return SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: <Widget>[
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[_buildLifecycleTag(entry), _buildReadTag(entry)],
-          ),
-          Text(
-            entry.timeLabel,
-            style: const TextStyle(color: AppColors.chatTime, fontSize: 12),
-          ),
-        ],
+  Widget _buildTime(
+    BuildContext context,
+    NotificationEntry entry, {
+    bool inline = false,
+  }) {
+    final text = Text(
+      entry.timeLabel,
+      textAlign: inline ? TextAlign.start : TextAlign.end,
+      style: Theme.of(context).textTheme.labelMedium
+          ?.copyWith(color: AppColors.chatTime),
+    );
+    if (inline) return text;
+    final double scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: AppSpacing.smPlus),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 72 * scale),
+        child: text,
       ),
     );
   }
@@ -1498,15 +1097,15 @@ class _NotificationCenterState extends State<NotificationCenter> {
             entry.statusLabel ?? '待处理',
             Icons.outlined_flag_rounded,
             AppColors.accentSoft,
-            _accentLine,
+            AppColors.border,
             AppColors.accentDeep,
           )
         : entry.invalidated
         ? (
             '已失效',
             Icons.info_outline_rounded,
-            _neutralSoft,
-            _infoBorder,
+            AppColors.paper,
+            AppColors.border,
             AppColors.inkMuted,
           )
         : entry.statusLabel == '已处理'
@@ -1520,8 +1119,8 @@ class _NotificationCenterState extends State<NotificationCenter> {
         : (
             entry.statusLabel ?? '仅告知',
             Icons.info_outline_rounded,
-            _neutralSoft,
-            _infoBorder,
+            AppColors.paper,
+            AppColors.border,
             AppColors.inkMuted,
           );
 
@@ -1533,13 +1132,11 @@ class _NotificationCenterState extends State<NotificationCenter> {
         children: <Widget>[
           Icon(icon, size: 12, color: fg),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: fg,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              height: 1.35,
+          Flexible(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: fg),
             ),
           ),
         ],
@@ -1547,47 +1144,27 @@ class _NotificationCenterState extends State<NotificationCenter> {
     );
   }
 
-  Widget _buildReadTag(NotificationEntry entry) {
-    if (entry.read) {
-      return _buildTagPill(
-        bg: _neutralSoft,
-        border: _readBorder,
-        child: const Text(
-          '已读',
-          style: TextStyle(
-            color: AppColors.inkMuted,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            height: 1.35,
-          ),
+  Widget _buildReadTag(BuildContext context, NotificationEntry entry) {
+    final bool reduced = AppMotion.isReduced(context);
+    return AnimatedContainer(
+      // Set the current color immediately if reduced motion is enabled mid-fade.
+      key: ValueKey(reduced),
+      duration: AppMotion.duration(context, AppMotion.micro),
+      curve: AppMotion.out,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.micro,
+      ),
+      decoration: BoxDecoration(
+        color: entry.read ? AppColors.paper : AppColors.accentSoft,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(AppRadius.compact),
+      ),
+      child: Text(
+        entry.read ? '已读' : '未读',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: entry.read ? AppColors.inkMutedOnTint : AppColors.accentDeep,
         ),
-      );
-    }
-    return _buildTagPill(
-      bg: _unreadSurface,
-      border: _unreadBorder,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Container(
-            width: 6,
-            height: 6,
-            decoration: const BoxDecoration(
-              color: AppColors.accent,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 4),
-          const Text(
-            '未读',
-            style: TextStyle(
-              color: AppColors.ink,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              height: 1.35,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1598,49 +1175,33 @@ class _NotificationCenterState extends State<NotificationCenter> {
     required Widget child,
   }) {
     return Container(
-      constraints: const BoxConstraints(minHeight: 21),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.micro,
+      ),
       decoration: BoxDecoration(
         color: bg,
         border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppRadius.compact),
       ),
       child: child,
     );
   }
 
-  Widget _buildLoadMoreFooter(BuildContext context) {
+  Widget _buildLoadMoreFooter() {
     if (widget.loadingMore) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-        child: Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
+      return const AppStatusView(message: '正在加载更多通知…', loading: true);
     }
     if (widget.loadMoreError != null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              widget.loadMoreError!,
-              style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            OutlinedButton(
-              key: NotificationCenter.loadMoreKey,
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: widget.onLoadMore,
-              child: const Text('重试加载更多'),
-            ),
-          ],
+        child: AppStatusBanner.error(
+          message: widget.loadMoreError!,
+          action: TextButton(
+            key: NotificationCenter.loadMoreKey,
+            onPressed: widget.onLoadMore,
+            child: const Text('重试加载更多'),
+          ),
         ),
       );
     }
@@ -1656,38 +1217,4 @@ class _NotificationCenterState extends State<NotificationCenter> {
       ),
     );
   }
-}
-
-class _DashedRRectPainter extends CustomPainter {
-  const _DashedRRectPainter({required this.color, required this.radius});
-
-  final Color color;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
-    final RRect rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    ).deflate(0.5);
-    final Path path = Path()..addRRect(rrect);
-    const double dash = 5;
-    const double gap = 4;
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final double next = math.min(distance + dash, metric.length);
-        canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance += dash + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedRRectPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
 }
