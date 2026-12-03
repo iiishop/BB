@@ -212,6 +212,16 @@ void main() {
       reduceMotion: true,
     );
     expect(tester.widget<LinearProgressIndicator>(progress).value, 0.25);
+
+    for (final phase in [UpdateUiPhase.checking, UpdateUiPhase.verifying]) {
+      await pumpPage(
+        tester,
+        downloading.copyWith(phase: phase, totalBytes: 8192),
+        reduceMotion: true,
+      );
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+    }
   });
 
   testWidgets('校验阶段不提前打开安装界面', (WidgetTester tester) async {

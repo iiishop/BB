@@ -269,7 +269,7 @@ class UpdateSettingsPage extends StatelessWidget {
         downloading ||
         state.phase == UpdateUiPhase.checking ||
         state.phase == UpdateUiPhase.verifying;
-    final double? progress = state.downloadProgress;
+    final double? progress = downloading ? state.downloadProgress : null;
     final bool showStaticProgress =
         loading && progress == null && AppMotion.isReduced(context);
     final List<Widget> details = _statusDetails(text);
@@ -320,7 +320,7 @@ class UpdateSettingsPage extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           LinearProgressIndicator(
             key: downloading ? progressKey : null,
-            value: downloading ? progress : null,
+            value: progress,
             color: AppColors.accent,
             backgroundColor: AppColors.accentSoft,
             borderRadius: BorderRadius.circular(AppRadius.micro),

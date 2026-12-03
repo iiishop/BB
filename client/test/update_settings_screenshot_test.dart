@@ -183,7 +183,11 @@ void main() {
       expect(install.hitTestable(), findsOneWidget);
       expect(find.text('BB 0.4.3'), findsNothing);
       await capture('update-ready-$suffix.png');
-      await tester.scrollUntilVisible(history, 180, scrollable: log);
+      await tester.scrollUntilVisible(
+        history.hitTestable(),
+        180,
+        scrollable: log,
+      );
       expect(history.hitTestable(), findsOneWidget);
       expect(find.text('BB 0.4.3'), findsNothing);
       await tester.tap(history);
