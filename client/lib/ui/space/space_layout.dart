@@ -26,8 +26,8 @@ abstract final class SpaceBreakpoints {
 
 /// Resolved layout for one Space frame.
 ///
-/// Folds and hinges can set pane boundaries. A flat crease needs room for
-/// both panes, while a physical hinge can limit content to a single pane.
+/// A vertical flat crease can split content when both panes fit.
+/// A blocking fold or hinge can limit content to a single pane.
 class SpaceLayout {
   const SpaceLayout({
     required this.size,
@@ -113,7 +113,7 @@ class SpaceLayout {
       final Rect bounds = feature.bounds;
       if (bounds.height > 1 && bounds.height > bounds.width) {
         vertical = feature;
-      } else if (bounds.width > 1) {
+      } else if (bounds.width > 1 && !_isFlatCrease(feature)) {
         horizontal = feature;
       }
     }
