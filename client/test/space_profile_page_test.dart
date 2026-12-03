@@ -1,5 +1,6 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/ui/profile/profile_artwork.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
@@ -325,6 +326,41 @@ void main() {
     expect(find.byKey(const Key('space-post-post-oct-1')), findsOneWidget);
     expect(_dateLabel(tester), '2026 年 10 月');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('profile directory uses the reduced-motion sheet on reopen', (
+    WidgetTester tester,
+  ) async {
+    final FakeSpaceProfileGateway gateway = _gatewayWithHistory();
+    await _pumpProfile(tester, gateway: gateway);
+    final Finder date = find.byKey(SpaceProfilePage.dateButtonKey);
+    final Finder sheetPage = find.byKey(const Key('space-profile-directory'));
+
+    await tester.tap(date);
+    await tester.pump();
+    await tester.pump(AppMotion.sheetEnter ~/ 4);
+    final double enteringY = tester.getTopLeft(sheetPage).dy;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(sheetPage).dy, lessThan(enteringY));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(gateway.calls.single.month, isNull);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    await tester.tap(date);
+    await tester.pump();
+    expect(
+      find.byKey(SpaceMonthDirectory.monthKey(2026, 10)).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(sheetPage, findsNothing);
+    expect(date.hitTestable(), findsOneWidget);
+    expect(gateway.calls.single.month, isNull);
   });
 
   testWidgets('drawer "回到最新" reloads the newest page', (

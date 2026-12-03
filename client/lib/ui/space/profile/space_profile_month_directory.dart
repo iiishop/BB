@@ -72,12 +72,7 @@ class SpaceMonthDirectory extends StatelessWidget {
             ),
             child: Row(
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    '年月目录',
-                    style: text.titleMedium?.copyWith(fontSize: 15),
-                  ),
-                ),
+                Expanded(child: Text('年月目录', style: text.titleMedium)),
                 if (onBack != null)
                   IconButton(
                     key: closeKey,

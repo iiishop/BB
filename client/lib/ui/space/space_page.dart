@@ -241,18 +241,13 @@ class _SpacePageState extends State<SpacePage> {
     }
   }
 
-  Future<void> _openViewer(SpacePost post, int index) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) => SpaceImageViewer(
-          images: post.images,
-          initialIndex: index,
-          loader: _space.images,
-          downloadLog: _space.downloads,
-        ),
-      ),
-    );
-  }
+  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+    context,
+    images: post.images,
+    initialIndex: index,
+    loader: _space.images,
+    downloadLog: _space.downloads,
+  );
 
   Future<void> _confirmDelete(SpacePost post) async {
     final bool? confirmed = await showDialog<bool>(
@@ -480,7 +475,7 @@ class _SpacePageState extends State<SpacePage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           inset,
-          compact ? 12 : 14,
+          AppSpacing.smPlus,
           inset,
           compact ? 40 : AppSpacing.xxl,
         ),
@@ -509,7 +504,7 @@ class _SpacePageState extends State<SpacePage> {
           final SpaceFollowStore follows = widget.followStore;
           final bool ownAuthor = post.author.account == widget.gateway.account;
           return Padding(
-            padding: const EdgeInsets.only(bottom: 20),
+            padding: const EdgeInsets.only(bottom: AppSpacing.lgPlus),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
@@ -518,7 +513,7 @@ class _SpacePageState extends State<SpacePage> {
                 SpacePostCard(
                   post: post,
                   feedStyle: true,
-                  feedPadding: compact ? 16 : 20,
+                  feedPadding: compact ? AppSpacing.md : AppSpacing.lgPlus,
                   loader: _space.images,
                   following: ownAuthor
                       ? null
@@ -597,11 +592,12 @@ class _ScopeSwitch extends StatelessWidget {
                       ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.smPlus,
+                      ),
                       child: Text(
                         value.label,
                         style: text.labelLarge?.copyWith(
-                          fontSize: 13.5,
                           color: scope == value
                               ? AppColors.ink
                               : AppColors.inkMuted,
@@ -631,10 +627,9 @@ class _FeedDay extends StatelessWidget {
     final String? relative = DateUtils.isSameDay(date, today)
         ? '今天'
         : (DateUtils.isSameDay(date, yesterday) ? '昨天' : null);
-    final TextStyle? style = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(fontSize: 12);
+    final TextStyle? style = Theme.of(context).textTheme.labelMedium;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: AppSpacing.smPlus),
       child: Row(
         children: <Widget>[
           Text(
@@ -645,10 +640,10 @@ class _FeedDay extends StatelessWidget {
             ),
           ),
           if (relative != null) ...<Widget>[
-            const SizedBox(width: 8),
+            const SizedBox(width: AppSpacing.sm),
             Text(relative, style: style),
           ],
-          const SizedBox(width: 8),
+          const SizedBox(width: AppSpacing.sm),
           const Expanded(child: Divider(height: 1)),
         ],
       ),
