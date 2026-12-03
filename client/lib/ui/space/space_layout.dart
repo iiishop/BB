@@ -3,6 +3,11 @@ import 'dart:ui' show DisplayFeature, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
+import '../display_features.dart';
+
+bool _isFlatCrease(DisplayFeature feature) =>
+    feature.type == DisplayFeatureType.fold && isFlatFoldFeature(feature);
+
 /// Width breakpoints are chosen after rendering the real widget at phone, PC
 /// and simulated-fold sizes. They are UI policy, never device names.
 abstract final class SpaceBreakpoints {
@@ -21,9 +26,8 @@ abstract final class SpaceBreakpoints {
 
 /// Resolved layout for one Space frame.
 ///
-/// Hinges and cutouts come from the platform's display features. A vertical
-/// fold becomes the pane boundary; a horizontal fold confines content to the
-/// larger usable band. Nothing here keys off a device name.
+/// Folds and hinges can set pane boundaries. A flat crease needs room for
+/// both panes, while a physical hinge can limit content to a single pane.
 class SpaceLayout {
   const SpaceLayout({
     required this.size,
@@ -97,26 +101,18 @@ class SpaceLayout {
   static SpaceLayout of(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
     final Size size = media.size;
+    final bool compact = size.width < SpaceBreakpoints.compact;
     DisplayFeature? vertical;
     DisplayFeature? horizontal;
     for (final DisplayFeature feature in media.displayFeatures) {
+      if (!isFoldFeature(feature) || (compact && _isFlatCrease(feature))) {
+        continue;
+      }
       final Rect bounds = feature.bounds;
-      final bool isFold =
-          feature.type == DisplayFeatureType.fold ||
-          feature.type == DisplayFeatureType.hinge;
-      if (bounds.height > 1 &&
-          (bounds.width <= 1 || (isFold && bounds.height > bounds.width))) {
+      if (bounds.height > 1 && bounds.height > bounds.width) {
         vertical = feature;
-      } else if (bounds.width > 1 &&
-          (bounds.height <= 1 || (isFold && bounds.width > bounds.height))) {
+      } else if (bounds.width > 1) {
         horizontal = feature;
-      } else if (bounds.width > 1 && bounds.height > 1) {
-        // A cutout or a folded panel: keep content out of the larger axis.
-        if (bounds.height >= bounds.width) {
-          horizontal = feature;
-        } else {
-          vertical = feature;
-        }
       }
     }
 
@@ -147,6 +143,7 @@ class SpaceLayout {
     }
 
     double? hingeX;
+    bool singleFoldPane = false;
     if (vertical != null) {
       final double x = vertical.bounds.left;
       final Rect left = Rect.fromLTWH(
@@ -164,17 +161,15 @@ class SpaceLayout {
       final bool bothFit =
           left.width >= SpaceBreakpoints.minPane &&
           right.width >= SpaceBreakpoints.minPane;
-      if (!bothFit) {
-        usable = left.width >= right.width ? left : right;
-        hingeX = null;
-      } else {
+      if (bothFit) {
         hingeX = x;
+      } else if (!_isFlatCrease(vertical)) {
+        usable = left.width >= right.width ? left : right;
+        singleFoldPane = true;
       }
     }
 
-    final bool compact = size.width < SpaceBreakpoints.compact;
     final bool wideEnough = size.width >= SpaceBreakpoints.masterDetail;
-    final bool singleFoldPane = vertical != null && hingeX == null;
     final bool masterDetail = hingeX != null || (wideEnough && !singleFoldPane);
     return SpaceLayout(
       size: size,
