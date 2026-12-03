@@ -277,7 +277,13 @@ class _SpacePageState extends State<SpacePage> {
 
   @override
   Widget build(BuildContext context) {
-    final SpaceLayout layout = SpaceLayout.of(context);
+    // HomeRailFrame carries the shell's media before translating its child.
+    final HomeRailFrame? shell = context
+        .findAncestorWidgetOfExactType<HomeRailFrame>();
+    final SpaceLayout layout = SpaceLayout.of(
+      context,
+      shellWidth: shell?.media?.size.width,
+    );
     final bool detailOpen = _space.detailOpen;
     final Widget source = switch (_space.section) {
       SpaceSection.feed => _feedPane(layout),

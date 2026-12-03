@@ -30,6 +30,16 @@ void main() {
       (spacePhone, '', null),
       (spaceFold, '', profileSource ? verticalHinge(512, 768) : _hinge),
       (spaceWide, '', null),
+      if (profileSource)
+        (
+          const Size(790, 880),
+          ' with a flat fold',
+          const DisplayFeature(
+            bounds: Rect.fromLTWH(400, 0, 0, 880),
+            type: DisplayFeatureType.fold,
+            state: DisplayFeatureState.postureFlat,
+          ),
+        ),
       if (profileSource) (spaceFold, ' with a 16 px hinge', _hinge),
     ]) {
       testWidgets(
@@ -107,6 +117,7 @@ void main() {
               );
               expect(tester.getTopLeft(composer).dx, 0);
             } else {
+              expect(article, findsOneWidget);
               final Rect articleRect = tester.getRect(article);
               final Rect commentsRect = tester.getRect(comments);
               if (profileSource) {
