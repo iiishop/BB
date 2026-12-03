@@ -10,6 +10,7 @@ import 'package:bb_client/services/avatar_cache.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/ui/chat/user_directory_picker.dart';
+import 'package:bb_client/ui/chat/user_identity_row.dart';
 import 'package:bb_client/ui/profile/group_profile_host.dart';
 import 'package:bb_client/ui/profile/group_profile_panel.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
@@ -521,10 +522,35 @@ void main() {
     },
   );
 
+  testWidgets('member rows are available immediately on every open', (
+    WidgetTester tester,
+  ) async {
+    await openLiveGroup(
+      tester,
+      size: const Size(390, 844),
+      viewer: _ownerUser,
+      group: ownerGroup(),
+      members: _sampleMembers(),
+    );
+    final Finder member = find.byKey(UserIdentityRow.rowKey('10000002'));
+    for (int i = 0; i < 2; i += 1) {
+      await tester.tap(find.byKey(GroupProfilePanel.membersCardKey));
+      await tester.pump();
+      await tester.pump();
+      expect(member.hitTestable(), findsOneWidget);
+      expect(
+        find.ancestor(of: member, matching: find.byType(Opacity)),
+        findsNothing,
+      );
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets(
     'Plan A v4 enforces owner/member/visitor/dissolved permissions, confirmations, and invite exclusion',
     (WidgetTester tester) async {
-      // Owner: members subpage -> remove member confirm -> collapses row;
+      // Owner: members subpage -> remove member confirm -> removes the row;
       // invite picker excludes existing members; toggle allowMemberInvites; disband confirm.
       final List<GroupMember> members = _sampleMembers();
       final _FakeGroupApi ownerApi = _FakeGroupApi(
