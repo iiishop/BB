@@ -33,13 +33,22 @@ abstract final class AppRadius {
   static const double micro = 6;
   static const double compact = 8;
   static const double media = 12;
-  static const double compactField = media;
   static const double brand = 14;
   static const double field = brand;
   static const double button = 16;
   static const double bubble = 18;
   static const double card = 20;
   static const double panel = 28;
+}
+
+/// Sizes for the text roles also available through the Material TextTheme.
+abstract final class AppFontSize {
+  static const double badge = 11;
+  static const double meta = 12;
+  static const double secondary = 13;
+  static const double body = 14;
+  static const double reading = 16;
+  static const double section = 16;
 }
 
 /// Shared Material state colors used by controls with custom geometry.
@@ -113,11 +122,19 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
   final TextStyle display = role(32, 1.2, weight: FontWeight.w700);
   final TextStyle pageTitle = role(24, 1.25, weight: FontWeight.w600);
   final TextStyle paneTitle = role(18, 1.35, weight: FontWeight.w600);
-  final TextStyle sectionTitle = role(16, 1.4, weight: FontWeight.w600);
-  final TextStyle body = role(14, 1.5);
-  final TextStyle label = role(14, 1.35, weight: FontWeight.w600);
-  final TextStyle meta = role(12, 1.4, color: AppColors.inkMuted);
-  final TextStyle secondary = role(13, 1.45, color: AppColors.inkMuted);
+  final TextStyle sectionTitle = role(
+    AppFontSize.section,
+    1.4,
+    weight: FontWeight.w600,
+  );
+  final TextStyle body = role(AppFontSize.body, 1.5);
+  final TextStyle label = role(AppFontSize.body, 1.35, weight: FontWeight.w600);
+  final TextStyle meta = role(AppFontSize.meta, 1.4, color: AppColors.inkMuted);
+  final TextStyle secondary = role(
+    AppFontSize.secondary,
+    1.45,
+    color: AppColors.inkMuted,
+  );
   final Duration stateDuration = reduceMotion
       ? AppMotion.instant
       : AppMotion.frequentState;
@@ -206,13 +223,13 @@ ThemeData buildAppTheme({bool reduceMotion = false}) {
       headlineSmall: paneTitle,
       titleLarge: pageTitle,
       titleMedium: sectionTitle,
-      titleSmall: role(14, 1.4, weight: FontWeight.w600),
-      bodyLarge: role(16, 1.5),
+      titleSmall: role(AppFontSize.body, 1.4, weight: FontWeight.w600),
+      bodyLarge: role(AppFontSize.reading, 1.5),
       bodyMedium: body,
       bodySmall: secondary,
       labelLarge: label,
       labelMedium: meta,
-      labelSmall: role(11, 1.2, weight: FontWeight.w600),
+      labelSmall: role(AppFontSize.badge, 1.2, weight: FontWeight.w600),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,

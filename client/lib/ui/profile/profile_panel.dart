@@ -462,7 +462,7 @@ class _FoldedFrame extends StatelessWidget {
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                 child: ColoredBox(
-                  color: const Color(0x33161D1E),
+                  color: AppColors.ink.withAlpha(51),
                   child: Semantics(
                     label: '右侧内容已模糊',
                     child: const SizedBox.expand(),
@@ -497,9 +497,9 @@ class _DesktopFrame extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: AppColors.paper,
                   borderRadius: BorderRadius.circular(AppRadius.panel),
-                  boxShadow: const <BoxShadow>[
+                  boxShadow: <BoxShadow>[
                     BoxShadow(
-                      color: Color(0x1F161D1E),
+                      color: AppColors.ink.withAlpha(31),
                       blurRadius: 40,
                       spreadRadius: 2,
                       offset: Offset(0, 18),
@@ -1304,8 +1304,8 @@ class _ProfilePanelState extends State<ProfilePanel> {
     return Row(
       children: <Widget>[
         DecoratedBox(
-          decoration: const BoxDecoration(
-            color: Color(0x3D0B1020),
+          decoration: BoxDecoration(
+            color: AppColors.mediaBackdrop.withAlpha(61),
             shape: BoxShape.circle,
           ),
           child: IconButton(

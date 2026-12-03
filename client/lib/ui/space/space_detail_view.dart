@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../../services/space_download_log.dart';
@@ -401,7 +403,9 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
 
   Widget _unavailable() {
     if (_detail.phase != SpacePhase.error && !_detail.deleted) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+      );
     }
     return SpaceStateView(
       icon: _detail.deleted
@@ -792,7 +796,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: AppBusyIndicator(),
                           )
                         : const Icon(Icons.send_rounded),
                   ),
@@ -845,11 +849,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       if (detail.loadingReplies.contains(root.commentId)) {
         const Padding(
           padding: EdgeInsets.only(left: AppSpacing.lg, top: AppSpacing.xs),
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          child: SizedBox(width: 18, height: 18, child: AppBusyIndicator()),
         );
       }
       if (branch.isEmpty &&

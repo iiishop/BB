@@ -921,6 +921,45 @@ void main() {
     },
   );
 
+  testWidgets('the fold grip reverses through the handoff in both directions', (
+    WidgetTester tester,
+  ) async {
+    await pumpAt(
+      tester,
+      const Size(1024, 768),
+      features: const [
+        DisplayFeature(
+          bounds: Rect.fromLTWH(492, 0, 40, 768),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ],
+      withSpace: true,
+    );
+    final Finder grip = find.byKey(ChatWorkspace.toggleKey).hitTestable();
+    final Finder pane = find.byKey(ChatWorkspace.chatPaneKey);
+    final Finder composer = composerOf(bob.account);
+    await tester.enterText(composer, '全屏草稿');
+    await tester.pumpAndSettle();
+
+    for (final bool expanded in [false, true]) {
+      final double origin = tester.getRect(pane).left;
+      expect(origin, closeTo(expanded ? 0 : 532, 0.5));
+      for (final double fraction in [0.25, 0.5, 0.75]) {
+        await tester.tap(grip);
+        await tester.pump();
+        await tester.pump(AppMotion.layoutMajor * fraction);
+        expect(grip, findsOneWidget, reason: 'expanded=$expanded, $fraction');
+        await tester.tap(grip);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(pane).left, closeTo(origin, 0.5));
+        expect(tester.widget<TextField>(composer).controller!.text, '全屏草稿');
+      }
+      await tester.tap(grip);
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets(
     'a narrow unfolded shell still splits: the rail must not eat the 720 px '
     'breakpoint',

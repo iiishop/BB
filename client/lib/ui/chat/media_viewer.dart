@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
@@ -20,10 +22,15 @@ import '../../services/conversation_access.dart';
 import '../../services/media_disk_cache.dart';
 import '../media/photo_page.dart';
 import '../media/photo_pager.dart';
+import '../media/photo_format.dart';
 import 'chat_format.dart';
 import 'chat_photo_source.dart';
 import 'media_save.dart';
 import 'viewer_video.dart';
+
+// C-01 / G-05: Local opacities keep video controls visible over moving imagery.
+const Color _mediaHeaderScrim = Color(0xB3000000);
+const Color _mediaPlaybackScrim = Color(0x66000000);
 
 typedef MediaViewerReload =
     Future<({List<ChatMediaItem> items, bool complete})> Function();
@@ -313,7 +320,7 @@ class _MediaViewerState extends State<MediaViewer> {
                               : () => unawaited(currentPage.loadOriginal()),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.white,
-                            backgroundColor: const Color(0x99000000),
+                            backgroundColor: AppColors.mediaControlScrim,
                             side: const BorderSide(color: Colors.white24),
                             minimumSize: const Size(0, 44),
                           ),
@@ -321,10 +328,7 @@ class _MediaViewerState extends State<MediaViewer> {
                               ? const SizedBox(
                                   width: 14,
                                   height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
+                                  child: AppBusyIndicator(color: Colors.white),
                                 )
                               : const Icon(Icons.hd_outlined, size: 18),
                           label: Text(currentPage.originalLabel),
@@ -348,7 +352,7 @@ class _MediaViewerState extends State<MediaViewer> {
             },
           );
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0F10),
+      backgroundColor: AppColors.mediaBackdrop,
       // No drag-to-dismiss here: a downward swipe is how people pan a zoomed
       // picture and how they scroll while reading, so it kept closing the
       // viewer by accident. Only the close button, Escape and the system back
@@ -407,7 +411,7 @@ class _TopBar extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: <Color>[Color(0xB3000000), Color(0x00000000)],
+          colors: <Color>[_mediaHeaderScrim, Colors.transparent],
         ),
       ),
       child: SafeArea(
@@ -481,9 +485,9 @@ class _TopBar extends StatelessWidget {
                                     ? const SizedBox(
                                         width: 12,
                                         height: 12,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                                        child: AppBusyIndicator(
                                           color: Colors.white,
+                                          semanticLabel: '正在重新加载',
                                         ),
                                       )
                                     : const Text('重试加载'),
@@ -529,11 +533,7 @@ class _SaveButton extends StatelessWidget {
           ),
         ),
         icon: busy
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const SizedBox(width: 16, height: 16, child: AppBusyIndicator())
             : const Icon(Icons.download_rounded, size: 18),
         label: Text(busy ? '保存中…' : '保存'),
       ),
@@ -550,7 +550,7 @@ class _VideoChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0x99000000),
+        color: AppColors.mediaControlScrim,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Padding(
@@ -731,10 +731,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
         child: SizedBox(
           width: 26,
           height: 26,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Colors.white70,
-          ),
+          child: AppBusyIndicator(color: Colors.white70),
         ),
       );
     }
@@ -754,7 +751,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
               ? null
               : () => unawaited(_play()),
           style: IconButton.styleFrom(
-            backgroundColor: const Color(0x99000000),
+            backgroundColor: AppColors.mediaControlScrim,
             foregroundColor: Colors.white,
             minimumSize: const Size(64, 64),
           ),
@@ -861,7 +858,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
                             onPressed: () =>
                                 unawaited(session.togglePlayPause()),
                             style: IconButton.styleFrom(
-                              backgroundColor: const Color(0x66000000),
+                              backgroundColor: _mediaPlaybackScrim,
                               foregroundColor: Colors.white,
                               minimumSize: const Size(56, 56),
                             ),
@@ -887,10 +884,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
                     child: SizedBox(
                       width: 22,
                       height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white70,
-                      ),
+                      child: AppBusyIndicator(color: Colors.white70),
                     ),
                   );
                 },
@@ -918,10 +912,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
                         const SizedBox(
                           width: 28,
                           height: 28,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white70,
-                          ),
+                          child: AppBusyIndicator(color: Colors.white70),
                         ),
                         const SizedBox(height: AppSpacing.md),
                         Text(
@@ -964,7 +955,7 @@ class _ViewerVideoState extends State<_ViewerVideo> {
   Widget build(BuildContext context) {
     final ViewerVideoSession? session = _session;
     return ColoredBox(
-      color: const Color(0xFF0B0F10),
+      color: AppColors.mediaBackdrop,
       child: Stack(
         alignment: Alignment.center,
         children: <Widget>[

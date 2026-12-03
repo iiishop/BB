@@ -463,6 +463,7 @@ class _CodeBlock extends StatelessWidget {
   TextSpan _token(syntax.Node token) => TextSpan(
     text: token.value,
     style: TextStyle(
+      // G-05 / C-01: The code palette only highlights syntax in user content.
       color: switch (token.className) {
         'keyword' || 'built_in' || 'type' => const Color(0xFF6D4183),
         'string' || 'regexp' => AppColors.accentDeep,
@@ -545,7 +546,7 @@ class _MermaidPreviewState extends State<_MermaidPreview> {
           accent: AppColors.danger,
           surface: AppColors.dangerSurface,
           border: AppColors.dangerBorder,
-          codeColor: const Color(0xFF5B2A26),
+          codeColor: AppColors.ink,
         ),
         MermaidSnapshotStatus.sizeLimit => _MermaidNoticeBlock(
           code: widget.code,
@@ -616,7 +617,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
         : code;
     final codeStyle = style.copyWith(
       fontFamily: 'monospace',
-      fontSize: 12.5,
+      fontSize: AppFontSize.secondary,
       color: codeColor,
     );
     return DecoratedBox(
@@ -673,7 +674,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: AppFontSize.meta,
                         color: AppColors.inkMuted,
                       ),
                     ),
@@ -701,7 +702,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
                           borderRadius: BorderRadius.circular(7),
                         ),
                         textStyle: const TextStyle(
-                          fontSize: 10.5,
+                          fontSize: AppFontSize.meta,
                           fontWeight: FontWeight.w600,
                         ),
                       ),

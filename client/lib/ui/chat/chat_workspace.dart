@@ -510,9 +510,13 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
           );
 
           final bool edgeGrip = progress >= 0.5;
-          final double gripOpacity = edgeGrip
+          final double dockOpacity = edgeGrip
               ? ((ChatWorkspace.foldGap + 40 - chatLeft) / 40).clamp(0.0, 1.0)
               : (1 - 2 * progress).clamp(0.0, 1.0);
+          // M-41: Keep the same reversal control visible through the handoff
+          // between the divider and the left edge.
+          const double minGripOpacity = 0.55;
+          final double gripOpacity = math.max(minGripOpacity, dockOpacity);
 
           return Stack(
             clipBehavior: Clip.hardEdge,
@@ -548,9 +552,8 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
                 child: _chatPane(desktopLayout: desktopLayout),
               ),
               // One grip, two homes: on the divider in the split state, hugging
-              // the left screen edge once the chat is full screen. It only
-              // fades in while the chat sweeps over (or off) the divider, so it
-              // never floats over messages mid-transition.
+              // the left screen edge once the chat is full screen. The fade
+              // keeps the grip actionable while it changes docks.
               if (canExpand)
                 Positioned(
                   left: edgeGrip ? 0 : bandLeft,
@@ -559,12 +562,9 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
                   height: ChatWorkspace.foldHandleHeight,
                   child: Opacity(
                     opacity: gripOpacity,
-                    child: IgnorePointer(
-                      ignoring: gripOpacity == 0,
-                      child: _FoldHandle(
-                        expanded: _expanded,
-                        onTap: _toggleExpanded,
-                      ),
+                    child: _FoldHandle(
+                      expanded: _expanded,
+                      onTap: _toggleExpanded,
                     ),
                   ),
                 ),

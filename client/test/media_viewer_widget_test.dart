@@ -403,15 +403,15 @@ void main() {
   ) async {
     final ChatMediaItem first = _item(position: 1, mediaId: 'img-1');
     final ChatMediaItem second = _item(position: 2, mediaId: 'img-2');
-    var complete = false;
+    final Completer<void> gate = Completer<void>();
     await tester.pumpWidget(
       _viewerApp(
         chat: chat,
         saveService: saveService,
         items: <ChatMediaItem>[first],
-        sequenceComplete: complete,
+        sequenceComplete: false,
         onReload: () async {
-          complete = true;
+          await gate.future;
           return (items: <ChatMediaItem>[first, second], complete: true);
         },
       ),
@@ -420,8 +420,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(MediaViewer.boundaryKey), findsOneWidget);
 
-    await tester.tap(find.byKey(MediaViewer.reloadKey));
-    await tester.pumpAndSettle();
+    final semantics = tester.ensureSemantics();
+    try {
+      final Finder reload = find.byKey(MediaViewer.reloadKey);
+      await tester.pump();
+      expect(tester.getSemantics(reload).label, '重试加载');
+      await tester.tap(reload);
+      await tester.pump();
+      expect(tester.getSemantics(reload).label, '正在重新加载');
+      expect(tester.widget<TextButton>(reload).onPressed, isNull);
+      gate.complete();
+      await tester.pumpAndSettle();
+    } finally {
+      semantics.dispose();
+    }
     expect(find.text('第 1 / 共 2'), findsOneWidget);
     expect(find.byKey(MediaViewer.boundaryKey), findsNothing);
   });

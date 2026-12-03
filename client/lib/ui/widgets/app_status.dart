@@ -131,18 +131,35 @@ class AppStatusView extends StatelessWidget {
 
 /// A static loading glyph under reduced motion. The caller supplies the label.
 class AppBusyIndicator extends StatelessWidget {
-  const AppBusyIndicator({super.key, this.color, this.size = 20});
+  const AppBusyIndicator({
+    super.key,
+    this.color,
+    this.size = 20,
+    this.strokeWidth,
+    this.semanticLabel,
+  });
 
   final Color? color;
-  final double size;
+  final double? size;
+  final double? strokeWidth;
+  final String? semanticLabel;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox.square(
+  Widget build(BuildContext context) {
+    final Widget glyph = SizedBox.square(
       dimension: size,
       child: AppMotion.isReduced(context)
           ? Icon(Icons.hourglass_top_rounded, color: color, size: size)
-          : CircularProgressIndicator(color: color, strokeWidth: 2),
-    ),
-  );
+          : CircularProgressIndicator(
+              color: color,
+              strokeWidth: strokeWidth ?? (size == null ? null : 2),
+            ),
+    );
+    return Semantics(
+      excludeSemantics: true,
+      label: semanticLabel,
+      liveRegion: semanticLabel != null,
+      child: glyph,
+    );
+  }
 }

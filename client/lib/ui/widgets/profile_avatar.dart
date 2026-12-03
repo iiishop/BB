@@ -42,11 +42,11 @@ class ProfileAvatar extends StatelessWidget {
             ? Border.all(color: AppColors.surface, width: 3)
             : null,
         boxShadow: showBorder
-            ? const <BoxShadow>[
+            ? <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x1A161D1E),
+                  color: AppColors.ink.withAlpha(26),
                   blurRadius: 18,
-                  offset: Offset(0, 6),
+                  offset: const Offset(0, 6),
                 ),
               ]
             : null,
@@ -62,9 +62,9 @@ class ProfileAvatar extends StatelessWidget {
           Container(
             width: size,
             height: size,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Color(0x66161D1E),
+              color: AppColors.ink.withAlpha(102),
             ),
             child: Center(
               child: Semantics(

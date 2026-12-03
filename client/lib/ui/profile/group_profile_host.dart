@@ -109,7 +109,7 @@ Future<void> openGroupProfileByNumber(
   slideFromLeftOnMobile: true,
   dialogBarrierColor:
       resolveProfilePanelMode(context) == ProfilePanelMode.desktop
-      ? const Color(0x42161D1E)
+      ? AppColors.ink.withAlpha(66)
       : Colors.transparent,
   builder: (_) => _GroupProfileHost(
     groupNumber: groupNumber,
@@ -767,7 +767,10 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
               children: <Widget>[
                 const Text(
                   '请输入完整的 8 位群号。',
-                  style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
+                  style: TextStyle(
+                    fontSize: AppFontSize.secondary,
+                    color: AppColors.inkMuted,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextField(
@@ -1528,7 +1531,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               title: const Text(
                 '编辑群资料',
                 style: TextStyle(
-                  fontSize: 16.5,
+                  fontSize: AppFontSize.section,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,
                   color: AppColors.ink,
@@ -1557,7 +1560,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               child: Container(
                 padding: const EdgeInsets.only(bottom: AppSpacing.md),
                 decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: Color(0xFFECE7DE))),
+                  border: Border(bottom: BorderSide(color: AppColors.border)),
                 ),
                 child: SizedBox(
                   width: double.infinity,
@@ -1595,8 +1598,8 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFF66716E),
+                                    fontSize: AppFontSize.meta,
+                                    color: AppColors.inkMuted,
                                   ),
                                 ),
                               ],
@@ -1685,7 +1688,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
               title: Text(
                 '群成员（$totalCount）',
                 style: const TextStyle(
-                  fontSize: 16.5,
+                  fontSize: AppFontSize.section,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,
                   color: AppColors.ink,
@@ -1893,7 +1896,7 @@ class _MemberRoleBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 9.5,
+          fontSize: AppFontSize.badge,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.2,
           color: highlight ? AppColors.accentDeep : AppColors.inkMuted,

@@ -9,12 +9,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_avatars.dart';
+import '../media/photo_format.dart';
 import 'chat_format.dart';
 import 'chat_markdown.dart';
 import 'chat_reply_helpers.dart';
@@ -454,7 +457,7 @@ class MessageBubble extends StatelessWidget {
                       Text(
                         _resolvedSenderLabel(),
                         style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: AppFontSize.meta,
                           color: AppColors.inkMuted,
                           fontWeight: FontWeight.w600,
                         ),
@@ -563,7 +566,7 @@ class MessageBubble extends StatelessWidget {
             child: Text(
               _resolvedSenderLabel(),
               style: const TextStyle(
-                fontSize: 11.5,
+                fontSize: AppFontSize.meta,
                 color: AppColors.inkMuted,
                 fontWeight: FontWeight.w600,
               ),
@@ -887,7 +890,7 @@ class _MentionPillState extends State<_MentionPill> {
         label: '提及 ${widget.text}，BB号 ${widget.account}，打开个人资料',
         onTap: _open,
         child: Material(
-          color: returned ? const Color(0xFFDCEDEA) : AppColors.accentSoft,
+          color: AppColors.accentSoft,
           shape: border,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -975,9 +978,7 @@ class _BubbleReplyQuote extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   ColoredBox(
-                    color: mine
-                        ? const Color(0xFFB9C9B0)
-                        : const Color(0xFFD6C39D),
+                    color: mine ? AppColors.accent : AppColors.chatTime,
                     child: const SizedBox(width: 2.5),
                   ),
                   Flexible(
@@ -1017,7 +1018,7 @@ class _BubbleReplyQuote extends StatelessWidget {
                             const Icon(
                               Icons.north_east_rounded,
                               size: 12,
-                              color: Color(0xFF8A6A34),
+                              color: AppColors.accentDeep,
                             ),
                           ],
                         ],
@@ -1696,10 +1697,7 @@ class _StatusSlot extends StatelessWidget {
             SizedBox(
               width: 9,
               height: 9,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.4,
-                color: mutedColor,
-              ),
+              child: AppBusyIndicator(strokeWidth: 1.4, color: mutedColor),
             ),
           const SizedBox(width: 4),
           Flexible(
@@ -1849,8 +1847,7 @@ class _AttachmentCard extends StatelessWidget {
                             child: busy
                                 ? const Padding(
                                     padding: EdgeInsets.all(13),
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                                    child: AppBusyIndicator(
                                       color: AppColors.surface,
                                     ),
                                   )
@@ -1877,12 +1874,15 @@ class _AttachmentCard extends StatelessWidget {
                   attachment.filename,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: mutedColor),
+                  style: TextStyle(
+                    fontSize: AppFontSize.meta,
+                    color: mutedColor,
+                  ),
                 ),
               ),
               Text(
                 ' · ${formatBytes(attachment.byteSize)}',
-                style: TextStyle(fontSize: 11.5, color: mutedColor),
+                style: TextStyle(fontSize: AppFontSize.meta, color: mutedColor),
               ),
             ],
           )
@@ -1922,7 +1922,7 @@ class _AttachmentCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: AppFontSize.body,
                           fontWeight: FontWeight.w600,
                           color: textColor,
                         ),
@@ -1994,7 +1994,7 @@ class _TinyAction extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: AppFontSize.meta,
                 color: color,
                 fontWeight: FontWeight.w600,
               ),
@@ -2101,7 +2101,7 @@ class _MediaImageState extends State<_MediaImage> {
           child: const SizedBox(
             width: 18,
             height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: AppBusyIndicator(),
           ),
         );
       },
@@ -2441,7 +2441,7 @@ class _BodyPhotoState extends State<_BodyPhoto> {
             child: const SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: AppBusyIndicator(),
             ),
           );
         }
@@ -2493,7 +2493,7 @@ class _UnreadAlertTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 9.5,
+          fontSize: AppFontSize.badge,
           fontWeight: FontWeight.w800,
           color: foreground,
           height: 1.2,

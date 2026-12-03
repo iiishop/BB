@@ -183,9 +183,6 @@ class GroupCountBadge extends StatelessWidget {
   final GroupMemberCounts? counts;
   final bool loading;
 
-  static const Color zeroBackground = Color(0xFFF1EFEA);
-  static const Color unknownBorder = Color(0xFFC2CFCC);
-
   String _semanticLabel(GroupMemberCounts? counts) {
     if (counts == null) {
       return '在线人数暂时未知';
@@ -206,7 +203,7 @@ class GroupCountBadge extends StatelessWidget {
         : AppColors.accentDeep;
     final Color background = isUnknown
         ? Colors.transparent
-        : (isZero ? GroupCountBadge.zeroBackground : AppColors.accentSoft);
+        : (isZero ? AppColors.paper : AppColors.accentSoft);
     final String onlineText = isUnknown ? '—' : '${counts.online}';
     final String totalText = isUnknown ? '—' : '${counts.total}';
 
@@ -220,7 +217,7 @@ class GroupCountBadge extends StatelessWidget {
           child: Text.rich(
             TextSpan(
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: AppFontSize.meta,
                 fontWeight: FontWeight.w600,
                 height: 1.0,
                 letterSpacing: 0.2,
@@ -250,7 +247,7 @@ class GroupCountBadge extends StatelessWidget {
     final Widget framed = isUnknown
         ? CustomPaint(
             painter: const _DashedRRectPainter(
-              color: GroupCountBadge.unknownBorder,
+              color: AppColors.controlOutline,
               radius: 7,
               strokeWidth: 1,
               dashWidth: 3.5,
