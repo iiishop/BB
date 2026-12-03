@@ -1040,9 +1040,17 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     }
   }
 
+  bool _canViewMembers(ConversationRef conversation) {
+    final GroupProfile? group = _group;
+    return group != null &&
+        group.conversation == conversation &&
+        group.role != null &&
+        !group.isDissolved;
+  }
+
   Future<void> _openMembers() async {
     final GroupProfile? current = _group;
-    if (current == null || _busy) {
+    if (current == null || _busy || !_canViewMembers(current.conversation)) {
       return;
     }
     if (_membersFullyLoaded && _members.isNotEmpty) {
@@ -1056,9 +1064,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     try {
       final ({List<GroupMember> items, GroupMemberCounts? counts}) all =
           await _fetchAllMembersWithCounts(current.conversation);
-      if (!mounted) {
-        return;
-      }
+      if (!mounted || !_canViewMembers(current.conversation)) return;
       _membersLoadTicket += 1;
       setState(() {
         _members = all.items;
@@ -1066,23 +1072,21 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         _membersFullyLoaded = true;
         _membersLoading = false;
         _membersError = null;
-        _busy = false;
         _page = _ProfileSubPage.members;
       });
     } on AuthFailure catch (failure) {
-      if (mounted) {
-        setState(() => _busy = false);
-      }
+      if (!mounted || !_canViewMembers(current.conversation)) return;
       if (failure.status == 401) {
         widget.onSessionExpired?.call();
       } else {
         _snack(failure.message);
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _busy = false);
+      if (mounted && _canViewMembers(current.conversation)) {
+        _snack('成员名单加载失败');
       }
-      _snack('成员名单加载失败');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1091,7 +1095,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     try {
       final ({List<GroupMember> items, GroupMemberCounts? counts}) all =
           await _fetchAllMembersWithCounts(conv);
-      if (!mounted || ticket != _membersLoadTicket) {
+      if (!mounted || ticket != _membersLoadTicket || !_canViewMembers(conv)) {
         return;
       }
       setState(() {

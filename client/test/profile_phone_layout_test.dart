@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/profile_models.dart';
@@ -17,6 +19,20 @@ import 'support/fake_profile_gateway.dart';
 import 'support/phone_profile.dart';
 
 const AuthUser _user = AuthUser(account: '40218765', username: 'muse.tester');
+
+class _DeferredTextSaveGateway extends FakeProfileGateway {
+  final Completer<void> firstResponse = Completer<void>();
+  int saveStarts = 0;
+
+  @override
+  Future<Profile> saveProfile(
+    ProfilePatch patch, {
+    AuthIdentity? captured,
+  }) async {
+    if (++saveStarts == 1) await firstResponse.future;
+    return super.saveProfile(patch, captured: captured);
+  }
+}
 
 /// DEA-492 phone Profile page: cover layout, avatar flight, ring sweep and the
 /// retained entry points.
@@ -386,6 +402,77 @@ void main() {
       expect(gateway.profile.signature, draft);
     },
   );
+
+  final dismissals = <String, Future<void> Function(WidgetTester)>{
+    'Cancel': (tester) => tester.tap(find.text('取消')),
+    'Escape': (tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    },
+    'platform Back': (tester) async {
+      await tester.binding.handlePopRoute();
+    },
+    'barrier': (tester) => tester.tapAt(const Offset(10, 100)),
+  };
+  for (final (label, editKey) in [
+    ('nickname', ProfilePanel.editNicknameKey),
+    ('signature', ProfilePanel.editSignatureKey),
+  ]) {
+    for (final dismissal in dismissals.entries) {
+      testWidgets('$label keeps a late save failure after ${dismissal.key}', (
+        WidgetTester tester,
+      ) async {
+        final pending = _DeferredTextSaveGateway()
+          ..saveFailure = const AuthFailure(
+            status: 503,
+            code: 'temporarily_unavailable',
+            message: '暂时无法保存',
+          );
+        gateway = pending;
+        await pumpPhone(tester);
+        await openProfileEditSheet(tester);
+        await tester.tap(find.byKey(editKey));
+        await tester.pumpAndSettle();
+        final Finder field = find.byKey(const Key('profile-edit-field'));
+        final Finder save = find.byKey(const Key('profile-edit-save'));
+        const String draft = '林晓 Lin';
+        await tester.enterText(field, draft);
+        await tester.tap(save);
+        await tester.pump();
+        expect(pending.saveStarts, 1);
+        expect(tester.widget<FilledButton>(save).onPressed, isNull);
+
+        await dismissal.value(tester);
+        await tester.pump();
+        // A barrier dismissal also exercises a reply during the exit transition.
+        if (dismissal.key != 'barrier') {
+          await tester.pump(AppMotion.dialogEnter + AppMotion.dialogExit);
+          await tester.pump();
+          expect(field, findsNothing);
+        }
+        pending.firstResponse.complete();
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(find.text('暂时无法保存'), findsOneWidget);
+        expect(pending.saveStarts, 1);
+
+        pending.saveFailure = null;
+        await tester.tap(find.widgetWithText(SnackBarAction, '重试'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, draft);
+        expect(pending.saveStarts, 1);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(pending.saveStarts, 2);
+        expect(
+          label == 'nickname'
+              ? pending.profile.username
+              : pending.profile.signature,
+          draft,
+        );
+      });
+    }
+  }
 
   testWidgets('only the outline turns and it comes to rest', (
     WidgetTester tester,

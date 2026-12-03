@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
@@ -100,6 +101,8 @@ class _FakeGroupApi extends GroupApiClient {
 
   GroupProfile profile;
   final List<GroupMember> members;
+  Future<GroupProfile>? pendingProfile;
+  Future<void>? pendingMembers;
   int listMembersCalls = 0;
   int applyCalls = 0;
   int leaveCalls = 0;
@@ -111,7 +114,7 @@ class _FakeGroupApi extends GroupApiClient {
   Future<GroupProfile> findGroup({
     required String token,
     required String groupNumber,
-  }) async => profile;
+  }) async => pendingProfile ?? profile;
 
   @override
   Future<GroupMemberPage> listGroupMembers({
@@ -122,6 +125,7 @@ class _FakeGroupApi extends GroupApiClient {
     bool includeCounts = false,
   }) async {
     listMembersCalls += 1;
+    await pendingMembers;
     final int online = members
         .where((GroupMember m) => m.presence == Presence.online)
         .length;
@@ -245,6 +249,7 @@ void main() {
     List<DisplayFeature> features = const <DisplayFeature>[],
     bool disableAnimations = false,
     _FakeGroupApi? apiOverride,
+    GroupProfile? initialProfile,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -300,6 +305,7 @@ void main() {
                 onPressed: () => openGroupProfileByNumber(
                   context,
                   groupNumber: group.groupNumber,
+                  initialProfile: initialProfile,
                   groups: groups,
                   chat: chat,
                   profile: profileGateway,
@@ -545,6 +551,52 @@ void main() {
       await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('a late directory response cannot reopen revoked members', (
+    WidgetTester tester,
+  ) async {
+    final GroupProfile owner = ownerGroup();
+    final lookup = Completer<GroupProfile>();
+    final directory = Completer<void>();
+    final api = _FakeGroupApi(profile: owner, members: _sampleMembers())
+      ..pendingProfile = lookup.future
+      ..pendingMembers = directory.future;
+    await openLiveGroup(
+      tester,
+      size: const Size(390, 844),
+      viewer: _ownerUser,
+      group: owner,
+      members: api.members,
+      apiOverride: api,
+      initialProfile: owner,
+    );
+    final Finder members = find.byKey(GroupProfilePanel.membersCardKey);
+    await tester.tap(members);
+    await tester.pump();
+    expect(api.listMembersCalls, 1);
+
+    lookup.complete(
+      GroupProfile(
+        conversation: owner.conversation,
+        groupNumber: owner.groupNumber,
+        name: owner.name,
+        description: owner.description,
+        avatarUrl: owner.avatarUrl,
+        avatarVersion: owner.avatarVersion,
+        status: GroupStatus.dissolved,
+        role: GroupRole.owner,
+        canInvite: false,
+        allowMemberInvites: false,
+      ),
+    );
+    await tester.pump();
+    expect(members, findsNothing);
+    directory.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(GroupProfilePanel.dissolvedBannerKey), findsOneWidget);
+    expect(find.byKey(UserIdentityRow.rowKey('10000002')), findsNothing);
+    expect(api.listMembersCalls, 1);
   });
 
   testWidgets(

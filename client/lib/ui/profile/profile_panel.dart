@@ -793,7 +793,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
     }
   }
 
-  Future<void> _editNickname() async {
+  Future<void> _editNickname({String? draft}) async {
     final Profile? profile = _profile;
     if (profile == null) {
       return;
@@ -802,7 +802,9 @@ class _ProfilePanelState extends State<ProfilePanel> {
       context: context,
       builder: (context) => _TextEditDialog(
         title: '修改昵称',
-        initial: profile.username,
+        initial: draft ?? profile.username,
+        onDismissedFailure: (draft, error) =>
+            _showTextSaveFailure(error, () => _editNickname(draft: draft)),
         minCodePoints: usernameMinCodePoints,
         maxCodePoints: usernameMaxCodePoints,
         helperText: '昵称同时就是用户名，3–24 个字符',
@@ -817,7 +819,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
     );
   }
 
-  Future<void> _editSignature() async {
+  Future<void> _editSignature({String? draft}) async {
     final Profile? profile = _profile;
     if (profile == null) {
       return;
@@ -826,7 +828,9 @@ class _ProfilePanelState extends State<ProfilePanel> {
       context: context,
       builder: (context) => _TextEditDialog(
         title: '修改签名',
-        initial: profile.signature ?? '',
+        initial: draft ?? profile.signature ?? '',
+        onDismissedFailure: (draft, error) =>
+            _showTextSaveFailure(error, () => _editSignature(draft: draft)),
         minCodePoints: 0,
         maxCodePoints: signatureMaxCodePoints,
         allowEmpty: true,
@@ -1011,13 +1015,28 @@ class _ProfilePanelState extends State<ProfilePanel> {
     }
   }
 
-  void _showSnack(String message) {
+  void _showTextSaveFailure(String message, VoidCallback retry) {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    _showSnack(
+      message,
+      action: SnackBarAction(
+        label: '重试',
+        onPressed: () {
+          if (mounted && !_busy && ModalRoute.isCurrentOf(context) == true) {
+            retry();
+          }
+        },
+      ),
+    );
+  }
+
+  void _showSnack(String message, {SnackBarAction? action}) {
     if (!mounted) {
       return;
     }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   String _failureMessage(AuthFailure failure) {
@@ -1577,6 +1596,7 @@ class _TextEditDialog extends StatefulWidget {
     required this.maxCodePoints,
     required this.helperText,
     required this.onSave,
+    required this.onDismissedFailure,
     this.allowEmpty = false,
   });
 
@@ -1586,6 +1606,7 @@ class _TextEditDialog extends StatefulWidget {
   final int maxCodePoints;
   final String helperText;
   final Future<String?> Function(String) onSave;
+  final void Function(String draft, String error) onDismissedFailure;
   final bool allowEmpty;
 
   static const Key fieldKey = Key('profile-edit-field');
@@ -1621,15 +1642,18 @@ class _TextEditDialogState extends State<_TextEditDialog> {
       _saving = true;
       _error = null;
     });
-    final String? error = await widget.onSave(_controller.text.trim());
-    if (!mounted) return;
+    final String draft = _controller.text;
+    final onDismissedFailure = widget.onDismissedFailure;
+    final String? error = await widget.onSave(draft.trim());
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) {
+      if (error != null) onDismissedFailure(draft, error);
+      return;
+    }
     setState(() {
       _saving = false;
       _error = error;
     });
-    if (error == null && ModalRoute.isCurrentOf(context) == true) {
-      Navigator.of(context).pop();
-    }
+    if (error == null) Navigator.of(context).pop();
   }
 
   @override
