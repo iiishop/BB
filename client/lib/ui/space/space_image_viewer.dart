@@ -271,27 +271,58 @@ Future<void> openSpaceImageViewer(
   required SpaceDownloadLog downloadLog,
 }) {
   return Navigator.of(context).push<void>(
-    PageRouteBuilder<void>(
-      transitionDuration: AppMotion.duration(context, AppMotion.sharedMedia),
-      reverseTransitionDuration: AppMotion.duration(
-        context,
-        AppMotion.sharedMediaExit,
-      ),
+    _SpaceImageRoute(
+      reduced: AppMotion.isReduced(context),
       pageBuilder: (_, _, _) => SpaceImageViewer(
         images: images,
         initialIndex: initialIndex,
         loader: loader,
         downloadLog: downloadLog,
       ),
-      transitionsBuilder: (context, animation, _, child) =>
-          AppMotion.isReduced(context)
-          ? child
-          : FadeTransition(
-              opacity: animation.drive(CurveTween(curve: AppMotion.standard)),
-              child: child,
-            ),
     ),
   );
+}
+
+class _SpaceImageRoute extends PageRouteBuilder<void> {
+  _SpaceImageRoute({required bool reduced, required super.pageBuilder})
+    : super(
+        transitionDuration: reduced ? AppMotion.instant : AppMotion.sharedMedia,
+        reverseTransitionDuration: reduced
+            ? AppMotion.instant
+            : AppMotion.sharedMediaExit,
+      );
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final bool reduced = AppMotion.isReduced(context);
+    final AnimationController routeController = controller!;
+    routeController.duration = reduced
+        ? AppMotion.instant
+        : AppMotion.sharedMedia;
+    routeController.reverseDuration = reduced
+        ? AppMotion.instant
+        : AppMotion.sharedMediaExit;
+    if (reduced && routeController.isAnimating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            AppMotion.isReduced(context) &&
+            routeController.isAnimating) {
+          routeController.value =
+              routeController.status == AnimationStatus.reverse ? 0 : 1;
+        }
+      });
+    }
+    // Keep the current opacity until the controller settles in either direction.
+    return FadeTransition(
+      opacity: animation.drive(CurveTween(curve: AppMotion.standard)),
+      child: child,
+    );
+  }
 }
 
 /// Full-screen viewer for the current post's ordered images only.

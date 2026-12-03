@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/services/space_download_log.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -28,7 +31,151 @@ Future<SpaceImageViewer> buildViewer({
   );
 }
 
+Future<GlobalKey> _pumpViewerRoute(WidgetTester tester) async {
+  final loader = SpaceImageLoader(
+    FakeSpaceGateway()..imageBytes['img-1'] = spaceTinyPng,
+  );
+  addTearDown(loader.dispose);
+  final boundary = GlobalKey();
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: boundary,
+      child: MaterialApp(
+        home: Scaffold(
+          backgroundColor: Colors.white,
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => openSpaceImageViewer(
+                context,
+                images: [spaceImage()],
+                initialIndex: 0,
+                loader: loader,
+                downloadLog: SpaceDownloadLog(scopeKey: 'route-test'),
+              ),
+              child: const Text('打开图片'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  return boundary;
+}
+
+Future<int> _backgroundRed(WidgetTester tester, GlobalKey boundary) async {
+  return (await tester.runAsync(() async {
+    final box =
+        boundary.currentContext!.findRenderObject() as RenderRepaintBoundary;
+    final image = await box.toImage();
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      return bytes!.getUint8(4 * (40 * image.width + 30));
+    } finally {
+      image.dispose();
+    }
+  }))!;
+}
+
+void _enableReducedMotion(WidgetTester tester) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
 void main() {
+  final Finder openRoute = find.text('打开图片');
+  final Finder closeRoute = find.byKey(SpaceImageViewer.closeKey);
+
+  for (final int percent in <int>[25, 50, 75]) {
+    testWidgets(
+      'reducing motion at $percent% of close restores the reading surface',
+      (WidgetTester tester) async {
+        final boundary = await _pumpViewerRoute(tester);
+        final int reading = await _backgroundRed(tester, boundary);
+        await tester.tap(openRoute);
+        await tester.pumpAndSettle();
+        final int viewer = await _backgroundRed(tester, boundary);
+
+        await tester.tap(closeRoute);
+        await tester.pump();
+        await tester.pump(AppMotion.sharedMediaExit * percent ~/ 100);
+        final int midway = await _backgroundRed(tester, boundary);
+        expect(midway, allOf(greaterThan(viewer), lessThan(reading)));
+
+        _enableReducedMotion(tester);
+        await tester.pump();
+        expect(
+          await _backgroundRed(tester, boundary),
+          greaterThanOrEqualTo(midway),
+          reason: 'A closing viewer must never cover the revealed reading surface again.',
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(closeRoute, findsNothing);
+        expect(openRoute.hitTestable(), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(await _backgroundRed(tester, boundary), reading);
+      },
+    );
+  }
+
+  testWidgets('normal Space viewer fades in and out', (
+    WidgetTester tester,
+  ) async {
+    final boundary = await _pumpViewerRoute(tester);
+    final int reading = await _backgroundRed(tester, boundary);
+    await tester.tap(openRoute);
+    await tester.pump();
+    await tester.pump(AppMotion.sharedMedia ~/ 2);
+    final int opening = await _backgroundRed(tester, boundary);
+    await tester.pumpAndSettle();
+    final int viewer = await _backgroundRed(tester, boundary);
+    expect(opening, allOf(greaterThan(viewer), lessThan(reading)));
+
+    await tester.tap(closeRoute);
+    await tester.pump();
+    await tester.pump(AppMotion.sharedMediaExit ~/ 2);
+    final int closing = await _backgroundRed(tester, boundary);
+    expect(closing, allOf(greaterThan(viewer), lessThan(reading)));
+    await tester.pumpAndSettle();
+    expect(await _backgroundRed(tester, boundary), reading);
+    expect(openRoute.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('Space viewer opens and closes immediately with reduced motion', (
+    WidgetTester tester,
+  ) async {
+    _enableReducedMotion(tester);
+    final boundary = await _pumpViewerRoute(tester);
+    final int reading = await _backgroundRed(tester, boundary);
+    await tester.tap(openRoute);
+    await tester.pump();
+    expect(await _backgroundRed(tester, boundary), 0);
+    expect(closeRoute.hitTestable(), findsOneWidget);
+    await tester.tap(closeRoute);
+    await tester.pump();
+    expect(await _backgroundRed(tester, boundary), reading);
+    expect(openRoute.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('reducing motion during open settles the current viewer', (
+    WidgetTester tester,
+  ) async {
+    final boundary = await _pumpViewerRoute(tester);
+    await tester.tap(openRoute);
+    await tester.pump();
+    await tester.pump(AppMotion.sharedMedia ~/ 2);
+    expect(await _backgroundRed(tester, boundary), greaterThan(0));
+
+    _enableReducedMotion(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(await _backgroundRed(tester, boundary), 0);
+    await tester.tap(closeRoute);
+    await tester.pump();
+    expect(closeRoute, findsNothing);
+    expect(openRoute.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('desktop shows paging arrows and they page the viewer', (
     WidgetTester tester,
   ) async {
