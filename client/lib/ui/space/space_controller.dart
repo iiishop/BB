@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/auth_models.dart';
 import '../../models/space_models.dart';
-import '../../services/media_disk_cache.dart';
 import '../../services/space_download_log.dart';
 import 'space_detail_controller.dart';
 import 'space_follow_store.dart';
@@ -78,8 +77,7 @@ class SpaceController extends ChangeNotifier {
     this.onSessionExpired,
     this.pollInterval = const Duration(seconds: 20),
     this.autoPoll = true,
-  }) : images =
-           images ?? SpaceImageLoader(gateway, disk: sharedMediaDiskCache()),
+  }) : images = images ?? SpaceImageLoader(gateway),
        downloads = downloads ?? SpaceDownloadLog(scopeKey: gateway.scopeKey);
 
   final SpaceGateway gateway;
@@ -169,10 +167,6 @@ class SpaceController extends ChangeNotifier {
   /// page/context) must redact it, including late responses.
   final Set<String> _deletedComments = <String>{};
 
-  /// Post id -> owned image ids. Kept beyond the visible snapshot lifetime so
-  /// deleting a post after its detail was closed can still revoke cached
-  /// thumbnails/originals and cancel in-flight loads.
-  final Map<String, List<String>> _ownedImageIds = <String, List<String>>{};
   bool _polling = false;
   Timer? _timer;
   bool _disposed = false;
@@ -217,8 +211,14 @@ class SpaceController extends ChangeNotifier {
       unreadNotifications = overview.unreadNotifications;
       unreadPosts = overview.unreadPosts;
       if (!_eventsReady) {
-        _eventCursor = overview.latestEventId;
-        _eventsReady = true;
+        final stored = await images.restoreEventCursor(overview.latestEventId);
+        if (!_eventsReady && !_disposed) {
+          _eventCursor = stored ?? overview.latestEventId;
+          _eventsReady = true;
+          if (stored != null && stored < overview.latestEventId) {
+            await pollEventsOnce();
+          }
+        }
       }
       unsupportedServer = false;
       _notify();
@@ -534,7 +534,8 @@ class SpaceController extends ChangeNotifier {
         post.postId,
         operationId: 'space-del-post-${DateTime.now().microsecondsSinceEpoch}',
       );
-      _handlePostDeleted(post.postId);
+      images.observePost(post);
+      await _handlePostDeleted(post.postId);
       return true;
     } catch (failure) {
       feedError = spaceErrorText(failure);
@@ -565,7 +566,7 @@ class SpaceController extends ChangeNotifier {
         isDeletedComment: _isDeletedComment,
         onCommentDeleted: _handleCommentDeleted,
         onPostObserved: (SpacePost post) {
-          _recordOwnedImages(post);
+          images.observePost(post);
           followStore?.seedFromPosts(<SpacePost>[post]);
         },
       );
@@ -612,58 +613,21 @@ class SpaceController extends ChangeNotifier {
     }
   }
 
-  void _handlePostDeleted(String postId) {
+  Future<void> _handlePostDeleted(String postId) async {
     _tombstones.add(postId);
     // Invalidate the owned image bytes before removing the last snapshot that
     // still knows which images belong to this post.
-    _invalidateImagesForPostId(postId);
+    final eviction = images.invalidatePost(postId);
     for (final List<SpacePost> list in _allPostLists) {
       list.removeWhere((SpacePost p) => p.postId == postId);
     }
-    _scrubReferencesTo(postId);
+    final references = _scrubReferencesTo(postId);
     _scrubCommentCaches();
     if (posts.isEmpty && phase == SpacePhase.ready) {
       phase = SpacePhase.empty;
     }
     _notify();
-  }
-
-  /// Drops every cached thumbnail/original owned by [postId], wherever the
-  /// owning snapshot currently lives (feed, pending page or an open detail).
-  /// Call this before removing that snapshot.
-  void _invalidateImagesForPostId(String postId) {
-    void invalidate(SpacePost? post) {
-      if (post == null || post.postId != postId) {
-        return;
-      }
-      // Only images this post owns. A deleted repost's reference image belongs
-      // to the still-live source post, so invalidating it would blank an open
-      // viewer for that source.
-      for (final SpaceImage image in post.images) {
-        images.invalidateImage(image.imageId);
-      }
-    }
-
-    for (final List<SpacePost> list in _allPostLists) {
-      for (final SpacePost post in list) {
-        invalidate(post);
-      }
-    }
-    invalidate(_details[postId]?.post);
-    // Snapshots can be gone (detail backed out or closed) before the deletion
-    // event arrives; the recorded ownership still knows which bytes to revoke.
-    for (final String imageId in _ownedImageIds.remove(postId) ?? <String>[]) {
-      images.invalidateImage(imageId);
-    }
-  }
-
-  void _recordOwnedImages(SpacePost post) {
-    if (post.images.isEmpty) {
-      return;
-    }
-    _ownedImageIds[post.postId] = <String>[
-      for (final SpaceImage image in post.images) image.imageId,
-    ];
+    await Future.wait([eviction, references]);
   }
 
   bool _isTombstoned(String postId) => _tombstones.contains(postId);
@@ -678,7 +642,7 @@ class SpaceController extends ChangeNotifier {
       result = spacePostWithScrubbedReference(result, reference.postId);
     }
     result = spacePostWithScrubbedComments(result, _isDeletedComment);
-    _recordOwnedImages(result);
+    images.observePost(result);
     return result;
   }
 
@@ -752,7 +716,8 @@ class SpaceController extends ChangeNotifier {
   /// A deleted post can still be embedded as a reference card in other loaded
   /// posts and open details. Reduce every cached snapshot to the deleted
   /// placeholder and drop the source image from the shared cache.
-  void _scrubReferencesTo(String postId) {
+  Future<void> _scrubReferencesTo(String postId) async {
+    final evictions = <Future<void>>[];
     void scrub(List<SpacePost> list) {
       for (int i = 0; i < list.length; i++) {
         final SpacePost post = list[i];
@@ -762,7 +727,7 @@ class SpaceController extends ChangeNotifier {
         }
         final SpaceImage? image = reference.image;
         if (image != null) {
-          images.invalidateImage(image.imageId);
+          evictions.add(images.invalidateImage(image.imageId));
         }
         list[i] = spacePostWithScrubbedReference(post, postId);
       }
@@ -776,11 +741,12 @@ class SpaceController extends ChangeNotifier {
       if (reference != null && reference.postId == postId) {
         final SpaceImage? image = reference.image;
         if (image != null) {
-          images.invalidateImage(image.imageId);
+          evictions.add(images.invalidateImage(image.imageId));
         }
       }
       controller.onReferenceDeletedEvent(postId);
     }
+    await Future.wait(evictions);
   }
 
   String _newVisitId() {
@@ -1122,6 +1088,9 @@ class SpaceController extends ChangeNotifier {
         operationId: 'space-del-draft-${DateTime.now().microsecondsSinceEpoch}',
         expectedVersion: draft.version,
       );
+      await Future.wait(
+        draft.images.map((image) => images.invalidateImage(image.imageId)),
+      );
       store.deleteDraft(draft.draftId);
       drafts.removeWhere((SpaceDraft d) => d.draftId == draft.draftId);
       _notify();
@@ -1165,13 +1134,16 @@ class SpaceController extends ChangeNotifier {
           if (_seenEvents.contains(event.eventId)) {
             continue;
           }
+          await _applyEvent(event);
           _seenEvents.add(event.eventId);
           if (_seenEvents.length > 512) {
             _seenEvents.remove(_seenEvents.first);
           }
-          _applyEvent(event);
         }
-        _eventCursor = events.nextEventId;
+        if (_eventCursor != events.nextEventId) {
+          await images.saveEventCursor(events.nextEventId);
+          _eventCursor = events.nextEventId;
+        }
         _notify();
         if (!events.hasMore) {
           break;
@@ -1184,13 +1156,14 @@ class SpaceController extends ChangeNotifier {
     }
   }
 
-  void _applyEvent(SpaceEvent event) {
+  Future<void> _applyEvent(SpaceEvent event) async {
     switch (event.type) {
       case 'post.deleted':
         final String? postId = event.postId;
         if (postId != null) {
-          _handlePostDeleted(postId);
+          final eviction = _handlePostDeleted(postId);
           _details[postId]?.onDeletedEvent();
+          await eviction;
         }
         break;
       case 'post.changed':

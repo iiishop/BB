@@ -3,8 +3,7 @@
 /// Handles:
 /// * the DEA-471 rule — an image over 100 KiB shows a bounded thumbnail until a
 ///   human asks for the original;
-/// * conversation-scoped original caching (`chat-original-<scopeTag>|<mediaId>`
-///   when conversation scope is known, or `chat-original|<mediaId>` otherwise);
+/// * disk originals scoped to the authenticated viewer and conversation;
 /// * immediate invalidation and disk eviction when group membership is revoked,
 ///   a group is dissolved, or the server rejects media access (403/404).
 library;
@@ -17,10 +16,13 @@ import '../../config/media_policy.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
+import '../../services/auth_session.dart';
 import '../../services/chat_api_client.dart';
 import '../../services/chat_service.dart';
+import '../../services/client_identity.dart';
 import '../../services/conversation_access.dart';
 import '../../services/media_disk_cache.dart';
+import '../../services/private_cache_scope.dart';
 import '../media/photo_source.dart';
 
 class ChatPhotoSource implements PhotoSource {
@@ -35,6 +37,7 @@ class ChatPhotoSource implements PhotoSource {
     this.onAccessInvalidated,
   }) : conversation =
            conversation ?? item.conversation ?? item.message.conversation,
+       _identity = chat.session.identity,
        _size = item.byteSize {
     final String? acct = _effectiveAccount;
     final ConversationRef? conv = this.conversation;
@@ -48,6 +51,7 @@ class ChatPhotoSource implements PhotoSource {
 
   final ChatMediaItem item;
   final ChatService chat;
+  final AuthIdentity? _identity;
 
   /// Bytes this account already holds for a picture it just sent, which skip
   /// both the network and the preview step.
@@ -70,44 +74,44 @@ class ChatPhotoSource implements PhotoSource {
   void Function()? _accessListener;
 
   String? get _effectiveAccount {
-    if (account != null && account!.isNotEmpty) {
-      return account;
-    }
-    return chat.session.identity?.account;
+    final viewer = _identity?.account;
+    return account == null || account == viewer ? viewer : null;
   }
 
-  String get diskKey {
-    final String? acct = _effectiveAccount;
-    final ConversationRef? conv = conversation;
-    if (acct != null && acct.isNotEmpty && conv != null) {
-      final String tag = ConversationAccessController.diskScopeTag(
-        server: chat.api.baseUri.toString(),
-        account: acct,
-        conversationId: conv.id,
-      );
-      return 'chat-original-$tag|${item.mediaId}';
-    }
-    return 'chat-original|${item.mediaId}';
+  MediaCacheKey? get diskKey {
+    final scope = PrivateCacheScope.of(chat.api.baseUri, _effectiveAccount);
+    final conv = conversation;
+    if (scope == null || conv == null || conv.id.trim().isEmpty) return null;
+    return scope.key(chatOriginalCategory(conv.id), item.mediaId);
   }
 
   void _handleAccessChanged() {
     if (invalidated) {
-      unawaited(_purgeDisk());
+      unawaited(_purgeDiskQuietly());
       _changes.notify();
     }
   }
 
   Future<void> _purgeDisk() async {
     final MediaDiskCache? store = disk;
-    if (store != null) {
-      await store.delete(diskKey);
+    final key = diskKey;
+    if (store != null && key != null) {
+      await store.delete(key);
+    }
+  }
+
+  Future<void> _purgeDiskQuietly() async {
+    try {
+      await _purgeDisk();
+    } catch (error) {
+      debugPrint('[media-cache] 删除失败：${error.runtimeType}');
     }
   }
 
   void _invalidateLocally() {
     if (!_locallyInvalidated) {
       _locallyInvalidated = true;
-      unawaited(_purgeDisk());
+      unawaited(_purgeDiskQuietly());
       onAccessInvalidated?.call();
       _changes.notify();
     }
@@ -133,7 +137,8 @@ class ChatPhotoSource implements PhotoSource {
 
   @override
   bool get invalidated {
-    if (_locallyInvalidated) {
+    if (_locallyInvalidated ||
+        (_identity != null && !chat.session.isCurrent(_identity))) {
       return true;
     }
     final String? acct = _effectiveAccount;
@@ -147,14 +152,13 @@ class ChatPhotoSource implements PhotoSource {
   @override
   Future<Uint8List?> readCachedOriginal() async {
     if (invalidated) {
-      await _purgeDisk();
       return null;
     }
     final MediaDiskCache? store = disk;
-    if (store == null) {
-      return null;
-    }
-    return store.read(diskKey);
+    final key = diskKey;
+    if (store == null || key == null) return null;
+    final bytes = await store.read(key);
+    return invalidated ? null : bytes;
   }
 
   @override
@@ -214,8 +218,10 @@ class ChatPhotoSource implements PhotoSource {
       }
       _size = media.bytes.length;
       final MediaDiskCache? store = disk;
-      if (store != null) {
-        unawaited(store.write(diskKey, media.bytes));
+      final key = diskKey;
+      if (store != null && key != null) {
+        await store.write(key, media.bytes);
+        if (invalidated) throw staleIdentity;
       }
       return media.bytes;
     } on AuthFailure catch (failure) {

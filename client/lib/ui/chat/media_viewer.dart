@@ -19,7 +19,6 @@ import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
-import '../../services/media_disk_cache.dart';
 import '../media/photo_page.dart';
 import '../media/photo_pager.dart';
 import '../media/photo_format.dart';
@@ -113,10 +112,6 @@ class _MediaViewerState extends State<MediaViewer> {
   /// it has already fetched from refetching when the pager rebuilds it.
   final PhotoPageRegistry _pages = PhotoPageRegistry();
 
-  /// Shared with the Space viewer so originals downloaded on either surface
-  /// count against one ceiling.
-  final MediaDiskCache _disk = sharedMediaDiskCache();
-
   @override
   void initState() {
     super.initState();
@@ -175,7 +170,7 @@ class _MediaViewerState extends State<MediaViewer> {
         item: item,
         chat: widget.chat,
         heldBytes: widget.localPreviewFor?.call(item.mediaId),
-        disk: _disk,
+        disk: widget.chat.mediaDisk,
         conversation: widget.conversation,
         access: widget.access,
       ),

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../models/auth_models.dart';
 import 'auth_api_client.dart';
 import 'auth_session.dart';
@@ -39,11 +41,17 @@ abstract class AuthGateway {
 /// Default gateway: talks to the FastAPI service, owns the session and its
 /// on-disk copy.
 class AuthService implements AuthGateway {
-  AuthService({required this.api, required this.session, this.store});
+  AuthService({
+    required this.api,
+    required this.session,
+    this.store,
+    this.clearPrivateCaches,
+  });
 
   final AuthApiClient api;
   final AuthSession session;
   final SessionStore? store;
+  final Future<void> Function(String? account)? clearPrivateCaches;
 
   @override
   Future<AuthUser> register({
@@ -62,6 +70,8 @@ class AuthService implements AuthGateway {
       account: account.trim(),
       password: password,
     );
+    final previousAccount =
+        session.identity?.account ?? await _previousAccount();
     session.establish(token: result.token, user: result.user);
     final AuthIdentity established = session.identity!;
     try {
@@ -78,6 +88,10 @@ class AuthService implements AuthGateway {
         session.clear();
       }
       throw sessionStorageUnavailable;
+    }
+    if (previousAccount != null &&
+        previousAccount != session.identity?.account) {
+      await _purgePrivateCaches(previousAccount);
     }
     return result.user;
   }
@@ -110,6 +124,9 @@ class AuthService implements AuthGateway {
       );
       if (user.account != stored.account || user.username != stored.username) {
         await _persist(user, stored.token, generation: session.generation);
+        if (user.account != stored.account) {
+          await _purgePrivateCaches(stored.account);
+        }
       }
       return user;
     } on AuthFailure catch (failure) {
@@ -138,19 +155,27 @@ class AuthService implements AuthGateway {
 
   @override
   Future<void> signOut({String? expectedToken}) async {
+    await _signOut(expectedToken: expectedToken);
+  }
+
+  Future<AuthFailure?> _signOut({
+    String? expectedToken,
+    AuthIdentity? owner,
+  }) async {
+    if (owner != null && !session.isCurrent(owner)) return null;
     final String? currentToken = session.tokenForRequest;
     // A token-aware invalidation may target a stored credential that was never
     // established in memory (restoreSession's 401 path).
     final String? oldToken = expectedToken ?? currentToken;
     if (oldToken == null) {
-      return;
+      return null;
     }
     // The token-aware caller must not clear a login that replaced this one
     // before sign-out began.
     if (expectedToken != null &&
         currentToken != null &&
         currentToken != expectedToken) {
-      return;
+      return null;
     }
     // Two commits share this method, and they order the two halves of a
     // credential differently:
@@ -162,6 +187,8 @@ class AuthService implements AuthGateway {
     //   answers "authenticated" (CI, 2026-11-17).
     // * a user-directed sign-out erases first and revokes second, so a failed
     //   deletion leaves a usable session instead of a half-signed-out UI.
+    final account = await _previousAccount(expectedToken: oldToken);
+    if (owner != null && !session.isCurrent(owner)) return null;
     final bool revokeFirst = expectedToken != null;
     if (revokeFirst && session.tokenForRequest == oldToken) {
       session.clear();
@@ -182,6 +209,40 @@ class AuthService implements AuthGateway {
     // that committed during the await must survive in memory too.
     if (!revokeFirst && session.tokenForRequest == oldToken) {
       session.clear();
+    }
+    if (account != null && session.identity?.account == account) return null;
+    return _purgePrivateCaches(account);
+  }
+
+  Future<String?> _previousAccount({String? expectedToken}) async {
+    if (clearPrivateCaches == null) return null;
+    final identity = session.identity;
+    if (identity != null &&
+        (expectedToken == null || expectedToken == identity.token)) {
+      return identity.account;
+    }
+    try {
+      final stored = await store?.read();
+      if (expectedToken == null || expectedToken == stored?.token) {
+        return stored?.account;
+      }
+    } on SessionStorageException {
+      // The existing credential commit path owns storage error handling.
+    }
+    return null;
+  }
+
+  Future<AuthFailure?> _purgePrivateCaches(String? account) async {
+    try {
+      await clearPrivateCaches?.call(account);
+      return null;
+    } on Exception catch (error) {
+      stderr.writeln('[private-cache] 删除失败：${error.runtimeType}');
+      return const AuthFailure(
+        status: 0,
+        code: 'private_cache_cleanup_failed',
+        message: '部分本地缓存未能删除',
+      );
     }
   }
 
@@ -217,11 +278,7 @@ class AuthService implements AuthGateway {
       return;
     }
     try {
-      await _persist(
-        latestUser,
-        latestToken,
-        generation: session.generation,
-      );
+      await _persist(latestUser, latestToken, generation: session.generation);
     } on SessionStorageException {
       // Keep the in-memory login; disk can be repaired by the next login.
     }
@@ -246,7 +303,8 @@ class AuthService implements AuthGateway {
 
   @override
   Future<LogoutResult> logout() async {
-    final String? token = session.tokenForRequest;
+    final AuthIdentity? owner = session.identity;
+    final String? token = owner?.token;
     bool serverNotified = false;
     AuthFailure? warning;
     if (token != null) {
@@ -263,8 +321,13 @@ class AuthService implements AuthGateway {
         }
       }
     }
-    await signOut();
-    return LogoutResult(serverNotified: serverNotified, warning: warning);
+    final cleanupWarning = token == null
+        ? await _purgePrivateCaches(null)
+        : await _signOut(owner: owner);
+    return LogoutResult(
+      serverNotified: serverNotified,
+      warning: cleanupWarning ?? warning,
+    );
   }
 
   Future<void> _persist(

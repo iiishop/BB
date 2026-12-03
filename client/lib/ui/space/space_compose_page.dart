@@ -119,7 +119,13 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       ),
     );
     if (confirmed == true) {
+      final images = _compose.images;
       final bool ok = await _compose.discard();
+      if (ok) {
+        await Future.wait(
+          images.map((image) => widget.images.invalidateImage(image.imageId)),
+        );
+      }
       if (ok && mounted) {
         Navigator.of(context).pop();
       }
@@ -385,7 +391,15 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 onDown: last
                     ? null
                     : () => _compose.moveImageBy(image.imageId, 1),
-                onRemove: () => _compose.removeImage(image.imageId),
+                onRemove: () async {
+                  await _compose.removeImage(image.imageId);
+                  if (_compose.phase == DraftSavePhase.saved &&
+                      !_compose.images.any(
+                        (item) => item.imageId == image.imageId,
+                      )) {
+                    await widget.images.invalidateImage(image.imageId);
+                  }
+                },
               );
             },
           ),

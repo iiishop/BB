@@ -2,9 +2,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bb_client/services/avatar_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Uint8List _bytes(int seed) => Uint8List.fromList(<int>[seed, seed, seed]);
+
+PrivateCacheScope? _scope() =>
+    PrivateCacheScope.of(Uri.parse('https://cache.test'), 'viewer');
 
 void main() {
   late Directory directory;
@@ -28,31 +32,45 @@ void main() {
   });
 
   test('invalidate removes both memory and disk entries', () async {
-    final AvatarCache cache = AvatarCache(directory: directory);
+    final AvatarCache cache = AvatarCache.onDisk(
+      directory: directory,
+      scope: _scope,
+    );
     await cache.write('12345678', _bytes(1), 'v1');
+    final files = await directory
+        .list(recursive: true)
+        .where((entry) => entry is File)
+        .toList();
+    expect(files, hasLength(1));
     await cache.invalidate('12345678');
     expect(await cache.read('12345678'), isNull);
-    expect(
-      File('${directory.path}${Platform.pathSeparator}12345678.png')
-          .existsSync(),
-      isFalse,
-    );
+    expect(await files.single.exists(), isFalse);
   });
 
   test('disk cache survives a new cache instance', () async {
-    final AvatarCache first = AvatarCache(directory: directory);
+    final AvatarCache first = AvatarCache.onDisk(
+      directory: directory,
+      scope: _scope,
+    );
     await first.write('12345678', _bytes(7), 'v7');
-    final AvatarCache second = AvatarCache(directory: directory);
+    final AvatarCache second = AvatarCache.onDisk(
+      directory: directory,
+      scope: _scope,
+    );
     final CachedAvatar? cached = await second.read('12345678');
     expect(cached?.bytes, _bytes(7));
     expect(cached?.version, 'v7');
   });
 
-  test('missing or empty version disk files are ignored', () async {
-    final AvatarCache cache = AvatarCache(directory: directory);
+  test('legacy avatar files with a valid version are ignored', () async {
+    final AvatarCache cache = AvatarCache.onDisk(
+      directory: directory,
+      scope: _scope,
+    );
     await directory.create(recursive: true);
     await File('${directory.path}${Platform.pathSeparator}12345678.png')
         .writeAsBytes(_bytes(3));
+    await File('${directory.path}/12345678.version').writeAsString('v3');
     expect(await cache.read('12345678'), isNull);
   });
 
@@ -69,7 +87,10 @@ void main() {
   });
 
   test('original and derivative are cached separately', () async {
-    final AvatarCache cache = AvatarCache(directory: directory);
+    final AvatarCache cache = AvatarCache.onDisk(
+      directory: directory,
+      scope: _scope,
+    );
     await cache.write('12345678', _bytes(1), 'v1');
     await cache.write('12345678', _bytes(2), 'v1-thumb.jpg', thumb: true);
 
@@ -86,15 +107,23 @@ void main() {
   });
 
   test('derivative survives a new cache instance on disk', () async {
-    await AvatarCache(
+    await AvatarCache.onDisk(
       directory: directory,
+      scope: _scope,
     ).write('12345678', _bytes(3), 'v2-thumb.jpg', thumb: true);
-    final CachedAvatar? cached = await AvatarCache(
+    final CachedAvatar? cached = await AvatarCache.onDisk(
       directory: directory,
+      scope: _scope,
     ).read('12345678', thumb: true);
     expect(cached?.bytes, _bytes(3));
     expect(cached?.version, 'v2-thumb.jpg');
     // The original slot stays empty: the two variants never collide.
-    expect(await AvatarCache(directory: directory).read('12345678'), isNull);
+    expect(
+      await AvatarCache.onDisk(
+        directory: directory,
+        scope: _scope,
+      ).read('12345678'),
+      isNull,
+    );
   });
 }

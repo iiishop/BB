@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import 'client_identity.dart';
+import 'private_cache_scope.dart';
 
 /// Client-owned immutable operation record.
 ///
@@ -244,6 +245,38 @@ class ChatLedger {
     final File file = File(path);
     return ChatLedger._(file, <String, dynamic>{}, beforeReplace);
   }
+
+  /// Each server has its own ledger while each ledger still owns account
+  /// boundaries. Claim the legacy ledger only for the configured server.
+  static Future<ChatLedger> forServer(
+    File legacy,
+    Uri server, {
+    required bool claimLegacy,
+  }) async {
+    final store = File.fromUri(
+      legacy.parent.uri.resolve(
+        'chat-ledgers/${cachePathToken(server.toString())}.json',
+      ),
+    );
+    if (claimLegacy && await legacy.exists() && !await store.exists()) {
+      await store.parent.create(recursive: true);
+      try {
+        await legacy.rename(store.path);
+      } on FileSystemException {
+        if (!await store.exists() || await legacy.exists()) rethrow;
+      }
+    }
+    return ChatLedger.atPath(store.path);
+  }
+
+  Future<void> clearMigrationBackups(File legacy) => _locked(() async {
+    for (final path in {legacy.path, if (_file != null) _file.path}) {
+      for (final suffix in ['.v2.bak', '.v2.bak.tmp']) {
+        final backup = File('$path$suffix');
+        if (await backup.exists()) await backup.delete();
+      }
+    }
+  });
 
   factory ChatLedger.inMemory([Map<String, dynamic>? initial]) {
     final Map<String, dynamic> data = <String, dynamic>{
@@ -944,6 +977,15 @@ class ChatLedger {
       ];
     });
   }
+
+  Future<List<DownloadTask>> allDownloads() => _locked(() async {
+    return [
+      for (final account in (_data['accounts'] as Map<String, dynamic>).values)
+        if (account is Map && account['downloads'] is Map)
+          for (final value in (account['downloads'] as Map).values)
+            if (value is Map<String, dynamic>) DownloadTask.fromJson(value),
+    ];
+  });
 
   Future<void> saveDownloadOperation(
     String account,

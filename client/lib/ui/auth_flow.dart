@@ -257,9 +257,12 @@ class _AuthFlowState extends State<AuthFlow> {
       _restored = false;
       _pendingAccount = null;
       _step = _AuthStep.login;
-      _restoreNotice = result?.serverNotified == false
-          ? '已退出登录，但服务器暂时无法确认，该会话会在稍后过期'
-          : null;
+      final notices = [
+        if (result?.serverNotified == false) '已退出登录，但服务器暂时无法确认，该会话会在稍后过期',
+        if (result?.warning?.code == 'private_cache_cleanup_failed')
+          result!.warning!.message,
+      ];
+      _restoreNotice = notices.isEmpty ? null : notices.join('。');
       _restoreNoticeIsError = false;
       _restoreNoticeRetryable = false;
     });

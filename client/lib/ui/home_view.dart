@@ -20,7 +20,6 @@ import '../services/group_mention_controller.dart';
 import '../services/group_service.dart';
 import '../services/heartbeat_controller.dart';
 import '../services/presence_directory.dart';
-import '../services/media_disk_cache.dart';
 import '../services/profile_service.dart';
 import '../models/chat_models.dart';
 import 'display_features.dart';
@@ -522,7 +521,7 @@ class _HomeViewState extends State<HomeView>
       followStore: follows,
       userId: account,
       viewerAccount: space.account,
-      images: SpaceImageLoader(space, disk: sharedMediaDiskCache()),
+      images: SpaceImageLoader(space),
       displayOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes.clamp(
         -840,
         840,

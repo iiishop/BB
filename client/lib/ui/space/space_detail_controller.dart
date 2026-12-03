@@ -33,7 +33,7 @@ class SpaceDetailController extends ChangeNotifier {
   final String visitId;
   final String? focusCommentId;
   final VoidCallback? onSessionExpired;
-  final void Function(String postId)? onPostDeleted;
+  final Future<void> Function(String postId)? onPostDeleted;
 
   /// Tells whether the owner controller already observed a deletion. A detail
   /// response captured before that event must not render deleted content.
@@ -534,7 +534,7 @@ class SpaceDetailController extends ChangeNotifier {
             'space-del-post-$visitId-${DateTime.now().microsecondsSinceEpoch}',
       );
       deleted = true;
-      onPostDeleted?.call(postId);
+      await onPostDeleted?.call(postId);
       _notify();
       return true;
     } catch (failure) {

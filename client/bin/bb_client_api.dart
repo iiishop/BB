@@ -7,13 +7,13 @@ import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
-import 'package:bb_client/services/avatar_cache.dart';
 import 'package:bb_client/services/chat_api_client.dart';
-import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/local_auth_server.dart';
+import 'package:bb_client/services/private_cache_cleanup.dart';
 import 'package:bb_client/services/profile_api_client.dart';
+import 'package:bb_client/services/server_address_store.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/session_store.dart';
 
@@ -50,26 +50,42 @@ Future<void> main(List<String> args) async {
     exit(64);
   }
 
-  final AuthApiClient api = AuthApiClient(baseUri: options.serverBaseUri);
-  final AuthService service = AuthService(
+  final api = AuthApiClient(baseUri: options.serverBaseUri);
+  final session = AuthSession();
+  final baseUri = options.serverBaseUri;
+  final root = options.sessionFile.parent;
+  final saved = await ServerAddressStore(
+    File.fromUri(root.uri.resolve('server.json')),
+  ).read();
+  final caches = ClientPrivateCaches(
+    sessionFile: options.sessionFile,
+    server: baseUri,
+    session: session,
+    avatarRoot: options.avatarCacheDirectory,
+  );
+  final chat = ChatService(
+    api: ChatApiClient(baseUri: baseUri),
+    session: session,
+    ledger: await caches.openLedger(
+      claimLegacy: saved == null || saved == baseUri,
+    ),
+    cacheRoot: caches.chatDirectory,
+  );
+  final service = AuthService(
     api: api,
-    session: AuthSession(),
+    session: session,
     store: SessionStore(options.sessionFile),
+    clearPrivateCaches: (account) =>
+        caches.clearAccount(account, downloads: chat.downloads),
   );
-  final ProfileService profile = ProfileService(
-    api: ProfileApiClient(baseUri: options.serverBaseUri),
+  final profile = ProfileService(
+    api: ProfileApiClient(baseUri: baseUri),
     auth: service,
-    cache: AvatarCache(directory: options.avatarCacheDirectory),
+    cache: caches.avatars,
   );
-  final HeartbeatController heartbeat = HeartbeatController(
+  final heartbeat = HeartbeatController(
     auth: service,
     interval: options.heartbeatInterval,
-  );
-  final ChatService chat = ChatService(
-    api: ChatApiClient(baseUri: options.serverBaseUri),
-    session: service.session,
-    ledger: ChatLedger.atPath(options.chatLedgerPath),
-    cacheRoot: options.chatCacheDirectory,
   );
   chat.start();
   bool expiring = false;
@@ -189,8 +205,6 @@ class _Options {
     required this.port,
     required this.sessionFile,
     required this.avatarCacheDirectory,
-    required this.chatLedgerPath,
-    required this.chatCacheDirectory,
     required this.heartbeatInterval,
   });
 
@@ -198,9 +212,7 @@ class _Options {
   final String host;
   final int port;
   final File sessionFile;
-  final Directory avatarCacheDirectory;
-  final String chatLedgerPath;
-  final Directory chatCacheDirectory;
+  final Directory? avatarCacheDirectory;
   final Duration heartbeatInterval;
 
   factory _Options.parse(List<String> args, Map<String, String> env) {
@@ -271,13 +283,7 @@ class _Options {
                 : resolveSessionFile(environment: env))
             .absolute;
 
-    final Directory cacheDirectory =
-        (avatarCacheDir != null && avatarCacheDir.trim().isNotEmpty)
-        ? Directory(avatarCacheDir.trim())
-        : Directory(
-            '${session.parent.path}${Platform.pathSeparator}avatar-cache',
-          );
-    final Directory absoluteCache = cacheDirectory.absolute;
+    final avatarRoot = avatarCacheDir?.trim();
 
     final double intervalSeconds = heartbeatSeconds == null
         ? 30
@@ -290,19 +296,14 @@ class _Options {
       );
     }
 
-    final Directory chatCache = Directory(
-      '${session.parent.path}${Platform.pathSeparator}chat-cache',
-    );
-
     return _Options(
       serverBaseUri: parseServerBaseUrl(serverUrl ?? defaultServerBaseUrl),
       host: host,
       port: parsedPort,
       sessionFile: session,
-      avatarCacheDirectory: absoluteCache,
-      chatLedgerPath:
-          '${session.parent.path}${Platform.pathSeparator}chat-ledger.json',
-      chatCacheDirectory: chatCache,
+      avatarCacheDirectory: avatarRoot == null || avatarRoot.isEmpty
+          ? null
+          : Directory(avatarRoot).absolute,
       heartbeatInterval: Duration(
         microseconds: (intervalSeconds * Duration.microsecondsPerSecond)
             .round(),

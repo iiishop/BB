@@ -11,15 +11,14 @@ import 'foreground_recovery.dart';
 import 'services/auth_api_client.dart';
 import 'services/auth_service.dart';
 import 'services/auth_session.dart';
-import 'services/avatar_cache.dart';
 import 'services/chat_api_client.dart';
-import 'services/chat_ledger.dart';
 import 'services/chat_service.dart';
 import 'services/conversation_access.dart';
 import 'services/group_api_client.dart';
 import 'services/group_service.dart';
 import 'services/heartbeat_controller.dart';
 import 'services/media_disk_cache.dart';
+import 'services/private_cache_cleanup.dart';
 import 'services/profile_api_client.dart';
 import 'services/profile_service.dart';
 import 'services/server_address_store.dart';
@@ -135,16 +134,18 @@ class _BbRootState extends State<BbRoot> {
     if (previous != null && ChatDrafts.instance.hasSession(previous.chat)) {
       throw StateError('请先发送或清空聊天草稿，再切换服务器。');
     }
-    if (previous != null) {
-      setState(() => _loading = true);
-      _services = null;
-      await previous.dispose();
-    }
     if (changed) {
-      await widget.addressStore.write(address);
-      if (_address != null) {
-        await _resetCredentialState(widget.sessionFile);
+      if (previous != null) {
+        await _resetCredentialState(previous);
       }
+      await widget.addressStore.write(address);
+    }
+    if (previous != null) {
+      setState(() {
+        _loading = true;
+        _services = null;
+      });
+      await previous.dispose();
     }
     final _AppServices services = await _AppServices.create(
       address,
@@ -176,7 +177,10 @@ class _BbRootState extends State<BbRoot> {
           chat: services.chat,
           groups: services.groups,
           shared: services.shared,
-          space: SpaceServiceGateway(services.space),
+          space: SpaceServiceGateway(
+            services.space,
+            mediaDisk: services.chat.mediaDisk,
+          ),
         ),
       );
     }
@@ -216,6 +220,7 @@ class _AppServices {
     required this.groups,
     required this.shared,
     required this.space,
+    required this.clearPrivateCaches,
   });
 
   final Uri baseUri;
@@ -226,39 +231,62 @@ class _AppServices {
   final GroupService groups;
   final SharedConversationService shared;
   final SpaceService space;
+  final Future<void> Function(String?) clearPrivateCaches;
 
   static Future<_AppServices> create(Uri baseUri, File sessionFile) async {
-    final AuthSession session = AuthSession();
+    final session = AuthSession();
+    final store = SessionStore(sessionFile);
+    final caches = ClientPrivateCaches(
+      sessionFile: sessionFile,
+      server: baseUri,
+      session: session,
+      avatarRoot: _configuredCacheDirectory(
+        const String.fromEnvironment('BB_AVATAR_CACHE_DIR'),
+        'BB_AVATAR_CACHE_DIR',
+      ),
+      chatRoot: _configuredCacheDirectory(
+        const String.fromEnvironment('BB_CHAT_CACHE_DIR'),
+        'BB_CHAT_CACHE_DIR',
+      ),
+      legacyMediaRoot: () async {
+        if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
+        return Directory.fromUri(
+          (await getApplicationCacheDirectory()).uri.resolve('space-media/'),
+        );
+      },
+    );
+    final chat = ChatService(
+      api: ChatApiClient(baseUri: baseUri, application: true),
+      session: session,
+      ledger: await caches.openLedger(claimLegacy: true),
+      cacheRoot: caches.chatDirectory,
+      mediaDisk: caches.media,
+    );
+    Future<void> clearPrivateCaches(String? account) =>
+        caches.clearAccount(account, downloads: chat.downloads);
     final AuthService auth = AuthService(
       api: AuthApiClient(baseUri: baseUri),
       session: session,
-      store: SessionStore(sessionFile),
+      store: store,
+      clearPrivateCaches: clearPrivateCaches,
     );
     final ProfileService profile = ProfileService(
       api: ProfileApiClient(baseUri: baseUri),
       auth: auth,
-      cache: AvatarCache(directory: await _avatarCacheDirectory(sessionFile)),
+      cache: caches.avatars,
     );
     final HeartbeatController heartbeat = HeartbeatController(auth: auth);
-    final ChatService chat = ChatService(
-      api: ChatApiClient(baseUri: baseUri, application: true),
-      session: session,
-      ledger: ChatLedger.atPath(await _chatLedgerPath(sessionFile)),
-      cacheRoot: await _chatCacheDirectory(sessionFile),
-    );
     chat.start();
     final ConversationAccessController access = ConversationAccessController();
     registerDiskCachePurger(
       access: access,
-      disk: sharedMediaDiskCache(),
+      disk: caches.media,
       serverUri: baseUri,
     );
     final GroupService groups = GroupService(
       api: GroupApiClient(baseUri: baseUri, application: true),
       session: session,
-      avatarCache: AvatarCache(
-        directory: await _groupAvatarCacheDirectory(sessionFile),
-      ),
+      avatarCache: caches.groupAvatars,
       access: access,
     );
     final SharedConversationService shared = SharedConversationService(
@@ -281,6 +309,7 @@ class _AppServices {
       groups: groups,
       shared: shared,
       space: space,
+      clearPrivateCaches: clearPrivateCaches,
     );
   }
 
@@ -293,32 +322,18 @@ class _AppServices {
   }
 }
 
-/// Drops the credential and the chat ledger that belonged to the previous
-/// server.
-///
-/// A token is only meaningful to the server that issued it, and the ledger keys
-/// operations by that server's message and consumer identities. Caches are kept:
-/// they are content-addressed by account and version, and re-downloading them
-/// costs far more than the odd stale avatar.
-Future<void> _resetCredentialState(File sessionFile) async {
-  final String separator = Platform.pathSeparator;
-  for (final String path in <String>[
-    sessionFile.path,
-    '${sessionFile.parent.path}$separator${chatLedgerFileName()}',
-  ]) {
-    try {
-      final File file = File(path);
-      if (await file.exists()) {
-        await file.delete();
-      }
-    } on FileSystemException {
-      // Leaving the file behind makes the next restore fail closed with a 401
-      // and a fresh login; there is no safe recovery to attempt here.
-    }
-  }
+/// Fence the retiring identity before deleting its cache. The scoped ledger
+/// remains available for reconciliation when the old server is selected again.
+Future<void> _resetCredentialState(_AppServices services) async {
+  final auth = services.auth;
+  final store = auth.store!;
+  final account =
+      auth.session.identity?.account ?? (await store.read())?.account;
+  services.heartbeat.stop();
+  auth.session.clear();
+  await services.clearPrivateCaches(account);
+  await store.clear();
 }
-
-String chatLedgerFileName() => 'chat-ledger.json';
 
 File _serverAddressFile(File sessionFile) {
   return File('${sessionFile.parent.path}${Platform.pathSeparator}server.json');
@@ -342,41 +357,11 @@ Future<File> _resolveSessionFile() async {
   return File(defaultDesktopSessionFilePath());
 }
 
-Future<String> _chatLedgerPath(File sessionFile) async {
-  return '${sessionFile.parent.path}${Platform.pathSeparator}'
-      '${chatLedgerFileName()}';
-}
-
-Future<Directory> _chatCacheDirectory(File sessionFile) async {
-  const String compiled = String.fromEnvironment('BB_CHAT_CACHE_DIR');
-  final String? override = compiled.trim().isNotEmpty
+Directory? _configuredCacheDirectory(String compiled, String variable) {
+  final override = compiled.trim().isNotEmpty
       ? compiled.trim()
-      : Platform.environment['BB_CHAT_CACHE_DIR']?.trim();
-  if (override != null && override.isNotEmpty) {
-    return Directory(override);
-  }
-  return Directory(
-    '${sessionFile.parent.path}${Platform.pathSeparator}chat-cache',
-  );
-}
-
-/// Avatar cache lives next to the session by default so it is per-install and
-/// never a hardcoded path.
-Future<Directory> _avatarCacheDirectory(File sessionFile) async {
-  const String compiled = String.fromEnvironment('BB_AVATAR_CACHE_DIR');
-  final String? override = compiled.trim().isNotEmpty
-      ? compiled.trim()
-      : Platform.environment['BB_AVATAR_CACHE_DIR']?.trim();
-  if (override != null && override.isNotEmpty) {
-    return Directory(override);
-  }
-  return Directory(
-    '${sessionFile.parent.path}${Platform.pathSeparator}avatar-cache',
-  );
-}
-
-Future<Directory> _groupAvatarCacheDirectory(File sessionFile) async {
-  return Directory(
-    '${sessionFile.parent.path}${Platform.pathSeparator}group-avatar-cache',
-  );
+      : Platform.environment[variable]?.trim();
+  return override == null || override.isEmpty
+      ? null
+      : Directory(override).absolute;
 }

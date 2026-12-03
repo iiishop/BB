@@ -20,6 +20,7 @@ import 'conversation_access.dart';
 import 'event_feed.dart';
 import 'group_api_client.dart';
 import 'group_service.dart';
+import 'media_disk_cache.dart';
 import 'media_source.dart';
 import 'media_stream_proxy.dart';
 import 'markdown_media.dart';
@@ -100,6 +101,7 @@ class ChatService {
     required this.session,
     required this.ledger,
     required Directory cacheRoot,
+    this.mediaDisk,
     MediaSourceResolver? resolver,
     VideoCoverExtractor? coverExtractor,
     DateTime Function()? clock,
@@ -131,6 +133,7 @@ class ChatService {
   final ChatApiClient api;
   final AuthSession session;
   final ChatLedger ledger;
+  final MediaDiskCache? mediaDisk;
   final MediaSourceResolver _resolver;
   final VideoCoverExtractor _coverExtractor;
   final DateTime Function() _clock;

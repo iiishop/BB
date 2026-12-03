@@ -111,8 +111,11 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       visitId: 'visit-${DateTime.now().microsecondsSinceEpoch}',
       focusCommentId: widget.focusCommentId,
       onSessionExpired: widget.onSessionExpired,
-      onPostObserved: (SpacePost post) =>
-          widget.followStore.seedFromPosts(<SpacePost>[post]),
+      onPostDeleted: widget.images.invalidatePost,
+      onPostObserved: (SpacePost post) {
+        widget.images.observePost(post);
+        widget.followStore.seedFromPosts(<SpacePost>[post]);
+      },
     );
     _detail.addListener(_onChanged);
     _detail.load();
