@@ -27,6 +27,7 @@ import '../../services/presence_directory.dart';
 import '../../services/profile_service.dart';
 import '../profile/group_profile_host.dart';
 import '../profile/profile_details.dart';
+import '../widgets/app_status.dart';
 import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
@@ -3233,7 +3234,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _buildBody() {
     if (_loading && _messages.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+      );
     }
     if (_error != null && _messages.isEmpty) {
       return Center(
@@ -3350,7 +3353,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: SizedBox(
                   width: 20,
                   height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: AppBusyIndicator(),
                 ),
               ),
             ),
@@ -3628,7 +3631,7 @@ class _NewMessagesPill extends StatelessWidget {
                 '$count 条新消息',
                 style: const TextStyle(
                   color: AppColors.surface,
-                  fontSize: 12.5,
+                  fontSize: AppFontSize.meta,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -3893,7 +3896,12 @@ class _VideoDialogState extends State<_VideoDialog> {
                         ],
                       ),
                     )
-                  : const Center(child: CircularProgressIndicator()),
+                  : const Center(
+                      child: AppBusyIndicator(
+                        size: null,
+                        semanticLabel: '正在加载',
+                      ),
+                    ),
             ),
             Positioned(
               top: 4,

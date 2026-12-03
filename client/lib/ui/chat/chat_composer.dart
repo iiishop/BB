@@ -18,6 +18,7 @@ import '../../services/install_safety_gate.dart';
 import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import 'chat_drafts.dart';
+import '../media/photo_format.dart';
 import 'chat_format.dart';
 import 'chat_reply_helpers.dart';
 import 'clipboard_paste.dart';
@@ -2160,7 +2161,7 @@ class _ChatComposerState extends State<ChatComposer> {
               (part.part as OutgoingText).text,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5),
+              style: const TextStyle(fontSize: AppFontSize.secondary),
             ),
           )
         : ClipRRect(
@@ -2275,7 +2276,7 @@ class _ChatComposerState extends State<ChatComposer> {
                         '${attachment.kind.previewLabel} · '
                         '${formatBytes(attachment.size)}',
                         style: const TextStyle(
-                          fontSize: 10.5,
+                          fontSize: AppFontSize.meta,
                           color: AppColors.inkMuted,
                         ),
                       ),
@@ -2381,19 +2382,19 @@ class _ReplyComposerBar extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: ClipRRect(
         key: ChatComposer.replyBarKey,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(AppRadius.media),
         child: Container(
           width: double.infinity,
           decoration: BoxDecoration(
-            color: AppColors.warningSurface,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: AppColors.warningBorder),
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(AppRadius.media),
+            border: Border.all(color: AppColors.border),
           ),
           child: IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Container(width: 3, color: const Color(0xFFB98A2E)),
+                Container(width: 3, color: AppColors.accent),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(9, 6, 4, 6),
@@ -2410,7 +2411,7 @@ class _ReplyComposerBar extends StatelessWidget {
                             fontSize: 11,
                             height: 1.35,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF7A5100),
+                            color: AppColors.accentDeep,
                           ),
                         ),
                         const SizedBox(height: 1),
@@ -2420,7 +2421,7 @@ class _ReplyComposerBar extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 11.5,
+                            fontSize: AppFontSize.meta,
                             height: 1.35,
                             color: AppColors.inkMuted,
                           ),

@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../widgets/profile_avatar.dart';
 
+// C-01 / G-05: Palette and proportions belong to the approved DEA-514 cover
+// artwork and its fallback painting.
+
 /// Height of the phone Profile cover.
 ///
 /// The issue asks for the cover to take about a quarter of a normal portrait

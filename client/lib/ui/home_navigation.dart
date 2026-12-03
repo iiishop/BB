@@ -194,8 +194,6 @@ class HomeBottomNavBar extends StatefulWidget {
   static const Key thumbKey = Key('home-bottom-nav-thumb');
   static const Key thumbMarkKey = Key('home-bottom-nav-thumb-mark');
   static const Key pendingBadgeKey = Key('home-nav-pending-badge');
-  static const Duration slideDuration = AppMotion.navigationIndicator;
-  static const Curve slideCurve = AppMotion.navOut;
 
   @override
   State<HomeBottomNavBar> createState() => _HomeBottomNavBarState();
@@ -287,9 +285,9 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                               ? AppMotion.instant
                               : AppMotion.duration(
                                   context,
-                                  HomeBottomNavBar.slideDuration,
+                                  AppMotion.navigationIndicator,
                                 ),
-                          curve: HomeBottomNavBar.slideCurve,
+                          curve: AppMotion.navOut,
                           left: thumbLeft,
                           top: 3,
                           width: thumbWidth,
@@ -306,9 +304,9 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                                   color: AppColors.border,
                                   width: 1,
                                 ),
-                                boxShadow: const <BoxShadow>[
+                                boxShadow: <BoxShadow>[
                                   BoxShadow(
-                                    color: Color(0x12161D1E),
+                                    color: AppColors.ink.withAlpha(18),
                                     blurRadius: 3,
                                     offset: Offset(0, 1),
                                   ),
@@ -342,8 +340,8 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                                 selected: i == widget.selectedIndex,
                                 reduceMotion: reduceMotion,
                                 focusNode: _focusNodes[i],
-                                hoverColor: const Color(0x09161D1E),
-                                pressColor: const Color(0x0F161D1E),
+                                hoverColor: AppColors.ink.withAlpha(9),
+                                pressColor: AppColors.ink.withAlpha(15),
                                 pillInset: const EdgeInsets.all(3),
                                 onTap: () => _select(i),
                                 onMoveAndSelect: (int target) {
@@ -430,7 +428,7 @@ class _BottomNavLabel extends StatelessWidget {
           softWrap: false,
           style: TextStyle(
             color: color,
-            fontSize: 12.5,
+            fontSize: AppFontSize.meta,
             letterSpacing: 0.125,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
@@ -450,8 +448,8 @@ class _BottomNavLabel extends StatelessWidget {
               child: Text(
                 count > 99 ? '99+' : '$count',
                 style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10.5,
+                  color: AppColors.onAccent,
+                  fontSize: AppFontSize.badge,
                   fontWeight: FontWeight.w700,
                   height: 1,
                 ),
@@ -697,8 +695,8 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                         selected: i == widget.selectedIndex,
                         reduceMotion: reduceMotion,
                         focusNode: _focusNodes[i],
-                        hoverColor: const Color(0x0A161D1E),
-                        pressColor: const Color(0x0F161D1E),
+                        hoverColor: AppColors.ink.withAlpha(10),
+                        pressColor: AppColors.ink.withAlpha(15),
                         pillInset: EdgeInsets.zero,
                         onTap: () => widget.onSelected(i),
                         onMoveAndSelect: (int target) {
@@ -735,7 +733,7 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                                       softWrap: false,
                                       style: TextStyle(
                                         color: inkColor,
-                                        fontSize: 11.5,
+                                        fontSize: AppFontSize.meta,
                                         fontWeight: selected
                                             ? FontWeight.w700
                                             : FontWeight.w500,
@@ -785,8 +783,6 @@ class HomeRailSpineMark extends StatelessWidget {
   final bool immediate;
 
   static const Key markKey = Key('home-rail-mark');
-  static const Duration slideDuration = AppMotion.navigationIndicator;
-  static const Curve slideCurve = AppMotion.navOut;
 
   @override
   Widget build(BuildContext context) {
@@ -809,8 +805,8 @@ class HomeRailSpineMark extends StatelessWidget {
             key: ValueKey(reduceMotion),
             duration: immediate
                 ? AppMotion.instant
-                : AppMotion.duration(context, slideDuration),
-            curve: slideCurve,
+                : AppMotion.duration(context, AppMotion.navigationIndicator),
+            curve: AppMotion.navOut,
             left: 0,
             top: markTop,
             width: 23,

@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/chat_format.dart';
@@ -210,7 +212,7 @@ class _SpaceThumb extends StatelessWidget {
                         : const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: AppBusyIndicator(),
                           ),
                   ),
           ),

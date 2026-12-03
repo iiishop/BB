@@ -607,7 +607,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         widget.loadMoreError == null;
     final TextStyle buttonStyle =
         (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
-          fontSize: 13.5,
+          fontSize: AppFontSize.body,
           fontWeight: FontWeight.w600,
         );
 
@@ -646,7 +646,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                   title,
                   style: const TextStyle(
                     color: AppColors.ink,
-                    fontSize: 14.5,
+                    fontSize: AppFontSize.body,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

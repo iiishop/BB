@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../widgets/app_status.dart';
+
 import '../../../app.dart';
 import '../../../models/space_models.dart';
 import '../space_image_viewer.dart';
@@ -172,7 +174,7 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
     if (controller.entries.isEmpty) {
       return switch (controller.phase) {
         SpaceProfilePhase.loading => const Center(
-          child: CircularProgressIndicator(),
+          child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
         ),
         SpaceProfilePhase.error => SpaceStateView(
           key: SpaceProfilePostsModule.retryKey,
@@ -220,7 +222,7 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: AppBusyIndicator(),
                       )
                     : const Text('加载更早的说说'),
               ),

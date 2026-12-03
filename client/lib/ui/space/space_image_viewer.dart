@@ -17,6 +17,7 @@ import '../../ui/media/photo_page.dart';
 import '../../ui/media/photo_pager.dart';
 import '../../ui/media/photo_source.dart';
 import '../widgets/app_overlays.dart';
+import '../widgets/app_status.dart';
 import 'space_gateway.dart';
 
 /// Thrown when an image response arrives after the image was invalidated, or
@@ -520,10 +521,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
+                    child: AppBusyIndicator(color: Colors.white),
                   )
                 : const Icon(Icons.download_rounded),
             tooltip: '保存原图',
@@ -614,7 +612,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
                                   : () => unawaited(current.loadOriginal()),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white,
-                                backgroundColor: const Color(0x99000000),
+                                backgroundColor: AppColors.mediaControlScrim,
                                 side: const BorderSide(color: Colors.white24),
                                 minimumSize: const Size(0, 44),
                               ),
@@ -622,8 +620,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
                                   ? const SizedBox(
                                       width: 14,
                                       height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                                      child: AppBusyIndicator(
                                         color: Colors.white,
                                       ),
                                     )

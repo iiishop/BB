@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/media_actions.dart';
@@ -403,7 +405,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 child: SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: AppBusyIndicator(),
                 ),
               );
       },

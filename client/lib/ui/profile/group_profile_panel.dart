@@ -320,7 +320,7 @@ class _GroupPanelTopBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 16.5,
+                fontSize: AppFontSize.section,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.1,
                 color: AppColors.ink,
@@ -333,6 +333,7 @@ class _GroupPanelTopBar extends StatelessWidget {
   }
 }
 
+// C-01 / G-05: Keep the existing identity header halos and their geometry.
 class _IdentityHeader extends StatelessWidget {
   const _IdentityHeader({
     required this.name,
@@ -451,7 +452,7 @@ class _IdentityHeader extends StatelessWidget {
                           Text(
                             '$totalMembers 位成员',
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: AppFontSize.meta,
                               height: 1.5,
                               color: AppColors.inkMuted,
                             ),
@@ -473,6 +474,7 @@ class _IdentityHeader extends StatelessWidget {
 
 /// Group circular avatar: shows fetched group image bytes when available,
 /// otherwise renders the deep-teal crescent-and-waves emblem from DEA-516.
+// C-01 / G-05: The group emblem artwork has its own palette and proportions.
 class GroupAvatarBadge extends StatelessWidget {
   const GroupAvatarBadge({
     super.key,
@@ -677,7 +679,7 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: AppFontSize.meta,
                         height: 1.4,
                         color: active
                             ? AppColors.accentDeep
@@ -689,31 +691,10 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  AnimatedSwitcher(
-                    duration: widget.reducedMotion
-                        ? Duration.zero
-                        : AppMotion.state,
-                    transitionBuilder: (Widget child, Animation<double> anim) {
-                      if (widget.reducedMotion) {
-                        return child;
-                      }
-                      return FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween<double>(
-                            begin: 0.72,
-                            end: 1.0,
-                          ).animate(anim),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Icon(
-                      widget.copied ? Icons.check_rounded : Icons.copy_rounded,
-                      key: ValueKey<bool>(widget.copied),
-                      size: 13,
-                      color: active ? AppColors.accentDeep : AppColors.inkMuted,
-                    ),
+                  Icon(
+                    widget.copied ? Icons.check_rounded : Icons.copy_rounded,
+                    size: 13,
+                    color: active ? AppColors.accentDeep : AppColors.inkMuted,
                   ),
                 ],
               ),
@@ -736,7 +717,7 @@ class _DotSeparator extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Color(0xFFBDB6A9),
+          color: AppColors.border,
         ),
       ),
     );
@@ -764,7 +745,7 @@ class _RolePill extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 20),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFFEFEAE0) : AppColors.accentSoft,
+        color: muted ? AppColors.paper : AppColors.accentSoft,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -773,7 +754,7 @@ class _RolePill extends StatelessWidget {
           fontSize: 10,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.3,
-          color: muted ? const Color(0xFF6E675C) : AppColors.accentDeep,
+          color: muted ? AppColors.inkMuted : AppColors.accentDeep,
         ),
       ),
     );
@@ -789,12 +770,12 @@ class _DissolvedBanner extends StatelessWidget {
       key: GroupProfilePanel.dissolvedBannerKey,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFEAE0),
+        color: AppColors.paper,
         borderRadius: BorderRadius.circular(14),
       ),
       child: const Row(
         children: <Widget>[
-          Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFF8B8375)),
+          Icon(Icons.info_outline_rounded, size: 16, color: AppColors.inkMuted),
           SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -802,7 +783,7 @@ class _DissolvedBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 height: 1.5,
-                color: Color(0xFF6E675C),
+                color: AppColors.inkMuted,
               ),
             ),
           ),
@@ -881,9 +862,9 @@ class _MemberSummaryCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        boxShadow: const <BoxShadow>[
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Color(0x11161D1E),
+            color: AppColors.ink.withAlpha(17),
             blurRadius: 28,
             offset: Offset(0, 12),
           ),
@@ -898,7 +879,7 @@ class _MemberSummaryCard extends StatelessWidget {
             semanticLabel: total != null ? '查看全部群成员，共 $total 人' : '查看全部群成员',
             reducedMotion: reducedMotion,
             onTap: onOpenMembers,
-            hoverColor: const Color(0xFFFBFAF7),
+            hoverColor: AppColors.paper,
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AppRadius.card),
             ),
@@ -919,7 +900,7 @@ class _MemberSummaryCard extends StatelessWidget {
                               const Text(
                                 '群成员',
                                 style: TextStyle(
-                                  fontSize: 10.5,
+                                  fontSize: AppFontSize.meta,
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: 1.4,
                                   height: 1.4,
@@ -932,7 +913,7 @@ class _MemberSummaryCard extends StatelessWidget {
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF66716E),
+                                    color: AppColors.inkMuted,
                                   ),
                                 ),
                             ],
@@ -945,7 +926,7 @@ class _MemberSummaryCard extends StatelessWidget {
                             const Text(
                               '全部',
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: AppFontSize.meta,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.accentDeep,
                               ),
@@ -1007,13 +988,13 @@ class _MemberSummaryCard extends StatelessWidget {
               );
             },
           ),
-          const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+          const Divider(height: 1, thickness: 1, color: AppColors.border),
           if (canInvite)
             _InteractiveRowSurface(
               key: GroupProfilePanel.inviteButtonKey,
               reducedMotion: reducedMotion,
               onTap: onInvite,
-              hoverColor: const Color(0xFFF6FBF9),
+              hoverColor: AppColors.accentSoft,
               builder: (BuildContext context, bool hovered) {
                 return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 50),
@@ -1048,7 +1029,7 @@ class _MemberSummaryCard extends StatelessWidget {
                         _SlidingChevron(
                           hovered: hovered,
                           reducedMotion: reducedMotion,
-                          color: const Color(0xFF7E8783),
+                          color: AppColors.inkMuted,
                           size: 16,
                         ),
                       ],
@@ -1068,7 +1049,7 @@ class _MemberSummaryCard extends StatelessWidget {
                     Icon(
                       Icons.lock_outline_rounded,
                       size: 13,
-                      color: Color(0xFF7D8784),
+                      color: AppColors.inkMuted,
                     ),
                     SizedBox(width: 8),
                     Expanded(
@@ -1076,7 +1057,7 @@ class _MemberSummaryCard extends StatelessWidget {
                         '群主已关闭成员邀请',
                         style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF7D8784),
+                          color: AppColors.inkMuted,
                         ),
                       ),
                     ),
@@ -1119,7 +1100,7 @@ class _MemberFacepile extends StatelessWidget {
                   height: 40,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFFEDE9E1),
+                    color: AppColors.paper,
                     border: Border.all(color: AppColors.surface, width: 2),
                   ),
                 ),
@@ -1161,9 +1142,9 @@ class _MemberFacepile extends StatelessWidget {
                   shape: BoxShape.circle,
                   color: AppColors.accentSoft,
                   border: Border.all(color: AppColors.surface, width: 2),
-                  boxShadow: const <BoxShadow>[
+                  boxShadow: <BoxShadow>[
                     BoxShadow(
-                      color: Color(0x1A161D1E),
+                      color: AppColors.ink.withAlpha(26),
                       blurRadius: 4,
                       offset: Offset(0, 1),
                     ),
@@ -1172,7 +1153,7 @@ class _MemberFacepile extends StatelessWidget {
                 child: Text(
                   '+$extra',
                   style: const TextStyle(
-                    fontSize: 10.5,
+                    fontSize: AppFontSize.badge,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.2,
                     color: AppColors.accentDeep,
@@ -1231,12 +1212,12 @@ class _FacepileMemberAvatar extends StatelessWidget {
             width: 40,
             height: 40,
             padding: const EdgeInsets.all(2),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppColors.surface,
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x1A161D1E),
+                  color: AppColors.ink.withAlpha(26),
                   blurRadius: 4,
                   offset: Offset(0, 1),
                 ),
@@ -1281,7 +1262,7 @@ class _GroupIntroSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final String trimmed = description.trim();
     const TextStyle bodyStyle = TextStyle(
-      fontSize: 15.5,
+      fontSize: AppFontSize.reading,
       height: 1.72,
       color: AppColors.ink,
     );
@@ -1292,7 +1273,7 @@ class _GroupIntroSection extends StatelessWidget {
         const Text(
           '群介绍',
           style: TextStyle(
-            fontSize: 10.5,
+            fontSize: AppFontSize.meta,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.4,
             height: 1.4,
@@ -1304,9 +1285,9 @@ class _GroupIntroSection extends StatelessWidget {
           const Text(
             '暂无介绍',
             style: TextStyle(
-              fontSize: 14.5,
+              fontSize: AppFontSize.body,
               height: 1.6,
-              color: Color(0xFF66716E),
+              color: AppColors.inkMuted,
               fontStyle: FontStyle.italic,
             ),
           )
@@ -1504,7 +1485,7 @@ class _OwnerManageSection extends StatelessWidget {
         const Text(
           '群主管理',
           style: TextStyle(
-            fontSize: 10.5,
+            fontSize: AppFontSize.meta,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.4,
             height: 1.4,
@@ -1516,9 +1497,9 @@ class _OwnerManageSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadius.card),
-            boxShadow: const <BoxShadow>[
+            boxShadow: <BoxShadow>[
               BoxShadow(
-                color: Color(0x11161D1E),
+                color: AppColors.ink.withAlpha(17),
                 blurRadius: 28,
                 offset: Offset(0, 12),
               ),
@@ -1536,7 +1517,7 @@ class _OwnerManageSection extends StatelessWidget {
                 showChevron: true,
                 onTap: onEdit,
               ),
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+              const Divider(height: 1, thickness: 1, color: AppColors.border),
               _ManageSwitchRow(
                 key: GroupProfilePanel.allowInvitesSwitchKey,
                 icon: Icons.group_add_outlined,
@@ -1546,7 +1527,7 @@ class _OwnerManageSection extends StatelessWidget {
                 reducedMotion: reducedMotion,
                 onChanged: onAllowMemberInvitesChanged,
               ),
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF0ECE5)),
+              const Divider(height: 1, thickness: 1, color: AppColors.border),
               _ManageActionRow(
                 key: GroupProfilePanel.disbandButtonKey,
                 icon: Icons.delete_outline_rounded,
@@ -1592,7 +1573,7 @@ class _ManageActionRow extends StatelessWidget {
       onTap: onTap,
       hoverColor: destructive
           ? AppColors.dangerSurface.withValues(alpha: 0.45)
-          : const Color(0xFFFBFAF7),
+          : AppColors.paper,
       builder: (BuildContext context, bool hovered) {
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 58),
@@ -1606,15 +1587,13 @@ class _ManageActionRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: destructive
                         ? AppColors.dangerSurface
-                        : const Color(0xFFF4F1EA),
+                        : AppColors.paper,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     icon,
                     size: 16,
-                    color: destructive
-                        ? AppColors.danger
-                        : const Color(0xFF6C7673),
+                    color: destructive ? AppColors.danger : AppColors.inkMuted,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1626,7 +1605,7 @@ class _ManageActionRow extends StatelessWidget {
                       Text(
                         label,
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: AppFontSize.body,
                           fontWeight: FontWeight.w500,
                           height: 1.35,
                           color: destructive ? AppColors.danger : AppColors.ink,
@@ -1636,9 +1615,9 @@ class _ManageActionRow extends StatelessWidget {
                       Text(
                         subtitle,
                         style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: AppFontSize.secondary,
                           height: 1.45,
-                          color: Color(0xFF66716E),
+                          color: AppColors.inkMuted,
                         ),
                       ),
                     ],
@@ -1649,7 +1628,7 @@ class _ManageActionRow extends StatelessWidget {
                   _SlidingChevron(
                     hovered: hovered,
                     reducedMotion: reducedMotion,
-                    color: const Color(0xFF7E8783),
+                    color: AppColors.inkMuted,
                     size: 16,
                   ),
                 ],
@@ -1690,7 +1669,7 @@ class _ManageSwitchRow extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onChanged == null ? null : () => onChanged!(!value),
-          hoverColor: const Color(0xFFFBFAF7),
+          hoverColor: AppColors.paper,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 58),
             child: Padding(
@@ -1701,10 +1680,10 @@ class _ManageSwitchRow extends StatelessWidget {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF4F1EA),
+                      color: AppColors.paper,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(icon, size: 16, color: const Color(0xFF6C7673)),
+                    child: Icon(icon, size: 16, color: AppColors.inkMuted),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1715,7 +1694,7 @@ class _ManageSwitchRow extends StatelessWidget {
                         Text(
                           label,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: AppFontSize.body,
                             fontWeight: FontWeight.w500,
                             height: 1.35,
                             color: AppColors.ink,
@@ -1725,9 +1704,9 @@ class _ManageSwitchRow extends StatelessWidget {
                         Text(
                           subtitle,
                           style: const TextStyle(
-                            fontSize: 11.5,
+                            fontSize: AppFontSize.secondary,
                             height: 1.45,
-                            color: Color(0xFF66716E),
+                            color: AppColors.inkMuted,
                           ),
                         ),
                       ],
@@ -1772,9 +1751,9 @@ class _SpringPillSwitch extends StatelessWidget {
         height: 28,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: value ? AppColors.accent : const Color(0xFFD8D4CC),
+          color: value ? AppColors.accent : AppColors.border,
           borderRadius: BorderRadius.circular(999),
-          border: value ? null : Border.all(color: const Color(0xFF9A9488)),
+          border: value ? null : Border.all(color: AppColors.controlOutline),
         ),
         child: AnimatedAlign(
           duration: duration,
@@ -1785,12 +1764,12 @@ class _SpringPillSwitch extends StatelessWidget {
           child: Container(
             width: 22,
             height: 22,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppColors.surface,
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: Color(0x3D161D1E),
+                  color: AppColors.ink.withAlpha(61),
                   blurRadius: 3,
                   offset: Offset(0, 1),
                 ),
@@ -1831,7 +1810,7 @@ class _LeaveGroupButton extends StatelessWidget {
                   child: Text(
                     '退出群聊',
                     style: TextStyle(
-                      fontSize: 14.5,
+                      fontSize: AppFontSize.body,
                       fontWeight: FontWeight.w600,
                       color: AppColors.danger,
                     ),
@@ -1869,7 +1848,7 @@ class _RoleFootnote extends StatelessWidget {
           child: Icon(
             Icons.lock_outline_rounded,
             size: 14,
-            color: Color(0xFF66716E),
+            color: AppColors.inkMuted,
           ),
         ),
         const SizedBox(width: 7),
@@ -1877,9 +1856,9 @@ class _RoleFootnote extends StatelessWidget {
           child: Text(
             text,
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: AppFontSize.secondary,
               height: 1.55,
-              color: Color(0xFF66716E),
+              color: AppColors.inkMuted,
             ),
           ),
         ),

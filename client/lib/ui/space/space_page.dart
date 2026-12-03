@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/space_models.dart';
 import '../../services/profile_service.dart';
@@ -441,7 +443,9 @@ class _SpacePageState extends State<SpacePage> {
     }
     if (_space.posts.isEmpty) {
       return switch (_space.phase) {
-        SpacePhase.loading => const Center(child: CircularProgressIndicator()),
+        SpacePhase.loading => const Center(
+          child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+        ),
         SpacePhase.error => SpaceStateView(
           key: SpacePage.retryKey,
           icon: _space.offline
@@ -490,7 +494,7 @@ class _SpacePageState extends State<SpacePage> {
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: AppBusyIndicator(),
                       )
                     : const Text('加载更多说说'),
               ),

@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
@@ -685,7 +687,9 @@ class _UsersListViewState extends State<UsersListView> {
     required bool compact,
   }) {
     if (_loading && _users.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
+      );
     }
     if (_error != null && _users.isEmpty) {
       return _directoryStatus(<Widget>[

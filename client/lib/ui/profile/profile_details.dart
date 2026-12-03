@@ -101,7 +101,7 @@ Future<void> openPersonProfile(
   dialogReverseTransitionDuration: AppMotion.dialogExit,
   dialogBarrierColor:
       resolveProfilePanelMode(context) == ProfilePanelMode.desktop
-      ? const Color(0x3D161D1E)
+      ? AppColors.ink.withAlpha(61)
       : Colors.transparent,
   desktopPreferredSize: const Size(440, 620),
   builder: (_) => PersonProfilePanel(
@@ -337,9 +337,9 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
               decoration: BoxDecoration(
                 color: AppColors.surface,
                 borderRadius: BorderRadius.circular(AppRadius.card),
-                boxShadow: const <BoxShadow>[
+                boxShadow: <BoxShadow>[
                   BoxShadow(
-                    color: Color(0x26161D1E),
+                    color: AppColors.ink.withAlpha(38),
                     blurRadius: 30,
                     offset: Offset(0, 14),
                   ),
@@ -612,6 +612,7 @@ class _CoverCloseButtonState extends State<_CoverCloseButton> {
   @override
   Widget build(BuildContext context) {
     final bool isDesktop = widget.mode == ProfilePanelMode.desktop;
+    // C-01 / G-05: Preserve the close control contrast over the DEA-514 cover.
     final Color baseColor = isDesktop
         ? const Color(0x4D101A2A)
         : const Color(0x42101A2A);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/ui/space/space_compose_page.dart';
@@ -36,6 +38,33 @@ void main() {
     expect(find.byKey(const Key('space-post-post-1')), findsOneWidget);
     expect(find.byKey(const Key('space-post-post-2')), findsOneWidget);
     expect(find.text('浏览 12'), findsOneWidget);
+  });
+
+  testWidgets('feed replaces the in-flight spinner when motion is reduced', (
+    WidgetTester tester,
+  ) async {
+    final Completer<void> gate = Completer<void>();
+    final FakeSpaceGateway gateway =
+        gatewayWith([spacePost(postId: 'after-loading', text: '已加载')])
+          ..holdListPosts = true
+          ..listPostsGate = gate;
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpSpacePage(tester, gateway: gateway, settle: false);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+    expect(find.bySemanticsLabel('正在加载'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.hourglass_top_rounded), findsNothing);
+    expect(find.text('已加载'), findsOneWidget);
   });
 
   testWidgets('empty, offline and old-server states are distinct', (

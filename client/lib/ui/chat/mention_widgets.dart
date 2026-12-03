@@ -3,6 +3,8 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
@@ -10,10 +12,6 @@ import '../../models/mention_models.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/profile_service.dart';
 import 'user_identity_row.dart';
-
-const Color _mentionBannerBorder = Color(0xFFC7DEDA);
-const Color _mixedBannerDivider = Color(0xFFDDD4C4);
-const Color _matchHighlightFill = Color(0xFFCDE4DE);
 
 /// L1 single-line unread alert banner for conversation list rows.
 ///
@@ -69,7 +67,7 @@ class ConversationAlertNote extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surface.withValues(alpha: 0.94),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: _mentionBannerBorder),
+          border: Border.all(color: AppColors.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -87,7 +85,7 @@ class ConversationAlertNote extends StatelessWidget {
               fontSize: fontSize,
             ),
             const SizedBox(width: 5),
-            Container(width: 1, height: 10, color: _mixedBannerDivider),
+            Container(width: 1, height: 10, color: AppColors.border),
             const SizedBox(width: 5),
             _AlertCircleGlyph(
               icon: Icons.reply_rounded,
@@ -111,7 +109,7 @@ class ConversationAlertNote extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surface.withValues(alpha: 0.94),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: _mentionBannerBorder),
+          border: Border.all(color: AppColors.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -306,7 +304,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
                 key: buttonKey,
                 color: AppColors.surface.withValues(alpha: 0.96),
                 shape: const CircleBorder(
-                  side: BorderSide(color: _mentionBannerBorder),
+                  side: BorderSide(color: AppColors.border),
                 ),
                 elevation: 4,
                 shadowColor: AppColors.accentNight.withValues(alpha: 0.22),
@@ -321,8 +319,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
                           ? const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
+                              child: AppBusyIndicator(
                                 color: AppColors.accentDeep,
                               ),
                             )
@@ -372,7 +369,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
                       '$count',
                       style: const TextStyle(
                         color: AppColors.surface,
-                        fontSize: 9.5,
+                        fontSize: AppFontSize.badge,
                         fontWeight: FontWeight.w800,
                         height: 1,
                       ),
@@ -396,7 +393,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
           color: AppColors.surface.withValues(alpha: 0.96),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(999),
-            side: const BorderSide(color: _mentionBannerBorder),
+            side: const BorderSide(color: AppColors.border),
           ),
           elevation: 5,
           shadowColor: AppColors.accentNight.withValues(alpha: 0.20),
@@ -422,8 +419,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
                           ? const SizedBox(
                               width: 13,
                               height: 13,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
+                              child: AppBusyIndicator(
                                 color: AppColors.accentDeep,
                               ),
                             )
@@ -461,7 +457,7 @@ class FloatingAlertJumpButton extends StatelessWidget {
                         '$count',
                         style: const TextStyle(
                           color: AppColors.surface,
-                          fontSize: 10.5,
+                          fontSize: AppFontSize.badge,
                           fontWeight: FontWeight.w800,
                           height: 1,
                         ),
@@ -583,7 +579,7 @@ class _MentionMemberPickerOverlayState
                           const Text(
                             '群成员',
                             style: TextStyle(
-                              fontSize: 12.5,
+                              fontSize: AppFontSize.secondary,
                               fontWeight: FontWeight.w800,
                               color: AppColors.ink,
                             ),
@@ -594,7 +590,7 @@ class _MentionMemberPickerOverlayState
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 10.5,
+                              fontSize: AppFontSize.meta,
                               color: AppColors.inkMuted,
                               fontWeight: FontWeight.w500,
                             ),
@@ -605,7 +601,7 @@ class _MentionMemberPickerOverlayState
                     Text(
                       '${widget.candidates.length} / ${widget.totalGroupMemberCount}',
                       style: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: AppFontSize.meta,
                         color: AppColors.inkMuted,
                         fontWeight: FontWeight.w600,
                       ),
@@ -645,8 +641,8 @@ class _MentionMemberPickerOverlayState
               Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                 decoration: const BoxDecoration(
-                  color: Color(0xFFFCFAF6),
-                  border: Border(top: BorderSide(color: Color(0xFFF0EBE3))),
+                  color: AppColors.paper,
+                  border: Border(top: BorderSide(color: AppColors.border)),
                 ),
                 child: Row(
                   children: const <Widget>[
@@ -823,7 +819,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                   height: 4,
                   margin: const EdgeInsets.only(top: 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFDCD6CA),
+                    color: AppColors.border,
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
@@ -847,7 +843,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                           Text(
                             '当前群 · $totalCount 人',
                             style: const TextStyle(
-                              fontSize: 10.5,
+                              fontSize: AppFontSize.meta,
                               color: AppColors.inkMuted,
                             ),
                           ),
@@ -873,7 +869,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                     prefixIcon: const Icon(Icons.search_rounded, size: 18),
                     isDense: true,
                     filled: true,
-                    fillColor: const Color(0xFFFBFAF7),
+                    fillColor: AppColors.paper,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 10,
@@ -894,7 +890,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                 child: Text(
                   '匹配 ${_filtered.length} 人 · 当前群 $totalCount 人',
                   style: const TextStyle(
-                    fontSize: 10.5,
+                    fontSize: AppFontSize.meta,
                     color: AppColors.inkMuted,
                   ),
                 ),
@@ -925,7 +921,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
               Container(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
                 decoration: const BoxDecoration(
-                  border: Border(top: BorderSide(color: Color(0xFFF0EBE3))),
+                  border: Border(top: BorderSide(color: AppColors.border)),
                 ),
                 child: const Text(
                   '点选成员返回输入框 · 草稿不会丢',
@@ -1032,7 +1028,7 @@ class _MentionCandidateTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: AppFontSize.meta,
                         color: AppColors.inkMuted,
                       ),
                     ),
@@ -1047,7 +1043,7 @@ class _MentionCandidateTile extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: AppColors.surface.withValues(alpha: 0.9),
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: _mentionBannerBorder),
+                    border: Border.all(color: AppColors.border),
                   ),
                   child: const Icon(
                     Icons.keyboard_return_rounded,
@@ -1073,7 +1069,7 @@ class _HighlightedUsername extends StatelessWidget {
   Widget build(BuildContext context) {
     final String needle = query.trim().toLowerCase();
     const TextStyle baseStyle = TextStyle(
-      fontSize: 13.5,
+      fontSize: AppFontSize.body,
       fontWeight: FontWeight.w700,
       color: AppColors.ink,
     );
@@ -1125,7 +1121,7 @@ class _HighlightedUsername extends StatelessWidget {
           text: ch,
           style: hitRunes.contains(i)
               ? baseStyle.copyWith(
-                  backgroundColor: _matchHighlightFill,
+                  backgroundColor: AppColors.accentSoft,
                   color: AppColors.accentNight,
                   fontWeight: FontWeight.w800,
                 )
@@ -1156,7 +1152,7 @@ class _MentionPickerEmpty extends StatelessWidget {
             height: 34,
             alignment: Alignment.center,
             decoration: const BoxDecoration(
-              color: Color(0xFFF1EDE6),
+              color: AppColors.paper,
               shape: BoxShape.circle,
             ),
             child: const Text(
@@ -1164,7 +1160,7 @@ class _MentionPickerEmpty extends StatelessWidget {
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF8B8577),
+                color: AppColors.inkMuted,
               ),
             ),
           ),
@@ -1181,7 +1177,10 @@ class _MentionPickerEmpty extends StatelessWidget {
           const Text(
             '只检索当前群成员；不会提醒群外用户。',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 10.5, color: AppColors.inkMuted),
+            style: TextStyle(
+              fontSize: AppFontSize.meta,
+              color: AppColors.inkMuted,
+            ),
           ),
         ],
       ),

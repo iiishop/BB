@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/app_status.dart';
+
 import '../../app.dart';
 import 'space_follow_store.dart';
 
@@ -35,11 +37,7 @@ class SpaceFollowButton extends StatelessWidget {
         width: feedStyle ? 72 : (compact ? 56 : 96),
         height: 32,
         child: const Center(
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          child: SizedBox(width: 16, height: 16, child: AppBusyIndicator()),
         ),
       );
     }
@@ -96,7 +94,7 @@ class SpaceFollowButton extends StatelessWidget {
           foregroundColor: AppColors.inkMuted,
         ),
         icon: const Icon(Icons.check_rounded, size: 16),
-        label: const Text('已关注', style: TextStyle(fontSize: 12.5)),
+        label: const Text('已关注', style: TextStyle(fontSize: AppFontSize.meta)),
       );
     }
     return TextButton.icon(
@@ -106,7 +104,7 @@ class SpaceFollowButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       ),
       icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
-      label: const Text('关注', style: TextStyle(fontSize: 12.5)),
+      label: const Text('关注', style: TextStyle(fontSize: AppFontSize.meta)),
     );
   }
 }

@@ -519,7 +519,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
         tooltip: '返回',
         icon: const Icon(Icons.arrow_back_rounded),
         style: IconButton.styleFrom(
-          backgroundColor: const Color(0x66101620),
+          backgroundColor: AppColors.ink.withAlpha(102),
           foregroundColor: Colors.white,
           minimumSize: const Size.square(44),
           shape: RoundedRectangleBorder(
