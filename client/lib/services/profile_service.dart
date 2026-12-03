@@ -210,9 +210,11 @@ class ProfileService implements ProfileGateway {
     AuthIdentity? captured,
     bool thumb = false,
   }) async {
+    captured ??= auth.session.identity;
     final String target = _account(account, captured);
     final String token = _token(captured);
-    CachedAvatar? cached = await cache.read(target, thumb: thumb);
+    final CachedAvatar? cached = await cache.read(target, thumb: thumb);
+    _ensureCurrent(captured);
     AvatarFetch fetched = await api.fetchAvatar(
       token: token,
       account: target,
@@ -478,6 +480,7 @@ class ProfileService implements ProfileGateway {
 
   @override
   Future<AvatarInfo> removeAvatar({AuthIdentity? captured}) async {
+    captured ??= auth.session.identity;
     final String account = _account(null, captured);
     final AvatarInfo info = await api.deleteAvatar(token: _token(captured));
     _ensureCurrent(captured);
@@ -486,6 +489,7 @@ class ProfileService implements ProfileGateway {
   }
 
   Future<AvatarInfo> _upload(Uint8List bytes, AuthIdentity? captured) async {
+    captured ??= auth.session.identity;
     final String account = _account(null, captured);
     validateAvatarBytes(bytes, sourceField: 'body');
     final AvatarInfo info = await api.uploadAvatar(

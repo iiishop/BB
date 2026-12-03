@@ -1,254 +1,270 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-
-import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'conversation_access.dart';
+import 'private_cache_scope.dart';
 
-/// Byte-level cache for image bytes that must survive a restart.
-///
-/// [SpaceImageLoader] keeps bytes in memory so re-reading one picture during a
-/// session is free, but that map dies with the process — reopening a picture
-/// after leaving the viewer or restarting the app downloaded the original
-/// again. This layer sits behind it: disk first, network only on a miss. Chat
-/// originals share it under their own key prefix.
-///
-/// Entries are keyed by `<variant>|<id>` (Space) or `chat-<variant>|<mediaId>`
-/// (chat). Both ids are server-assigned and immutable, so no version component
-/// is needed. Exactly one `|` per key: the file name swaps it for `_` and the
-/// reverse parse splits on the first `_`.
+/// Shared LRU across Space and chat. Each record stores its exact key so a cold
+/// start can reconstruct the index without interpreting filenames as IDs.
 class MediaDiskCache {
-  MediaDiskCache({this.maxBytes = 256 * 1024 * 1024, this.directory});
+  MediaDiskCache({
+    this.maxBytes = 256 * 1024 * 1024,
+    this.directory,
+    this.legacyRoot,
+  });
 
-  /// Soft ceiling. Oldest entries are evicted once a write crosses it.
+  final Future<Directory?> Function()? legacyRoot;
+
   final int maxBytes;
-
-  /// Optional explicit directory (used by tests instead of `path_provider`).
   final Directory? directory;
-
   Directory? _dir;
-
-  /// Set once initialisation can never succeed: no platform implementation
-  /// (widget tests) or a directory that could not be created. A flag rather
-  /// than a cached future on purpose — a completed future is bound to the zone
-  /// that created it, and a process-wide cache is first touched in one widget
-  /// test and read in the next, where awaiting that future never completes and
-  /// hangs `pumpAndSettle`.
-  bool _unavailable = false;
+  Future<void>? _tail;
   int _bytes = 0;
-
-  /// Key to byte size, for eviction. File length is the authority on restart.
   final Map<String, int> _sizes = <String, int>{};
 
-  /// LRU order, oldest first.
-  final List<String> _order = <String>[];
+  static final RegExp _scopeTag = RegExp(r'^[a-f0-9]{64}$');
+  static final RegExp _scopedKey = RegExp(r'^[a-f0-9]{64}\|');
 
-  Future<void> _ensureReady() async {
-    if (_dir != null || _unavailable) {
-      return;
+  Future<T> _ordered<T>(Future<T> Function() action) async {
+    final Future<void>? previous = _tail;
+    final release = Completer<void>();
+    _tail = release.future;
+    try {
+      if (previous != null) await previous;
+      return await action();
+    } finally {
+      if (identical(_tail, release.future)) _tail = null;
+      release.complete();
     }
-    await _prepare();
   }
 
   Future<void> _prepare() async {
-    // Widget tests run without a path_provider implementation; asking for the
-    // cache directory there never completes and hangs pumpAndSettle. The loader
-    // then just works from memory, which is what those tests exercise anyway.
-    if (directory == null && Platform.environment.containsKey('FLUTTER_TEST')) {
-      _unavailable = true;
-      return;
-    }
-    try {
-      final Directory dir =
-          directory ??
-          Directory(
-            '${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}space-media',
-          );
-      if (!dir.existsSync()) {
-        dir.createSync(recursive: true);
+    if (_dir != null) return;
+    final root = directory;
+    if (root == null) return;
+    final dir = Directory.fromUri(root.uri.resolve('private-v1/'));
+    if (await dir.exists()) {
+      final records = <({String key, FileStat stat})>[];
+      await for (final partition in dir.list(followLinks: false)) {
+        if (partition is! Directory) continue;
+        final tag = partition.uri.pathSegments
+            .where((part) => part.isNotEmpty)
+            .last;
+        if (!_scopeTag.hasMatch(tag)) continue;
+        await for (final entity in partition.list(followLinks: false)) {
+          if (entity is! File || !entity.path.endsWith('.bin')) continue;
+          final record = _readHeader(entity);
+          if (record != null && record.key.startsWith('$tag|')) {
+            records.add(record);
+          }
+        }
       }
-      _dir = dir;
-      // Index what a previous run left behind, newest last so eviction walks
-      // from the least recently written entry.
-      final List<File> files =
-          dir
-              .listSync()
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.bin'))
-              .toList()
-            ..sort(
-              (File a, File b) =>
-                  a.statSync().modified.compareTo(b.statSync().modified),
-            );
-      for (final File file in files) {
-        final String key = _keyOf(file);
-        final int size = file.statSync().size;
-        _sizes[key] = size;
-        _order.add(key);
-        _bytes += size;
+      records.sort((a, b) => a.stat.modified.compareTo(b.stat.modified));
+      for (final record in records) {
+        _touch(record.key, record.stat.size);
       }
-      _evict();
-    } catch (error) {
-      // A cache that cannot initialise is not an error the user should see;
-      // the loader simply falls back to the network.
-      debugPrint('[media-cache] 初始化失败：$error');
-      _dir = null;
-      _unavailable = true;
     }
+    _dir = dir;
+    await _evict();
   }
 
-  File? _file(String key) {
-    final Directory? dir = _dir;
-    if (dir == null) {
-      return null;
-    }
-    return File('${dir.path}${Platform.pathSeparator}${_nameOf(key)}.bin');
-  }
-
-  String _nameOf(String key) => key.replaceAll('|', '_');
-
-  String _keyOf(File file) {
-    final String name = file.uri.pathSegments.last;
-    final String stem = name.substring(0, name.length - 4);
-    final int split = stem.indexOf('_');
-    if (split <= 0) {
-      return stem;
-    }
-    return '${stem.substring(0, split)}|${stem.substring(split + 1)}';
-  }
-
-  /// Cached bytes for [key], or null when nothing is on disk.
-  Future<Uint8List?> read(String key) async {
-    await _ensureReady();
-    final File? file = _file(key);
-    if (file == null || !file.existsSync()) {
-      return null;
-    }
+  ({String key, FileStat stat})? _readHeader(File file) {
     try {
-      final Uint8List bytes = await file.readAsBytes();
-      _touch(key, bytes.length);
-      return bytes;
-    } catch (error) {
-      debugPrint('[media-cache] 读取失败 $key：$error');
+      final handle = file.openSync();
+      try {
+        final lengthBytes = handle.readSync(4);
+        if (lengthBytes.length != 4) return null;
+        final length = ByteData.sublistView(lengthBytes).getUint32(0);
+        final stat = file.statSync();
+        if (length == 0 || length > stat.size - 4) return null;
+        final key = utf8.decode(handle.readSync(length));
+        if (!_scopedKey.hasMatch(key) ||
+            file.uri.pathSegments.last != '${cachePathToken(key)}.bin') {
+          return null;
+        }
+        return (key: key, stat: stat);
+      } finally {
+        handle.closeSync();
+      }
+    } on IOException {
+      return null;
+    } on FormatException {
       return null;
     }
   }
 
-  /// Stores [bytes] for [key]. Failures are swallowed: a full disk must not
-  /// break viewing.
-  Future<void> write(String key, Uint8List bytes) async {
-    await _ensureReady();
-    final File? file = _file(key);
-    if (file == null) {
-      return;
-    }
-    try {
-      await file.writeAsBytes(bytes, flush: false);
-      _touch(key, bytes.length);
-      _evict();
-    } catch (error) {
-      debugPrint('[media-cache] 写入失败 $key：$error');
-    }
-  }
+  File _file(String key) => File.fromUri(
+    _dir!.uri.resolve('${key.substring(0, 64)}/${cachePathToken(key)}.bin'),
+  );
 
-  /// Deletes a single cached entry from memory and disk.
-  Future<void> delete(String key) async {
-    await _ensureReady();
-    final int? size = _sizes.remove(key);
-    if (size != null) {
-      _bytes -= size;
-      _order.remove(key);
-    }
-    final File? file = _file(key);
-    try {
-      if (file != null && file.existsSync()) {
-        file.deleteSync();
+  Future<Uint8List?> read(MediaCacheKey media) async {
+    final key = media.storageKey;
+    return _ordered(() async {
+      try {
+        await _prepare();
+        if (_dir == null) return null;
+        final file = _file(key);
+        if (!await file.exists()) {
+          _forget(key);
+          return null;
+        }
+        final data = await file.readAsBytes();
+        if (data.length < 4) return null;
+        final length = ByteData.sublistView(data).getUint32(0);
+        if (length > data.length - 4 ||
+            utf8.decode(data.sublist(4, 4 + length)) != key) {
+          return null;
+        }
+        _touch(key, data.length);
+        try {
+          await file.setLastModified(DateTime.now());
+        } on IOException {
+          // Preserve the in-process LRU on a read-only filesystem.
+        }
+        return Uint8List.sublistView(data, 4 + length);
+      } on IOException {
+        return null;
+      } on FormatException {
+        return null;
       }
-    } catch (error) {
-      debugPrint('[media-cache] 删除失败 $key：$error');
-    }
+    });
   }
 
-  /// Deletes every cached entry whose key matches [predicate] (used on group
-  /// revocation or identity clear).
-  Future<int> deleteWhere(bool Function(String key) predicate) async {
-    await _ensureReady();
-    final List<String> targets = _sizes.keys.where(predicate).toList();
-    for (final String key in targets) {
-      await delete(key);
-    }
-    return targets.length;
+  Future<void> write(MediaCacheKey media, Uint8List bytes) async {
+    final key = media.storageKey;
+    await _ordered(() async {
+      File? temporary;
+      try {
+        await _prepare();
+        final dir = _dir;
+        if (dir == null) return;
+        final file = _file(key);
+        await file.parent.create(recursive: true);
+        final nonce = Random.secure().nextInt(1 << 32);
+        temporary = File('${file.path}.$pid.$nonce.tmp');
+        final name = utf8.encode(key);
+        final length = ByteData(4)..setUint32(0, name.length);
+        final record = BytesBuilder(copy: false)
+          ..add(length.buffer.asUint8List())
+          ..add(name)
+          ..add(bytes);
+        final size = record.length;
+        await temporary.writeAsBytes(record.takeBytes());
+        await temporary.rename(file.path);
+        _touch(key, size);
+        await _evict();
+      } on IOException catch (error) {
+        stderr.writeln('[media-cache] 写入失败：${error.runtimeType}');
+      } finally {
+        if (temporary != null) {
+          try {
+            if (await temporary.exists()) await temporary.delete();
+          } on IOException {
+            // The index only admits complete .bin records.
+          }
+        }
+      }
+    });
   }
+
+  Future<void> delete(MediaCacheKey media) async {
+    final key = media.storageKey;
+    await _ordered(() async {
+      await _prepare();
+      await _delete(key);
+    });
+  }
+
+  Future<void> clearCategories(
+    PrivateCacheScope scope,
+    Set<String> categories,
+  ) => _ordered(() async {
+    await _prepare();
+    final prefixes = categories.map(
+      (category) => scope.key(category, '').storageKey,
+    );
+    final targets = _sizes.keys
+        .where((key) => prefixes.any(key.startsWith))
+        .toList();
+    for (final key in targets) {
+      await _delete(key);
+    }
+  });
+
+  Future<void> clearScope(PrivateCacheScope? scope) => _ordered(() async {
+    await _prepare();
+    final root = directory;
+    if (scope != null && root != null) {
+      final partition = scope.directory(root);
+      if (await FileSystemEntity.type(partition.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await partition.delete(recursive: true);
+      }
+      for (final key
+          in _sizes.keys
+              .where((key) => key.startsWith('${scope.tag}|'))
+              .toList()) {
+        _forget(key);
+      }
+    }
+    for (final root in [directory, await legacyRoot?.call()]) {
+      if (root == null || !await root.exists()) continue;
+      await for (final entry in root.list(followLinks: false)) {
+        if (entry is File && entry.path.endsWith('.bin')) await entry.delete();
+      }
+    }
+  });
+
+  Future<void> _delete(String key) async {
+    if (_dir == null) return;
+    final file = _file(key);
+    if (await file.exists()) await file.delete();
+    _forget(key);
+  }
+
+  void _forget(String key) => _bytes -= _sizes.remove(key) ?? 0;
 
   void _touch(String key, int size) {
-    final int? previous = _sizes[key];
-    if (previous != null) {
-      _bytes -= previous;
-      _order.remove(key);
-    }
+    _forget(key);
     _sizes[key] = size;
-    _order.add(key);
     _bytes += size;
   }
 
-  void _evict() {
-    while (_bytes > maxBytes && _order.isNotEmpty) {
-      final String oldest = _order.removeAt(0);
-      final int? size = _sizes.remove(oldest);
-      if (size != null) {
-        _bytes -= size;
-      }
-      final File? file = _file(oldest);
+  Future<void> _evict() async {
+    while (_bytes > maxBytes && _sizes.isNotEmpty) {
+      final oldest = _sizes.keys.first;
       try {
-        if (file != null && file.existsSync()) {
-          file.deleteSync();
-        }
-      } catch (_) {
-        // Locked file: drop it from the index and move on.
+        await _delete(oldest);
+      } on FileSystemException {
+        _forget(oldest);
       }
     }
   }
 
-  /// Current footprint, for diagnostics.
   int get byteCount => _bytes;
-
-  /// Entry count, for diagnostics.
   int get entryCount => _sizes.length;
 }
 
-MediaDiskCache? _shared;
+String chatOriginalCategory(String conversationId) =>
+    'chat-original:$conversationId';
 
-/// The one cache instance for this process.
-///
-/// Two instances would index the same directory independently: each would count
-/// and evict without seeing the other's files, so the ceiling would drift and
-/// one surface could delete an entry the other is about to read.
-MediaDiskCache sharedMediaDiskCache() => _shared ??= MediaDiskCache();
-
-/// Registers a [MediaDiskCache] purger on [access] so any group revocation
-/// deletes `chat-original-<scopeTag>|*` entries for `(server, account,
-/// conversationId)` even when no viewer is currently open.
+/// Revocation removes a whole conversation, including files from earlier runs.
 ConversationCachePurger registerDiskCachePurger({
   required ConversationAccessController access,
   required MediaDiskCache disk,
   required Uri serverUri,
 }) {
-  final String server = serverUri.toString();
   Future<void> purger(
     String account,
     String conversationId,
-    Set<String> mediaIds,
+    Set<String> _,
   ) async {
-    final String tag = ConversationAccessController.diskScopeTag(
-      server: server,
-      account: account,
-      conversationId: conversationId,
-    );
-    final String prefix = 'chat-original-$tag|';
-    await disk.deleteWhere((String key) => key.startsWith(prefix));
-    for (final String mediaId in mediaIds) {
-      await disk.delete('$prefix$mediaId');
-    }
+    final scope = PrivateCacheScope.of(serverUri, account);
+    if (scope == null) return;
+    await disk.clearCategories(scope, {chatOriginalCategory(conversationId)});
   }
 
   access.registerPurger(purger);

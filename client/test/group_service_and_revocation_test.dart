@@ -9,6 +9,7 @@ import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/models/group_models.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
@@ -535,11 +536,13 @@ void main() {
   });
 
   test('GroupService covers all 13 REMOTE calls, validation, and group/user avatar isolation', () async {
-    final AvatarCache userAvatarCache = AvatarCache(
+    final AvatarCache userAvatarCache = AvatarCache.onDisk(
       directory: Directory('${tempDir.path}/user-avatars'),
+      scope: () => PrivateCacheScope.of(server.baseUri, '10000001'),
     );
-    final AvatarCache groupAvatarCache = AvatarCache(
+    final AvatarCache groupAvatarCache = AvatarCache.onDisk(
       directory: Directory('${tempDir.path}/group-avatars'),
+      scope: () => PrivateCacheScope.of(server.baseUri, '10000001'),
     );
     // Same numeric 8-digit ID '10000001' for user & group must never collide.
     await userAvatarCache.write(
@@ -776,13 +779,13 @@ void main() {
     addTearDown(source2.dispose);
 
     // Distinct scoped disk keys even when the same mediaId is referenced.
-    expect(source1.diskKey, isNot(equals(source2.diskKey)));
+    expect(source1.diskKey!, isNot(equals(source2.diskKey!)));
 
     // Persist originals for both group1 and group2 on real disk.
-    await disk.write(source1.diskKey, _samplePng);
-    await disk.write(source2.diskKey, _samplePng);
-    expect(await disk.read(source1.diskKey), _samplePng);
-    expect(await disk.read(source2.diskKey), _samplePng);
+    await disk.write(source1.diskKey!, _samplePng);
+    await disk.write(source2.diskKey!, _samplePng);
+    expect(await disk.read(source1.diskKey!), _samplePng);
+    expect(await disk.read(source2.diskKey!), _samplePng);
 
     // Simulate restart re-indexing: a fresh MediaDiskCache recovers both keys
     // and only deletes group1's file when group1 is revoked.
@@ -794,7 +797,7 @@ void main() {
       disk: restartedDisk,
       serverUri: server.baseUri,
     );
-    expect(await restartedDisk.read(source1.diskKey), _samplePng);
+    expect(await restartedDisk.read(source1.diskKey!), _samplePng);
 
     final PhotoPageController page = PhotoPageController(source: source1);
     addTearDown(page.dispose);
@@ -819,8 +822,8 @@ void main() {
     expect(page.phase, PhotoPhase.failed);
     expect(page.bytes, isNull);
     expect(source2.invalidated, isFalse);
-    expect(await restartedDisk.read(source1.diskKey), isNull);
-    expect(await restartedDisk.read(source2.diskKey), _samplePng);
+    expect(await restartedDisk.read(source1.diskKey!), isNull);
+    expect(await restartedDisk.read(source2.diskKey!), _samplePng);
 
     // Subsequent HTTP request to revoked stream fails (closed or 403).
     final HttpClient http = HttpClient();
@@ -865,8 +868,10 @@ void main() {
     final GroupService groups = GroupService(
       api: groupApi,
       session: session,
-      avatarCache: AvatarCache(
+      avatarCache: AvatarCache.onDisk(
         directory: Directory('${tempDir.path}/group-avatars-profile'),
+        scope: () =>
+            PrivateCacheScope.of(server.baseUri, session.identity?.account),
       ),
       access: access,
     );
@@ -977,8 +982,10 @@ void main() {
     final GroupService groups = GroupService(
       api: groupApi,
       session: session,
-      avatarCache: AvatarCache(
+      avatarCache: AvatarCache.onDisk(
         directory: Directory('${tempDir.path}/group-avatars-replay'),
+        scope: () =>
+            PrivateCacheScope.of(server.baseUri, session.identity?.account),
       ),
       access: access,
     );
@@ -1193,7 +1200,11 @@ void main() {
   });
 
   test('GroupService orders profile broadcasts and avatar cache writes while preserving same-version queries and other groups', () async {
-    final AvatarCache cache = AvatarCache(directory: tempDir);
+    final AvatarCache cache = AvatarCache.onDisk(
+      directory: tempDir,
+      scope: () =>
+          PrivateCacheScope.of(server.baseUri, session.identity?.account),
+    );
     final GroupService groups = GroupService(
       api: groupApi,
       session: session,

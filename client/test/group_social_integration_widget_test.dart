@@ -13,6 +13,7 @@ import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
@@ -877,7 +878,11 @@ void main() {
     profile = ProfileService(
       api: ProfileApiClient(baseUri: server.baseUri),
       auth: auth,
-      cache: AvatarCache(directory: Directory('${tempDir.path}/user-avatars')),
+      cache: AvatarCache.onDisk(
+        directory: Directory('${tempDir.path}/user-avatars'),
+        scope: () =>
+            PrivateCacheScope.of(server.baseUri, session.identity?.account),
+      ),
     );
     heartbeat = HeartbeatController(auth: auth);
     final ChatApiClient chatApi = ChatApiClient(
@@ -901,8 +906,10 @@ void main() {
     groups = GroupService(
       api: GroupApiClient(baseUri: server.baseUri, transport: transport),
       session: session,
-      avatarCache: AvatarCache(
+      avatarCache: AvatarCache.onDisk(
         directory: Directory('${tempDir.path}/group-avatars'),
+        scope: () =>
+            PrivateCacheScope.of(server.baseUri, session.identity?.account),
       ),
       access: access,
     );
@@ -1351,9 +1358,12 @@ void main() {
         access: access,
         conversation: groupRef,
       );
-      await tester.runAsync(() => disk.write(photoSource.diskKey, _png));
+      await tester.runAsync(() => disk.write(photoSource.diskKey!, _png));
       photoSource.dispose();
-      expect(await tester.runAsync(() => disk.read(photoSource.diskKey)), _png);
+      expect(
+        await tester.runAsync(() => disk.read(photoSource.diskKey!)),
+        _png,
+      );
 
       // Open MediaViewer inside the widget tree.
       await tester.pumpWidget(
@@ -1378,7 +1388,7 @@ void main() {
       );
       await _settle(tester);
       expect(
-        await tester.runAsync(() => disk.read(photoSource.diskKey)),
+        await tester.runAsync(() => disk.read(photoSource.diskKey!)),
         isNull,
       );
 

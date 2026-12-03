@@ -24,6 +24,7 @@ import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/media_stream_proxy.dart';
 import '../../services/presence_directory.dart';
+import '../../services/private_cache_scope.dart';
 import '../../services/profile_service.dart';
 import '../profile/group_profile_host.dart';
 import '../profile/profile_details.dart';
@@ -2572,12 +2573,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final String operationId =
           'ui-dl-${attachment.mediaId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')}';
-      final DownloadTask started = await widget.chat.downloads.start(
-        operationId: operationId,
+      Future<DownloadTask> start(String id) => widget.chat.downloads.start(
+        operationId: id,
         consumerSession: _consumerSession,
         mediaId: attachment.mediaId,
       );
-      final DownloadTask done = await _waitForDownload(started);
+      DownloadTask done = await _waitForDownload(await start(operationId));
+      final path = done.actualPath;
+      final generation = widget.chat.session.authGeneration;
+      if (done.status == DownloadStatus.succeeded &&
+          path != null &&
+          generation != null &&
+          !await File(path).exists()) {
+        // The original task still records success after its cache is purged.
+        final retryId = cachePathToken('$operationId|$generation');
+        done = await _waitForDownload(await start('ui-dl-$retryId'));
+      }
       if (done.status == DownloadStatus.succeeded) {
         _snack('已下载到 ${done.actualPath}');
       } else {

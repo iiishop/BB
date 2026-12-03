@@ -230,6 +230,7 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
           }
           final SpaceProfileEntry entry = entries[index];
           final SpacePost post = entry.post;
+          widget.images.observePost(post);
           return Padding(
             key: _keyFor(post.postId),
             padding: const EdgeInsets.only(bottom: AppSpacing.md),

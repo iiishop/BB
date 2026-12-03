@@ -9,7 +9,9 @@ import 'package:path_provider/path_provider.dart';
 import '../../app.dart';
 import '../../config/media_policy.dart';
 import '../../models/space_models.dart';
+import '../../services/auth_session.dart';
 import '../../services/media_disk_cache.dart';
+import '../../services/private_cache_scope.dart';
 import '../../services/space_download_log.dart';
 import '../../ui/chat/media_actions.dart';
 import '../../ui/chat/media_save.dart';
@@ -26,143 +28,259 @@ class SpaceImageInvalidated implements Exception {
   const SpaceImageInvalidated();
 }
 
-/// Account/server-scoped image cache for thumbnails and originals.
-///
-/// Bytes come from the shared Space service (`get_image`), so authorization and
-/// deletion checks are re-applied on every fetch. The cache is bounded and is
-/// cleared for a deleted post or on reconnect invalidation. A response that
-/// was already in flight when the image was invalidated is discarded instead
-/// of refilling the cache.
+/// Shares image state across entry points for one authenticated Space viewer.
 class SpaceImageLoader extends ChangeNotifier {
-  SpaceImageLoader(this.gateway, {this.maxEntries = 96, this.disk});
+  factory SpaceImageLoader(
+    SpaceGateway gateway, {
+    int maxEntries = 96,
+    MediaDiskCache? disk,
+  }) {
+    disk ??= gateway is SpaceServiceGateway ? gateway.mediaDisk : null;
+    final session = gateway is SpaceServiceGateway
+        ? gateway.service.session
+        : null;
+    final identity = session?.identity;
+    final scope = PrivateCacheScope.of(
+      gateway.serverUri,
+      session == null ? gateway.account : identity?.account,
+    );
+    final state = disk == null || scope == null
+        ? _SpaceImageState()
+        : _sharedState(disk, '${scope.tag}|${identity?.authGeneration ?? ''}');
+    return SpaceImageLoader._(
+      gateway,
+      maxEntries,
+      disk,
+      scope,
+      session,
+      identity,
+      state,
+    );
+  }
+
+  SpaceImageLoader._(
+    this.gateway,
+    this.maxEntries,
+    this.disk,
+    this._scope,
+    this._session,
+    this._identity,
+    this._state,
+  ) {
+    _listener = WeakReference(this);
+    _state.loaders.removeWhere((ref) => ref.target == null);
+    _state.loaders.add(_listener);
+  }
+
+  static final _states =
+      Expando<Map<String, WeakReference<_SpaceImageState>>>();
+
+  static _SpaceImageState _sharedState(MediaDiskCache disk, String key) {
+    final states = _states[disk] ??= {};
+    states.removeWhere((_, ref) => ref.target == null);
+    final existing = states[key]?.target;
+    if (existing != null) return existing;
+    final state = _SpaceImageState();
+    states[key] = WeakReference(state);
+    return state;
+  }
+
   final SpaceGateway gateway;
   final int maxEntries;
-
-  /// Survives restarts. Without it, reopening a picture re-downloaded the
-  /// original even though it had been viewed a minute earlier.
   final MediaDiskCache? disk;
+  final PrivateCacheScope? _scope;
+  final AuthSession? _session;
+  final AuthIdentity? _identity;
+  final _SpaceImageState _state;
+  late final WeakReference<SpaceImageLoader> _listener;
 
-  final Map<String, Uint8List> _cache = <String, Uint8List>{};
-  final List<String> _order = <String>[];
-  final Map<String, Future<Uint8List>> _inflight =
-      <String, Future<Uint8List>>{};
-  final Map<String, int> _generation = <String, int>{};
-  int _epoch = 0;
+  bool get _current => _session == null || _session.isCurrent(_identity);
+  int get epoch => _state.epoch;
+  bool imageInvalidated(String imageId) => _state.invalidated.contains(imageId);
 
-  int get epoch => _epoch;
-
-  int generationFor(String imageId) => _generation[imageId] ?? 0;
-
-  bool isStale(String imageId, int epoch, int generation) =>
-      _epoch != epoch || generationFor(imageId) != generation;
-
-  String _key(String imageId, String variant) => '$variant|$imageId';
+  String _key(String imageId, String variant) => 'space-$variant|$imageId';
+  MediaCacheKey? _diskKey(String imageId, String variant) =>
+      _scope?.key('space-$variant', imageId);
 
   Uint8List? cached(String imageId, {String variant = 'thumb'}) =>
-      _cache[_key(imageId, variant)];
+      _current && !imageInvalidated(imageId)
+      ? _state.cache[_key(imageId, variant)]
+      : null;
 
   Future<Uint8List> load(String imageId, {String variant = 'thumb'}) {
-    final String key = _key(imageId, variant);
-    final Uint8List? hit = _cache[key];
-    if (hit != null) {
-      return Future<Uint8List>.value(hit);
+    if (!_current || imageInvalidated(imageId)) {
+      return Future.error(const SpaceImageInvalidated());
     }
-    final Future<Uint8List>? running = _inflight[key];
-    if (running != null) {
-      return running;
-    }
-    final Future<Uint8List> request = _loadWithDisk(imageId, variant, key);
-    _inflight[key] = request;
-    return request.whenComplete(() => _inflight.remove(key));
+    final key = _key(imageId, variant);
+    final hit = _state.cache[key];
+    if (hit != null) return Future.value(hit);
+    final running = _state.inflight[key];
+    if (running != null) return running;
+    final request = _loadWithDisk(imageId, variant);
+    _state.inflight[key] = request;
+    return request.whenComplete(() {
+      if (identical(_state.inflight[key], request)) _state.inflight.remove(key);
+    });
   }
 
-  /// Memory, then disk, then network. A disk hit also warms the memory layer so
-  /// paging back and forth inside the viewer stays synchronous.
-  Future<Uint8List> _loadWithDisk(
-    String imageId,
-    String variant,
-    String key,
-  ) async {
-    final Uint8List? stored = await peek(imageId, variant: variant);
-    if (stored != null) {
-      return stored;
+  Future<Uint8List> _loadWithDisk(String imageId, String variant) async {
+    final requestEpoch = epoch;
+    final stored = await peek(imageId, variant: variant);
+    _requireCurrent(imageId, requestEpoch);
+    if (stored != null) return stored;
+    final content = await gateway.image(imageId, variant: variant);
+    _requireCurrent(imageId, requestEpoch);
+    final bytes = base64Decode(content.base64);
+    final diskKey = _diskKey(imageId, variant);
+    final store = disk;
+    if (store != null && diskKey != null) {
+      await store.write(diskKey, bytes);
+      _requireCurrent(imageId, requestEpoch);
     }
-    return _fetch(imageId, variant);
-  }
-
-  /// Memory then disk, never the network.
-  ///
-  /// The viewer uses this to tell "this original was downloaded earlier" from
-  /// "nothing cached", so reopening a picture can show the original without a
-  /// download and without an extra "查看原图" tap.
-  Future<Uint8List?> peek(String imageId, {String variant = 'thumb'}) async {
-    final String key = _key(imageId, variant);
-    final Uint8List? hit = _cache[key];
-    if (hit != null) {
-      return hit;
-    }
-    final MediaDiskCache? store = disk;
-    if (store == null) {
-      return null;
-    }
-    final Uint8List? stored = await store.read(key);
-    if (stored == null) {
-      return null;
-    }
-    _remember(key, stored);
-    return stored;
-  }
-
-  void _remember(String key, Uint8List bytes) {
-    if (_cache.containsKey(key)) {
-      _order.remove(key);
-    }
-    _cache[key] = bytes;
-    _order.add(key);
-    while (_order.length > maxEntries) {
-      _cache.remove(_order.removeAt(0));
-    }
-  }
-
-  Future<Uint8List> _fetch(String imageId, String variant) async {
-    final int epoch = _epoch;
-    final int generation = generationFor(imageId);
-    final SpaceImageContent content = await gateway.image(
-      imageId,
-      variant: variant,
-    );
-    if (isStale(imageId, epoch, generation)) {
-      throw const SpaceImageInvalidated();
-    }
-    final Uint8List bytes = base64Decode(content.base64);
-    final String key = _key(imageId, variant);
-    _remember(key, bytes);
-    // Persist in the background: the caller gets its bytes now, and a failed
-    // write only costs a future re-download.
-    final MediaDiskCache? store = disk;
-    if (store != null) {
-      unawaited(store.write(key, bytes));
-    }
+    _remember(_key(imageId, variant), bytes);
     return bytes;
   }
 
-  void invalidateImage(String imageId) {
-    _generation[imageId] = generationFor(imageId) + 1;
-    for (final String variant in <String>['thumb', 'original']) {
-      final String key = _key(imageId, variant);
-      _cache.remove(key);
-      _order.remove(key);
+  Future<Uint8List?> peek(String imageId, {String variant = 'thumb'}) async {
+    if (!_current || imageInvalidated(imageId)) return null;
+    final hit = cached(imageId, variant: variant);
+    if (hit != null) return hit;
+    final requestEpoch = epoch;
+    final diskKey = _diskKey(imageId, variant);
+    final store = disk;
+    if (diskKey == null || store == null) return null;
+    final stored = await store.read(diskKey);
+    if (stored == null ||
+        !_current ||
+        epoch != requestEpoch ||
+        imageInvalidated(imageId)) {
+      return null;
     }
-    notifyListeners();
+    _remember(_key(imageId, variant), stored);
+    return stored;
+  }
+
+  void _requireCurrent(String imageId, int requestEpoch) {
+    if (!_current || epoch != requestEpoch || imageInvalidated(imageId)) {
+      throw const SpaceImageInvalidated();
+    }
+  }
+
+  void _remember(String key, Uint8List bytes) {
+    _state.cache.remove(key);
+    _state.cache[key] = bytes;
+    while (_state.cache.length > maxEntries) {
+      _state.cache.remove(_state.cache.keys.first);
+    }
+  }
+
+  Future<void> invalidateImage(String imageId) {
+    _state.invalidated.add(imageId);
+    final store = disk;
+    final pending = <Future<void>>[];
+    for (final variant in ['thumb', 'original']) {
+      _state.cache.remove(_key(imageId, variant));
+      final diskKey = _diskKey(imageId, variant);
+      if (store != null && diskKey != null && _current) {
+        pending.add(store.delete(diskKey));
+      }
+    }
+    _notifyLoaders();
+    return Future.wait(pending);
+  }
+
+  void observePost(SpacePost post) {
+    _state.postImages[post.postId] = post.images
+        .map((image) => image.imageId)
+        .toSet();
+  }
+
+  Future<void> invalidatePost(String postId) {
+    if (_state.invalidatedPosts.contains(postId)) return Future<void>.value();
+    return _state.postInvalidations.putIfAbsent(postId, () async {
+      try {
+        await _evictPostImages(postId);
+        _state.invalidatedPosts.add(postId);
+      } finally {
+        _state.postInvalidations.remove(postId);
+      }
+    });
+  }
+
+  Future<void> _evictPostImages(String postId) async {
+    final images = _state.postImages[postId];
+    if (images != null) {
+      await Future.wait(images.map(invalidateImage));
+      return;
+    }
+    // Deletion events contain only the post ID. After a restart the previous
+    // process may be the only one that saw its image IDs.
+    await _clearDiskImages();
+  }
+
+  Future<void> _clearDiskImages() async {
+    final scope = _scope;
+    final store = disk;
+    final pending = scope == null || store == null || !_current
+        ? null
+        : store.clearCategories(scope, {'space-thumb', 'space-original'});
+    clear();
+    await pending;
+  }
+
+  /// On a cold start, resume deletion replay from the last applied page. If
+  /// that checkpoint was lost, its cached image bytes cannot be proven current.
+  Future<int?> restoreEventCursor(int latest) async {
+    final key = _scope?.key('space-events', 'cursor');
+    final store = disk;
+    if (key == null || store == null || !_current) return null;
+    final bytes = await store.read(key);
+    final cursor = bytes == null
+        ? null
+        : int.tryParse(String.fromCharCodes(bytes));
+    if (cursor != null && cursor >= 0 && cursor <= latest) return cursor;
+    await _clearDiskImages();
+    await saveEventCursor(latest);
+    return null;
+  }
+
+  Future<void> saveEventCursor(int cursor) async {
+    final key = _scope?.key('space-events', 'cursor');
+    if (key != null && _current) {
+      await disk?.write(key, Uint8List.fromList(cursor.toString().codeUnits));
+    }
   }
 
   void clear() {
-    _epoch += 1;
-    _cache.clear();
-    _order.clear();
-    _inflight.clear();
-    notifyListeners();
+    _state.epoch++;
+    _state.cache.clear();
+    _state.inflight.clear();
+    _notifyLoaders();
   }
+
+  void _notifyLoaders() {
+    _state.loaders.removeWhere((ref) => ref.target == null);
+    for (final ref in _state.loaders.toList()) {
+      ref.target?.notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _state.loaders.remove(_listener);
+    super.dispose();
+  }
+}
+
+class _SpaceImageState {
+  int epoch = 0;
+  final cache = <String, Uint8List>{};
+  final inflight = <String, Future<Uint8List>>{};
+  final invalidated = <String>{};
+  final invalidatedPosts = <String>{};
+  final postInvalidations = <String, Future<void>>{};
+  final postImages = <String, Set<String>>{};
+  final loaders = <WeakReference<SpaceImageLoader>>{};
 }
 
 /// Save hook for the viewer. Production uses the same gallery/file paths as
@@ -213,18 +331,14 @@ Future<String?> defaultSpaceImageSaver(
 
 /// Adapts [SpaceImageLoader] to the shared photo contract.
 ///
-/// Space image ids are immutable, so the cache key stays `variant|imageId`. The
-/// loader's epoch/generation pair is what tells the viewer that a picture it is
-/// already showing belongs to a post that no longer exists.
+/// The loader signals when a viewer must discard bytes it already displayed.
 class SpacePhotoSource implements PhotoSource {
   SpacePhotoSource({required this.image, required this.loader})
-    : _epoch = loader.epoch,
-      _generation = loader.generationFor(image.imageId);
+    : _epoch = loader.epoch;
 
   final SpaceImage image;
   final SpaceImageLoader loader;
   final int _epoch;
-  final int _generation;
 
   @override
   int? get byteSize => image.byteSize;
@@ -238,7 +352,10 @@ class SpacePhotoSource implements PhotoSource {
   Listenable? get changes => loader;
 
   @override
-  bool get invalidated => loader.isStale(image.imageId, _epoch, _generation);
+  bool get invalidated =>
+      !loader._current ||
+      loader.epoch != _epoch ||
+      loader.imageInvalidated(image.imageId);
 
   @override
   Future<Uint8List?> readCachedOriginal() =>

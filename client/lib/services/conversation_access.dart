@@ -7,9 +7,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
 
 class ConversationAccessState {
   const ConversationAccessState({
@@ -55,20 +52,6 @@ class ConversationAccessController {
 
   static String scopeKey(String account, String conversationId) =>
       '$account\u0001$conversationId';
-
-  /// Stable, filename-safe tag (`16` lowercase hex chars) scoped to
-  /// `(server, account, conversationId)` so disk cache entries for one group
-  /// membership never collide with another account, server, or conversation.
-  static String diskScopeTag({
-    required String server,
-    required String account,
-    required String conversationId,
-  }) {
-    final String digest = sha256
-        .convert(utf8.encode('$server\u0001$account\u0001$conversationId'))
-        .toString();
-    return digest.substring(0, 16);
-  }
 
   void addListener(void Function() listener) => _listeners.add(listener);
 

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../models/auth_models.dart';
+import '../../services/media_disk_cache.dart';
 import '../../services/space_service.dart';
 
 /// UI-facing port for the one shared Space contract.
@@ -13,6 +14,7 @@ abstract interface class SpaceGateway {
   /// `baseUri|account`, used to isolate local buffers and image caches.
   String get scopeKey;
   String get account;
+  Uri? get serverUri;
 
   Future<SpaceOverview> overview();
 
@@ -155,13 +157,17 @@ abstract interface class SpaceGateway {
 
 /// Production adapter over the single shared Space client.
 class SpaceServiceGateway implements SpaceGateway {
-  SpaceServiceGateway(this.service);
+  SpaceServiceGateway(this.service, {this.mediaDisk});
 
   final SpaceService service;
+  final MediaDiskCache? mediaDisk;
 
   @override
   String get account =>
       service.session.user?.account ?? service.session.identity?.account ?? '';
+
+  @override
+  Uri get serverUri => service.api.baseUri;
 
   @override
   String get scopeKey => '${service.api.baseUri}|$account';

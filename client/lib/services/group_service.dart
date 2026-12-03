@@ -162,20 +162,6 @@ class GroupService {
     return _emitGroupUpdate(profile, ticket: commitTicket);
   }
 
-  String _token(AuthIdentity? captured) {
-    if (captured != null) {
-      if (!session.isCurrent(captured)) {
-        throw staleIdentity;
-      }
-      return captured.token;
-    }
-    final AuthIdentity? current = session.identity;
-    if (current == null) {
-      throw unauthenticated;
-    }
-    return current.token;
-  }
-
   AuthIdentity _requireIdentity(AuthIdentity? captured) {
     final AuthIdentity? current = session.identity;
     if (captured != null && !captured.sameAs(current)) {
@@ -726,32 +712,29 @@ class GroupService {
         !isValidGroupConversationId(groupNumber)) {
       throw _validation('group_number', '群号必须是 8 位数字');
     }
-    final String token = _token(captured);
-    final AuthIdentity? identity = session.identity;
+    final AuthIdentity identity = _requireIdentity(captured);
+    final String token = identity.token;
     final String key = _avatarKey(groupNumber);
     final String slotKey = '$key|$thumb';
     final int requestTicket = ++_avatarTicket;
     final int invalidationAtStart =
         _groupAvatarInvalidationTicket[groupNumber] ?? 0;
     final CachedAvatar? cached = await avatarCache.read(key, thumb: thumb);
+    _ensureCurrent(identity);
     AvatarFetch fetched = await api.fetchGroupAvatar(
       token: token,
       avatarUrl: avatarUrl,
       ifNoneMatch: cached?.version,
       thumb: thumb,
     );
-    if (captured != null) {
-      _ensureCurrent(captured);
-    } else if (identity != null && !session.isCurrent(identity)) {
-      throw staleIdentity;
-    }
+    _ensureCurrent(identity);
     if ((_groupAvatarInvalidationTicket[groupNumber] ?? 0) !=
             invalidationAtStart ||
         requestTicket < (_latestAvatarTicket[slotKey] ?? 0)) {
       return _resolveSupersededAvatar(
         groupNumber: groupNumber,
         avatarUrl: avatarUrl,
-        captured: captured,
+        captured: identity,
         thumb: thumb,
         key: key,
         invalidationAtStart: invalidationAtStart,
@@ -778,6 +761,7 @@ class GroupService {
         );
       }
     }
+    _ensureCurrent(identity);
     if (fetched.bytes.isEmpty) {
       throw upstreamMalformed;
     }
@@ -787,7 +771,7 @@ class GroupService {
       return _resolveSupersededAvatar(
         groupNumber: groupNumber,
         avatarUrl: avatarUrl,
-        captured: captured,
+        captured: identity,
         thumb: thumb,
         key: key,
         invalidationAtStart: invalidationAtStart,
@@ -798,6 +782,7 @@ class GroupService {
     }
     _latestAvatarTicket[slotKey] = requestTicket;
     await avatarCache.write(key, fetched.bytes, fetched.version, thumb: thumb);
+    _ensureCurrent(identity);
     return GroupAvatarImage(
       groupNumber: groupNumber,
       bytes: fetched.bytes,
@@ -808,7 +793,7 @@ class GroupService {
   Future<GroupAvatarImage> _resolveSupersededAvatar({
     required String groupNumber,
     required String avatarUrl,
-    required AuthIdentity? captured,
+    required AuthIdentity captured,
     required bool thumb,
     required String key,
     required int invalidationAtStart,
@@ -820,6 +805,7 @@ class GroupService {
       key,
       thumb: thumb,
     );
+    _ensureCurrent(captured);
     if (latestCached != null) {
       return GroupAvatarImage(
         groupNumber: groupNumber,
@@ -891,8 +877,7 @@ class GroupService {
     }
   }
 
-  static String _avatarKey(String groupNumber) =>
-      'group-${groupNumber.replaceAll(':', '-')}';
+  static String _avatarKey(String groupNumber) => 'group-$groupNumber';
 
   static void _requireGroupConversation(ConversationRef conversation) {
     if (!conversation.isGroup) {

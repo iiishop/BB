@@ -434,7 +434,9 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     if (confirmed != true || !mounted) {
       return;
     }
+    widget.images.observePost(post);
     final bool deleted = await _controller.deletePost(post);
+    if (deleted) await widget.images.invalidatePost(post.postId);
     if (!deleted && mounted && _controller.actionError != null) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

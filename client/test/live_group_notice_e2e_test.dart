@@ -17,6 +17,7 @@ import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/media_disk_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/media_source.dart';
 import 'package:bb_client/services/session_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,8 +100,10 @@ void main() {
         final GroupService groups = GroupService(
           api: GroupApiClient(baseUri: baseUri),
           session: session,
-          avatarCache: AvatarCache(
+          avatarCache: AvatarCache.onDisk(
             directory: Directory('${tempRoot.path}/group-avatars-$prefix'),
+            scope: () =>
+                PrivateCacheScope.of(baseUri, session.identity?.account),
           ),
           access: access,
         );
@@ -371,12 +374,11 @@ void main() {
             );
         expect(downloadedBytes, isNotEmpty);
 
-        final String tag = ConversationAccessController.diskScopeTag(
-          server: baseUri.toString(),
-          account: charlie.user.account,
-          conversationId: created.conversation.id,
+        final scope = PrivateCacheScope.of(baseUri, charlie.user.account)!;
+        final diskKey = scope.key(
+          chatOriginalCategory(created.conversation.id),
+          sentMediaId,
         );
-        final String diskKey = 'chat-original-$tag|$sentMediaId';
         await charlie.disk.write(diskKey, downloadedBytes);
         expect(await charlie.disk.read(diskKey), isNotNull);
 

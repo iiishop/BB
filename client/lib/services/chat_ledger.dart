@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import 'client_identity.dart';
+import 'private_cache_scope.dart';
 
 /// Client-owned immutable operation record.
 ///
@@ -244,6 +245,38 @@ class ChatLedger {
     final File file = File(path);
     return ChatLedger._(file, <String, dynamic>{}, beforeReplace);
   }
+
+  /// Each server has its own ledger while each ledger still owns account
+  /// boundaries. Claim the legacy ledger only for the configured server.
+  static Future<ChatLedger> forServer(
+    File legacy,
+    Uri server, {
+    required bool claimLegacy,
+  }) async {
+    final store = File.fromUri(
+      _serverLedgerDirectory(legacy).uri.resolve(
+        '${cachePathToken(server.toString())}.json',
+      ),
+    );
+    if (claimLegacy && await legacy.exists() && !await store.exists()) {
+      await store.parent.create(recursive: true);
+      try {
+        await legacy.rename(store.path);
+      } on FileSystemException {
+        if (!await store.exists() || await legacy.exists()) rethrow;
+      }
+    }
+    return ChatLedger.atPath(store.path);
+  }
+
+  Future<void> clearMigrationBackups(File legacy) => _locked(() async {
+    for (final path in {legacy.path, if (_file != null) _file.path}) {
+      for (final suffix in ['.v2.bak', '.v2.bak.tmp']) {
+        final backup = File('$path$suffix');
+        if (await backup.exists()) await backup.delete();
+      }
+    }
+  });
 
   factory ChatLedger.inMemory([Map<String, dynamic>? initial]) {
     final Map<String, dynamic> data = <String, dynamic>{
@@ -943,6 +976,46 @@ class ChatLedger {
           if (value is Map<String, dynamic>) DownloadTask.fromJson(value),
       ];
     });
+  }
+
+  static Directory _serverLedgerDirectory(File legacy) =>
+      Directory.fromUri(legacy.parent.uri.resolve('chat-ledgers/'));
+
+  static final _serverLedgerName = RegExp(r'^[a-f0-9]{64}\.json$');
+
+  /// Cleanup can touch paths shared by every server. Read committed snapshots
+  /// without opening other ledgers for mutation or triggering their migration.
+  Future<List<DownloadTask>> downloadsForCacheCleanup(File legacy) =>
+      _locked(() async {
+        final tasks = _downloadTasks(_data);
+        if (await legacy.exists()) {
+          tasks.addAll(_downloadTasks(jsonDecode(await legacy.readAsString())));
+        }
+        final archives = _serverLedgerDirectory(legacy);
+        if (await archives.exists()) {
+          await for (final file in archives.list(followLinks: false)) {
+            if (file is File &&
+                _serverLedgerName.hasMatch(file.uri.pathSegments.last)) {
+              tasks.addAll(_downloadTasks(jsonDecode(await file.readAsString())));
+            }
+          }
+        }
+        return tasks;
+      });
+
+  static List<DownloadTask> _downloadTasks(Object? document) {
+    if (document is! Map<String, dynamic> ||
+        (document['version'] != _version && document['version'] != 2) ||
+        document['accounts'] is! Map<String, dynamic>) {
+      throw const FormatException('invalid chat ledger during cache cleanup');
+    }
+    final accounts = document['accounts'] as Map<String, dynamic>;
+    return [
+      for (final account in accounts.values)
+        if ((account as Map<String, dynamic>)['downloads'] case final downloads?)
+          for (final value in (downloads as Map<String, dynamic>).values)
+            DownloadTask.fromJson(value),
+    ];
   }
 
   Future<void> saveDownloadOperation(

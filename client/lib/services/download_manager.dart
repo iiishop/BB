@@ -11,6 +11,7 @@ import 'auth_session.dart';
 import 'chat_api_client.dart';
 import 'chat_ledger.dart';
 import 'client_identity.dart';
+import 'private_cache_scope.dart';
 import 'media_source.dart';
 
 class _Recovery {
@@ -118,11 +119,15 @@ class DownloadManager {
       final String filename = sanitizeFilename(
         probe.filename ?? 'attachment-${_short(mediaId)}',
       );
+      final bool privateCache = directory == null || directory.trim().isEmpty;
       final Directory targetDirectory = await _resolveDirectory(
         directory,
         kind,
+        account,
       );
+      if (!session.isCurrent(captured)) throw unauthenticated;
       final File planned = await _reserve(targetDirectory, filename);
+      if (!session.isCurrent(captured)) throw unauthenticated;
       final DownloadTask task = DownloadTask(
         taskId: _taskId(),
         operationId: operationId,
@@ -133,6 +138,7 @@ class DownloadManager {
         kind: kind,
         filename: filename,
         originIdentity: expectedIdentity?.toJson(),
+        privateCache: privateCache,
       );
       await ledger.saveDownload(account, task);
       await ledger.saveDownloadOperation(account, operationId, task.taskId);
@@ -190,6 +196,7 @@ class DownloadManager {
     }
     final List<DownloadTask> tasks = await ledger.downloads(captured.account);
     for (final DownloadTask task in tasks) {
+      if (!session.isCurrent(captured)) return;
       if (task.status == DownloadStatus.pending ||
           task.status == DownloadStatus.running) {
         _spawn(captured.account, captured.token, task, resumed: true);
@@ -270,6 +277,7 @@ class DownloadManager {
       // Reuse our own reservation only when it is still empty; never overwrite
       // a file the user placed there in the meantime.
       if (!await target.exists() || await target.length() != 0) {
+        await target.parent.create(recursive: true);
         target = await _reserve(target.parent, task.filename ?? 'attachment');
       }
       final Directory stagingDirectory = Directory(
@@ -992,6 +1000,7 @@ class DownloadManager {
       actualPath: chosen.path,
       mediaId: mediaId,
       filename: chosen.uri.pathSegments.last,
+      privateCache: false,
     );
     await ledger.saveDownload(account, task);
     return chosen.path;
@@ -1000,11 +1009,14 @@ class DownloadManager {
   Future<Directory> _resolveDirectory(
     String? directory,
     AttachmentKind kind,
+    String account,
   ) async {
     Directory target;
     if (directory == null || directory.trim().isEmpty) {
-      target = Directory(
-        '${cacheRoot.path}${Platform.pathSeparator}${kind.cacheDirectory}',
+      final scope = PrivateCacheScope.of(api.baseUri, account);
+      if (scope == null) throw unauthenticated;
+      target = Directory.fromUri(
+        scope.directory(cacheRoot).uri.resolve('${kind.cacheDirectory}/'),
       );
     } else {
       final String raw = directory.trim();
@@ -1067,6 +1079,61 @@ class DownloadManager {
     }
     throw _failure('path_conflict');
   }
+
+  /// Clears re-downloadable default files. Explicit destinations and any file
+  /// or reservation still needed by the task ledger are retained.
+  Future<void> clearPrivateCache(
+    PrivateCacheScope? scope, {
+    required File legacyLedger,
+  }) => _locked(() async {
+    await Future.wait<void>(_active.values.toList());
+    final tasks = await ledger.downloadsForCacheCleanup(legacyLedger);
+    String pathKey(File file) {
+      final path = file.absolute.uri.normalizePath().toString();
+      return Platform.isWindows ? path.toLowerCase() : path;
+    }
+
+    final protectedPaths = <String>{};
+    for (final task in tasks) {
+      final terminal = task.status.terminal;
+      final explicit =
+          task.privateCache == false ||
+          (task.privateCache == null && task.operationId.startsWith('save_'));
+      if (!terminal ||
+          explicit ||
+          await File(_preparePath(task.taskId)).exists() ||
+          await File(_cleanupPath(task.taskId)).exists()) {
+        for (final path in [task.plannedPath, ?task.actualPath]) {
+          protectedPaths.add(pathKey(File(path)));
+        }
+      }
+    }
+    final scoped = scope?.directory(cacheRoot);
+    for (final root in [cacheRoot, ?scoped]) {
+      for (final kind in AttachmentKind.values) {
+        final category = Directory.fromUri(
+          root.uri.resolve('${kind.cacheDirectory}/'),
+        );
+        if (await FileSystemEntity.type(category.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          continue;
+        }
+        await for (final entry in category.list(followLinks: false)) {
+          if (entry is File && !protectedPaths.contains(pathKey(entry))) {
+            await entry.delete();
+          }
+        }
+        if (await category.list(followLinks: false).isEmpty) {
+          await category.delete();
+        }
+      }
+    }
+    if (scoped != null &&
+        await scoped.exists() &&
+        await scoped.list(followLinks: false).isEmpty) {
+      await scoped.delete();
+    }
+  });
 
   Future<void> dispose() async {
     _disposed = true;

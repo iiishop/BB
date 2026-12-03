@@ -24,6 +24,8 @@ class FakeSpaceGateway implements SpaceGateway {
   @override
   final String account;
   final String uri;
+  @override
+  Uri? get serverUri => Uri.tryParse(uri);
   final SpaceAuthor self;
   @override
   String get scopeKey => '$uri|$account';

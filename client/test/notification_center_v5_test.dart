@@ -9,6 +9,7 @@ import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/group_api_client.dart';
 import 'package:bb_client/services/group_service.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
@@ -815,7 +816,11 @@ void main() {
       final GroupService groups = GroupService(
         api: GroupApiClient(baseUri: server.baseUri, transport: transport),
         session: session,
-        avatarCache: AvatarCache(directory: tempDir),
+        avatarCache: AvatarCache.onDisk(
+          directory: tempDir,
+          scope: () =>
+              PrivateCacheScope.of(server.baseUri, session.identity?.account),
+        ),
       );
       final FakeChatService chat = FakeChatService(
         self: selfUser,
@@ -1020,7 +1025,11 @@ void main() {
       final GroupService groups = GroupService(
         api: GroupApiClient(baseUri: server.baseUri, transport: transport),
         session: session,
-        avatarCache: AvatarCache(directory: tempDir),
+        avatarCache: AvatarCache.onDisk(
+          directory: tempDir,
+          scope: () =>
+              PrivateCacheScope.of(server.baseUri, session.identity?.account),
+        ),
       );
       final FakeChatService chat = FakeChatService(
         self: selfUser,

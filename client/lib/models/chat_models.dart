@@ -1228,6 +1228,7 @@ class DownloadTask {
     this.kind,
     this.filename,
     this.originIdentity,
+    this.privateCache,
   });
 
   final String taskId;
@@ -1240,6 +1241,9 @@ class DownloadTask {
   final String? mediaId;
   final AttachmentKind? kind;
   final String? filename;
+
+  /// Null marks records written before the private cache partition.
+  final bool? privateCache;
 
   /// ExpectedIdentity JSON snapshot of the identity that started the download.
   /// v2 callbacks must never be rewritten to a newer binding.
@@ -1263,6 +1267,7 @@ class DownloadTask {
       kind: kind,
       filename: filename,
       originIdentity: originIdentity,
+      privateCache: privateCache,
     );
   }
 
@@ -1278,6 +1283,7 @@ class DownloadTask {
     'media_type': kind?.wire,
     'filename': filename,
     'origin_identity': originIdentity,
+    if (privateCache != null) 'private_cache': privateCache,
   };
 
   factory DownloadTask.fromJson(Object? json) {
@@ -1311,6 +1317,7 @@ class DownloadTask {
               json['origin_identity'] as Map<String, dynamic>,
             )
           : null,
+      privateCache: json['private_cache'] as bool?,
       mediaId: json['media_id'] is String ? json['media_id'] as String : null,
       kind: AttachmentKind.tryParse(json['media_type']),
       filename: json['filename'] is String ? json['filename'] as String : null,
