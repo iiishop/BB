@@ -75,6 +75,7 @@ class _ServerSetupPageState extends State<ServerSetupPage> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _submitted = true;
@@ -142,7 +143,6 @@ class _ServerSetupPageState extends State<ServerSetupPage> {
             },
             onSubmitted: _submit,
             validator: _validateAddress,
-            prefixIcon: const Icon(Icons.dns_outlined, size: 20),
           ),
           const SizedBox(height: AppSpacing.lg),
           AuthPrimaryButton(
@@ -151,7 +151,7 @@ class _ServerSetupPageState extends State<ServerSetupPage> {
             busy: _busy,
             onPressed: _submit,
           ),
-          const SizedBox(height: AppSpacing.sm + 2),
+          const SizedBox(height: AppSpacing.smPlus),
           Text(
             '只填域名时会自动使用 HTTPS；局域网地址保持 HTTP。'
             '${widget.changing ? '切换服务器会清除本机已保存的登录状态。' : ''}',
@@ -170,7 +170,6 @@ class _ServerSetupPageState extends State<ServerSetupPage> {
           );
 
     return AuthShell(
-      eyebrow: '连接 · 服务器',
       title: widget.changing ? '更换服务器' : '连接到服务器',
       subtitle: '填写 BB 服务端的地址，之后可以在设置里再改。',
       card: form,
