@@ -98,14 +98,16 @@ class SpaceLayout {
         : const EdgeInsets.only(left: 8, right: 8);
   }
 
-  static SpaceLayout of(BuildContext context) {
+  static SpaceLayout of(BuildContext context, {double? shellWidth}) {
     final MediaQueryData media = MediaQuery.of(context);
     final Size size = media.size;
     final bool compact = size.width < SpaceBreakpoints.compact;
+    final bool compactShell =
+        (shellWidth ?? size.width) < SpaceBreakpoints.compact;
     DisplayFeature? vertical;
     DisplayFeature? horizontal;
     for (final DisplayFeature feature in media.displayFeatures) {
-      if (!isFoldFeature(feature) || (compact && _isFlatCrease(feature))) {
+      if (!isFoldFeature(feature) || (compactShell && _isFlatCrease(feature))) {
         continue;
       }
       final Rect bounds = feature.bounds;

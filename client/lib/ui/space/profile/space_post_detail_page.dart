@@ -164,8 +164,8 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
     }
   }
 
-  Widget _buildDetail(BuildContext context) {
-    final SpaceLayout layout = SpaceLayout.of(context);
+  Widget _buildDetail(BuildContext context, double shellWidth) {
+    final SpaceLayout layout = SpaceLayout.of(context, shellWidth: shellWidth);
     final Widget detail = SpaceDetailView(
       controller: _detail,
       images: widget.images,
@@ -219,7 +219,10 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
                 selectedIndex: 1,
                 onSelected: _selectHomeSection,
                 footer: widget.navigation?.footer() ?? const SizedBox.shrink(),
-                child: Builder(builder: _buildDetail),
+                child: Builder(
+                  builder: (context) =>
+                      _buildDetail(context, constraints.maxWidth),
+                ),
               ),
         ),
       ),
