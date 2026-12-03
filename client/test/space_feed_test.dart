@@ -49,22 +49,25 @@ void main() {
           ..holdListPosts = true
           ..listPostsGate = gate;
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await pumpSpacePage(tester, gateway: gateway, settle: false);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    try {
+      await pumpSpacePage(tester, gateway: gateway, settle: false);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(disableAnimations: true);
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
-    expect(find.bySemanticsLabel('正在加载'), findsOneWidget);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+      expect(find.bySemanticsLabel('正在加载'), findsOneWidget);
 
-    gate.complete();
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.hourglass_top_rounded), findsNothing);
-    expect(find.text('已加载'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsNothing);
+      expect(find.text('已加载'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('empty, offline and old-server states are distinct', (

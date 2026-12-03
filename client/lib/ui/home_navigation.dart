@@ -734,6 +734,7 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                                       style: TextStyle(
                                         color: inkColor,
                                         fontSize: AppFontSize.meta,
+                                        height: 1.4,
                                         fontWeight: selected
                                             ? FontWeight.w700
                                             : FontWeight.w500,
