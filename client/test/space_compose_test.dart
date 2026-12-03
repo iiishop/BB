@@ -87,6 +87,129 @@ class _GatedDraftGateway extends FakeSpaceGateway {
 }
 
 void main() {
+  for (final (name, previouslyRead, remoteVersion) in [
+    ('reopened at the same version', true, 3),
+    ('reopened after another writer saves', true, 4),
+    ('opened with no local baseline', false, 4),
+  ]) {
+    testWidgets('editing during reconciliation: $name', (tester) async {
+      const id = 'draft-1';
+      final image = spaceImage();
+      final gateway = _GatedDraftGateway()
+        ..drafts[id] = spaceDraft(
+          draftId: id,
+          version: 3,
+          text: 'old text',
+          images: [image],
+        );
+      final page = ComposeHarness(gateway);
+      final field = find.byKey(SpaceComposePage.textKey);
+      final publish = find.byKey(SpaceComposePage.publishKey);
+      if (previouslyRead) {
+        await page.pump(tester, draftId: id);
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+        expect(page.store.draft(id)?.dirty, isFalse);
+        expect(page.store.draft(id)?.version, 3);
+      }
+
+      final remoteText = remoteVersion == 3 ? 'old text' : 'other writer';
+      gateway.drafts[id] = spaceDraft(
+        draftId: id,
+        version: remoteVersion,
+        text: remoteText,
+        images: [image],
+      );
+      final gate = Completer<void>();
+      gateway.readGate = gate;
+      await page.pump(tester, draftId: id);
+      await tester.enterText(field, 'local edit');
+      await tester.pump(const Duration(seconds: 2));
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+      expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      if (remoteVersion == 3) {
+        expect(gateway.updateOperationIds, hasLength(1));
+        expect(gateway.drafts[id]!.text, 'local edit');
+        expect(gateway.drafts[id]!.images.single.imageId, image.imageId);
+        expect(find.text('已保存到服务器'), findsOneWidget);
+        return;
+      }
+      expect(gateway.drafts[id]!.text, 'other writer');
+      expect(gateway.drafts[id]!.version, 4);
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(tester.widget<TextField>(field).controller!.text, 'local edit');
+      expect(find.byKey(SpaceComposePage.conflictKey), findsOneWidget);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+      expect(page.store.draft(id)?.version, previouslyRead ? 3 : null);
+
+      // A second open may not silently make the conflicting version writable.
+      await tester.tap(find.byKey(SpaceComposePage.closeKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open-compose'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.widget<TextField>(field).controller!.text, 'local edit');
+      expect(gateway.updateOperationIds, isEmpty);
+
+      await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, 'other writer');
+      expect(gateway.updateOperationIds, isEmpty);
+      await page.type(tester, 'edit after reviewing the server copy');
+      expect(gateway.drafts[id]!.text, 'edit after reviewing the server copy');
+      expect(gateway.updateOperationIds, hasLength(1));
+    });
+  }
+
+  for (final advanced in [false, true]) {
+    testWidgets(
+      'new draft uses the creation receipt while its read waits (advanced=$advanced)',
+      (tester) async {
+        final gate = Completer<void>();
+        final gateway = _GatedDraftGateway()..readGate = gate;
+        final page = ComposeHarness(gateway);
+        await page.pump(tester);
+        final id = gateway.drafts.keys.single;
+        final field = find.byKey(SpaceComposePage.textKey);
+        await tester.enterText(field, 'first local input');
+        if (advanced) {
+          gateway.drafts[id] = spaceDraft(
+            draftId: id,
+            version: 2,
+            text: 'other writer',
+          );
+        }
+        expect(gateway.updateOperationIds, isEmpty);
+
+        gate.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'first local input',
+        );
+        expect(
+          gateway.drafts[id]!.text,
+          advanced ? 'other writer' : 'first local input',
+        );
+        expect(gateway.updateOperationIds, hasLength(advanced ? 0 : 1));
+        expect(
+          find.byKey(SpaceComposePage.conflictKey),
+          advanced ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
+
   for (final timesOut in [false, true]) {
     testWidgets(
       'reopen restores unpublished input while draft read waits (timeout=$timesOut)',

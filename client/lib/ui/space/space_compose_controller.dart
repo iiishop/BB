@@ -167,17 +167,21 @@ class SpaceComposeController extends ChangeNotifier {
     final String intent = _localKey ?? draftId ?? 'new:${referenceId ?? ''}';
     _localKey = intent;
     final SpaceDraftBuffer? local = store.draft(intent);
-    if (local?.dirty == true) {
-      _baselineVersion = local!.version;
+    if (local != null) {
+      // Input can arrive during the read even if the opening buffer is clean.
+      _baselineVersion = local.version;
       _serverText = local.serverText ?? '';
       _serverOrder = local.serverImageIds;
       _order = local.imageIds;
-      _images = local.images;
-      if (text.text != local.text) text.text = local.text;
+      if (local.dirty) {
+        _images = local.images;
+        if (text.text != local.text) text.text = local.text;
+      }
     }
     _notify();
     try {
       SpaceDraft draft;
+      int? creationVersion;
       if (draftId != null) {
         draft = await gateway.getDraft(draftId!);
       } else {
@@ -195,6 +199,7 @@ class SpaceComposeController extends ChangeNotifier {
           _notify();
           return;
         }
+        creationVersion = created.resourceVersion;
         draft = await gateway.getDraft(newId);
       }
       if (_disposed) return;
@@ -226,14 +231,15 @@ class SpaceComposeController extends ChangeNotifier {
         phase = DraftSavePhase.saved;
         _persist(dirty: false);
       } else {
-        // The buffer remembers the version it was written against. If the
-        // server moved past it, replaying the old input would silently
-        // overwrite the other writer, so surface the conflict instead.
-        final int base = buffered.version ?? draft.version;
+        // A creation receipt establishes the initial version for new input.
+        // A read of an existing draft cannot supply a missing edit baseline.
+        final int? base = buffered.version ?? creationVersion;
         _baselineVersion = base;
         if (base != draft.version) {
           phase = DraftSavePhase.conflict;
-          error = '草稿已在别处更新；本机输入已保留，不会被覆盖';
+          error = base == null
+              ? '草稿的编辑版本尚未确认；本机输入已保留，不会覆盖服务器版本'
+              : '草稿已在别处更新；本机输入已保留，不会被覆盖';
         } else {
           phase = DraftSavePhase.dirty;
         }
@@ -555,7 +561,7 @@ class SpaceComposeController extends ChangeNotifier {
         serverImageIds: List<String>.of(_serverOrder),
         dirty: dirty,
         images: _images,
-        version: _baselineVersion ?? _version,
+        version: _baselineVersion,
       ),
     );
   }
