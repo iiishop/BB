@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/services/space_download_log.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
@@ -100,6 +102,69 @@ void main() {
     expect(find.text('2 / 3'), findsOneWidget);
   });
 
+  testWidgets('consecutive keys page Space photos without waiting for motion', (
+    WidgetTester tester,
+  ) async {
+    final SpaceImageViewer viewer = await buildViewer(
+      platform: TargetPlatform.linux,
+      initialIndex: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.linux),
+        home: viewer,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(find.text('3 / 3'), findsOneWidget);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    await tester.tap(find.byKey(SpaceImageViewer.previousKey));
+    await tester.pump();
+    expect(find.text('2 / 3'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(find.text('1 / 3'), findsOneWidget);
+  });
+
+  testWidgets('a pending original keeps its thumbnail until invalidated', (
+    WidgetTester tester,
+  ) async {
+    final FakeSpaceGateway gateway = FakeSpaceGateway()
+      ..imageBytes['img-1'] = spaceTinyPng;
+    final SpaceImageLoader loader = SpaceImageLoader(gateway);
+    addTearDown(loader.dispose);
+    await loader.load('img-1');
+    final Completer<void> original = Completer<void>();
+    gateway.imageGate = original;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceImageViewer(
+          images: <SpaceImage>[spaceImage()],
+          initialIndex: 0,
+          loader: loader,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+    expect(gateway.imageVariants, <String>['thumb:img-1', 'original:img-1']);
+
+    loader.invalidateImage('img-1');
+    original.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('原图加载失败'), findsOneWidget);
+  });
+
   testWidgets('saving a picture twice asks before the second copy', (
     WidgetTester tester,
   ) async {
@@ -173,7 +238,10 @@ void main() {
     await tester.tap(find.byKey(SpaceImageViewer.keys.original));
     await tester.pumpAndSettle();
 
-    expect(gateway.imageVariants, <String>['thumb:img-big', 'original:img-big']);
+    expect(gateway.imageVariants, <String>[
+      'thumb:img-big',
+      'original:img-big',
+    ]);
     expect(find.text('原图 3.0 MB'), findsNothing);
   });
 

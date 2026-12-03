@@ -16,6 +16,7 @@ import '../../ui/chat/media_save.dart';
 import '../../ui/media/photo_page.dart';
 import '../../ui/media/photo_pager.dart';
 import '../../ui/media/photo_source.dart';
+import '../widgets/app_overlays.dart';
 import 'space_gateway.dart';
 
 /// Thrown when an image response arrives after the image was invalidated, or
@@ -259,6 +260,40 @@ class SpacePhotoSource implements PhotoSource {
       loader.load(image.imageId, variant: 'original');
 }
 
+/// Space can open the viewer from three reading surfaces. Fade through the
+/// current route because paging, zooming and resizing can change the target
+/// geometry while the viewer is open.
+Future<void> openSpaceImageViewer(
+  BuildContext context, {
+  required List<SpaceImage> images,
+  required int initialIndex,
+  required SpaceImageLoader loader,
+  required SpaceDownloadLog downloadLog,
+}) {
+  return Navigator.of(context).push<void>(
+    PageRouteBuilder<void>(
+      transitionDuration: AppMotion.duration(context, AppMotion.sharedMedia),
+      reverseTransitionDuration: AppMotion.duration(
+        context,
+        AppMotion.sharedMediaExit,
+      ),
+      pageBuilder: (_, _, _) => SpaceImageViewer(
+        images: images,
+        initialIndex: initialIndex,
+        loader: loader,
+        downloadLog: downloadLog,
+      ),
+      transitionsBuilder: (context, animation, _, child) =>
+          AppMotion.isReduced(context)
+          ? child
+          : FadeTransition(
+              opacity: animation.drive(CurveTween(curve: AppMotion.standard)),
+              child: child,
+            ),
+    ),
+  );
+}
+
 /// Full-screen viewer for the current post's ordered images only.
 ///
 /// Paging, pinch zoom, the preview→original switch and the on-disk cache all
@@ -341,7 +376,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
   Future<bool> _confirmRedownload(SpaceDownloadRecord earlier) async {
     final bool mobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     final String when = _formatSavedAt(earlier.savedAt);
-    final bool? answer = await showDialog<bool>(
+    final bool? answer = await showAppDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('这张图保存过'),
@@ -442,11 +477,8 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
           Text(
             '${_index + 1} / ${widget.images.length}',
             key: SpaceImageViewer.indexKey,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: Colors.white),
           ),
           const Spacer(),
           IconButton(
@@ -485,14 +517,40 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
       onDismiss: () => Navigator.of(context).maybePop(),
       itemBuilder:
           (BuildContext context, int index, PhotoPagerHandlers handlers) {
-            return PhotoPage(
-              key: ValueKey<String>(widget.images[index].imageId),
-              controller: _pageFor(index),
+            final String imageId = widget.images[index].imageId;
+            final PhotoPageController page = _pageFor(index);
+            final Widget photo = PhotoPage(
+              key: ValueKey<String>(imageId),
+              controller: page,
               onZoomChanged: handlers.onZoom,
               onPanDelta: handlers.onPanDelta,
               onPanEnd: handlers.onPanEnd,
               retryKey: SpaceImageViewer.keys.previewRetry,
               failureLabel: '原图加载失败',
+            );
+            return ListenableBuilder(
+              listenable: page,
+              child: photo,
+              builder: (context, child) {
+                final Uint8List? thumbnail = widget.loader.cached(imageId);
+                if (thumbnail == null ||
+                    page.source.invalidated ||
+                    page.phase != PhotoPhase.loadingPreview) {
+                  return child!;
+                }
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    child!,
+                    IgnorePointer(
+                      child: ColoredBox(
+                        color: Colors.black,
+                        child: Image.memory(thumbnail, fit: BoxFit.contain),
+                      ),
+                    ),
+                  ],
+                );
+              },
             );
           },
     );
@@ -560,13 +618,20 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
                 },
               ),
             ),
-            SizedBox(
-              height: 40,
-              child: Center(
-                child: Text(
-                  _notice ?? '',
-                  key: SpaceImageViewer.statusKey,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: AppSpacing.xxl),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                child: Center(
+                  heightFactor: 1,
+                  child: Text(
+                    _notice ?? '',
+                    key: SpaceImageViewer.statusKey,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: Colors.white70),
+                  ),
                 ),
               ),
             ),

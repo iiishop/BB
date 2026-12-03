@@ -193,7 +193,7 @@ class _NotificationTile extends StatelessWidget {
       ),
       trailing: Text(
         spaceRelativeTime(notification.createdAt),
-        style: text.bodySmall?.copyWith(fontSize: 11),
+        style: text.labelMedium,
       ),
     );
   }
@@ -255,10 +255,12 @@ class SpaceDraftsView extends StatelessWidget {
                       final SpaceDraft draft = space.drafts[index];
                       return Material(
                         color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.brand),
+                        borderRadius: BorderRadius.circular(AppRadius.compact),
                         child: InkWell(
                           key: rowKey(draft.draftId),
-                          borderRadius: BorderRadius.circular(AppRadius.brand),
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.compact,
+                          ),
                           onTap: () => onOpenDraft(draft),
                           child: Padding(
                             padding: const EdgeInsets.all(AppSpacing.md),
@@ -275,11 +277,11 @@ class SpaceDraftsView extends StatelessWidget {
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      const SizedBox(height: 2),
+                                      const SizedBox(height: AppSpacing.micro),
                                       Text(
                                         '版本 ${draft.version}'
                                         '${draft.images.isEmpty ? '' : ' · ${draft.images.length} 张图片'}',
-                                        style: text.bodySmall,
+                                        style: text.labelMedium,
                                       ),
                                     ],
                                   ),

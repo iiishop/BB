@@ -83,7 +83,7 @@ class _SpaceVisitorsSheetState extends State<SpaceVisitorsSheet> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: Text('访客明细', style: text.titleLarge),
+              child: Text('访客明细', style: text.headlineSmall),
             ),
             Expanded(
               child: _loading && _items.isEmpty
@@ -206,7 +206,7 @@ class _SpaceLikesSheetState extends State<SpaceLikesSheet> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: Text('点赞名单', style: text.titleLarge),
+              child: Text('点赞名单', style: text.headlineSmall),
             ),
             Expanded(
               child: _loading && _items.isEmpty
