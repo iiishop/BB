@@ -568,7 +568,11 @@ class _HomeRailFrameState extends State<HomeRailFrame> {
                     child: CompositedTransformFollower(
                       link: _navLink,
                       showWhenUnlinked: false,
-                      offset: Offset(width - 12, 0),
+                      followerAnchor: Alignment.topCenter,
+                      offset: Offset(
+                        width - HomeDesktopNavRail._borderWidth / 2,
+                        0,
+                      ),
                       child: HomeRailSpineMark(
                         itemCount: widget.items.length,
                         selectedIndex: widget.selectedIndex,
@@ -610,6 +614,7 @@ class HomeDesktopNavRail extends StatefulWidget {
 
   static const double itemHeight = 60;
   static const double itemGap = 6;
+  static const double _borderWidth = 1;
 
   @override
   State<HomeDesktopNavRail> createState() => _HomeDesktopNavRailState();
@@ -652,116 +657,139 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
     final TextTheme text = Theme.of(context).textTheme;
     final bool reduceMotion = AppMotion.isReduced(context);
     final int count = widget.items.length;
+    final double safeWidth =
+        widget.width -
+        HomeDesktopNavRail._borderWidth -
+        MediaQuery.paddingOf(context).left;
+    // Give the touch target the available width before reserving gutters.
+    final double itemGutter = ((safeWidth - 48) / 2).clamp(0.0, 6.0);
+
+    Widget insetContent(Widget child) =>
+        SafeArea(top: false, right: false, bottom: false, child: child);
 
     return Container(
       width: widget.width,
       decoration: const BoxDecoration(
         color: AppColors.paper,
-        border: Border(right: BorderSide(color: AppColors.border, width: 1)),
+        border: Border(
+          right: BorderSide(
+            color: AppColors.border,
+            width: HomeDesktopNavRail._borderWidth,
+          ),
+        ),
       ),
       child: SafeArea(
+        left: false,
         right: false,
         child: Column(
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(top: 22, bottom: 16),
-              child: Text(
-                'BB',
-                textAlign: TextAlign.center,
-                style: (text.labelLarge ?? const TextStyle()).copyWith(
-                  color: AppColors.accentDeep,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 3.6,
+            insetContent(
+              Padding(
+                padding: const EdgeInsets.only(top: 22, bottom: 16),
+                child: Text(
+                  'BB',
+                  textAlign: TextAlign.center,
+                  style: (text.labelLarge ?? const TextStyle()).copyWith(
+                    color: AppColors.accentDeep,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 3.6,
+                  ),
                 ),
               ),
             ),
+            // Keep the overlay anchor at the rail's x origin. Only the
+            // interactive content moves inside the left safe area.
             CompositedTransformTarget(
               link: widget.navLink,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    for (int i = 0; i < count; i++) ...<Widget>[
-                      if (i > 0)
-                        const SizedBox(height: HomeDesktopNavRail.itemGap),
-                      _NavInteractionTarget(
-                        key: widget.items[i].itemKey,
-                        index: i,
-                        count: count,
-                        axis: Axis.vertical,
-                        label: widget.items[i].label,
-                        selected: i == widget.selectedIndex,
-                        reduceMotion: reduceMotion,
-                        focusNode: _focusNodes[i],
-                        hoverColor: AppColors.ink.withAlpha(10),
-                        pressColor: AppColors.ink.withAlpha(15),
-                        pillInset: EdgeInsets.zero,
-                        onTap: () => widget.onSelected(i),
-                        onMoveAndSelect: (int target) {
-                          _focusNodes[target].requestFocus();
-                          (widget.onKeyboardSelected ?? widget.onSelected)(
-                            target,
-                          );
-                        },
-                        builder: (BuildContext context, Color inkColor) {
-                          final bool selected = i == widget.selectedIndex;
-                          final HomeNavItem item = widget.items[i];
-                          return SizedBox(
-                            height: HomeDesktopNavRail.itemHeight,
-                            width: double.infinity,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: <Widget>[
-                                  item.buildIcon(
-                                    context,
-                                    color: inkColor,
-                                    selected: selected,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(height: 3),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      item.label,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        color: inkColor,
-                                        fontSize: AppFontSize.meta,
-                                        height: 1.4,
-                                        fontWeight: selected
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
+              child: insetContent(
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: itemGutter),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (int i = 0; i < count; i++) ...<Widget>[
+                        if (i > 0)
+                          const SizedBox(height: HomeDesktopNavRail.itemGap),
+                        _NavInteractionTarget(
+                          key: widget.items[i].itemKey,
+                          index: i,
+                          count: count,
+                          axis: Axis.vertical,
+                          label: widget.items[i].label,
+                          selected: i == widget.selectedIndex,
+                          reduceMotion: reduceMotion,
+                          focusNode: _focusNodes[i],
+                          hoverColor: AppColors.ink.withAlpha(10),
+                          pressColor: AppColors.ink.withAlpha(15),
+                          pillInset: EdgeInsets.zero,
+                          onTap: () => widget.onSelected(i),
+                          onMoveAndSelect: (int target) {
+                            _focusNodes[target].requestFocus();
+                            (widget.onKeyboardSelected ?? widget.onSelected)(
+                              target,
+                            );
+                          },
+                          builder: (BuildContext context, Color inkColor) {
+                            final bool selected = i == widget.selectedIndex;
+                            final HomeNavItem item = widget.items[i];
+                            return SizedBox(
+                              height: HomeDesktopNavRail.itemHeight,
+                              width: double.infinity,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: <Widget>[
+                                    item.buildIcon(
+                                      context,
+                                      color: inkColor,
+                                      selected: selected,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(height: 3),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        item.label,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          color: inkColor,
+                                          fontSize: AppFontSize.meta,
+                                          height: 1.4,
+                                          fontWeight: selected
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
+                            );
+                          },
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
             const Spacer(),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              decoration: const BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: AppColors.border, width: 1),
+            insetContent(
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: const BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: AppColors.border, width: 1),
+                  ),
                 ),
+                child: Center(child: widget.footer),
               ),
-              child: Center(child: widget.footer),
             ),
           ],
         ),

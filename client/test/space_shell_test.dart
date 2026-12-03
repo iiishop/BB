@@ -9,6 +9,7 @@ import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/heartbeat_controller.dart';
+import 'package:bb_client/ui/chat/chat_workspace.dart';
 import 'package:bb_client/ui/chat/users_view.dart';
 import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/home_view.dart';
@@ -818,6 +819,132 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('DEA-609 horizontal flat crease leaves Space at full height', (
+    WidgetTester tester,
+  ) async {
+    final Finder page = find.byKey(SpacePage.pageKey);
+    final Finder feed = find.byKey(SpacePage.feedListKey);
+    for (final Size size in <Size>[
+      const Size(763, 677),
+      const Size(844, 760),
+    ]) {
+      Future<void> openSpace(List<DisplayFeature> features) async {
+        await pumpHome(
+          tester,
+          gateway: shellGateway(),
+          size: size,
+          features: features,
+        );
+        await tester.tap(find.byKey(HomeView.navSpaceKey));
+        await tester.pumpAndSettle();
+      }
+
+      await openSpace(const <DisplayFeature>[]);
+      final Rect fullFeed = tester.getRect(feed);
+      await openSpace(<DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(0, size.height / 2, size.width, 0),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ]);
+      final SpaceLayout layout = SpaceLayout.of(
+        tester.element(page),
+        shellWidth: size.width,
+      );
+      expect(
+        layout.horizontalHingeY,
+        isNull,
+        reason: 'flat crease is passable',
+      );
+      expect(layout.singleFoldPane, isFalse);
+      expect(layout.contentRect.height, size.height);
+      expect(tester.getRect(page).top, 0);
+      expect(tester.getRect(page).bottom, size.height);
+      expect(tester.getRect(feed), fullFeed);
+      expect(tester.getRect(feed).bottom, size.height);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('DEA-609 rail marker tracks the border with a left safe inset', (
+    WidgetTester tester,
+  ) async {
+    const Size size = Size(1024, 768);
+    final Finder rail = find.byType(HomeDesktopNavRail);
+    final Finder mark = find.byKey(HomeRailSpineMark.markKey);
+    final Finder chat = find.byKey(HomeView.navChatKey);
+    final Finder space = find.byKey(HomeView.navSpaceKey);
+    final Finder grip = find.byKey(ChatWorkspace.toggleKey);
+    final Finder detail = find.byKey(SpaceDetailView.detailKey);
+
+    void expectMark(Finder selectedItem) {
+      final Offset center = tester.getCenter(mark);
+      final double right = tester.getRect(rail).right;
+      expect(
+        center.dx,
+        right - 0.5,
+        reason: 'mark must bisect the rail border',
+      );
+      expect(center.dy, tester.getCenter(selectedItem).dy);
+    }
+
+    for (final double left in <double>[30, 0]) {
+      await pumpHome(
+        tester,
+        gateway: shellGateway(),
+        size: size,
+        padding: FakeViewPadding(left: left, top: 12),
+        features: <DisplayFeature>[verticalHinge(512, size.height)],
+      );
+      expect(tester.getSize(rail).width, HomeView.railWidth);
+      expectMark(chat);
+
+      await tester.tap(grip);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final double cover = tester
+          .widget<HomeRailFrame>(find.byType(HomeRailFrame))
+          .cover;
+      expect(cover, allOf(greaterThan(0), lessThan(0.5)));
+      expectMark(chat);
+      await tester.pumpAndSettle();
+      expect(mark, findsNothing);
+      await tester.tap(grip);
+      await tester.pumpAndSettle();
+      expectMark(chat);
+
+      await tester.tap(space);
+      await tester.pumpAndSettle();
+      expectMark(space);
+
+      await tester.tap(find.byKey(const Key('space-post-body-post-1')));
+      await tester.pumpAndSettle();
+      final Rect railRect = tester.getRect(rail);
+      expect(railRect.width, HomeRailFrame.spaceDetailWidth);
+      expect(tester.getRect(detail).left, greaterThanOrEqualTo(railRect.right));
+      expectMark(space);
+
+      final Rect target = tester.getRect(space);
+      final Rect icon = tester.getRect(
+        find.descendant(of: space, matching: find.byType(HomeSpaceNavIcon)),
+      );
+      expect(target.left, greaterThanOrEqualTo(railRect.left + left));
+      expect(target.right, lessThan(railRect.right));
+      expect(target.width, greaterThanOrEqualTo(left == 30 ? 41 : 48));
+      expect(icon.center.dx, target.center.dx);
+      expect(icon.right, lessThan(tester.getRect(mark).left));
+
+      final Rect chatTarget = tester.getRect(chat);
+      await tester.tapAt(Offset(chatTarget.right - 1, chatTarget.center.dy));
+      await tester.pumpAndSettle();
+      expect(detail, findsNothing);
+      expect(tester.getSize(rail).width, HomeView.railWidth);
+      expectMark(chat);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   testWidgets('horizontal occlusion confines content to the larger band', (
     WidgetTester tester,
