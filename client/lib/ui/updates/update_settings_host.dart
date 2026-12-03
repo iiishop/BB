@@ -4,9 +4,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../app.dart';
 import '../../updates/android_update_installer.dart';
-import '../../updates/update_contract.dart';
 import '../../updates/download_lane_preference.dart';
+import '../../updates/update_contract.dart';
+import '../widgets/app_list_row.dart';
+import '../widgets/app_overlays.dart';
 import 'update_link_opener.dart';
 import 'update_settings_page.dart';
 import 'update_ui_mapper.dart';
@@ -160,20 +163,20 @@ class _UpdateSettingsHostState extends State<UpdateSettingsHost> {
       _snack('该链接不受支持，未打开。');
       return;
     }
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showAppDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
-        backgroundColor: Colors.white,
+        scrollable: true,
         title: const Text('在浏览器中打开链接？'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: AppSpacing.sm,
           children: <Widget>[
             const Text('该链接来自 Release 正文，将在系统浏览器中打开：'),
-            const SizedBox(height: 8),
             SelectableText(
               uri.toString(),
-              style: const TextStyle(fontSize: 12.5),
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
           ],
         ),
@@ -237,28 +240,40 @@ class _UpdateSettingsHostState extends State<UpdateSettingsHost> {
       laneSelector: switch (controller.lanePreference) {
         final preference? => ListenableBuilder(
           listenable: preference,
-          builder: (context, _) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('最大下载路数'),
-            subtitle: const Text('下次下载更新时生效'),
-            trailing: DropdownButton<int>(
-              value: preference.lanes,
-              items: [
-                for (final n in DownloadLanePreference.choices)
-                  DropdownMenuItem(value: n, child: Text('$n 路')),
-              ],
-              onChanged: preference.saving
-                  ? null
-                  : (value) async {
-                      if (value == null) return;
-                      try {
-                        await preference.select(value);
-                      } on FileSystemException {
-                        _snack('下载路数未保存，请重试。');
-                      }
-                    },
-            ),
-          ),
+          builder: (context, _) {
+            final TextTheme text = Theme.of(context).textTheme;
+            return AppListRow(
+              padding: const EdgeInsetsDirectional.only(end: AppSpacing.md),
+              main: Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: AppSpacing.xs,
+                  children: [
+                    Text('最大下载路数', style: text.titleSmall),
+                    Text('下次下载更新时生效', style: text.bodySmall),
+                  ],
+                ),
+              ),
+              trailing: DropdownButton<int>(
+                value: preference.lanes,
+                items: [
+                  for (final n in DownloadLanePreference.choices)
+                    DropdownMenuItem(value: n, child: Text('$n 路')),
+                ],
+                onChanged: preference.saving
+                    ? null
+                    : (value) async {
+                        if (value == null) return;
+                        try {
+                          await preference.select(value);
+                        } on FileSystemException {
+                          _snack('下载路数未保存，请重试。');
+                        }
+                      },
+              ),
+            );
+          },
         ),
         null => null,
       },
