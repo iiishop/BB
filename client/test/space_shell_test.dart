@@ -100,6 +100,7 @@ Future<void> _verifyDetailRail(
   WidgetTester tester, {
   required Size size,
   List<DisplayFeature> features = const <DisplayFeature>[],
+  double feedWidth = 720,
   required double articleLeft,
   required double articleWidth,
   required double discussionWidth,
@@ -120,7 +121,7 @@ Future<void> _verifyDetailRail(
   await tester.pumpAndSettle();
   expect(tester.getSize(rail).width, 92);
   final Rect sourceRect = tester.getRect(feed);
-  expect(sourceRect.width, 720);
+  expect(sourceRect.width, feedWidth);
 
   for (final bool systemBack in <bool>[false, true]) {
     await tester.tap(open);
@@ -128,12 +129,12 @@ Future<void> _verifyDetailRail(
     expect(feed, findsNothing);
     expect(tester.getRect(rail).right, 72);
     expect(tester.getRect(detail).left, 72);
+    final Finder discussionPane = find.byKey(SpaceDetailView.discussionPaneKey);
+    expect(discussionPane, findsOneWidget);
     final Rect article = tester.getRect(
       find.byKey(SpaceDetailView.articleScrollKey),
     );
-    final Rect discussion = tester.getRect(
-      find.byKey(SpaceDetailView.discussionPaneKey),
-    );
+    final Rect discussion = tester.getRect(discussionPane);
     expect(article.left, articleLeft);
     expect(article.width, articleWidth);
     expect(article.right, discussion.left);
@@ -716,6 +717,26 @@ void main() {
       articleLeft: 72,
       articleWidth: 440,
       discussionWidth: 512,
+    );
+  });
+
+  testWidgets('790 dp unfolded Home keeps the Space detail split', (
+    WidgetTester tester,
+  ) async {
+    await _verifyDetailRail(
+      tester,
+      size: const Size(790, 880),
+      features: const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(400, 0, 0, 880),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ],
+      feedWidth: 698,
+      articleLeft: 72,
+      articleWidth: 328,
+      discussionWidth: 390,
     );
   });
 
