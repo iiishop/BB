@@ -25,8 +25,11 @@ import 'media_source.dart';
 import 'media_stream_proxy.dart';
 import 'markdown_media.dart';
 import 'outgoing_part.dart';
+import 'private_cache_scope.dart';
 
 export 'outgoing_part.dart';
+
+part 'chat_media_access.dart';
 
 /// One independent attachment item.
 class OutgoingAttachment {
@@ -3310,12 +3313,50 @@ class ChatService {
 
   // ----------------------------------------------------------------- media --
 
+  final _mediaDenials = <(String?, int, String)>{};
+  final _mediaDenialVersions = <String, int>{};
+  final _mediaDenialListeners = <void Function()>{};
+  String? _mediaDenialGeneration;
+
+  bool _mediaDenied(AuthIdentity? identity, (String?, int, String) scope) =>
+      identity != null &&
+      _mediaDenialGeneration == identity.authGeneration &&
+      _mediaDenials.contains(scope);
+
+  void _denyMedia(AuthIdentity identity, (String?, int, String) scope) {
+    if (!session.isCurrent(identity)) return;
+    if (_mediaDenialGeneration != identity.authGeneration) {
+      _mediaDenialGeneration = identity.authGeneration;
+      _mediaDenials.clear();
+      _mediaDenialVersions.clear();
+    }
+    if (!_mediaDenials.add(scope)) return;
+    final (_, _, mediaId) = scope;
+    _mediaDenialVersions.update(
+      mediaId,
+      (version) => version + 1,
+      ifAbsent: () => 1,
+    );
+    final original = _mediaCacheKey(identity.account, mediaId, 'original');
+    final thumb = _mediaCacheKey(identity.account, mediaId, 'thumb');
+    final metadata = _mediaCacheKey(identity.account, mediaId, 'metadata');
+    _mediaCache.remove(original);
+    _mediaCacheOrder.remove(original);
+    _thumbnailCache.remove(thumb);
+    _thumbnailCacheOrder.remove(thumb);
+    _mediaMetadata.remove(metadata);
+    _mediaMetadataOrder.remove(metadata);
+    for (final listener in _mediaDenialListeners.toList()) {
+      listener();
+    }
+  }
+
   String get _cacheServer => api.baseUri.toString();
 
   /// Cache identity is server + account + media + variant, so switching any
   /// of them can never reuse another context's bytes.
   String _mediaCacheKey(String account, String mediaId, String variant) {
-    return '$_cacheServer\u0001$account\u0001$mediaId\u0001$variant';
+    return '$_cacheServer\u0001${session.authGeneration}\u0001$account\u0001$mediaId\u0001$variant';
   }
 
   Future<Uint8List> mediaBytes(String mediaId) async {
@@ -3332,11 +3373,13 @@ class ChatService {
     if (cached != null) {
       return cached;
     }
+    final requestVersion = _mediaDenialVersions[mediaId];
     final MediaResponse media = await api.fetchMedia(
       token: captured.token,
       mediaId: mediaId,
     );
-    if (!session.isCurrent(captured)) {
+    if (!session.isCurrent(captured) ||
+        _mediaDenialVersions[mediaId] != requestVersion) {
       throw unauthenticated;
     }
     if (media.bytes.length <= _maxCachedMediaBytes) {
@@ -3377,11 +3420,13 @@ class ChatService {
     if (cached != null) {
       return cached;
     }
+    final requestVersion = _mediaDenialVersions[mediaId];
     final Attachment metadata = await api.fetchMediaMetadata(
       token: captured.token,
       mediaId: mediaId,
     );
-    if (!session.isCurrent(captured)) {
+    if (!session.isCurrent(captured) ||
+        _mediaDenialVersions[mediaId] != requestVersion) {
       throw unauthenticated;
     }
     _mediaMetadata[key] = metadata;
@@ -3404,12 +3449,14 @@ class ChatService {
     if (cached != null) {
       return cached;
     }
+    final requestVersion = _mediaDenialVersions[mediaId];
     final MediaResponse media = await api.fetchMedia(
       token: captured.token,
       mediaId: mediaId,
       variant: 'thumb',
     );
-    if (!session.isCurrent(captured)) {
+    if (!session.isCurrent(captured) ||
+        _mediaDenialVersions[mediaId] != requestVersion) {
       throw unauthenticated;
     }
     if (media.bytes.length <= _maxCachedThumbnailBytes) {

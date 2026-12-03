@@ -34,9 +34,8 @@ abstract class AvatarCacheStore {
 
 /// Bounded in-memory LRU cache with an optional disk mirror.
 ///
-/// The server remains the single source of truth: the cache is only reused
-/// after a `304 Not Modified` for the stored `avatar_version`. Opening another
-/// user's Profile and every MCP `view_avatar` still call the server.
+/// Each record contains the image and its validator together. Scoped UI reads
+/// can paint the local record while the service checks it with the server.
 class AvatarCache implements AvatarCacheStore {
   AvatarCache({this.maxEntries = 24}) : directory = null, scope = null;
 

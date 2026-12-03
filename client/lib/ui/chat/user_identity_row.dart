@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
 import '../../models/chat_models.dart';
-import '../../models/profile_models.dart';
 import '../../services/profile_service.dart';
+import '../../services/avatar_reads.dart';
 import '../widgets/app_list_row.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
@@ -130,35 +132,54 @@ class UserIdentityAvatar extends StatefulWidget {
 }
 
 class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
-  late Future<Uint8List> _future;
+  AvatarObservation? _observation;
+  Uint8List? _avatar;
 
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    unawaited(_load());
   }
 
   @override
   void didUpdateWidget(covariant UserIdentityAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.user.identityKey != widget.user.identityKey ||
+    final changedTarget =
+        oldWidget.user.identityKey != widget.user.identityKey ||
+        oldWidget.profile != widget.profile;
+    if (changedTarget) _avatar = null;
+    if (changedTarget ||
         oldWidget.user.avatarUrl != widget.user.avatarUrl ||
-        oldWidget.user.avatarVersion != widget.user.avatarVersion ||
-        oldWidget.profile != widget.profile) {
-      _future = _load();
+        oldWidget.user.avatarVersion != widget.user.avatarVersion) {
+      unawaited(_load());
     }
   }
 
-  Future<Uint8List> _load() async {
-    final ProfileGateway profile = widget.profile;
-    if (widget.user.userId != null && profile is ProfileService) {
-      return profile.loadDirectoryAvatar(widget.user);
-    }
-    final AvatarImage image = await widget.profile.loadAvatar(
-      account: widget.user.account,
+  @override
+  void dispose() {
+    _observation?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    _observation?.cancel();
+    final user = widget.user;
+    final observation = widget.profile.watchAvatar(
+      account: user.account,
+      directoryUser: user.userId != null ? user : null,
       thumb: true,
+      changed: (bytes) {
+        if (mounted && !identical(_avatar, bytes)) {
+          setState(() => _avatar = bytes);
+        }
+      },
     );
-    return image.bytes;
+    _observation = observation;
+    try {
+      await observation.settled;
+    } catch (_) {
+      // Avatar availability is independent from the directory row.
+    }
   }
 
   @override
@@ -167,13 +188,12 @@ class _UserIdentityAvatarState extends State<UserIdentityAvatar> {
     child: Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
-        FutureBuilder<Uint8List>(
-          key: ObjectKey(_future),
-          future: _future,
-          builder: (context, snapshot) => AvatarFace(
+        KeyedSubtree(
+          key: ValueKey(widget.user.identityKey),
+          child: AvatarFace(
             key: widget.avatarKey,
             size: widget.size,
-            bytes: snapshot.data,
+            bytes: _avatar,
             initials: initialsOf(widget.user.username),
             outlined: true,
           ),

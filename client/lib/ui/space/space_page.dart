@@ -153,7 +153,7 @@ class _SpacePageState extends State<SpacePage> {
   /// profile image changed while this page stayed open would never appear.
   /// Revalidation is cheap: an unchanged avatar comes back as a 304.
   Future<void> _refresh() {
-    _avatars?.reset();
+    _avatars?.reset(keepVisible: true);
     return _space.refresh(explicit: true);
   }
 

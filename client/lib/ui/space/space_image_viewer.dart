@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../app.dart';
 import '../../config/media_policy.dart';
+import '../../models/auth_models.dart';
 import '../../models/space_models.dart';
 import '../../services/auth_session.dart';
 import '../../services/media_disk_cache.dart';
@@ -70,6 +71,9 @@ class SpaceImageLoader extends ChangeNotifier {
     _listener = WeakReference(this);
     _state.loaders.removeWhere((ref) => ref.target == null);
     _state.loaders.add(_listener);
+    if (_session case final session?) {
+      _state.observeIdentity(session, _identity);
+    }
   }
 
   static final _states =
@@ -97,6 +101,19 @@ class SpaceImageLoader extends ChangeNotifier {
   bool get _current => _session == null || _session.isCurrent(_identity);
   int get epoch => _state.epoch;
   bool imageInvalidated(String imageId) => _state.invalidated.contains(imageId);
+
+  bool canDisplay(String imageId, int capturedEpoch) =>
+      _current && capturedEpoch == epoch && !imageInvalidated(imageId);
+
+  Future<Uint8List> loadThumbnail(String imageId) async {
+    final capturedEpoch = epoch;
+    final original = await peek(imageId, variant: 'original');
+    _requireCurrent(imageId, capturedEpoch);
+    if (original != null) return original;
+    final thumbnail = await load(imageId);
+    _requireCurrent(imageId, capturedEpoch);
+    return thumbnail;
+  }
 
   String _key(String imageId, String variant) => 'space-$variant|$imageId';
   MediaCacheKey? _diskKey(String imageId, String variant) =>
@@ -128,7 +145,15 @@ class SpaceImageLoader extends ChangeNotifier {
     final stored = await peek(imageId, variant: variant);
     _requireCurrent(imageId, requestEpoch);
     if (stored != null) return stored;
-    final content = await gateway.image(imageId, variant: variant);
+    final SpaceImageContent content;
+    try {
+      content = await gateway.image(imageId, variant: variant);
+    } on AuthFailure catch (failure) {
+      if (failure.deniesAccess && _current && requestEpoch == epoch) {
+        await invalidateImage(imageId);
+      }
+      rethrow;
+    }
     _requireCurrent(imageId, requestEpoch);
     final bytes = base64Decode(content.base64);
     final diskKey = _diskKey(imageId, variant);
@@ -258,10 +283,12 @@ class SpaceImageLoader extends ChangeNotifier {
     _notifyLoaders();
   }
 
+  void _notifyChanged() => notifyListeners();
+
   void _notifyLoaders() {
     _state.loaders.removeWhere((ref) => ref.target == null);
     for (final ref in _state.loaders.toList()) {
-      ref.target?.notifyListeners();
+      ref.target?._notifyChanged();
     }
   }
 
@@ -281,6 +308,27 @@ class _SpaceImageState {
   final postInvalidations = <String, Future<void>>{};
   final postImages = <String, Set<String>>{};
   final loaders = <WeakReference<SpaceImageLoader>>{};
+  bool _observesIdentity = false;
+
+  void observeIdentity(AuthSession session, AuthIdentity? identity) {
+    if (_observesIdentity) return;
+    _observesIdentity = true;
+    final state = WeakReference(this);
+    void changed() {
+      if (session.isCurrent(identity)) return;
+      session.removeIdentityListener(changed);
+      final current = state.target;
+      if (current == null) return;
+      current.epoch++;
+      current.cache.clear();
+      current.inflight.clear();
+      for (final ref in current.loaders.toList()) {
+        ref.target?._notifyChanged();
+      }
+    }
+
+    session.addIdentityListener(changed);
+  }
 }
 
 /// Save hook for the viewer. Production uses the same gallery/file paths as
@@ -358,8 +406,11 @@ class SpacePhotoSource implements PhotoSource {
       loader.imageInvalidated(image.imageId);
 
   @override
-  Future<Uint8List?> readCachedOriginal() =>
-      loader.peek(image.imageId, variant: 'original');
+  Future<Uint8List?> readCachedOriginal() async {
+    if (invalidated) return null;
+    final bytes = await loader.peek(image.imageId, variant: 'original');
+    return invalidated ? null : bytes;
+  }
 
   @override
   Future<PhotoPreview> loadPreview() async {

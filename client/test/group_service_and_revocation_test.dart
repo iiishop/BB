@@ -81,6 +81,7 @@ class _FakeGroupServer {
   Completer<void>? holdFind;
   Completer<void>? beforeFindRead;
   Completer<void>? holdAvatar;
+  Completer<String?>? capturedAvatarValidator;
   Completer<void>? beforeUpdateCommit;
   Completer<void>? holdUpdate;
   Completer<void>? holdCreate;
@@ -309,12 +310,13 @@ class _FakeGroupServer {
       final int ver = isFirst ? groupAvatarVersion : group2AvatarVersion;
       final String etag = isFirst ? 'gv$ver' : 'g2v$ver';
       final Uint8List bodyBytes = (isFirst && ver > 1) ? resetPng : _samplePng;
+      final String? inm = request.headers.value(HttpHeaders.ifNoneMatchHeader);
       final Completer<void>? hold = isFirst ? holdAvatar : null;
       if (hold != null) {
+        capturedAvatarValidator?.complete(inm);
         holdAvatar = null;
         await hold.future;
       }
-      final String? inm = request.headers.value(HttpHeaders.ifNoneMatchHeader);
       if (inm == '"$etag"') {
         request.response.statusCode = 304;
         request.response.headers.set('etag', '"$etag"');
@@ -1197,6 +1199,70 @@ void main() {
     expect(access.isRevoked('10000001', groupRef.id), isFalse);
     expect(access.stateFor('10000001', groupRef.id)?.membershipRevision, 3);
     expect(access.stateFor('10000001', groupRef.id)?.historyThrough, 5);
+  });
+
+  test('group avatar emits disk before ETag response and revoke fences the late 200', () async {
+    final cache = AvatarCache.onDisk(
+      directory: tempDir,
+      scope: () =>
+          PrivateCacheScope.of(server.baseUri, session.identity?.account),
+    );
+    final groups = GroupService(
+      api: groupApi,
+      session: session,
+      avatarCache: cache,
+      access: access,
+    );
+    final conversation = ConversationRef.group(server.groupId);
+    const number = '10000001';
+    const url = '/chat/groups/10000001/avatar.png';
+    await groups.loadGroupAvatar(
+      groupNumber: number,
+      avatarUrl: url,
+      conversation: conversation,
+      thumb: true,
+    );
+
+    final disk = AvatarCache.onDisk(directory: tempDir, scope: cache.scope);
+    final reopened = GroupService(
+      api: groupApi,
+      session: session,
+      avatarCache: disk,
+      access: access,
+    );
+    final requested = Completer<String?>();
+    final release = Completer<void>();
+    server.groupAvatarVersion = 2;
+    server.capturedAvatarValidator = requested;
+    server.holdAvatar = release;
+    final shown = <Uint8List?>[];
+    final observation = reopened.observeGroupAvatar(
+      groupNumber: number,
+      avatarUrl: url,
+      conversation: conversation,
+      thumb: true,
+      changed: shown.add,
+    );
+    addTearDown(observation.cancel);
+    final lateResponse = expectLater(
+      observation.settled,
+      throwsA(isA<AuthFailure>()),
+    );
+    expect(await requested.future, '"gv1"');
+    expect(shown, [_samplePng]);
+    final revocation = access.revoke(
+      '10000001',
+      conversation.id,
+      membershipRevision: 2,
+    );
+    expect(shown, [_samplePng, null]);
+    await revocation;
+    expect(await disk.read('group-$number', thumb: true), isNull);
+    release.complete();
+    await lateResponse;
+    expect(shown, [_samplePng, null]);
+    final cold = AvatarCache.onDisk(directory: tempDir, scope: cache.scope);
+    expect(await cold.read('group-$number', thumb: true), isNull);
   });
 
   test('GroupService orders profile broadcasts and avatar cache writes while preserving same-version queries and other groups', () async {

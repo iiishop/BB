@@ -109,6 +109,7 @@ void main() {
     final _FakeSource source = _FakeSource(
       byteSize: 3 * 1024 * 1024,
       cachedOriginal: Uint8List.fromList(<int>[7, 7]),
+      failPreview: true,
     );
     final PhotoPageController controller = PhotoPageController(source: source);
     await controller.start();
@@ -116,11 +117,9 @@ void main() {
     expect(controller.phase, PhotoPhase.ready);
     expect(controller.isOriginal, isTrue);
     expect(controller.offersOriginal, isFalse);
-    expect(
-      source.originalCalls,
-      0,
-      reason: '看过一次的原图，重开时不该再问网络',
-    );
+    expect(source.previewCalls, 0);
+    expect(source.originalCalls, 0);
+    expect(controller.bytes, [7, 7]);
   });
 
   test('a failed original fetch keeps the preview and offers a retry', () async {

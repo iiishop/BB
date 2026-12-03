@@ -111,6 +111,7 @@ class _MediaViewerState extends State<MediaViewer> {
   /// One byte-controller per media item; the shared registry keeps a picture
   /// it has already fetched from refetching when the pager rebuilds it.
   final PhotoPageRegistry _pages = PhotoPageRegistry();
+  final _photoSources = <ChatPhotoSource>[];
 
   @override
   void initState() {
@@ -136,6 +137,9 @@ class _MediaViewerState extends State<MediaViewer> {
   void dispose() {
     widget.access?.removeListener(_onAccessChanged);
     _pages.dispose();
+    for (final source in _photoSources) {
+      source.dispose();
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -164,17 +168,17 @@ class _MediaViewerState extends State<MediaViewer> {
 
   PhotoPageController _pageFor(int index) {
     final ChatMediaItem item = _items[index];
-    return _pages.of(
-      item.key,
-      () => ChatPhotoSource(
+    return _pages.of(item.key, () {
+      final source = ChatPhotoSource(
         item: item,
         chat: widget.chat,
         heldBytes: widget.localPreviewFor?.call(item.mediaId),
-        disk: widget.chat.mediaDisk,
         conversation: widget.conversation,
         access: widget.access,
-      ),
-    );
+      );
+      _photoSources.add(source);
+      return source;
+    });
   }
 
   void _close() {

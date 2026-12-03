@@ -10,6 +10,7 @@ import 'package:bb_client/ui/space/space_controller.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:bb_client/ui/media/photo_page.dart';
 
 import 'support/fake_space_gateway.dart';
 import 'support/space_fixtures.dart';
@@ -22,6 +23,51 @@ void main() {
   });
 
   tearDown(() => root.delete(recursive: true));
+
+  for (final status in [401, 403, 404]) {
+    test(
+      'Space reuses a cold original and withdraws after HTTP $status',
+      () async {
+        final gateway = FakeSpaceGateway();
+        final image = spaceImage(byteSize: 300 * 1024);
+        final scope = PrivateCacheScope.of(gateway.serverUri, gateway.account)!;
+        final key = scope.key('space-original', image.imageId);
+        final disk = MediaDiskCache(directory: root);
+        await disk.write(key, spaceTinyPng);
+        final loader = SpaceImageLoader(gateway, disk: disk);
+        addTearDown(loader.dispose);
+        final page = PhotoPageController(
+          source: SpacePhotoSource(image: image, loader: loader),
+        );
+        addTearDown(page.dispose);
+        expect(await loader.loadThumbnail(image.imageId), spaceTinyPng);
+        await page.start();
+        expect(page.bytes, spaceTinyPng);
+        expect(page.phase, PhotoPhase.ready);
+        expect(gateway.calls, isNot(contains('get_image')));
+
+        gateway.failNext(
+          'get_image',
+          AuthFailure(
+            status: status,
+            code: 'media_denied',
+            message: 'media denied',
+          ),
+        );
+        await expectLater(
+          loader.load(image.imageId),
+          throwsA(isA<AuthFailure>()),
+        );
+        expect(page.bytes, isNull);
+        expect(page.phase, PhotoPhase.failed);
+        expect(await disk.read(key), isNull);
+        await expectLater(
+          loader.loadThumbnail(image.imageId),
+          throwsA(isA<SpaceImageInvalidated>()),
+        );
+      },
+    );
+  }
 
   test(
     'Space clears a previously written image across loaders and disk',

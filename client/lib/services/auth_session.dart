@@ -42,6 +42,19 @@ class AuthSession {
   String? _token;
   AuthUser? _user;
   int _generation = 0;
+  final _identityListeners = <void Function()>{};
+
+  void addIdentityListener(void Function() listener) =>
+      _identityListeners.add(listener);
+
+  void removeIdentityListener(void Function() listener) =>
+      _identityListeners.remove(listener);
+
+  void _notifyIdentityChanged() {
+    for (final listener in _identityListeners.toList()) {
+      listener();
+    }
+  }
 
   /// Opaque value rotated on every establish/clear. It is what v2 clients send
   /// as `auth_generation`; an old value is never valid again.
@@ -92,6 +105,7 @@ class AuthSession {
         ? generation
         : _generation + 1;
     _authGeneration = newAuthGeneration();
+    _notifyIdentityChanged();
   }
 
   /// Aligns the in-memory generation with the generation the credential store
@@ -120,5 +134,6 @@ class AuthSession {
     _user = null;
     _generation += 1;
     _authGeneration = null;
+    _notifyIdentityChanged();
   }
 }

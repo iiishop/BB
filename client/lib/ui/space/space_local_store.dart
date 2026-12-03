@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../models/space_models.dart';
+
 /// Unsynced Space input that must survive navigation, resize and reconnects
 /// but never belong to another account or server.
 ///
@@ -28,6 +30,13 @@ class SpaceLocalStore {
       <String, SpaceLocalStore>{};
 
   static void resetForTest() => _instances.clear();
+
+  final _draftCreations = <String, String>{};
+
+  String draftCreation(String key, String Function() newOperation) =>
+      _draftCreations.putIfAbsent(key, newOperation);
+
+  void finishDraftCreation(String key) => _draftCreations.remove(key);
 
   final Map<String, SpaceDraftBuffer> _drafts = <String, SpaceDraftBuffer>{};
   final Map<String, SpaceCommentBuffer> _comments =
@@ -74,6 +83,7 @@ class SpaceDraftBuffer {
     this.serverText,
     this.serverImageIds = const <String>[],
     this.dirty = false,
+    this.images = const <SpaceImage>[],
     this.version,
   });
 
@@ -82,6 +92,7 @@ class SpaceDraftBuffer {
   final String? serverText;
   final List<String> serverImageIds;
   final bool dirty;
+  final List<SpaceImage> images;
   final int? version;
 
   SpaceDraftBuffer copy() => SpaceDraftBuffer(
@@ -90,6 +101,7 @@ class SpaceDraftBuffer {
     serverText: serverText,
     serverImageIds: List<String>.of(serverImageIds),
     dirty: dirty,
+    images: List<SpaceImage>.of(images),
     version: version,
   );
 }

@@ -10,6 +10,7 @@ import 'auth_service.dart';
 import 'auth_session.dart';
 import 'install_safety_gate.dart';
 import 'avatar_cache.dart';
+import 'avatar_reads.dart';
 import 'avatar_source.dart';
 import 'client_identity.dart';
 import 'profile_api_client.dart';
@@ -181,27 +182,70 @@ class ProfileService implements ProfileGateway {
     return profile;
   }
 
+  late final _avatarReads = AvatarReads(auth.session, cache);
+
+  String _directoryAvatarKey(ChatUser user) =>
+      'directory-${base64Url.encode(utf8.encode(user.identityKey))}';
+
+  Future<AvatarFetch> Function(String?) _avatarFetch(
+    AuthIdentity identity,
+    String account,
+    bool thumb, {
+    String? avatarUrl,
+  }) =>
+      (version) => api.fetchAvatar(
+        token: identity.token,
+        account: account,
+        thumb: thumb,
+        avatarUrl: avatarUrl,
+        ifNoneMatch: version,
+      );
+
   Future<Uint8List> loadDirectoryAvatar(ChatUser user) async {
-    final AuthIdentity? identity = auth.session.identity;
+    final identity = auth.session.identity;
     if (identity == null) throw unauthenticated;
     if (user.avatarUrl.isEmpty) return Uint8List(0);
-    final String key =
-        'directory-${base64Url.encode(utf8.encode(user.identityKey))}';
-    final CachedAvatar? cached = await cache.read(key, thumb: true);
-    if (cached != null && cached.version == user.avatarVersion) {
-      _ensureCurrent(identity);
-      return cached.bytes;
-    }
-    final AvatarFetch response = await api.fetchAvatar(
-      token: identity.token,
-      account: user.account,
-      avatarUrl: user.avatarUrl,
+    final image = await _avatarReads.load(
+      key: _directoryAvatarKey(user),
       thumb: true,
+      identity: identity,
+      fetch: _avatarFetch(
+        identity,
+        user.account,
+        true,
+        avatarUrl: user.avatarUrl,
+      ),
     );
-    _ensureCurrent(identity);
-    await cache.write(key, response.bytes, response.version, thumb: true);
-    _ensureCurrent(identity);
-    return response.bytes;
+    return image.bytes;
+  }
+
+  /// UI callers can paint a cached image while the conditional read runs.
+  AvatarObservation observeAvatar({
+    String? account,
+    ChatUser? directoryUser,
+    bool thumb = false,
+    required AvatarChanged changed,
+  }) {
+    final identity = auth.session.identity;
+    if (identity == null) {
+      return AvatarObservation.fromFuture(
+        () async => throw unauthenticated,
+        changed,
+      );
+    }
+    if (directoryUser?.avatarUrl.isEmpty == true) {
+      return AvatarObservation.fromFuture(() async => Uint8List(0), changed);
+    }
+    final user = directoryUser;
+    final target = _account(user?.account ?? account, identity);
+    final small = user != null || thumb;
+    return _avatarReads.observe(
+      key: user == null ? target : _directoryAvatarKey(user),
+      thumb: small,
+      identity: identity,
+      fetch: _avatarFetch(identity, target, small, avatarUrl: user?.avatarUrl),
+      changed: changed,
+    );
   }
 
   @override
@@ -210,44 +254,19 @@ class ProfileService implements ProfileGateway {
     AuthIdentity? captured,
     bool thumb = false,
   }) async {
-    captured ??= auth.session.identity;
-    final String target = _account(account, captured);
-    final String token = _token(captured);
-    final CachedAvatar? cached = await cache.read(target, thumb: thumb);
-    _ensureCurrent(captured);
-    AvatarFetch fetched = await api.fetchAvatar(
-      token: token,
-      account: target,
-      ifNoneMatch: cached?.version,
+    final identity = captured ?? auth.session.identity;
+    if (identity == null) throw unauthenticated;
+    final target = _account(account, identity);
+    final image = await _avatarReads.load(
+      key: target,
       thumb: thumb,
+      identity: identity,
+      fetch: _avatarFetch(identity, target, thumb),
     );
-    _ensureCurrent(captured);
-    if (fetched.notModified) {
-      if (cached == null) {
-        // Defensive: a 304 without a usable cache entry must not produce an
-        // empty image; ask the server for the bytes again.
-        fetched = await api.fetchAvatar(
-          token: token,
-          account: target,
-          thumb: thumb,
-        );
-      } else {
-        return AvatarImage(
-          account: target,
-          bytes: cached.bytes,
-          version: cached.version,
-        );
-      }
-    }
-    if (fetched.bytes.isEmpty) {
-      throw upstreamMalformed;
-    }
-    _ensureCurrent(captured);
-    await cache.write(target, fetched.bytes, fetched.version, thumb: thumb);
     return AvatarImage(
       account: target,
-      bytes: fetched.bytes,
-      version: fetched.version,
+      bytes: image.bytes,
+      version: image.version,
     );
   }
 
@@ -484,7 +503,7 @@ class ProfileService implements ProfileGateway {
     final String account = _account(null, captured);
     final AvatarInfo info = await api.deleteAvatar(token: _token(captured));
     _ensureCurrent(captured);
-    await cache.invalidate(account);
+    await _avatarReads.invalidate(account);
     return info;
   }
 
@@ -498,7 +517,7 @@ class ProfileService implements ProfileGateway {
     );
     _ensureCurrent(captured);
     // The server re-encodes the upload; never keep the pre-normalized bytes.
-    await cache.invalidate(account);
+    await _avatarReads.invalidate(account);
     return info;
   }
 
@@ -576,5 +595,32 @@ class ProfileService implements ProfileGateway {
   @override
   Future<void> heartbeat() async {
     await auth.api.heartbeat(_token(null));
+  }
+}
+
+/// Keeps alternate Profile gateways usable by widgets and injected tests.
+extension ProfileAvatarObservation on ProfileGateway {
+  AvatarObservation watchAvatar({
+    String? account,
+    ChatUser? directoryUser,
+    bool thumb = false,
+    required AvatarChanged changed,
+  }) {
+    final gateway = this;
+    if (gateway is ProfileService) {
+      return gateway.observeAvatar(
+        account: account,
+        directoryUser: directoryUser,
+        thumb: thumb,
+        changed: changed,
+      );
+    }
+    return AvatarObservation.fromFuture(() async {
+      final image = await loadAvatar(
+        account: directoryUser?.account ?? account,
+        thumb: thumb,
+      );
+      return image.bytes;
+    }, changed);
   }
 }

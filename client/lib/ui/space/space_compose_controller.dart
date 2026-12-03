@@ -97,6 +97,7 @@ class SpaceComposeController extends ChangeNotifier {
   String? _localKey;
   Timer? _debounce;
   bool _saving = false;
+  bool _reconciling = false;
 
   /// Completed when the in-flight save settles, so publish can wait for it
   /// instead of losing the race for `expectedVersion`.
@@ -105,7 +106,6 @@ class SpaceComposeController extends ChangeNotifier {
   int _counter = 0;
   bool _disposed = false;
   bool _discarded = false;
-  String? _createOpId;
   String? _saveOpId;
   String? _saveSignature;
   String? _publishOpId;
@@ -129,6 +129,8 @@ class SpaceComposeController extends ChangeNotifier {
   /// a conflict (another writer owns the draft) and a failed image upload.
   bool get canPublish =>
       !_publishing &&
+      _version != null &&
+      !_reconciling &&
       phase != DraftSavePhase.conflict &&
       !pending.any((PendingDraftImage p) => p.error != null) &&
       (text.text.trim().isNotEmpty ||
@@ -136,7 +138,8 @@ class SpaceComposeController extends ChangeNotifier {
           pending.isNotEmpty ||
           hasReference);
 
-  bool get canDiscard => _id != null && _version != null && !busy;
+  bool get canDiscard =>
+      _id != null && _version != null && !busy && !_reconciling && !_publishing;
 
   /// True while a publish request is running, so the page can label the button.
   bool get publishing => _publishing;
@@ -153,30 +156,38 @@ class SpaceComposeController extends ChangeNotifier {
   }
 
   Future<void> start() async {
-    reference = referencePost;
+    if (_reconciling || _disposed) return;
+    _reconciling = true;
+    phase = DraftSavePhase.creating;
+    error = null;
+    reference ??= referencePost;
     if (referenceId != null && reference == null) {
-      try {
-        reference = await gateway.getPost(referenceId!, visitId: null);
-      } catch (_) {
-        // The direct source may already be deleted; publishing then reports
-        // source_deleted and the draft stays private.
-      }
+      unawaited(_loadReference());
     }
-    final String intent =
-        _localKey ?? draftId ?? 'new-${DateTime.now().microsecondsSinceEpoch}';
+    final String intent = _localKey ?? draftId ?? 'new:${referenceId ?? ''}';
     _localKey = intent;
     final SpaceDraftBuffer? local = store.draft(intent);
+    if (local?.dirty == true) {
+      _baselineVersion = local!.version;
+      _serverText = local.serverText ?? '';
+      _serverOrder = local.serverImageIds;
+      _order = local.imageIds;
+      _images = local.images;
+      if (text.text != local.text) text.text = local.text;
+    }
+    _notify();
     try {
       SpaceDraft draft;
       if (draftId != null) {
         draft = await gateway.getDraft(draftId!);
       } else {
-        _createOpId ??= _opId;
+        final createOpId = store.draftCreation(intent, () => _opId);
         final SpaceOperation created = await gateway.createDraft(
-          operationId: _createOpId!,
-          text: local?.text ?? '',
+          operationId: createOpId,
+          text: '',
           referenceId: referenceId,
         );
+        if (_disposed) return;
         final String? newId = created.resourceId;
         if (newId == null) {
           phase = DraftSavePhase.failed;
@@ -186,19 +197,22 @@ class SpaceComposeController extends ChangeNotifier {
         }
         draft = await gateway.getDraft(newId);
       }
+      if (_disposed) return;
       _id = draft.draftId;
       _version = draft.version;
       _serverText = draft.text;
       _images = List<SpaceImage>.of(draft.images);
       _serverOrder = draft.images.map((SpaceImage i) => i.imageId).toList();
-      if (local != null && _localKey != draft.draftId) {
-        store.deleteDraft(_localKey!);
-        store.saveDraft(draft.draftId, local);
+      // Edits made while the read was pending are newer than the opening buffer.
+      final SpaceDraftBuffer? buffered = store.draft(intent);
+      if (intent != draft.draftId) {
+        store.deleteDraft(intent);
+        store.finishDraftCreation(intent);
       }
       _localKey = draft.draftId;
-      final SpaceDraftBuffer? buffered = store.draft(draft.draftId);
       final bool hasLocalEdit = buffered?.dirty == true;
-      text.text = hasLocalEdit ? buffered!.text : draft.text;
+      final String settledText = hasLocalEdit ? buffered!.text : draft.text;
+      if (text.text != settledText) text.text = settledText;
       _order = hasLocalEdit
           ? _resumeOrder(buffered!, draft)
           : List<String>.of(_serverOrder);
@@ -225,33 +239,36 @@ class SpaceComposeController extends ChangeNotifier {
         }
         _persist(dirty: true);
       }
-      _notify();
-      if (phase == DraftSavePhase.dirty) {
-        _scheduleSave();
-      }
-    } on AuthFailure catch (failure) {
+    } catch (failure) {
+      if (_disposed) return;
+      // Preserve local edits, but hide server-owned image projections after
+      // an authoritative refusal to read the draft.
+      if (failure is AuthFailure && failure.deniesAccess) _images = [];
       if (isSpaceOffline(failure)) {
         phase = DraftSavePhase.offline;
         error = '无法连接服务器，输入会先保存在本机';
-        if (local != null) {
-          text.text = local.text;
-          _order = local.imageIds;
-        }
       } else {
         phase = DraftSavePhase.failed;
         error = spaceErrorText(failure);
       }
-      _persist(dirty: true);
-      _notify();
-    } catch (failure) {
-      phase = DraftSavePhase.offline;
-      error = '无法连接服务器，输入会先保存在本机';
-      if (local != null) {
-        text.text = local.text;
-        _order = local.imageIds;
+    } finally {
+      _reconciling = false;
+      if (!_disposed) {
+        _notify();
+        if (phase == DraftSavePhase.dirty) _scheduleSave();
       }
-      _persist(dirty: true);
-      _notify();
+    }
+  }
+
+  Future<void> _loadReference() async {
+    try {
+      final post = await gateway.getPost(referenceId!, visitId: null);
+      if (!_disposed) {
+        reference = post;
+        _notify();
+      }
+    } catch (_) {
+      // A deleted source is reported when publishing the private draft.
     }
   }
 
@@ -305,10 +322,8 @@ class SpaceComposeController extends ChangeNotifier {
   }
 
   void onTextChanged() {
-    if (phase == DraftSavePhase.creating) {
-      return;
-    }
     _persist(dirty: true);
+    if (_reconciling || _version == null) return;
     if (phase != DraftSavePhase.conflict) {
       phase = DraftSavePhase.dirty;
     }
@@ -350,6 +365,7 @@ class SpaceComposeController extends ChangeNotifier {
     if (id == null ||
         version == null ||
         _saving ||
+        _reconciling ||
         _disposed ||
         _discarded) {
       return;
@@ -523,7 +539,7 @@ class SpaceComposeController extends ChangeNotifier {
   }
 
   void _persist({required bool dirty}) {
-    if (_discarded) {
+    if (_disposed || _discarded) {
       return;
     }
     final String? key = _localKey ?? _id;
@@ -538,6 +554,7 @@ class SpaceComposeController extends ChangeNotifier {
         serverText: _serverText,
         serverImageIds: List<String>.of(_serverOrder),
         dirty: dirty,
+        images: _images,
         version: _baselineVersion ?? _version,
       ),
     );
@@ -545,7 +562,7 @@ class SpaceComposeController extends ChangeNotifier {
 
   Future<void> addImage() async {
     final Future<PickedSpaceImage?> Function()? pick = picker;
-    if (pick == null) {
+    if (pick == null || _reconciling || _version == null) {
       return;
     }
     final PickedSpaceImage? picked = await pick();
@@ -783,28 +800,15 @@ class SpaceComposeController extends ChangeNotifier {
   /// and only then asks the server to publish. Images are the one exception —
   /// they must exist server-side before a post can reference them.
   Future<bool> publish() async {
-    if (_publishing) {
-      return false;
-    }
+    if (!canPublish || _disposed || _discarded) return false;
     final String snapshotText = text.text;
     final List<String> snapshotOrder = List<String>.of(_order);
-    if (snapshotText.trim().isEmpty &&
-        snapshotOrder.isEmpty &&
-        pending.isEmpty &&
-        !hasReference) {
-      error = '写一点正文或添加一张图片后再发布';
-      _notify();
-      return false;
-    }
     _publishing = true;
     // A scheduled autosave would race this request for `expectedVersion`.
     _debounce?.cancel();
     publishError = null;
     _notify();
     try {
-      if (_id == null) {
-        await start();
-      }
       if (_id == null || _disposed || _discarded) {
         return false;
       }
@@ -882,7 +886,7 @@ class SpaceComposeController extends ChangeNotifier {
   Future<bool> discard() async {
     final String? id = _id;
     final int? version = _version;
-    if (id == null || version == null) {
+    if (!canDiscard || id == null || version == null || _disposed) {
       return false;
     }
     if (_discardOpId == null || _discardVersion != version) {
@@ -915,7 +919,7 @@ class SpaceComposeController extends ChangeNotifier {
   String get statusLabel {
     switch (phase) {
       case DraftSavePhase.creating:
-        return '正在创建草稿…';
+        return draftId == null ? '正在创建草稿…' : '正在核对草稿…';
       case DraftSavePhase.saving:
         return '保存中…';
       case DraftSavePhase.saved:

@@ -9,6 +9,7 @@ import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/profile_models.dart';
 import '../../services/profile_service.dart';
+import '../../services/avatar_reads.dart';
 import '../widgets/app_status.dart';
 import '../widgets/profile_avatar.dart';
 import 'profile_artwork.dart';
@@ -142,6 +143,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
   Profile? _profile;
   Uint8List? _avatar;
   CoverImage? _cover;
+  AvatarObservation? _avatarObservation;
   bool _loading = true;
   bool _coverLoading = false;
   Object? _error;
@@ -158,6 +160,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
     if (oldWidget.account != widget.account ||
         oldWidget.gateway != widget.gateway ||
         oldWidget.directoryUser != widget.directoryUser) {
+      _avatarObservation?.cancel();
       _profileGeneration += 1;
       _coverGeneration += 1;
       _profile = null;
@@ -168,6 +171,12 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
       _error = null;
       unawaited(_load(notifyStart: false));
     }
+  }
+
+  @override
+  void dispose() {
+    _avatarObservation?.cancel();
+    super.dispose();
   }
 
   Future<void> _load({required bool notifyStart}) async {
@@ -195,31 +204,8 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
       if (profile.account != targetAccount) {
         throw const FormatException('profile account mismatch');
       }
-      final Uint8List? avatar;
-      if (user != null) {
-        avatar = gateway is ProfileService
-            ? await gateway
-                  .loadDirectoryAvatar(user)
-                  .catchError((Object _) => Uint8List(0))
-            : null;
-      } else {
-        final AvatarImage resolved = await gateway.loadAvatar(
-          account: targetAccount,
-        );
-        if (resolved.account != targetAccount) {
-          throw const FormatException('avatar account mismatch');
-        }
-        avatar = resolved.bytes;
-      }
-      if (!mounted ||
-          generation != _profileGeneration ||
-          targetAccount != widget.account ||
-          gateway != widget.gateway) {
-        return;
-      }
       setState(() {
         _profile = profile;
-        _avatar = avatar?.isEmpty == true ? null : avatar;
         _loading = false;
         _coverLoading = true;
         _error = null;
@@ -227,6 +213,20 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
       unawaited(
         _loadCover(targetAccount: targetAccount, gateway: gateway, user: user),
       );
+      _avatarObservation?.cancel();
+      final observation = gateway.watchAvatar(
+        account: targetAccount,
+        directoryUser: user,
+        changed: (bytes) {
+          if (mounted &&
+              generation == _profileGeneration &&
+              !identical(_avatar, bytes)) {
+            setState(() => _avatar = bytes);
+          }
+        },
+      );
+      _avatarObservation = observation;
+      unawaited(observation.settled.catchError((Object _) {}));
     } catch (error) {
       if (!mounted ||
           generation != _profileGeneration ||

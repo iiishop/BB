@@ -77,6 +77,8 @@ class AuthFailure implements Exception {
   /// HTTP status returned to callers (401/422 pass through; 502/504 for an
   /// unreachable or slow upstream).
   final int status;
+
+  bool get deniesAccess => status == 401 || status == 403 || status == 404;
   final String code;
   final String message;
   final List<AuthFieldError> fields;

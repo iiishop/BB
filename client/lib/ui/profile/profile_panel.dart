@@ -10,6 +10,7 @@ import '../../models/auth_models.dart';
 import '../../models/profile_models.dart';
 import '../../services/avatar_source.dart';
 import '../../services/profile_service.dart';
+import '../../services/avatar_reads.dart';
 import '../../validation/profile_rules.dart';
 import '../display_features.dart';
 import '../widgets/app_list_row.dart';
@@ -625,6 +626,7 @@ class ProfilePanel extends StatefulWidget {
 class _ProfilePanelState extends State<ProfilePanel> {
   Profile? _profile;
   Uint8List? _avatar;
+  AvatarObservation? _avatarObservation;
   CoverImage? _cover;
 
   /// Monotonic owner of the displayed cover. Every load/replacement bumps it;
@@ -645,8 +647,6 @@ class _ProfilePanelState extends State<ProfilePanel> {
     unawaited(_load());
   }
 
-  /// Always asks the server; avatar bytes are revalidated with the cached
-  /// version, so opening the panel can never show a stale avatar.
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -654,18 +654,17 @@ class _ProfilePanelState extends State<ProfilePanel> {
     });
     try {
       final Profile profile = await widget.gateway.loadProfile();
-      final AvatarImage image = await widget.gateway.loadAvatar();
       if (!mounted) {
         return;
       }
       setState(() {
         _profile = profile;
-        _avatar = image.bytes;
         _loading = false;
       });
       // The cover is independent: a cover failure must never turn the profile
       // into an error page, and the packaged default keeps the header filled.
       unawaited(_loadCover());
+      unawaited(_loadAvatar());
     } on AuthFailure catch (failure) {
       if (!mounted) {
         return;
@@ -685,19 +684,36 @@ class _ProfilePanelState extends State<ProfilePanel> {
     }
   }
 
-  Future<void> _reloadAvatar() async {
+  @override
+  void dispose() {
+    _avatarObservation?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadAvatar() async {
+    _avatarObservation?.cancel();
+    final observation = widget.gateway.watchAvatar(
+      changed: (bytes) {
+        if (mounted && !identical(_avatar, bytes)) {
+          setState(() => _avatar = bytes);
+        }
+      },
+    );
+    _avatarObservation = observation;
     try {
-      final AvatarImage image = await widget.gateway.loadAvatar();
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _avatar = image.bytes;
-        _changed = true;
-      });
+      await observation.settled;
     } on AuthFailure catch (failure) {
-      _showSnack(failure.message);
+      if (mounted && identical(_avatarObservation, observation)) {
+        _showSnack(failure.message);
+      }
+    } catch (_) {
+      // The profile can still be read if its avatar is unavailable.
     }
+  }
+
+  Future<void> _reloadAvatar() async {
+    await _loadAvatar();
+    if (mounted) setState(() => _changed = true);
   }
 
   /// Revalidates the displayed cover with the server.
@@ -976,16 +992,13 @@ class _ProfilePanelState extends State<ProfilePanel> {
       final Profile profile = await widget.gateway.loadProfile(
         account: account,
       );
-      final AvatarImage image = await widget.gateway.loadAvatar(
-        account: account,
-      );
       if (!mounted) {
         return;
       }
       final String? openHome = await showAppDialog<String>(
         context: context,
         builder: (BuildContext context) =>
-            _OtherProfileDialog(profile: profile, avatar: image.bytes),
+            _OtherProfileDialog(profile: profile, gateway: widget.gateway),
       );
       if (openHome != null && mounted) {
         Navigator.of(context)
@@ -2333,14 +2346,43 @@ class _AccountLookupDialogState extends State<_AccountLookupDialog> {
   }
 }
 
-class _OtherProfileDialog extends StatelessWidget {
-  const _OtherProfileDialog({required this.profile, required this.avatar});
+class _OtherProfileDialog extends StatefulWidget {
+  const _OtherProfileDialog({required this.profile, required this.gateway});
 
   final Profile profile;
-  final Uint8List avatar;
+  final ProfileGateway gateway;
+
+  @override
+  State<_OtherProfileDialog> createState() => _OtherProfileDialogState();
+}
+
+class _OtherProfileDialogState extends State<_OtherProfileDialog> {
+  late final AvatarObservation _observation;
+  Uint8List? _avatar;
+
+  @override
+  void initState() {
+    super.initState();
+    _observation = widget.gateway.watchAvatar(
+      account: widget.profile.account,
+      changed: (bytes) {
+        if (mounted && !identical(_avatar, bytes)) {
+          setState(() => _avatar = bytes);
+        }
+      },
+    );
+    unawaited(_observation.settled.catchError((Object _) {}));
+  }
+
+  @override
+  void dispose() {
+    _observation.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final profile = widget.profile;
     final TextTheme text = Theme.of(context).textTheme;
     return AlertDialog(
       backgroundColor: AppColors.surface,
@@ -2350,7 +2392,7 @@ class _OtherProfileDialog extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          ProfileAvatar(bytes: avatar, size: 88, showBorder: false),
+          ProfileAvatar(bytes: _avatar, size: 88, showBorder: false),
           const SizedBox(height: AppSpacing.md),
           Text(profile.username, style: text.titleMedium),
           const SizedBox(height: AppSpacing.xs),

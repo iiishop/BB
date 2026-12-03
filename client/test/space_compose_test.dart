@@ -76,7 +76,80 @@ class ComposeHarness {
   }
 }
 
+class _GatedDraftGateway extends FakeSpaceGateway {
+  Completer<void>? readGate;
+
+  @override
+  Future<SpaceDraft> getDraft(String draftId) async {
+    await readGate?.future;
+    return super.getDraft(draftId);
+  }
+}
+
 void main() {
+  for (final timesOut in [false, true]) {
+    testWidgets(
+      'reopen restores unpublished input while draft read waits (timeout=$timesOut)',
+      (tester) async {
+        final gateway = _GatedDraftGateway()
+          ..drafts['draft-1'] = spaceDraft(
+            draftId: 'draft-1',
+            version: 3,
+            text: '服务端',
+          );
+        final harness = ComposeHarness(gateway);
+        await harness.pump(tester, draftId: 'draft-1');
+        await tester.enterText(
+          find.byKey(SpaceComposePage.textKey),
+          '本机尚未提交的输入',
+        );
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+        expect(gateway.drafts['draft-1']!.text, '服务端');
+
+        final gate = Completer<void>();
+        gateway.readGate = gate;
+        await harness.pump(tester, draftId: 'draft-1');
+        final field = find.byKey(SpaceComposePage.textKey);
+        final publish = find.byKey(SpaceComposePage.publishKey);
+        expect(tester.widget<TextField>(field).controller!.text, '本机尚未提交的输入');
+        expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+        expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+        expect(find.text('已保存到服务器'), findsNothing);
+
+        await tester.enterText(field, '对账期间追加的输入');
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(gateway.updateOperationIds, isEmpty);
+        expect(gateway.publishOperationIds, isEmpty);
+        expect(gateway.drafts['draft-1']!.version, 3);
+        expect(
+          SpaceLocalStore(scopeKey: gateway.scopeKey).draft('draft-1'),
+          isNull,
+        );
+
+        if (timesOut) {
+          gate.completeError(upstreamTimeout);
+        } else {
+          gate.complete();
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, '对账期间追加的输入');
+        expect(find.text('已保存到服务器'), findsNothing);
+        expect(
+          tester.widget<FilledButton>(publish).onPressed == null,
+          timesOut,
+        );
+        if (timesOut) {
+          expect(find.byKey(SpaceComposePage.discardKey), findsNothing);
+        } else {
+          expect(find.byKey(SpaceComposePage.discardKey), findsOneWidget);
+        }
+        await tester.tap(find.byKey(SpaceComposePage.closeKey));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets('draft autosaves, images reorder and publish returns a post id', (
     WidgetTester tester,
   ) async {

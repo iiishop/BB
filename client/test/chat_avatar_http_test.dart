@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/avatar_cache.dart';
 import 'package:bb_client/services/profile_api_client.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
+import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/session_store.dart';
 import 'package:bb_client/ui/chat/chat_avatars.dart';
@@ -41,7 +45,11 @@ Future<({FakeAuthBackend backend, ProfileService service})> _startServer({
   final ProfileService service = ProfileService(
     api: ProfileApiClient(baseUri: backend.baseUri, timeout: timeout),
     auth: auth,
-    cache: AvatarCache(),
+    cache: AvatarCache.onDisk(
+      directory: Directory('${directory.path}/avatars'),
+      scope: () =>
+          PrivateCacheScope.of(backend.baseUri, session.identity?.account),
+    ),
   );
   await auth.login(account: _self, password: backend.validPassword);
   addTearDown(() async {
@@ -58,14 +66,10 @@ Future<({FakeAuthBackend backend, ProfileService service})> _startServer({
 }
 
 Future<void> _settle(ChatAvatarController controller) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 8));
-  while (DateTime.now().isBefore(deadline)) {
-    if (!controller.isLoading(_self) && !controller.isLoading(_peer)) {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('avatar requests did not reach a terminal state');
+  await Future.wait([
+    controller.ensureLoaded(_self),
+    controller.ensureLoaded(_peer),
+  ]);
 }
 
 int _requests(FakeAuthBackend backend, String account) => backend.log
@@ -76,6 +80,167 @@ int _requests(FakeAuthBackend backend, String account) => backend.log
     .length;
 
 void main() {
+  for (final status in [403, 404]) {
+    test(
+      'Profile paints disk then preserves 304, replaces 200 and withdraws $status',
+      () async {
+        final env = await _startServer();
+        final hot = env.service.cache as AvatarCache;
+        final first = await env.service.loadAvatar(account: _peer, thumb: true);
+        final cache = AvatarCache.onDisk(
+          directory: hot.directory!,
+          scope: hot.scope,
+        );
+        final service = ProfileService(
+          api: env.service.api,
+          auth: env.service.auth,
+          cache: cache,
+        );
+        final shown = <Uint8List?>[];
+
+        // In each phase the real HTTP request stays paused after If-None-Match.
+        Future<void> check({
+          required String expectedTag,
+          int? status,
+          required FutureOr<void> Function(ChatAvatarController) whilePending,
+          required FutureOr<void> Function(ChatAvatarController) settled,
+        }) async {
+          final requested = Completer<String?>();
+          final release = Completer<void>();
+          env.backend.beforeAvatarResponse = (account, tag) async {
+            expect(account, _peer);
+            requested.complete(tag);
+            await release.future;
+            return status;
+          };
+          final controller = ChatAvatarController(
+            profile: service,
+            accounts: [_peer],
+          );
+          controller.addListener(() => shown.add(controller.bytesFor(_peer)));
+          try {
+            expect(await requested.future, '"$expectedTag"');
+            await whilePending(controller);
+          } finally {
+            release.complete();
+            await controller.ensureLoaded(_peer);
+            env.backend.beforeAvatarResponse = null;
+          }
+          try {
+            await settled(controller);
+          } finally {
+            controller.dispose();
+          }
+        }
+
+        await check(
+          expectedTag: first.version,
+          whilePending: (controller) async {
+            expect(controller.bytesFor(_peer), peerIdenticon);
+            expect(controller.isLoading(_peer), isFalse);
+            final cached = await cache.read(_peer, thumb: true);
+            expect(
+              identical(controller.bytesFor(_peer), cached!.bytes),
+              isTrue,
+            );
+          },
+          settled: (controller) {
+            expect(shown, [
+              peerIdenticon,
+            ], reason: '304 must not rebuild the avatar');
+            expect(identical(controller.bytesFor(_peer), shown.single), isTrue);
+          },
+        );
+
+        shown.clear();
+        env.backend.setAvatar(_peer, peerReplacedAvatar);
+        final version = env.backend.avatarVersionsByAccount[_peer]!;
+        await check(
+          expectedTag: first.version,
+          whilePending: (controller) =>
+              expect(controller.bytesFor(_peer), peerIdenticon),
+          settled: (controller) async {
+            expect(shown, [peerIdenticon, peerReplacedAvatar]);
+            final disk = AvatarCache.onDisk(
+              directory: hot.directory!,
+              scope: hot.scope,
+            );
+            expect((await disk.read(_peer, thumb: true))!.version, version);
+            expect(
+              (await disk.read(_peer, thumb: true))!.bytes,
+              peerReplacedAvatar,
+            );
+            expect(
+              identical(
+                (await cache.read(_peer, thumb: true))!.bytes,
+                controller.bytesFor(_peer),
+              ),
+              isTrue,
+            );
+          },
+        );
+
+        shown.clear();
+        await check(
+          expectedTag: version,
+          status: status,
+          whilePending: (controller) =>
+              expect(controller.bytesFor(_peer), peerReplacedAvatar),
+          settled: (controller) async {
+            expect(shown, [peerReplacedAvatar, null]);
+            expect(controller.bytesFor(_peer), isNull);
+            expect(await cache.read(_peer, thumb: true), isNull);
+            final disk = AvatarCache.onDisk(
+              directory: hot.directory!,
+              scope: hot.scope,
+            );
+            expect(await disk.read(_peer, thumb: true), isNull);
+          },
+        );
+      },
+    );
+  }
+
+  test(
+    'strong profile read waits and auth change clears an active observer',
+    () async {
+      final env = await _startServer();
+      await env.service.loadAvatar(account: _peer, thumb: true);
+      final requested = Completer<void>();
+      final release = Completer<void>();
+      env.backend.beforeAvatarResponse = (_, _) async {
+        if (!requested.isCompleted) requested.complete();
+        await release.future;
+        return null;
+      };
+      final shown = <Uint8List?>[];
+      final observation = env.service.observeAvatar(
+        account: _peer,
+        thumb: true,
+        changed: shown.add,
+      );
+      addTearDown(observation.cancel);
+      final observed = expectLater(
+        observation.settled,
+        throwsA(isA<AuthFailure>()),
+      );
+      await requested.future;
+      expect(shown, [peerIdenticon]);
+      bool finished = false;
+      final strong = env.service
+          .loadAvatar(account: _peer, thumb: true)
+          .whenComplete(() => finished = true);
+      final verified = expectLater(strong, throwsA(isA<AuthFailure>()));
+      await Future<void>.delayed(Duration.zero);
+      expect(finished, isFalse);
+      env.service.auth.session.clear();
+      expect(shown, [peerIdenticon, null]);
+      release.complete();
+      await observed;
+      await verified;
+    },
+  );
+
   test('30 rebuilds ask each account once and re-entry revalidates one image', () async {
     final ({FakeAuthBackend backend, ProfileService service}) env =
         await _startServer();

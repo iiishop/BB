@@ -107,55 +107,46 @@ class PhotoPageController extends ChangeNotifier {
     return (_received / total).clamp(0.0, 1.0);
   }
 
-  /// Resolves what to show: held bytes, then a preview, then — if the preview
-  /// was a derivative — the cached original, so a picture viewed earlier opens
-  /// at full quality. Whether the preview is already the original is the
-  /// source's call; this never fetches a large original on its own.
+  /// A held or cached original can be shown without a network preview.
   Future<void> start() async {
     final int generation = ++_generation;
-    final Uint8List? held = source.heldOriginal;
-    if (held != null && held.isNotEmpty) {
-      _bytes = held;
-      _isOriginal = true;
-      _phase = PhotoPhase.ready;
-      _emit();
-      return;
-    }
     try {
-      final PhotoPreview preview = await source.loadPreview();
-      if (_isStale(generation)) {
+      if (source.invalidated) {
+        _onSourceChanged();
         return;
       }
+      final held = source.heldOriginal;
+      final local = held != null && held.isNotEmpty
+          ? held
+          : await source.readCachedOriginal();
+      if (_isStale(generation)) return;
+      if (source.invalidated) {
+        _onSourceChanged();
+        return;
+      }
+      if (local != null && local.isNotEmpty) {
+        _bytes = local;
+        _isOriginal = true;
+        _phase = PhotoPhase.ready;
+        _emit();
+        return;
+      }
+      final PhotoPreview preview = await source.loadPreview();
+      if (_isStale(generation)) return;
       _bytes = preview.bytes;
       _isOriginal = !preview.isDerivative;
       _phase = _isOriginal ? PhotoPhase.ready : PhotoPhase.showingPreview;
       _emit();
-      if (_isOriginal) {
-        return;
-      }
     } catch (_) {
-      if (_isStale(generation)) {
-        return;
-      }
+      if (_isStale(generation)) return;
       _phase = PhotoPhase.failed;
       _emit();
-      return;
     }
-    // A previously viewed original is the whole point of the disk cache: no
-    // network and no "查看原图" round trip after the viewer is reopened.
-    final Uint8List? cached = await source.readCachedOriginal();
-    if (_isStale(generation) || cached == null) {
-      return;
-    }
-    _bytes = cached;
-    _isOriginal = true;
-    _phase = PhotoPhase.ready;
-    _emit();
   }
 
   /// User asked for the original (or for a retry after a failed fetch).
   Future<void> loadOriginal() async {
-    if (_phase == PhotoPhase.downloadingOriginal) {
+    if (source.invalidated || _phase == PhotoPhase.downloadingOriginal) {
       return;
     }
     await _fetchOriginal(++_generation);
@@ -201,7 +192,8 @@ class PhotoPageController extends ChangeNotifier {
   /// The post was deleted or the cache was cleared: whatever is on screen is no
   /// longer allowed to be, so drop it rather than keep showing stale bytes.
   void _onSourceChanged() {
-    if (!source.invalidated || _phase == PhotoPhase.failed) {
+    if (!source.invalidated ||
+        (_phase == PhotoPhase.failed && _bytes == null)) {
       return;
     }
     _generation += 1;

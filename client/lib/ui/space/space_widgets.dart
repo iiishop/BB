@@ -8,6 +8,7 @@ import '../../app.dart';
 import '../../models/space_models.dart';
 import '../chat/chat_format.dart';
 import '../widgets/profile_avatar.dart';
+import '../media/thumbnail_image.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
@@ -66,6 +67,7 @@ class _SpaceAvatarState extends State<SpaceAvatar> {
   Widget build(BuildContext context) {
     final Uint8List? bytes = _store?.bytesFor(widget.author.account);
     final Widget avatar = AvatarFace(
+      key: ValueKey(widget.author.account),
       bytes: bytes,
       size: widget.size,
       initials: initialsOf(widget.author.username),
@@ -175,7 +177,7 @@ class SpaceImageGrid extends StatelessWidget {
   }
 }
 
-class _SpaceThumb extends StatelessWidget {
+class _SpaceThumb extends StatefulWidget {
   const _SpaceThumb({
     required this.image,
     required this.loader,
@@ -187,35 +189,81 @@ class _SpaceThumb extends StatelessWidget {
   final BorderRadius radius;
 
   @override
+  State<_SpaceThumb> createState() => _SpaceThumbState();
+}
+
+class _SpaceThumbState extends State<_SpaceThumb> {
+  late Future<Uint8List> _thumbnail;
+  late int _epoch;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpaceThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.loader != widget.loader ||
+        oldWidget.image.imageId != widget.image.imageId ||
+        _epoch != widget.loader.epoch) {
+      _load();
+    }
+  }
+
+  void _load() {
+    _epoch = widget.loader.epoch;
+    _thumbnail = widget.loader.loadThumbnail(widget.image.imageId);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: loader.load(image.imageId),
-      builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
-        return ClipRRect(
-          borderRadius: radius,
-          child: Container(
-            color: AppColors.paper,
-            child: snapshot.hasData
-                ? Image.memory(
-                    snapshot.data!,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    semanticLabel: image.filename,
-                  )
-                : Center(
-                    child: snapshot.hasError
-                        ? const Icon(
-                            Icons.broken_image_outlined,
-                            size: 22,
-                            color: AppColors.inkMuted,
-                          )
-                        : const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: AppBusyIndicator(),
+    return ListenableBuilder(
+      listenable: widget.loader,
+      builder: (context, _) {
+        final available = widget.loader.canDisplay(
+          widget.image.imageId,
+          _epoch,
+        );
+        return FutureBuilder<Uint8List>(
+          key: ObjectKey(_thumbnail),
+          future: _thumbnail,
+          builder: (context, snapshot) {
+            final bytes = available ? snapshot.data : null;
+            return ClipRRect(
+              borderRadius: widget.radius,
+              child: Container(
+                color: AppColors.paper,
+                child: bytes != null
+                    ? LayoutBuilder(
+                        builder: (context, constraints) => Image(
+                          image: thumbnailImage(
+                            context,
+                            bytes,
+                            width: constraints.maxWidth,
+                            height: constraints.maxHeight,
                           ),
-                  ),
-          ),
+                          fit: BoxFit.cover,
+                          semanticLabel: widget.image.filename,
+                        ),
+                      )
+                    : Center(
+                        child: !available || snapshot.hasError
+                            ? const Icon(
+                                Icons.broken_image_outlined,
+                                size: 22,
+                                color: AppColors.inkMuted,
+                              )
+                            : const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: AppBusyIndicator(),
+                              ),
+                      ),
+              ),
+            );
+          },
         );
       },
     );

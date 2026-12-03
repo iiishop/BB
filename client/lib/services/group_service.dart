@@ -16,6 +16,7 @@ import '../models/mention_models.dart';
 import '../models/reply_models.dart';
 import 'auth_session.dart';
 import 'avatar_cache.dart';
+import 'avatar_reads.dart';
 import 'avatar_source.dart';
 import 'chat_api_client.dart';
 import 'chat_ledger.dart';
@@ -41,7 +42,9 @@ class GroupService {
     AvatarSourceReader? avatarSources,
     this.access,
   }) : avatarCache = avatarCache ?? AvatarCache(),
-       avatarSources = avatarSources ?? DefaultAvatarSourceReader();
+       avatarSources = avatarSources ?? DefaultAvatarSourceReader() {
+    access?.registerPurger(_onAccessRevoked);
+  }
 
   final GroupApiClient api;
   final AuthSession session;
@@ -57,20 +60,25 @@ class GroupService {
       <String, ({int ticket, int epoch, GroupProfile profile})>{};
   final Map<String, int> _latestMutationCommit = <String, int>{};
   final Map<String, String> _knownAvatarVersions = <String, String>{};
-  int _avatarTicket = 0;
-  final Map<String, int> _latestAvatarTicket = <String, int>{};
-  final Map<String, int> _groupAvatarInvalidationTicket = <String, int>{};
+  late final _avatarReads = AvatarReads(session, avatarCache);
+  final _numberByConversation = <String, String>{};
 
   /// Broadcasts authoritative [GroupProfile] snapshots returned by group
   /// queries and mutations so open chat views stay synchronized.
   Stream<GroupProfile> get groupUpdates => _groupUpdates.stream;
 
-  void _bumpAvatarInvalidation(String groupNumber) {
-    final int bump = ++_avatarTicket;
-    _groupAvatarInvalidationTicket[groupNumber] = bump;
-    final String key = _avatarKey(groupNumber);
-    _latestAvatarTicket['$key|false'] = bump;
-    _latestAvatarTicket['$key|true'] = bump;
+  Future<void> _onAccessRevoked(
+    String account,
+    String conversationId,
+    Set<String> _,
+  ) async {
+    if (session.identity?.account != account) return;
+    final target = api.application
+        ? conversationId
+        : _numberByConversation[conversationId];
+    if (target != null) {
+      await _avatarReads.invalidate(_avatarKey(target), withdraw: true);
+    }
   }
 
   GroupProfile _emitGroupUpdate(
@@ -79,6 +87,7 @@ class GroupService {
     bool invalidateAvatar = false,
   }) {
     final String convId = profile.conversation.id;
+    _numberByConversation[convId] = profile.groupNumber;
     final latest = _publishedProfiles[convId];
     if (latest != null) {
       final revision = profile.revision;
@@ -684,167 +693,104 @@ class GroupService {
     return notice;
   }
 
-  /// Loads and caches a group avatar separately from user avatars.
+  String _avatarTarget(String groupNumber, ConversationRef? conversation) {
+    if (conversation != null) {
+      _numberByConversation[conversation.id] = groupNumber;
+    }
+    final target = api.application
+        ? conversation?.id ?? groupNumber
+        : groupNumber;
+    if (!isValidGroupNumber(target) && !isValidGroupConversationId(target)) {
+      throw _validation('group_number', '群号必须是 8 位数字');
+    }
+    return target;
+  }
+
+  bool Function()? _avatarAccess(
+    String groupNumber,
+    ConversationRef? conversation,
+    AuthIdentity identity,
+  ) {
+    final controller = access;
+    final conversationId =
+        conversation?.id ??
+        (isValidGroupConversationId(groupNumber) ? groupNumber : null) ??
+        _numberByConversation.keys
+            .where(
+              (id) =>
+                  id == groupNumber || _numberByConversation[id] == groupNumber,
+            )
+            .firstOrNull;
+    if (controller == null || conversationId == null) return null;
+    final epoch = controller.epochFor(identity.account, conversationId);
+    return () => !controller.isStale(identity.account, conversationId, epoch);
+  }
+
+  Future<AvatarFetch> Function(String?) _avatarFetch(
+    AuthIdentity identity,
+    String avatarUrl,
+    bool thumb,
+  ) =>
+      (version) => api.fetchGroupAvatar(
+        token: identity.token,
+        avatarUrl: avatarUrl,
+        ifNoneMatch: version,
+        thumb: thumb,
+      );
+
+  /// Strong avatar read for callers that need current server bytes.
   Future<GroupAvatarImage> loadGroupAvatar({
     required String groupNumber,
     required String avatarUrl,
     ConversationRef? conversation,
     AuthIdentity? captured,
     bool thumb = false,
-  }) => _loadGroupAvatar(
-    groupNumber: api.application
-        ? conversation?.id ?? groupNumber
-        : groupNumber,
-    avatarUrl: avatarUrl,
-    captured: captured,
-    thumb: thumb,
-    retriedAfterInvalidation: false,
-  );
+  }) async {
+    final identity = _requireIdentity(captured);
+    final target = _avatarTarget(groupNumber, conversation);
+    final image = await _avatarReads.load(
+      key: _avatarKey(target),
+      thumb: thumb,
+      identity: identity,
+      allowed: _avatarAccess(groupNumber, conversation, identity),
+      fetch: _avatarFetch(identity, avatarUrl, thumb),
+    );
+    return GroupAvatarImage(
+      groupNumber: target,
+      bytes: image.bytes,
+      version: image.version,
+    );
+  }
 
-  Future<GroupAvatarImage> _loadGroupAvatar({
+  AvatarObservation observeGroupAvatar({
     required String groupNumber,
     required String avatarUrl,
-    required AuthIdentity? captured,
-    required bool thumb,
-    required bool retriedAfterInvalidation,
-  }) async {
-    if (!isValidGroupNumber(groupNumber) &&
-        !isValidGroupConversationId(groupNumber)) {
-      throw _validation('group_number', '群号必须是 8 位数字');
+    required ConversationRef conversation,
+    bool thumb = false,
+    required AvatarChanged changed,
+  }) {
+    final identity = session.identity;
+    if (identity == null) {
+      return AvatarObservation.fromFuture(
+        () async => throw unauthenticated,
+        changed,
+      );
     }
-    final AuthIdentity identity = _requireIdentity(captured);
-    final String token = identity.token;
-    final String key = _avatarKey(groupNumber);
-    final String slotKey = '$key|$thumb';
-    final int requestTicket = ++_avatarTicket;
-    final int invalidationAtStart =
-        _groupAvatarInvalidationTicket[groupNumber] ?? 0;
-    final CachedAvatar? cached = await avatarCache.read(key, thumb: thumb);
-    _ensureCurrent(identity);
-    AvatarFetch fetched = await api.fetchGroupAvatar(
-      token: token,
-      avatarUrl: avatarUrl,
-      ifNoneMatch: cached?.version,
+    final target = _avatarTarget(groupNumber, conversation);
+    return _avatarReads.observe(
+      key: _avatarKey(target),
+      identity: identity,
       thumb: thumb,
-    );
-    _ensureCurrent(identity);
-    if ((_groupAvatarInvalidationTicket[groupNumber] ?? 0) !=
-            invalidationAtStart ||
-        requestTicket < (_latestAvatarTicket[slotKey] ?? 0)) {
-      return _resolveSupersededAvatar(
-        groupNumber: groupNumber,
-        avatarUrl: avatarUrl,
-        captured: identity,
-        thumb: thumb,
-        key: key,
-        invalidationAtStart: invalidationAtStart,
-        retriedAfterInvalidation: retriedAfterInvalidation,
-        cached: cached,
-        fetched: fetched,
-      );
-    }
-    if (fetched.notModified) {
-      if (cached == null) {
-        fetched = await api.fetchGroupAvatar(
-          token: token,
-          avatarUrl: avatarUrl,
-          thumb: thumb,
-        );
-      } else {
-        if (requestTicket > (_latestAvatarTicket[slotKey] ?? 0)) {
-          _latestAvatarTicket[slotKey] = requestTicket;
-        }
-        return GroupAvatarImage(
-          groupNumber: groupNumber,
-          bytes: cached.bytes,
-          version: cached.version,
-        );
-      }
-    }
-    _ensureCurrent(identity);
-    if (fetched.bytes.isEmpty) {
-      throw upstreamMalformed;
-    }
-    if ((_groupAvatarInvalidationTicket[groupNumber] ?? 0) !=
-            invalidationAtStart ||
-        requestTicket < (_latestAvatarTicket[slotKey] ?? 0)) {
-      return _resolveSupersededAvatar(
-        groupNumber: groupNumber,
-        avatarUrl: avatarUrl,
-        captured: identity,
-        thumb: thumb,
-        key: key,
-        invalidationAtStart: invalidationAtStart,
-        retriedAfterInvalidation: retriedAfterInvalidation,
-        cached: cached,
-        fetched: fetched,
-      );
-    }
-    _latestAvatarTicket[slotKey] = requestTicket;
-    await avatarCache.write(key, fetched.bytes, fetched.version, thumb: thumb);
-    _ensureCurrent(identity);
-    return GroupAvatarImage(
-      groupNumber: groupNumber,
-      bytes: fetched.bytes,
-      version: fetched.version,
+      fetch: _avatarFetch(identity, avatarUrl, thumb),
+      changed: changed,
+      allowed: _avatarAccess(groupNumber, conversation, identity),
+      addAccessListener: access?.addListener,
+      removeAccessListener: access?.removeListener,
     );
   }
 
-  Future<GroupAvatarImage> _resolveSupersededAvatar({
-    required String groupNumber,
-    required String avatarUrl,
-    required AuthIdentity captured,
-    required bool thumb,
-    required String key,
-    required int invalidationAtStart,
-    required bool retriedAfterInvalidation,
-    required CachedAvatar? cached,
-    required AvatarFetch fetched,
-  }) async {
-    final CachedAvatar? latestCached = await avatarCache.read(
-      key,
-      thumb: thumb,
-    );
-    _ensureCurrent(captured);
-    if (latestCached != null) {
-      return GroupAvatarImage(
-        groupNumber: groupNumber,
-        bytes: latestCached.bytes,
-        version: latestCached.version,
-      );
-    }
-    if (!retriedAfterInvalidation &&
-        (_groupAvatarInvalidationTicket[groupNumber] ?? 0) !=
-            invalidationAtStart) {
-      return _loadGroupAvatar(
-        groupNumber: groupNumber,
-        avatarUrl: avatarUrl,
-        captured: captured,
-        thumb: thumb,
-        retriedAfterInvalidation: true,
-      );
-    }
-    if (fetched.notModified && cached != null) {
-      return GroupAvatarImage(
-        groupNumber: groupNumber,
-        bytes: cached.bytes,
-        version: cached.version,
-      );
-    }
-    if (fetched.bytes.isEmpty) {
-      throw upstreamMalformed;
-    }
-    return GroupAvatarImage(
-      groupNumber: groupNumber,
-      bytes: fetched.bytes,
-      version: fetched.version,
-    );
-  }
-
-  Future<void> invalidateGroupAvatar(String groupNumber) {
-    _bumpAvatarInvalidation(groupNumber);
-    return avatarCache.invalidate(_avatarKey(groupNumber));
-  }
+  Future<void> invalidateGroupAvatar(String groupNumber) =>
+      _avatarReads.invalidate(_avatarKey(groupNumber));
 
   Future<GroupAvatarBytes> _resolveAvatarBytes(MediaSource source) async {
     if (!source.hasExactlyOne) {
