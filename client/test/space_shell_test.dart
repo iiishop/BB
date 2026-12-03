@@ -1,4 +1,4 @@
-import 'dart:ui' show DisplayFeature;
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
@@ -14,6 +14,7 @@ import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/space/profile/space_profile_page.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
+import 'package:bb_client/ui/space/space_layout.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:bb_client/ui/space/space_page.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
@@ -42,11 +43,14 @@ Future<void> pumpHome(
   required FakeSpaceGateway gateway,
   Size size = spacePhone,
   List<DisplayFeature> features = const <DisplayFeature>[],
+  FakeViewPadding padding = const FakeViewPadding(),
   bool remount = true,
   List<ChatUser> users = const <ChatUser>[],
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
+  tester.view.padding = padding;
+  tester.view.viewPadding = padding;
   addTearDown(tester.view.reset);
   final FakeChatService chat = FakeChatService(self: _self, users: users);
   final FakeProfileGateway profile = FakeProfileGateway(
@@ -191,6 +195,112 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('外壳里的说说'), findsOneWidget);
   });
+
+  for (final (name, size, padding, cutout, foldX) in const [
+    (
+      'portrait top',
+      spacePhone,
+      FakeViewPadding(top: 30),
+      Rect.fromLTWH(144, 4, 48, 20),
+      null,
+    ),
+    (
+      'portrait translated top',
+      Size(412, 915),
+      FakeViewPadding(top: 30),
+      Rect.fromLTWH(176, -26, 52, 20),
+      null,
+    ),
+    (
+      'landscape side',
+      Size(844, 390),
+      FakeViewPadding(left: 30),
+      Rect.fromLTWH(4, 104, 20, 64),
+      null,
+    ),
+    (
+      'unfolded with a right cutout',
+      Size(638, 719),
+      FakeViewPadding(top: 30),
+      Rect.fromLTWH(588, 4, 24, 14),
+      319.0,
+    ),
+    ('638 dp unfolded', Size(638, 719), FakeViewPadding(), null, 319.0),
+    ('710 dp unfolded', Size(710, 800), FakeViewPadding(), null, 355.0),
+    (
+      'wide with a narrow flat-fold pane',
+      Size(900, 760),
+      FakeViewPadding(),
+      null,
+      260.0,
+    ),
+  ]) {
+    testWidgets('Space display features preserve the full feed in $name', (
+      WidgetTester tester,
+    ) async {
+      final FakeSpaceGateway gateway = shellGateway();
+      final Finder page = find.byKey(SpacePage.pageKey);
+      final Finder feed = find.byKey(SpacePage.feedListKey);
+      final Finder card = find.byKey(const Key('space-post-post-1'));
+
+      Future<void> openSpace(List<DisplayFeature> features) async {
+        await pumpHome(
+          tester,
+          gateway: gateway,
+          size: size,
+          padding: padding,
+          features: features,
+        );
+        await tester.tap(find.byKey(HomeView.navSpaceKey));
+        await tester.pumpAndSettle();
+      }
+
+      await openSpace(const <DisplayFeature>[]);
+      final (Rect, Rect, Rect) normal = (
+        tester.getRect(page),
+        tester.getRect(feed),
+        tester.getRect(card),
+      );
+
+      await openSpace(<DisplayFeature>[
+        if (foldX != null)
+          DisplayFeature(
+            bounds: Rect.fromLTWH(foldX, 0, 0, size.height),
+            type: DisplayFeatureType.fold,
+            state: DisplayFeatureState.postureFlat,
+          ),
+        if (cutout != null)
+          DisplayFeature(
+            bounds: cutout,
+            type: DisplayFeatureType.cutout,
+            state: DisplayFeatureState.unknown,
+          ),
+      ]);
+      final BuildContext context = tester.element(page);
+      expect(MediaQuery.paddingOf(context), EdgeInsets.zero);
+      if (cutout != null) {
+        final DisplayFeature feature = MediaQuery.displayFeaturesOf(context)
+            .last;
+        expect(feature.type, DisplayFeatureType.cutout);
+        expect(feature.bounds.top, cutout.top);
+      }
+      final SpaceLayout layout = SpaceLayout.of(context);
+      expect(
+        (
+          layout.singleFoldPane,
+          layout.masterDetail,
+          layout.verticalHingeX,
+          layout.horizontalHingeY,
+          tester.getRect(page),
+          tester.getRect(feed),
+          tester.getRect(card),
+        ),
+        (false, false, null, null, normal.$1, normal.$2, normal.$3),
+        reason: 'Space must keep the ordinary SafeArea layout',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('resizing phone/PC/fold keeps the open detail and its input', (
     WidgetTester tester,
@@ -588,6 +698,53 @@ void main() {
       articleWidth: 440,
       discussionWidth: 512,
     );
+  });
+
+  testWidgets('wide flat fold becomes the pane boundary', (
+    WidgetTester tester,
+  ) async {
+    await _verifyDetailRail(
+      tester,
+      size: spaceFold,
+      features: const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(512, 0, 0, 768),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ],
+      articleLeft: 72,
+      articleWidth: 440,
+      discussionWidth: 512,
+    );
+  });
+
+  testWidgets('a narrow physical hinge still selects the larger pane', (
+    WidgetTester tester,
+  ) async {
+    await pumpHome(
+      tester,
+      gateway: shellGateway(),
+      features: const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(95, 0, 4, 844),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ],
+    );
+    await tester.tap(find.byKey(HomeView.navSpaceKey));
+    await tester.pumpAndSettle();
+
+    final SpaceLayout layout = SpaceLayout.of(
+      tester.element(find.byKey(SpacePage.pageKey)),
+    );
+    expect(layout.singleFoldPane, isTrue);
+    expect(layout.verticalHingeX, isNull);
+    final Rect feed = tester.getRect(find.byKey(SpacePage.feedListKey));
+    expect(feed.left, 107);
+    expect(feed.right, 390);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
