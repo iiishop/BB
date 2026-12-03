@@ -158,6 +158,15 @@ void main() {
       expect(tester.widget<TextField>(field).controller!.text, 'local edit');
       expect(gateway.updateOperationIds, isEmpty);
 
+      gateway.failNext('get_draft', upstreamTimeout);
+      await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
+      await tester.pumpAndSettle();
+      await page.type(tester, 'local edit after the reload timed out');
+      expect(gateway.drafts[id]!.text, 'other writer');
+      expect(gateway.updateOperationIds, isEmpty);
+      expect(find.byKey(SpaceComposePage.conflictKey), findsOneWidget);
+      expect(tester.widget<FilledButton>(publish).onPressed, isNull);
+
       await tester.tap(find.byKey(SpaceComposePage.reloadServerKey));
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(field).controller!.text, 'other writer');

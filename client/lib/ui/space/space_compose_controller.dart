@@ -370,6 +370,7 @@ class SpaceComposeController extends ChangeNotifier {
     final int? version = _version;
     if (id == null ||
         version == null ||
+        version != _baselineVersion ||
         _saving ||
         _reconciling ||
         _disposed ||
@@ -536,9 +537,12 @@ class SpaceComposeController extends ChangeNotifier {
       error = null;
       _persist(dirty: false);
     } catch (failure) {
-      phase = isSpaceOffline(failure)
-          ? DraftSavePhase.offline
-          : DraftSavePhase.failed;
+      // A failed reload has not replaced the input or its edit baseline.
+      if (phase != DraftSavePhase.conflict) {
+        phase = isSpaceOffline(failure)
+            ? DraftSavePhase.offline
+            : DraftSavePhase.failed;
+      }
       error = spaceErrorText(failure);
     }
     _notify();
