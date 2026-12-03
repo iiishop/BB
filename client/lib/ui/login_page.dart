@@ -102,6 +102,7 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _submitted = true;
@@ -189,9 +190,8 @@ class _LoginPageState extends State<LoginPage> {
               maxLength: 8,
               onChanged: (_) => _clearServerError('account'),
               validator: _validateAccount,
-              prefixIcon: const Icon(Icons.badge_outlined, size: 20),
             ),
-            const SizedBox(height: AppSpacing.md - 2),
+            const SizedBox(height: AppSpacing.md),
             AuthTextField(
               key: LoginPage.passwordFieldKey,
               controller: _passwordController,
@@ -206,7 +206,6 @@ class _LoginPageState extends State<LoginPage> {
               onChanged: (_) => _clearServerError('password'),
               onSubmitted: _submit,
               validator: _validatePassword,
-              prefixIcon: const Icon(Icons.lock_outline, size: 20),
             ),
             const SizedBox(height: AppSpacing.lg),
             AuthPrimaryButton(
@@ -215,7 +214,7 @@ class _LoginPageState extends State<LoginPage> {
               busy: _busy,
               onPressed: _submit,
             ),
-            const SizedBox(height: AppSpacing.sm + 2),
+            const SizedBox(height: AppSpacing.smPlus),
             Text('账号由注册时自动分配，可用于登录；用户名不能登录。', style: text.bodySmall),
           ],
         ),
@@ -223,7 +222,6 @@ class _LoginPageState extends State<LoginPage> {
     );
 
     return AuthShell(
-      eyebrow: 'STEP-1 · 登录',
       title: '登录',
       subtitle: '用注册时分配的 8 位账号登录。',
       card: form,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import 'widgets/app_status.dart';
 import 'widgets/auth_widgets.dart';
 
 /// Shown while a persisted credential is read and verified with
@@ -19,29 +20,29 @@ class RestoringView extends StatelessWidget {
       key: RestoringView.viewKey,
       body: SafeArea(
         child: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(AppSpacing.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                const BrandMark(size: 56),
+                const BrandMark(size: AppSpacing.xxl),
                 const SizedBox(height: AppSpacing.lg),
-                SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: AppColors.accent,
-                    backgroundColor: AppColors.accentSoft,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
+                const AppBusyIndicator(color: AppColors.accent),
+                const SizedBox(height: AppSpacing.md),
                 Semantics(
                   liveRegion: true,
-                  child: Text(title, style: text.titleMedium),
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: text.titleMedium,
+                  ),
                 ),
-                const SizedBox(height: AppSpacing.xs + 2),
-                Text(subtitle, style: text.bodySmall),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: text.bodySmall,
+                ),
               ],
             ),
           ),

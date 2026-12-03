@@ -23,43 +23,43 @@ class BrandMark extends StatelessWidget {
         color: onDark ? AppColors.surface : AppColors.accent,
         borderRadius: BorderRadius.circular(AppRadius.brand),
       ),
-      child: Text(
-        'BB',
-        style: TextStyle(
-          color: onDark ? AppColors.accentDeep : AppColors.surface,
-          fontSize: size * 0.34,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            'BB',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: onDark ? AppColors.accentDeep : AppColors.onAccent,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Wordmark row used above the form on narrow screens.
+/// Wordmark row shared by the compact header and desktop brand panel.
 class BrandHeader extends StatelessWidget {
-  const BrandHeader({super.key});
+  const BrandHeader({super.key, this.onDark = false});
+
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     return Row(
       children: <Widget>[
-        const BrandMark(size: 40),
-        const SizedBox(width: AppSpacing.sm + AppSpacing.xs),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              'BB',
-              style: text.titleLarge?.copyWith(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-              ),
+        BrandMark(onDark: onDark, size: AppSpacing.xxl),
+        const SizedBox(width: AppSpacing.smPlus),
+        Expanded(
+          child: Text(
+            '私人社交',
+            style: text.bodySmall?.copyWith(
+              color: onDark ? AppColors.onAccent : AppColors.inkMuted,
             ),
-            Text('私人社交', style: text.bodySmall),
-          ],
+          ),
         ),
       ],
     );
@@ -68,25 +68,19 @@ class BrandHeader extends StatelessWidget {
 
 /// White content card shared by every auth step.
 class AuthCard extends StatelessWidget {
-  const AuthCard({super.key, required this.child});
+  const AuthCard({super.key, required this.padding, required this.child});
 
+  final double padding;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: AppColors.border),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x0F161D1E),
-            blurRadius: 28,
-            offset: Offset(0, 10),
-          ),
-        ],
       ),
       child: child,
     );
@@ -137,7 +131,7 @@ class AuthPrimaryButton extends StatelessWidget {
   const AuthPrimaryButton({
     super.key,
     required this.label,
-    required this.busy,
+    this.busy = false,
     required this.onPressed,
   });
 
@@ -175,7 +169,6 @@ class AuthTextField extends StatelessWidget {
     this.maxLength,
     this.onChanged,
     this.onSubmitted,
-    this.prefixIcon,
   });
 
   final TextEditingController controller;
@@ -195,7 +188,6 @@ class AuthTextField extends StatelessWidget {
 
   /// Invoked when the keyboard's done/enter action is used on the last field.
   final VoidCallback? onSubmitted;
-  final Widget? prefixIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -213,14 +205,12 @@ class AuthTextField extends StatelessWidget {
       onFieldSubmitted: nextFocusNode != null
           ? (String _) => nextFocusNode!.requestFocus()
           : (String _) => onSubmitted?.call(),
-      style: Theme.of(context).textTheme.bodyLarge
-          ?.copyWith(fontWeight: FontWeight.w500),
+      style: Theme.of(context).textTheme.bodyMedium,
       decoration: InputDecoration(
         labelText: label,
         floatingLabelBehavior: FloatingLabelBehavior.always,
         hintText: hint,
         counterText: '',
-        prefixIcon: prefixIcon,
         suffixIcon: onToggleObscure == null
             ? null
             : IconButton(
@@ -228,8 +218,8 @@ class AuthTextField extends StatelessWidget {
                 tooltip: obscure ? '显示密码' : '隐藏密码',
                 icon: Icon(
                   obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
+                      ? Icons.visibility_rounded
+                      : Icons.visibility_off_rounded,
                   size: 20,
                 ),
               ),
@@ -259,14 +249,14 @@ class PasswordRules extends StatelessWidget {
       children: <Widget>[
         for (final (String code, String message) in _rules)
           Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
             child: Row(
               children: <Widget>[
                 Icon(
                   missing.contains(code)
-                      ? Icons.radio_button_unchecked
-                      : Icons.check_circle,
-                  size: 15,
+                      ? Icons.radio_button_unchecked_rounded
+                      : Icons.check_circle_rounded,
+                  size: 16,
                   color: missing.contains(code)
                       ? AppColors.inkMuted
                       : AppColors.success,
