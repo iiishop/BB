@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _sharedHelper = 'lib/ui/display_features.dart';
 
-// Each excerpt grants one occurrence in its original file. Include the shared
-// predicate or coordinate translation so a bare read can't inherit permission.
+// Each excerpt grants one occurrence in its original file. Include the full
+// scope of each unfiltered list or loop variable so later uses need review.
 const _approvedExcerpts = <String, List<String>>{
   _sharedHelper: [
     'isFoldFeature(feature) && feature.state == DisplayFeatureState.postureFlat;',
@@ -27,19 +27,43 @@ const _approvedExcerpts = <String, List<String>>{
       context,
     )) {
       if (isFoldFeature(feature) && isVerticalFeature(feature)) {
-        return feature;''',
+        return feature;
+      }
+    }''',
   ],
   'lib/ui/space/space_layout.dart': [
     '''for (final DisplayFeature feature in media.displayFeatures) {
       if (!isFoldFeature(feature) || (compactShell && _isFlatCrease(feature))) {
-        continue;''',
+        continue;
+      }
+      final Rect bounds = feature.bounds;
+      if (bounds.height > 1 && bounds.height > bounds.width) {
+        vertical = feature;
+      } else if (bounds.width > 1 && !_isFlatCrease(feature)) {
+        horizontal = feature;
+      }
+    }''',
   ],
   'lib/ui/profile/profile_panel.dart': [
-    '''final List<DisplayFeature> features = MediaQuery.displayFeaturesOf(context);
-  final bool folded = features.any(isFlatFoldFeature);''',
+    '''ProfilePanelMode resolveProfilePanelMode(BuildContext context) {
+  final List<DisplayFeature> features = MediaQuery.displayFeaturesOf(context);
+  final bool folded = features.any(isFlatFoldFeature);
+  if (folded) {
+    return ProfilePanelMode.folded;
+  }
+  return MediaQuery.sizeOf(context).width < 600
+      ? ProfilePanelMode.mobile
+      : ProfilePanelMode.desktop;
+}''',
     '''for (final DisplayFeature feature in MediaQuery.displayFeaturesOf(context)) {
     if (!isFlatFoldFeature(feature)) {
-      continue;''',
+      continue;
+    }
+    final Rect bounds = feature.bounds;
+    if (isVerticalFeature(feature) && bounds.left > 0) {
+      return bounds.left.clamp(280.0, size.width - 1);
+    }
+  }''',
     '''final bool folded = MediaQuery.displayFeaturesOf(context)
         .any(isFlatFoldFeature);''',
   ],
@@ -47,7 +71,14 @@ const _approvedExcerpts = <String, List<String>>{
     '''for (final DisplayFeature feature in media.displayFeatures) {
       if (isFlatFoldFeature(feature) &&
           isVerticalFeature(feature) &&
-          feature.bounds.left > media.padding.left) {''',
+          feature.bounds.left > media.padding.left) {
+        foldedWidth = (feature.bounds.left - media.padding.left).clamp(
+          0,
+          media.size.width,
+        );
+        break;
+      }
+    }''',
   ],
 };
 
@@ -150,5 +181,41 @@ void main() {
     expect(_violations('lib/new_page.dart', approved), [
       'client/lib/new_page.dart:1: displayFeaturesOf',
     ]);
+  });
+
+  test('rejects layout decisions that reuse unfiltered display features', () {
+    const cases = [
+      (
+        path: 'lib/ui/profile/profile_panel.dart',
+        before: 'if (folded) {',
+        after: 'if (folded || features.isNotEmpty) {',
+        reference: 'displayFeaturesOf',
+      ),
+      (
+        path: 'lib/ui/profile/profile_panel.dart',
+        before: 'return MediaQuery.sizeOf(context).width < 600',
+        after:
+            'return features.isEmpty && MediaQuery.sizeOf(context).width < 600',
+        reference: 'displayFeaturesOf',
+      ),
+      (
+        path: 'lib/ui/notifications/notification_center.dart',
+        before: '        break;\n      }\n    }\n\n    return Scaffold(',
+        after:
+            '        break;\n      }\n'
+            '      foldedWidth = feature.bounds.left;\n'
+            '    }\n\n    return Scaffold(',
+        reference: 'displayFeatures',
+      ),
+    ];
+    for (final (:path, :before, :after, :reference) in cases) {
+      final source = File(path).readAsStringSync().replaceAll('\r\n', '\n');
+      final mutated = source.replaceFirst(before, after);
+      expect(mutated, isNot(source), reason: 'Expected mutation in $path');
+      expect(_violations(path, source), isEmpty);
+      expect(_violations(path, mutated), [
+        allOf(startsWith('client/$path:'), endsWith(': $reference')),
+      ]);
+    }
   });
 }
