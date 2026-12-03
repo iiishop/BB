@@ -11,6 +11,8 @@ import '../../models/group_models.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
 import '../chat/user_identity_row.dart';
+import '../widgets/app_primary_button.dart';
+import '../widgets/profile_avatar.dart';
 import 'profile_details.dart';
 import 'profile_panel.dart';
 
@@ -88,36 +90,10 @@ class GroupProfilePanel extends StatefulWidget {
   State<GroupProfilePanel> createState() => _GroupProfilePanelState();
 }
 
-class _GroupProfilePanelState extends State<GroupProfilePanel>
-    with SingleTickerProviderStateMixin {
-  static const Cubic _easeOutExpo = Cubic(0.16, 1, 0.3, 1);
-  static const Cubic _facepileCurve = Cubic(0.2, 0.9, 0.3, 1);
-
-  late final AnimationController _entrance = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
-  bool _entranceStarted = false;
+class _GroupProfilePanelState extends State<GroupProfilePanel> {
   bool _descriptionExpanded = false;
   bool _copied = false;
   Timer? _copyResetTimer;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
-    if (!_entranceStarted) {
-      _entranceStarted = true;
-      if (reducedMotion) {
-        _entrance.value = 1.0;
-      } else {
-        unawaited(_entrance.forward(from: 0));
-      }
-    } else if (reducedMotion && _entrance.value < 1.0) {
-      _entrance.value = 1.0;
-    }
-  }
 
   @override
   void didUpdateWidget(covariant GroupProfilePanel oldWidget) {
@@ -134,42 +110,7 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
   @override
   void dispose() {
     _copyResetTimer?.cancel();
-    _entrance.dispose();
     super.dispose();
-  }
-
-  double _interval(double begin, double end, {Curve curve = _easeOutExpo}) {
-    final double raw = ((_entrance.value - begin) / (end - begin)).clamp(
-      0.0,
-      1.0,
-    );
-    return curve.transform(raw);
-  }
-
-  Widget _fadeRise({
-    required double begin,
-    required double end,
-    required double dy,
-    required bool reducedMotion,
-    double minScale = 1.0,
-    Curve curve = _easeOutExpo,
-    required Widget child,
-  }) {
-    if (reducedMotion) {
-      return child;
-    }
-    final double t = _interval(begin, end, curve: curve);
-    Widget result = Opacity(
-      opacity: t,
-      child: Transform.translate(offset: Offset(0, (1 - t) * dy), child: child),
-    );
-    if (minScale < 1.0) {
-      result = Transform.scale(
-        scale: minScale + (1 - minScale) * t,
-        child: result,
-      );
-    }
-    return result;
   }
 
   void _copyNumber() {
@@ -217,10 +158,10 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
   @override
   Widget build(BuildContext context) {
     final ProfilePanelMode mode = resolveProfilePanelMode(context);
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final double horizontalPadding = MediaQuery.sizeOf(context).width < 420
-        ? 22
-        : 24;
+    final bool reducedMotion = AppMotion.isReduced(context);
+    final double horizontalPadding = mode == ProfilePanelMode.desktop
+        ? AppSpacing.lg
+        : AppSpacing.md;
 
     return Material(
       color: AppColors.paper,
@@ -233,168 +174,98 @@ class _GroupProfilePanelState extends State<GroupProfilePanel>
             onBack: () => Navigator.of(context).pop(),
           ),
           Expanded(
-            child: AnimatedBuilder(
-              animation: _entrance,
-              builder: (BuildContext context, Widget? _) {
-                final double haloOuterT = reducedMotion
-                    ? 1.0
-                    : _interval(0.0, 1.0);
-                final double haloInnerT = reducedMotion
-                    ? 1.0
-                    : _interval(80 / 900, 880 / 900);
-
-                return ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPadding,
-                    6,
-                    horizontalPadding,
-                    28,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                6,
+                horizontalPadding,
+                28,
+              ),
+              children: <Widget>[
+                _IdentityHeader(
+                  name: widget.name,
+                  number: widget.number,
+                  avatar: widget.avatar,
+                  role: widget.role,
+                  dissolved: widget.dissolved,
+                  totalMembers: widget.dissolved ? null : _totalMemberCount,
+                  copied: _copied,
+                  reducedMotion: reducedMotion,
+                  onCopyNumber: _copyNumber,
+                ),
+                if (widget.dissolved)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: const _DissolvedBanner(),
                   ),
-                  children: <Widget>[
-                    _fadeRise(
-                      begin: 0.0,
-                      end: 520 / 900,
-                      dy: 12,
+                if (!widget.dissolved &&
+                    widget.role == GroupProfileRole.visitor)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: AppPrimaryButton(
+                      onPressed: widget.onApply,
+                      label: '申请加入',
+                    ),
+                  ),
+                if (!widget.dissolved &&
+                    widget.role != GroupProfileRole.visitor)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: _MemberSummaryCard(
+                      members: widget.members,
+                      totalCount: _totalMemberCount,
+                      onlineCount: _onlineMemberCount,
+                      loading: widget.membersLoading,
+                      error: widget.membersError,
+                      canInvite:
+                          widget.role == GroupProfileRole.owner ||
+                          widget.canInvite,
+                      profileGateway: widget.profileGateway,
                       reducedMotion: reducedMotion,
-                      child: _IdentityHeader(
-                        name: widget.name,
-                        number: widget.number,
-                        avatar: widget.avatar,
-                        role: widget.role,
-                        dissolved: widget.dissolved,
-                        totalMembers: widget.dissolved
-                            ? null
-                            : _totalMemberCount,
-                        copied: _copied,
-                        reducedMotion: reducedMotion,
-                        haloOuterT: haloOuterT,
-                        haloInnerT: haloInnerT,
-                        onCopyNumber: _copyNumber,
-                      ),
+                      onOpenMembers: widget.onMembers,
+                      onInvite: widget.onInvite,
+                      onRetry: widget.onRetryMembers,
                     ),
-                    if (widget.dissolved)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: _fadeRise(
-                          begin: 50 / 900,
-                          end: 470 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: const _DissolvedBanner(),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.visitor)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: _fadeRise(
-                          begin: 60 / 900,
-                          end: 560 / 900,
-                          dy: 14,
-                          minScale: 0.985,
-                          reducedMotion: reducedMotion,
-                          child: FilledButton(
-                            onPressed: widget.onApply,
-                            child: const Text('申请加入'),
-                          ),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role != GroupProfileRole.visitor)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: _fadeRise(
-                          begin: 60 / 900,
-                          end: 560 / 900,
-                          dy: 14,
-                          minScale: 0.985,
-                          reducedMotion: reducedMotion,
-                          child: _MemberSummaryCard(
-                            members: widget.members,
-                            totalCount: _totalMemberCount,
-                            onlineCount: _onlineMemberCount,
-                            loading: widget.membersLoading,
-                            error: widget.membersError,
-                            canInvite:
-                                widget.role == GroupProfileRole.owner ||
-                                widget.canInvite,
-                            profileGateway: widget.profileGateway,
-                            reducedMotion: reducedMotion,
-                            entranceValue: _entrance.value,
-                            facepileCurve: _facepileCurve,
-                            onOpenMembers: widget.onMembers,
-                            onInvite: widget.onInvite,
-                            onRetry: widget.onRetryMembers,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 24),
-                      child: _fadeRise(
-                        begin: 120 / 900,
-                        end: 600 / 900,
-                        dy: 12,
-                        reducedMotion: reducedMotion,
-                        child: _GroupIntroSection(
-                          description: widget.description,
-                          expanded: _descriptionExpanded,
-                          reducedMotion: reducedMotion,
-                          onToggle: () => setState(
-                            () => _descriptionExpanded = !_descriptionExpanded,
-                          ),
-                        ),
-                      ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 24),
+                  child: _GroupIntroSection(
+                    description: widget.description,
+                    expanded: _descriptionExpanded,
+                    reducedMotion: reducedMotion,
+                    onToggle: () => setState(
+                      () => _descriptionExpanded = !_descriptionExpanded,
                     ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.owner)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 26),
-                        child: _fadeRise(
-                          begin: 160 / 900,
-                          end: 640 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: _OwnerManageSection(
-                            allowMemberInvites: widget.allowMemberInvites,
-                            reducedMotion: reducedMotion,
-                            onEdit: widget.onEdit,
-                            onAllowMemberInvitesChanged:
-                                widget.onAllowMemberInvitesChanged,
-                            onDisband: widget.onDisband,
-                          ),
-                        ),
-                      ),
-                    if (!widget.dissolved &&
-                        widget.role == GroupProfileRole.member)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 28, bottom: 6),
-                        child: _fadeRise(
-                          begin: 160 / 900,
-                          end: 640 / 900,
-                          dy: 12,
-                          reducedMotion: reducedMotion,
-                          child: _LeaveGroupButton(
-                            reducedMotion: reducedMotion,
-                            onPressed: widget.onLeave,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 4),
-                      child: _fadeRise(
-                        begin: 200 / 900,
-                        end: 620 / 900,
-                        dy: 12,
-                        reducedMotion: reducedMotion,
-                        child: _RoleFootnote(
-                          role: widget.role,
-                          dissolved: widget.dissolved,
-                        ),
-                      ),
+                  ),
+                ),
+                if (!widget.dissolved && widget.role == GroupProfileRole.owner)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 26),
+                    child: _OwnerManageSection(
+                      allowMemberInvites: widget.allowMemberInvites,
+                      reducedMotion: reducedMotion,
+                      onEdit: widget.onEdit,
+                      onAllowMemberInvitesChanged:
+                          widget.onAllowMemberInvitesChanged,
+                      onDisband: widget.onDisband,
                     ),
-                  ],
-                );
-              },
+                  ),
+                if (!widget.dissolved && widget.role == GroupProfileRole.member)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 28, bottom: 6),
+                    child: _LeaveGroupButton(
+                      reducedMotion: reducedMotion,
+                      onPressed: widget.onLeave,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: _RoleFootnote(
+                    role: widget.role,
+                    dissolved: widget.dissolved,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -472,8 +343,6 @@ class _IdentityHeader extends StatelessWidget {
     required this.totalMembers,
     required this.copied,
     required this.reducedMotion,
-    required this.haloOuterT,
-    required this.haloInnerT,
     required this.onCopyNumber,
   });
 
@@ -485,8 +354,6 @@ class _IdentityHeader extends StatelessWidget {
   final int? totalMembers;
   final bool copied;
   final bool reducedMotion;
-  final double haloOuterT;
-  final double haloInnerT;
   final VoidCallback onCopyNumber;
 
   @override
@@ -502,27 +369,19 @@ class _IdentityHeader extends StatelessWidget {
             width: 330,
             height: 132,
             child: IgnorePointer(
-              child: Opacity(
+              child: const DecoratedBox(
                 key: GroupProfilePanel.haloKey,
-                opacity: haloOuterT,
-                child: Transform.scale(
-                  scale: 0.9 + 0.1 * haloOuterT,
-                  child: const DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(
-                        Radius.elliptical(165, 66),
-                      ),
-                      gradient: RadialGradient(
-                        center: Alignment(-0.66, -0.12),
-                        radius: 0.86,
-                        colors: <Color>[
-                          Color(0xFAE6F0EE),
-                          Color(0x8FE6F0EE),
-                          Color(0x00E6F0EE),
-                        ],
-                        stops: <double>[0.0, 0.46, 0.76],
-                      ),
-                    ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.all(Radius.elliptical(165, 66)),
+                  gradient: RadialGradient(
+                    center: Alignment(-0.66, -0.12),
+                    radius: 0.86,
+                    colors: <Color>[
+                      Color(0xFAE6F0EE),
+                      Color(0x8FE6F0EE),
+                      Color(0x00E6F0EE),
+                    ],
+                    stops: <double>[0.0, 0.46, 0.76],
                   ),
                 ),
               ),
@@ -534,22 +393,16 @@ class _IdentityHeader extends StatelessWidget {
             width: 78,
             height: 78,
             child: IgnorePointer(
-              child: Opacity(
-                opacity: haloInnerT,
-                child: Transform.scale(
-                  scale: 0.9 + 0.1 * haloInnerT,
-                  child: const DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: <Color>[
-                          Color(0x4D0E6F68),
-                          Color(0x1F0E6F68),
-                          Color(0x000E6F68),
-                        ],
-                        stops: <double>[0.0, 0.44, 0.72],
-                      ),
-                    ),
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: <Color>[
+                      Color(0x4D0E6F68),
+                      Color(0x1F0E6F68),
+                      Color(0x000E6F68),
+                    ],
+                    stops: <double>[0.0, 0.44, 0.72],
                   ),
                 ),
               ),
@@ -794,7 +647,7 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
     final bool active = widget.copied || _hovered;
     final Duration duration = widget.reducedMotion
         ? Duration.zero
-        : const Duration(milliseconds: 150);
+        : AppMotion.state;
 
     return Semantics(
       button: true,
@@ -839,7 +692,7 @@ class _CopyNumberButtonState extends State<_CopyNumberButton> {
                   AnimatedSwitcher(
                     duration: widget.reducedMotion
                         ? Duration.zero
-                        : const Duration(milliseconds: 160),
+                        : AppMotion.state,
                     transitionBuilder: (Widget child, Animation<double> anim) {
                       if (widget.reducedMotion) {
                         return child;
@@ -969,8 +822,6 @@ class _MemberSummaryCard extends StatelessWidget {
     required this.canInvite,
     required this.profileGateway,
     required this.reducedMotion,
-    required this.entranceValue,
-    required this.facepileCurve,
     required this.onOpenMembers,
     required this.onInvite,
     required this.onRetry,
@@ -984,8 +835,6 @@ class _MemberSummaryCard extends StatelessWidget {
   final bool canInvite;
   final ProfileGateway? profileGateway;
   final bool reducedMotion;
-  final double entranceValue;
-  final Curve facepileCurve;
   final VoidCallback? onOpenMembers;
   final VoidCallback? onInvite;
   final VoidCallback? onRetry;
@@ -1119,9 +968,6 @@ class _MemberSummaryCard extends StatelessWidget {
                         totalCount: total ?? members.length,
                         loading: loading,
                         profileGateway: profileGateway,
-                        reducedMotion: reducedMotion,
-                        entranceValue: entranceValue,
-                        facepileCurve: facepileCurve,
                       ),
                       const SizedBox(height: 9),
                     ] else
@@ -1250,31 +1096,12 @@ class _MemberFacepile extends StatelessWidget {
     required this.totalCount,
     required this.loading,
     required this.profileGateway,
-    required this.reducedMotion,
-    required this.entranceValue,
-    required this.facepileCurve,
   });
 
   final List<GroupMember> members;
   final int totalCount;
   final bool loading;
   final ProfileGateway? profileGateway;
-  final bool reducedMotion;
-  final double entranceValue;
-  final Curve facepileCurve;
-
-  double _avatarAnim(int index) {
-    if (reducedMotion) {
-      return 1.0;
-    }
-    final double begin = (120 + index * 40) / 900;
-    final double end = (begin + 380 / 900).clamp(begin + 0.01, 1.0);
-    final double raw = ((entranceValue - begin) / (end - begin)).clamp(
-      0.0,
-      1.0,
-    );
-    return facepileCurve.transform(raw);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1318,60 +1145,43 @@ class _MemberFacepile extends StatelessWidget {
           for (int i = 0; i < shown.length; i += 1)
             Positioned(
               left: i * 30.0,
-              child: _animatedSlot(
-                index: i,
-                child: _FacepileMemberAvatar(
-                  member: shown[i],
-                  profileGateway: profileGateway,
-                ),
+              child: _FacepileMemberAvatar(
+                member: shown[i],
+                profileGateway: profileGateway,
               ),
             ),
           if (extra > 0)
             Positioned(
               left: shown.length * 30.0,
-              child: _animatedSlot(
-                index: shown.length,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AppColors.accentSoft,
-                    border: Border.all(color: AppColors.surface, width: 2),
-                    boxShadow: const <BoxShadow>[
-                      BoxShadow(
-                        color: Color(0x1A161D1E),
-                        blurRadius: 4,
-                        offset: Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    '+$extra',
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                      color: AppColors.accentDeep,
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.accentSoft,
+                  border: Border.all(color: AppColors.surface, width: 2),
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0x1A161D1E),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
                     ),
+                  ],
+                ),
+                child: Text(
+                  '+$extra',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                    color: AppColors.accentDeep,
                   ),
                 ),
               ),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _animatedSlot({required int index, required Widget child}) {
-    if (reducedMotion) {
-      return child;
-    }
-    final double t = _avatarAnim(index);
-    return Opacity(
-      opacity: t,
-      child: Transform.scale(scale: 0.78 + 0.22 * t, child: child),
     );
   }
 }
@@ -1385,24 +1195,13 @@ class _FacepileMemberAvatar extends StatelessWidget {
   final GroupMember member;
   final ProfileGateway? profileGateway;
 
-  static const List<({Color bg, Color fg})> _palette = <({Color bg, Color fg})>[
-    (bg: Color(0xFFE9DFCF), fg: Color(0xFF6D5637)),
-    (bg: Color(0xFFDCE8E2), fg: Color(0xFF2E5C4B)),
-    (bg: Color(0xFFE6E1EC), fg: Color(0xFF554A66)),
-    (bg: Color(0xFFEFE0D7), fg: Color(0xFF7A4C34)),
-    (bg: Color(0xFFDDE4EE), fg: Color(0xFF3C526E)),
-    (bg: Color(0xFFE7E8D8), fg: Color(0xFF5A5C32)),
-    (bg: Color(0xFFEDDFE4), fg: Color(0xFF6E4453)),
-    (bg: Color(0xFFDCEDE9), fg: Color(0xFF2E5E58)),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final bool online = member.presence == Presence.online;
-    final ({Color bg, Color fg}) tint =
-        _palette[member.account.hashCode.abs() % _palette.length];
     final ChatUser user = ChatUser(
       account: member.account,
+      userId: member.userId,
+      conversation: member.conversation,
       username: member.username,
       avatarUrl: member.avatarUrl,
       avatarVersion: member.avatarVersion,
@@ -1416,19 +1215,10 @@ class _FacepileMemberAvatar extends StatelessWidget {
             online: false,
             size: 36,
           )
-        : Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: tint.bg),
-            child: Text(
-              initialsOf(member.username),
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: tint.fg,
-              ),
-            ),
+        : AvatarFace(
+            size: 36,
+            bytes: null,
+            initials: initialsOf(member.username),
           );
 
     return SizedBox(
@@ -1576,8 +1366,8 @@ class _GroupIntroSection extends StatelessWidget {
                                 turns: expanded ? 0.5 : 0.0,
                                 duration: reducedMotion
                                     ? Duration.zero
-                                    : const Duration(milliseconds: 240),
-                                curve: const Cubic(0.22, 0.8, 0.24, 1),
+                                    : AppMotion.local,
+                                curve: AppMotion.standard,
                                 child: const Icon(
                                   Icons.keyboard_arrow_down_rounded,
                                   size: 16,
@@ -1625,12 +1415,12 @@ class _CollapsibleIntroBodyState extends State<_CollapsibleIntroBody>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 320),
+    duration: AppMotion.local,
     value: widget.expanded ? 1.0 : 0.0,
   );
   late final Animation<double> _curved = CurvedAnimation(
     parent: _controller,
-    curve: const Cubic(0.22, 0.8, 0.24, 1),
+    curve: AppMotion.standard,
   );
 
   @override
@@ -1972,14 +1762,12 @@ class _SpringPillSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Duration duration = reducedMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 220);
+    final Duration duration = reducedMotion ? Duration.zero : AppMotion.local;
     return Opacity(
       opacity: enabled ? 1.0 : 0.55,
       child: AnimatedContainer(
         duration: duration,
-        curve: Curves.easeOut,
+        curve: AppMotion.out,
         width: 46,
         height: 28,
         padding: const EdgeInsets.all(3),
@@ -1991,7 +1779,7 @@ class _SpringPillSwitch extends StatelessWidget {
         child: AnimatedAlign(
           duration: duration,
           curve: reducedMotion
-              ? Curves.linear
+              ? AppMotion.linear
               : const Cubic(0.34, 1.45, 0.64, 1),
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
@@ -2117,10 +1905,8 @@ class _SlidingChevron extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSlide(
       offset: hovered && !reducedMotion ? const Offset(0.14, 0) : Offset.zero,
-      duration: reducedMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 160),
-      curve: Curves.easeOut,
+      duration: reducedMotion ? Duration.zero : AppMotion.state,
+      curve: AppMotion.out,
       child: Icon(Icons.chevron_right_rounded, size: size, color: color),
     );
   }
@@ -2166,9 +1952,7 @@ class _InteractiveRowSurfaceState extends State<_InteractiveRowSurface> {
             : null,
         child: AnimatedScale(
           scale: _pressed && active && !widget.reducedMotion ? 0.992 : 1.0,
-          duration: widget.reducedMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 120),
+          duration: widget.reducedMotion ? Duration.zero : AppMotion.micro,
           child: Material(
             color: Colors.transparent,
             child: InkWell(

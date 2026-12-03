@@ -184,13 +184,13 @@ void main() {
       expect(find.text('BB号 $accountA'), findsOneWidget);
       // Cover A is still in flight, so default sea wave + shimmer stay on screen.
       expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsOneWidget);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
 
       // Switch to B (same display name, different account & custom cover).
       account.value = accountB;
       await tester.pumpAndSettle();
       expect(find.text('BB号 $accountB'), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsNothing);
       expect(shownCover(tester).bytes, newCover);
 
       // Release delayed cover A; it must be discarded and never overwrite B.
@@ -198,7 +198,7 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('BB号 $accountB'), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsNothing);
       expect(shownCover(tester).bytes, newCover);
     },
   );
@@ -370,7 +370,7 @@ void main() {
   );
 
   testWidgets(
-    'cover loading shimmer animates during slow response, stops on completion/failure, isolates stale responses, and hides under reduced motion',
+    'cover loading is static, clears on success or failure and isolates stale responses',
     (WidgetTester tester) async {
       const String accountA = '40218771';
       const String accountB = '40218772';
@@ -400,7 +400,7 @@ void main() {
             ),
       );
 
-      // 1. Slow cover load shows animated shimmer (advances every 40ms), then stops on success.
+      // The slow cover read leaves the default image and loading status in place.
       final _ControllableCoverGateway slowGateway = _ControllableCoverGateway()
         ..profiles[accountA] = const Profile(
           account: accountA,
@@ -426,27 +426,20 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 1240));
       expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsOneWidget);
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
-
-      Gradient shimmerGradient() {
-        final DecoratedBox box = tester.widget<DecoratedBox>(
-          find.descendant(
-            of: find.byKey(ProfileSeaCover.loadingShimmerKey),
-            matching: find.byType(DecoratedBox),
-          ),
-        );
-        return (box.decoration as BoxDecoration).gradient!;
-      }
-
-      final AlignmentGeometry beginAt1240 =
-          (shimmerGradient() as LinearGradient).begin;
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
+      final Semantics pending = tester.widget<Semantics>(
+        find.byKey(ProfileSeaCover.loadingPlaceholderKey),
+      );
+      expect(pending.properties.label, '正在加载封面');
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(
+        find.byKey(PersonProfilePanel.signatureKey).hitTestable(),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(milliseconds: 40));
-      final AlignmentGeometry beginAt1280 =
-          (shimmerGradient() as LinearGradient).begin;
-      expect(beginAt1280, isNot(equals(beginAt1240)));
+      expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
+      expect(tester.binding.transientCallbackCount, 0);
 
-      // Resolve cover A (default or custom) -> shimmer disappears and ticks settle.
       firstCover.complete(
         CoverImage(
           account: accountA,
@@ -457,18 +450,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsNothing);
       expect(shownCover(tester).bytes, newCover);
       expect(tester.binding.transientCallbackCount, 0);
 
-      // 2. Slow cover failure ends shimmer cleanly and falls back to static default cover.
+      // 2. A failed read clears the loading status and leaves the default cover.
       final Completer<CoverImage> failingCoverB = slowGateway.holdCoverFor(
         accountB,
       );
       account.value = accountB;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsOneWidget);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
 
       failingCoverB.completeError(
         const AuthFailure(
@@ -478,19 +471,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsNothing);
       expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
       expect(tester.binding.transientCallbackCount, 0);
 
       // 3. Stale cover completion from A while switching A -> B stays isolated,
-      // and reduced motion during slow cover B shows static default without shimmer.
+      // and reduced motion keeps the loading status available while B is pending.
       final Completer<CoverImage> staleCoverA = slowGateway.holdCoverFor(
         accountA,
       );
       account.value = accountA;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsOneWidget);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
 
       final Completer<CoverImage> delayedCoverB = slowGateway.holdCoverFor(
         accountB,
@@ -500,7 +493,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('BB号 $accountB'), findsOneWidget);
       expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
       expect(tester.binding.transientCallbackCount, 0);
 
       // Late cover from account A must be discarded without affecting B.
@@ -515,7 +508,7 @@ void main() {
       );
       await tester.pump();
       expect(find.byKey(ProfileSeaCover.defaultCoverKey), findsOneWidget);
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsOneWidget);
 
       delayedCoverB.complete(
         CoverImage(
@@ -527,7 +520,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(ProfileSeaCover.loadingShimmerKey), findsNothing);
+      expect(find.byKey(ProfileSeaCover.loadingPlaceholderKey), findsNothing);
       expect(shownCover(tester).bytes, newCover);
       expect(tester.takeException(), isNull);
     },

@@ -12,6 +12,10 @@ import '../../services/avatar_source.dart';
 import '../../services/profile_service.dart';
 import '../../validation/profile_rules.dart';
 import '../display_features.dart';
+import '../widgets/app_list_row.dart';
+import '../widgets/app_overlays.dart';
+import '../widgets/app_primary_button.dart';
+import '../widgets/app_status.dart';
 import '../widgets/profile_avatar.dart';
 import 'avatar_picker.dart';
 import 'profile_artwork.dart';
@@ -114,14 +118,15 @@ Future<ProfilePanelResult?> openProfilePanel(
   // Resolved once, at open time: the route type cannot change later without
   // dropping the panel, and a resize to desktop while open keeps this page
   // (the frame still reflows to the desktop card).
+  final bool reduced = AppMotion.isReduced(context);
   if (resolveProfilePanelMode(context) == ProfilePanelMode.mobile) {
-    return Navigator.of(context)
-        .push<ProfilePanelResult>(_PhoneProfileRoute(builder: (_) => frame()));
+    return Navigator.of(context).push<ProfilePanelResult>(
+      _PhoneProfileRoute(builder: (_) => frame(), reduced: reduced),
+    );
   }
-  return Navigator.of(
-    context,
-    rootNavigator: true,
-  ).push<ProfilePanelResult>(_ProfileDialogRoute(builder: (_) => frame()));
+  return Navigator.of(context, rootNavigator: true).push<ProfilePanelResult>(
+    _ProfileDialogRoute(builder: (_) => frame(), reduced: reduced),
+  );
 }
 
 /// Opens read-only people, group details and directory surfaces using the same
@@ -148,14 +153,17 @@ Future<T?> openProfileSurface<T>(
   );
   if (resolveProfilePanelMode(context) == ProfilePanelMode.mobile) {
     return Navigator.of(context).push<T>(
-      slideFromLeftOnMobile
-          ? _SlidePhoneProfileRoute<T>(builder: frame)
-          : _PhoneProfileRoute<T>(builder: frame),
+      _PhoneProfileRoute<T>(
+        builder: frame,
+        slideFromLeft: slideFromLeftOnMobile,
+        reduced: AppMotion.isReduced(context),
+      ),
     );
   }
   return Navigator.of(context, rootNavigator: true).push<T>(
     _ProfileDialogRoute<T>(
       builder: frame,
+      reduced: AppMotion.isReduced(context),
       label: label,
       customTransitionDuration: dialogTransitionDuration,
       customReverseTransitionDuration: dialogReverseTransitionDuration,
@@ -170,15 +178,18 @@ class _ProfileDialogRoute<T> extends PopupRoute<T> {
   _ProfileDialogRoute({
     required this.builder,
     this.label = '个人资料',
-    this.customTransitionDuration,
-    this.customReverseTransitionDuration,
+    Duration? customTransitionDuration,
+    Duration? customReverseTransitionDuration,
     this.customBarrierColor,
-  });
+    required this.reduced,
+  }) : enter = customTransitionDuration ?? AppMotion.dialogEnter,
+       exit = customReverseTransitionDuration ?? AppMotion.dialogExit;
 
   final WidgetBuilder builder;
   final String label;
-  final Duration? customTransitionDuration;
-  final Duration? customReverseTransitionDuration;
+  final Duration enter;
+  final Duration exit;
+  final bool reduced;
   final Color? customBarrierColor;
 
   @override
@@ -191,12 +202,10 @@ class _ProfileDialogRoute<T> extends PopupRoute<T> {
   String get barrierLabel => label;
 
   @override
-  Duration get transitionDuration =>
-      customTransitionDuration ?? const Duration(milliseconds: 300);
+  Duration get transitionDuration => reduced ? AppMotion.instant : enter;
 
   @override
-  Duration get reverseTransitionDuration =>
-      customReverseTransitionDuration ?? transitionDuration;
+  Duration get reverseTransitionDuration => reduced ? AppMotion.instant : exit;
 
   @override
   Widget buildPage(
@@ -220,49 +229,32 @@ class _ProfileDialogRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) => _ResponsiveProfileTransition(animation: animation, child: child);
+  ) => _ProfileTransition(
+    controller: controller!,
+    enter: enter,
+    exit: exit,
+    dialog: true,
+    child: child,
+  );
 }
 
-/// Key for the phone page's route fade; the exit is a cross-fade while the
-/// avatar Hero returns, never the old left slide.
+/// Key for the phone page fade, which shares the route clock with the Hero.
 const Key profilePhoneFadeKey = Key('profile-phone-fade');
 
-/// Full-screen phone route for the Profile page.
-///
-/// The page fades in while the avatar Hero flies; both use the same 360 ms
-/// clock so the photo has landed before the scalloped rim starts settling.
 class _PhoneProfileRoute<T> extends PageRouteBuilder<T> {
-  _PhoneProfileRoute({required WidgetBuilder builder})
-    : super(
-        opaque: true,
-        barrierDismissible: false,
-        transitionDuration: const Duration(milliseconds: 360),
-        reverseTransitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (
-          BuildContext context,
-          Animation<double> a,
-          Animation<double> b,
-        ) => builder(context),
-      );
+  _PhoneProfileRoute({
+    required WidgetBuilder builder,
+    required bool reduced,
+    this.slideFromLeft = false,
+  }) : super(
+         transitionDuration: reduced ? AppMotion.instant : AppMotion.routeEnter,
+         reverseTransitionDuration: reduced
+             ? AppMotion.instant
+             : AppMotion.routeExit,
+         pageBuilder: (context, _, _) => builder(context),
+       );
 
-  bool get _reduceMotion {
-    final NavigatorState? host = navigator;
-    return host != null && AppMotion.isReduced(host.context);
-  }
-
-  @override
-  Duration get transitionDuration =>
-      _reduceMotion ? AppMotion.instant : super.transitionDuration;
-
-  @override
-  Duration get reverseTransitionDuration =>
-      _reduceMotion ? AppMotion.instant : super.reverseTransitionDuration;
-
-  @override
-  bool didPop(T? result) {
-    controller!.reverseDuration = reverseTransitionDuration;
-    return super.didPop(result);
-  }
+  final bool slideFromLeft;
 
   @override
   Widget buildTransitions(
@@ -270,202 +262,91 @@ class _PhoneProfileRoute<T> extends PageRouteBuilder<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) {
-    if (AppMotion.isReduced(context)) {
-      if (controller!.isAnimating) {
-        // Completing the route also releases Flutter's in-flight Hero overlay
-        // and restores its endpoint. Do it after the current build/layout pass.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!context.mounted ||
-              navigator == null ||
-              !AppMotion.isReduced(context)) {
-            return;
-          }
-          final AnimationController transition = controller!;
-          if (transition.isAnimating && !popGestureInProgress) {
-            transition.value = transition.status == AnimationStatus.reverse
-                ? transition.lowerBound
-                : transition.upperBound;
-          }
-        });
-      }
-      return child;
-    }
-    return FadeTransition(
-      key: profilePhoneFadeKey,
-      opacity: CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      ),
-      child: child,
-    );
-  }
+  ) => _ProfileTransition(
+    controller: controller!,
+    enter: AppMotion.routeEnter,
+    exit: AppMotion.routeExit,
+    slideFromLeft: slideFromLeft,
+    child: child,
+  );
 }
 
-/// Full-screen phone route sliding from the left per the DEA-514 v3 spec.
-class _SlidePhoneProfileRoute<T> extends PageRouteBuilder<T> {
-  _SlidePhoneProfileRoute({required WidgetBuilder builder})
-    : super(
-        opaque: true,
-        barrierDismissible: false,
-        transitionDuration: const Duration(milliseconds: 380),
-        reverseTransitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (
-          BuildContext context,
-          Animation<double> a,
-          Animation<double> b,
-        ) => builder(context),
-        transitionsBuilder: (
-          BuildContext context,
-          Animation<double> animation,
-          Animation<double> secondary,
-          Widget child,
-        ) => _SlidePhoneProfileTransition(animation: animation, child: child),
-      );
-}
-
-class _SlidePhoneProfileTransition extends StatefulWidget {
-  const _SlidePhoneProfileTransition({
-    required this.animation,
+/// The route owns the motion so its controls and content share one timeline.
+class _ProfileTransition extends StatefulWidget {
+  const _ProfileTransition({
+    required this.controller,
+    required this.enter,
+    required this.exit,
     required this.child,
+    this.dialog = false,
+    this.slideFromLeft = false,
   });
 
-  final Animation<double> animation;
+  final AnimationController controller;
+  final Duration enter;
+  final Duration exit;
+  final bool dialog;
+  final bool slideFromLeft;
   final Widget child;
 
   @override
-  State<_SlidePhoneProfileTransition> createState() =>
-      _SlidePhoneProfileTransitionState();
+  State<_ProfileTransition> createState() => _ProfileTransitionState();
 }
 
-class _SlidePhoneProfileTransitionState
-    extends State<_SlidePhoneProfileTransition> {
-  late CurvedAnimation _curved;
-
-  @override
-  void initState() {
-    super.initState();
-    _curved = _makeCurved(widget.animation);
-  }
-
-  @override
-  void didUpdateWidget(_SlidePhoneProfileTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      _curved.dispose();
-      _curved = _makeCurved(widget.animation);
-    }
-  }
-
-  CurvedAnimation _makeCurved(Animation<double> animation) => CurvedAnimation(
-    parent: animation,
-    curve: const Cubic(0.16, 1, 0.3, 1),
-    reverseCurve: Curves.easeInCubic,
+class _ProfileTransitionState extends State<_ProfileTransition> {
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: widget.controller,
+    curve: AppMotion.out,
+    reverseCurve: AppMotion.out.flipped,
   );
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final AnimationController controller = widget.controller;
+    controller.duration = AppMotion.duration(context, widget.enter);
+    controller.reverseDuration = AppMotion.duration(context, widget.exit);
+    if (AppMotion.isReduced(context) && controller.isAnimating) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !AppMotion.isReduced(context) ||
+            !controller.isAnimating) {
+          return;
+        }
+        controller.value = controller.status == AnimationStatus.reverse ? 0 : 1;
+      });
+    }
+  }
+
+  @override
   void dispose() {
-    _curved.dispose();
+    _curve.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return widget.child;
-    }
-    return SlideTransition(
-      position: Tween<Offset>(
-        begin: const Offset(-1, 0),
-        end: Offset.zero,
-      ).animate(_curved),
-      child: FadeTransition(opacity: _curved, child: widget.child),
-    );
-  }
-}
-
-/// Rebuilds the Profile presentation from the live MediaQuery.
-///
-/// The dialog's page builder runs once, so the old code kept the
-/// desktop/folded mode until the panel closed. This frame depends on
-/// `MediaQuery.sizeOf`/`displayFeaturesOf` and therefore reflows immediately
-/// when the window is resized or a flat hinge appears/disappears/moves.
-/// Route transition driven by the same live MediaQuery as the panel content.
-///
-/// Desktop uses fade+scale, mobile/folded slide from/to the left. The widget
-/// tree is identical in every mode (`Slide -> Fade -> Scale -> child`) so a
-/// mid-open reflow cannot recreate the panel state; only the animation values
-/// switch. Consequently a desktop-opened panel shrunk to mobile exits left
-/// instead of fading out with the cached open-time branch (QA-465-05).
-class _ResponsiveProfileTransition extends StatefulWidget {
-  const _ResponsiveProfileTransition({
-    required this.animation,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final Widget child;
-
-  @override
-  State<_ResponsiveProfileTransition> createState() =>
-      _ResponsiveProfileTransitionState();
-}
-
-class _ResponsiveProfileTransitionState
-    extends State<_ResponsiveProfileTransition> {
-  late CurvedAnimation _curved;
-
-  @override
-  void initState() {
-    super.initState();
-    _curved = _makeCurved(widget.animation);
-  }
-
-  @override
-  void didUpdateWidget(_ResponsiveProfileTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      _curved.dispose();
-      _curved = _makeCurved(widget.animation);
-    }
-  }
-
-  CurvedAnimation _makeCurved(Animation<double> animation) {
-    return CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-  }
-
-  @override
-  void dispose() {
-    _curved.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final bool reduced = AppMotion.isReduced(context);
     final bool desktop =
+        widget.dialog &&
         resolveProfilePanelMode(context) == ProfilePanelMode.desktop;
-    if (reducedMotion) {
-      return widget.child;
-    }
+    final bool slide =
+        !reduced && (widget.slideFromLeft || (widget.dialog && !desktop));
     return SlideTransition(
-      position: desktop
-          ? const AlwaysStoppedAnimation<Offset>(Offset.zero)
-          : Tween<Offset>(
-              begin: const Offset(-1, 0),
-              end: Offset.zero,
-            ).animate(_curved),
+      position: slide
+          ? Tween(begin: const Offset(-1, 0), end: Offset.zero).animate(_curve)
+          : const AlwaysStoppedAnimation(Offset.zero),
       child: FadeTransition(
-        opacity: desktop ? _curved : const AlwaysStoppedAnimation<double>(1),
+        key: !widget.dialog && !widget.slideFromLeft
+            ? profilePhoneFadeKey
+            : null,
+        opacity: !reduced && (desktop || !widget.dialog)
+            ? _curve
+            : const AlwaysStoppedAnimation(1),
         child: ScaleTransition(
-          scale: desktop
-              ? Tween<double>(begin: 0.96, end: 1).animate(_curved)
-              : const AlwaysStoppedAnimation<double>(1),
+          scale: !reduced && desktop
+              ? Tween(begin: AppMotion.dialogScale, end: 1.0).animate(_curve)
+              : const AlwaysStoppedAnimation(1),
           child: widget.child,
         ),
       ),
@@ -847,7 +728,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
   Future<void> _changeCover() async {
     final bool galleryMode =
         Theme.of(context).platform == TargetPlatform.android;
-    final _AvatarChoice? choice = await showDialog<_AvatarChoice>(
+    final _AvatarChoice? choice = await showAppDialog<_AvatarChoice>(
       context: context,
       builder: (BuildContext context) => _AvatarSourceDialog(
         picker: widget.avatarPicker ?? const FileSelectorAvatarImagePicker(),
@@ -858,7 +739,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
         maxMegabytes: 8,
       ),
     );
-    if (choice == null) {
+    if (!mounted || choice == null) {
       return;
     }
     setState(() => _busy = true);
@@ -912,87 +793,81 @@ class _ProfilePanelState extends State<ProfilePanel> {
     }
   }
 
-  Future<void> _editNickname() async {
+  Future<void> _editNickname({String? draft}) async {
     final Profile? profile = _profile;
     if (profile == null) {
       return;
     }
-    final String? value = await showDialog<String>(
+    await showAppDialog<void>(
       context: context,
-      builder: (BuildContext context) => _TextEditDialog(
+      builder: (context) => _TextEditDialog(
         title: '修改昵称',
-        initial: profile.username,
+        initial: draft ?? profile.username,
+        onDismissedFailure: (draft, error) =>
+            _showTextSaveFailure(error, () => _editNickname(draft: draft)),
         minCodePoints: usernameMinCodePoints,
         maxCodePoints: usernameMaxCodePoints,
         helperText: '昵称同时就是用户名，3–24 个字符',
+        onSave: (value) async {
+          if (value == profile.username) return null;
+          return _save(
+            ProfilePatch(setUsername: true, username: value),
+            successMessage: '昵称已更新',
+          );
+        },
       ),
-    );
-    if (value == null || value == profile.username) {
-      return;
-    }
-    await _save(
-      ProfilePatch(setUsername: true, username: value),
-      successMessage: '昵称已更新',
     );
   }
 
-  Future<void> _editSignature() async {
+  Future<void> _editSignature({String? draft}) async {
     final Profile? profile = _profile;
     if (profile == null) {
       return;
     }
-    final String? value = await showDialog<String>(
+    await showAppDialog<void>(
       context: context,
-      builder: (BuildContext context) => _TextEditDialog(
+      builder: (context) => _TextEditDialog(
         title: '修改签名',
-        initial: profile.signature ?? '',
+        initial: draft ?? profile.signature ?? '',
+        onDismissedFailure: (draft, error) =>
+            _showTextSaveFailure(error, () => _editSignature(draft: draft)),
         minCodePoints: 0,
         maxCodePoints: signatureMaxCodePoints,
         allowEmpty: true,
         helperText: '最多 49 个字符，留空即清空签名',
+        onSave: (value) async {
+          final String? signature = value.isEmpty ? null : value;
+          if (signature == profile.signature) return null;
+          return _save(
+            ProfilePatch(setSignature: true, signature: signature),
+            successMessage: '签名已更新',
+          );
+        },
       ),
-    );
-    if (value == null) {
-      return;
-    }
-    final String? normalized = value.trim().isEmpty ? null : value;
-    if (normalized == profile.signature) {
-      return;
-    }
-    await _save(
-      ProfilePatch(setSignature: true, signature: normalized),
-      successMessage: '签名已更新',
     );
   }
 
-  Future<void> _save(
+  Future<String?> _save(
     ProfilePatch patch, {
     required String successMessage,
   }) async {
     setState(() => _busy = true);
     try {
       final Profile profile = await widget.gateway.saveProfile(patch);
-      if (!mounted) {
-        return;
+      if (mounted) {
+        setState(() {
+          _profile = profile;
+          _changed = true;
+        });
+        _showSnack(successMessage);
       }
-      setState(() {
-        _profile = profile;
-        _changed = true;
-        _busy = false;
-      });
-      _showSnack(successMessage);
+      return null;
     } on AuthFailure catch (failure) {
-      if (!mounted) {
-        return;
-      }
-      setState(() => _busy = false);
-      _showSnack(_failureMessage(failure));
+      return _failureMessage(failure);
     } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() => _busy = false);
-      _showSnack('保存失败，请稍后重试');
+      return '保存失败，请稍后重试';
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1000,7 +875,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
     // Android has no typeable path: the local entry is the system gallery.
     final bool galleryMode =
         Theme.of(context).platform == TargetPlatform.android;
-    final _AvatarChoice? choice = await showDialog<_AvatarChoice>(
+    final _AvatarChoice? choice = await showAppDialog<_AvatarChoice>(
       context: context,
       builder: (BuildContext context) => _AvatarSourceDialog(
         picker: widget.avatarPicker ?? const FileSelectorAvatarImagePicker(),
@@ -1009,7 +884,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
         galleryMode: galleryMode,
       ),
     );
-    if (choice == null) {
+    if (!mounted || choice == null) {
       return;
     }
     setState(() => _busy = true);
@@ -1090,7 +965,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
   }
 
   Future<void> _viewOtherAccount() async {
-    final String? account = await showDialog<String>(
+    final String? account = await showAppDialog<String>(
       context: context,
       builder: (BuildContext context) => const _AccountLookupDialog(),
     );
@@ -1107,7 +982,7 @@ class _ProfilePanelState extends State<ProfilePanel> {
       if (!mounted) {
         return;
       }
-      final String? openHome = await showDialog<String>(
+      final String? openHome = await showAppDialog<String>(
         context: context,
         builder: (BuildContext context) =>
             _OtherProfileDialog(profile: profile, avatar: image.bytes),
@@ -1140,13 +1015,28 @@ class _ProfilePanelState extends State<ProfilePanel> {
     }
   }
 
-  void _showSnack(String message) {
+  void _showTextSaveFailure(String message, VoidCallback retry) {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    _showSnack(
+      message,
+      action: SnackBarAction(
+        label: '重试',
+        onPressed: () {
+          if (mounted && !_busy && ModalRoute.isCurrentOf(context) == true) {
+            retry();
+          }
+        },
+      ),
+    );
+  }
+
+  void _showSnack(String message, {SnackBarAction? action}) {
     if (!mounted) {
       return;
     }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   String _failureMessage(AuthFailure failure) {
@@ -1444,15 +1334,11 @@ class _ProfilePanelState extends State<ProfilePanel> {
           ),
         ),
         if (_busy || _loading)
-          const Padding(
-            padding: EdgeInsets.only(right: AppSpacing.md),
-            child: SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppColors.surface,
-              ),
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.md),
+            child: Semantics(
+              label: '正在处理资料',
+              child: const AppBusyIndicator(color: AppColors.onAccent),
             ),
           ),
       ],
@@ -1460,30 +1346,18 @@ class _ProfilePanelState extends State<ProfilePanel> {
   }
 
   Widget _editButton() {
-    return FilledButton.icon(
+    return AppPrimaryButton(
       key: ProfilePanel.editProfileKey,
       onPressed: _busy ? null : _openEditSheet,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 48),
-        backgroundColor: AppColors.accentDeep,
-        foregroundColor: AppColors.surface,
-        shape: const StadiumBorder(),
-      ),
-      icon: const Icon(Icons.edit_outlined, size: 18),
-      label: const Text('编辑资料', maxLines: 1, overflow: TextOverflow.ellipsis),
+      label: '编辑资料',
     );
   }
 
   Widget _homeButton() {
-    return FilledButton.icon(
+    return FilledButton.tonalIcon(
       key: ProfilePanel.homeButtonKey,
       onPressed: _busy ? null : _openHome,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 48),
-        backgroundColor: AppColors.accentSoft,
-        foregroundColor: AppColors.accentDeep,
-        shape: const StadiumBorder(),
-      ),
+      style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
       icon: const Icon(Icons.person_outline_rounded, size: 18),
       label: const Text('个人主页', maxLines: 1, overflow: TextOverflow.ellipsis),
     );
@@ -1501,12 +1375,12 @@ class _ProfilePanelState extends State<ProfilePanel> {
     final String signatureText = (signature == null || signature.isEmpty)
         ? '还没有签名'
         : signature;
-    final _ProfileEditAction?
-    action = await showModalBottomSheet<_ProfileEditAction>(
+    final _ProfileEditAction? action = await showAppSheet<_ProfileEditAction>(
       context: context,
       showDragHandle: true,
       backgroundColor: AppColors.paper,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
       builder: (BuildContext sheetContext) {
         final TextTheme text = Theme.of(sheetContext).textTheme;
         return SafeArea(
@@ -1674,34 +1548,29 @@ class _ProfileEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     final Color ink = danger ? AppColors.danger : AppColors.ink;
-    return InkWell(
+    return AppListRow(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.md,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              icon,
-              size: 22,
-              color: danger ? AppColors.danger : AppColors.inkMuted,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
+      ),
+      leading: Icon(
+        icon,
+        size: AppSpacing.lgPlus,
+        color: danger ? AppColors.danger : AppColors.inkMuted,
+      ),
+      main: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(label, style: text.bodyLarge?.copyWith(color: ink)),
+          ),
+          if (trailing)
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: AppSpacing.lgPlus,
+              color: AppColors.inkMuted,
             ),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: Text(label, style: text.bodyLarge?.copyWith(color: ink)),
-            ),
-            if (trailing)
-              const Icon(
-                Icons.chevron_right_rounded,
-                size: 22,
-                color: AppColors.inkMuted,
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -1726,6 +1595,8 @@ class _TextEditDialog extends StatefulWidget {
     required this.minCodePoints,
     required this.maxCodePoints,
     required this.helperText,
+    required this.onSave,
+    required this.onDismissedFailure,
     this.allowEmpty = false,
   });
 
@@ -1734,6 +1605,8 @@ class _TextEditDialog extends StatefulWidget {
   final int minCodePoints;
   final int maxCodePoints;
   final String helperText;
+  final Future<String?> Function(String) onSave;
+  final void Function(String draft, String error) onDismissedFailure;
   final bool allowEmpty;
 
   static const Key fieldKey = Key('profile-edit-field');
@@ -1748,6 +1621,7 @@ class _TextEditDialogState extends State<_TextEditDialog> {
     text: widget.initial,
   );
   String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -1762,16 +1636,24 @@ class _TextEditDialogState extends State<_TextEditDialog> {
       _length <= widget.maxCodePoints &&
       (widget.allowEmpty || _length > 0);
 
-  void _submit() {
-    if (!_valid) {
-      setState(() {
-        _error = _length > widget.maxCodePoints
-            ? '最多 ${widget.maxCodePoints} 个字符'
-            : '至少 ${widget.minCodePoints} 个字符';
-      });
+  Future<void> _submit() async {
+    if (!_valid || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final String draft = _controller.text;
+    final onDismissedFailure = widget.onDismissedFailure;
+    final String? error = await widget.onSave(draft.trim());
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) {
+      if (error != null) onDismissedFailure(draft, error);
       return;
     }
-    Navigator.of(context).pop(_controller.text.trim());
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+    if (error == null) Navigator.of(context).pop();
   }
 
   @override
@@ -1792,6 +1674,7 @@ class _TextEditDialogState extends State<_TextEditDialog> {
             key: _TextEditDialog.fieldKey,
             controller: _controller,
             autofocus: true,
+            readOnly: _saving,
             minLines: 1,
             maxLines: 4,
             onChanged: (_) => setState(() => _error = null),
@@ -1813,9 +1696,19 @@ class _TextEditDialogState extends State<_TextEditDialog> {
         ),
         FilledButton(
           key: _TextEditDialog.saveKey,
-          onPressed: _valid ? _submit : null,
+          onPressed: _valid && !_saving ? _submit : null,
           style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
-          child: const Text('保存'),
+          child: Semantics(
+            liveRegion: _saving,
+            label: _saving ? '正在保存' : null,
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                Opacity(opacity: _saving ? 0 : 1, child: const Text('保存')),
+                if (_saving) const AppBusyIndicator(),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -2350,10 +2243,10 @@ class _AvatarSourceDialogState extends State<_AvatarSourceDialog> {
             border: Border.all(color: AppColors.border),
           ),
           child: _reading
-              ? const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              ? Semantics(
+                  liveRegion: true,
+                  label: '正在读取图片',
+                  child: const AppBusyIndicator(size: AppSpacing.lgPlus),
                 )
               : _previewError != null
               ? const Icon(

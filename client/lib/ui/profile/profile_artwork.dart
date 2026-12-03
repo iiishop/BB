@@ -53,8 +53,7 @@ class ProfileSeaCover extends StatelessWidget {
   final Uint8List? imageBytes;
   final String? imageMimeType;
 
-  /// Shows the animated shimmer sweep while waiting for a cover response when
-  /// motion is enabled.
+  /// Announces a pending cover read while keeping the bundled image visible.
   final bool loading;
 
   /// Crossfade duration when swapping cover images; zero skips animation.
@@ -66,7 +65,7 @@ class ProfileSeaCover extends StatelessWidget {
 
   static const Key coverKey = Key('profile-cover');
   static const Key defaultCoverKey = Key('profile-cover-default');
-  static const Key loadingShimmerKey = Key('profile-cover-shimmer');
+  static const Key loadingPlaceholderKey = Key('profile-cover-loading');
 
   @override
   Widget build(BuildContext context) {
@@ -95,8 +94,8 @@ class ProfileSeaCover extends StatelessWidget {
     final Widget art = fadeDuration > Duration.zero
         ? AnimatedSwitcher(
             duration: fadeDuration,
-            switchInCurve: Curves.easeOut,
-            switchOutCurve: Curves.easeIn,
+            switchInCurve: AppMotion.out,
+            switchOutCurve: AppMotion.out,
             layoutBuilder:
                 (Widget? currentChild, List<Widget> previousChildren) => Stack(
                   fit: StackFit.expand,
@@ -105,8 +104,6 @@ class ProfileSeaCover extends StatelessWidget {
             child: image,
           )
         : image;
-    final bool showShimmer =
-        loading && !MediaQuery.disableAnimationsOf(context);
     return SizedBox(
       key: coverKey,
       height: height,
@@ -123,7 +120,14 @@ class ProfileSeaCover extends StatelessWidget {
               bottomHeightFactor: bottomScrimHeightFactor,
               bottomMaxAlpha: bottomScrimMaxAlpha,
             ),
-            if (showShimmer) const _CoverShimmer(key: loadingShimmerKey),
+            if (loading)
+              Semantics(
+                key: loadingPlaceholderKey,
+                container: true,
+                liveRegion: true,
+                label: '正在加载封面',
+                child: const SizedBox.shrink(),
+              ),
             if (backBar != null)
               Positioned(
                 left: 4,
@@ -197,56 +201,6 @@ class _CoverScrims extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CoverShimmer extends StatefulWidget {
-  const _CoverShimmer({super.key});
-
-  @override
-  State<_CoverShimmer> createState() => _CoverShimmerState();
-}
-
-class _CoverShimmerState extends State<_CoverShimmer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1700),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: IgnorePointer(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (BuildContext context, Widget? _) {
-            final double travel = _controller.value * 4.6;
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment(-4.16 + travel, -0.20),
-                  end: Alignment(0.24 + travel, 0.20),
-                  stops: const <double>[0.16, 0.44, 0.72],
-                  colors: const <Color>[
-                    Color(0x00FFFFFF),
-                    Color(0x6BFFFFFF),
-                    Color(0x00FFFFFF),
-                  ],
-                ),
-              ),
-              child: const SizedBox.expand(),
-            );
-          },
-        ),
       ),
     );
   }
@@ -474,41 +428,29 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 900),
+    duration: AppMotion.sheetEnter,
   );
   late final Animation<double> _turns = Tween<double>(
     begin: -ScallopedAvatar.sweepTurns,
     end: 0,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+  ).animate(CurvedAnimation(parent: _controller, curve: AppMotion.out));
 
-  bool _planned = false;
   bool _started = false;
-  bool _restingOnly = false;
   Animation<double>? _routeAnimation;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_planned) {
-      return;
+    if (AppMotion.isReduced(context)) {
+      _started = true;
+      _stopListening();
+      _controller.value = 1;
+    } else if (widget.playRing && !_started && _routeAnimation == null) {
+      _planRingSweep();
     }
-    _planned = true;
-    _planRingSweep();
   }
 
-  /// The sweep belongs after landing: while a hero flight or route transition
-  /// is still running the outline waits, so the photo appears to arrive and
-  /// only then settle its rim.
   void _planRingSweep() {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _restingOnly = true;
-      _started = true;
-      return;
-    }
-    if (!widget.playRing) {
-      _started = true;
-      return;
-    }
     final Animation<double>? route = ModalRoute.of(context)?.animation;
     if (route == null || route.status == AnimationStatus.completed) {
       _started = true;
@@ -527,14 +469,18 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
       return;
     }
     _started = true;
+    _stopListening();
+    _controller.forward(from: 0);
+  }
+
+  void _stopListening() {
     _routeAnimation?.removeStatusListener(_onRouteStatus);
     _routeAnimation = null;
-    _controller.forward(from: 0);
   }
 
   @override
   void dispose() {
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _stopListening();
     _controller.dispose();
     super.dispose();
   }
@@ -543,6 +489,7 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
   Widget build(BuildContext context) {
     final double size = widget.size;
     final double photoSize = size * 0.78;
+    final bool animateRing = widget.playRing && !AppMotion.isReduced(context);
     final Widget photo = Container(
       key: ScallopedAvatar.photoKey,
       width: photoSize,
@@ -552,12 +499,13 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
         color: AppColors.surface,
       ),
       padding: const EdgeInsets.all(2),
-      child: ProfileAvatar(
-        bytes: widget.bytes,
-        size: photoSize - 4,
-        showBorder: false,
-        loading: widget.loading,
-        semanticLabel: null,
+      child: Semantics(
+        label: widget.loading ? '正在载入头像' : null,
+        child: ProfileAvatar(
+          bytes: widget.bytes,
+          size: photoSize - 4,
+          showBorder: false,
+        ),
       ),
     );
 
@@ -569,7 +517,7 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
         children: <Widget>[
           RotationTransition(
             key: ScallopedAvatar.ringRotationKey,
-            turns: widget.playRing && !_restingOnly
+            turns: animateRing
                 ? _turns
                 : const AlwaysStoppedAnimation<double>(0),
             // Expressive shape motion: the lobes are deepest while the rim
@@ -577,12 +525,14 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
             child: AnimatedBuilder(
               animation: _turns,
               builder: (BuildContext context, Widget? child) {
-                final double pass = _turns.value / -ScallopedAvatar.sweepTurns;
+                final double pass = animateRing
+                    ? _turns.value / -ScallopedAvatar.sweepTurns
+                    : 0;
                 return CustomPaint(
                   key: ScallopedAvatar.plateKey,
                   size: Size.square(size),
                   painter: _ScallopPainter(
-                    lobes: 9,
+                    lobes: widget.lobes,
                     depth: 0.085 + 0.05 * pass,
                     color: const Color(0xFFF1EBDD),
                   ),
@@ -603,12 +553,14 @@ class _ScallopedAvatarState extends State<ScallopedAvatar>
         height: size,
         child: widget.onTap == null
             ? plate
-            : GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onTap,
-                // Keep the whole plate tappable without wrapping it in an
-                // InkWell: an ink splash would repaint the moving rim.
-                child: plate,
+            : Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  overlayColor: AppControlState.overlay(AppColors.ink),
+                  onTap: widget.onTap,
+                  child: plate,
+                ),
               ),
       ),
     );
