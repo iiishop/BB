@@ -267,4 +267,138 @@ void main() {
       }, _LoopbackHttp());
     });
   }
+
+  for (final explicitSave in [false, true]) {
+    testWidgets(
+      'upgraded download survives server round trip (saved=$explicitSave)',
+      (tester) async {
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final a = (await tester.runAsync(FakeAuthBackend.start))!;
+          final b = (await tester.runAsync(FakeAuthBackend.start))!;
+          final root = (await tester.runAsync(
+            () => Directory.systemTemp.createTemp('bb-legacy-'),
+          ))!;
+          addTearDown(() async {
+            await a.close();
+            await b.close();
+            await root.delete(recursive: true);
+          });
+          final session = SessionStore.atPath('${root.path}/session.json');
+          final addresses = ServerAddressStore.atPath(
+            '${root.path}/server.json',
+          );
+          final file = File.fromUri(
+            root.uri.resolve('chat-cache/images/user.png'),
+          );
+          final legacy = File.fromUri(root.uri.resolve('chat-ledger.json'));
+          final status = explicitSave
+              ? DownloadStatus.succeeded
+              : DownloadStatus.pending;
+          await _drive(tester, 'seed pre-upgrade files', () async {
+            await addresses.write(a.baseUri);
+            await session.write(
+              PersistedSession(
+                account: a.validAccount,
+                username: a.username,
+                token: a.issuedToken,
+              ),
+            );
+            await file.parent.create(recursive: true);
+            await file.writeAsBytes(explicitSave ? [1, 2, 3] : []);
+            final ledger = ChatLedger.atPath(legacy.path);
+            final operation = explicitSave ? 'save_old' : 'download_old';
+            await ledger.saveDownload(
+              a.validAccount,
+              DownloadTask(
+                taskId: 'dl-123-1',
+                operationId: operation,
+                consumerSession: 'human:${a.validAccount}',
+                status: status,
+                plannedPath: file.path,
+                actualPath: explicitSave ? file.path : null,
+                mediaId: 'media-1',
+                filename: 'user.png',
+              ),
+            );
+            await ledger.saveDownloadOperation(
+              a.validAccount,
+              operation,
+              'dl-123-1',
+            );
+          });
+          await tester.pumpWidget(
+            BbRoot(sessionFile: session.file, addressStore: addresses),
+          );
+          final app = find.byType(BbClientApp);
+          for (int i = 0; i < 100; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            );
+            await tester.pump();
+            if (app.evaluate().isNotEmpty &&
+                (tester.widget<BbClientApp>(app).authGateway as AuthService)
+                        .session
+                        .identity
+                        ?.account ==
+                    a.validAccount) {
+              break;
+            }
+          }
+          expect(
+            (tester.widget<BbClientApp>(app).authGateway as AuthService)
+                .session
+                .identity
+                ?.account,
+            a.validAccount,
+          );
+          Future<void> switchTo(Uri address) async {
+            ServerSettingsScope.maybeOf(tester.element(app))!();
+            await tester.pump();
+            final setup = tester.widget<ServerSetupPage>(
+              find.byType(ServerSetupPage),
+            );
+            await _drive(tester, 'switch', () => setup.onSubmit(address));
+            await tester.pump();
+          }
+
+          final firstOrphan = (await _drive(
+            tester,
+            'write legacy cache on A',
+            () => _write(root.uri, 'chat-cache/images/orphan-a.png'),
+          ))!;
+          await switchTo(b.baseUri);
+          await _drive(tester, 'after A -> B', () async {
+            expect(await file.exists(), isTrue);
+            expect(await firstOrphan.exists(), isFalse);
+          });
+          final secondOrphan = (await _drive(
+            tester,
+            'write legacy cache on B',
+            () => _write(root.uri, 'chat-cache/images/orphan-b.png'),
+          ))!;
+          await switchTo(a.baseUri);
+          await _drive(tester, 'after B -> A', () async {
+            final ledger = await ChatLedger.forServer(
+              legacy,
+              a.baseUri,
+              claimLegacy: false,
+            );
+            expect(
+              (await ledger.download(a.validAccount, 'dl-123-1'))?.status,
+              status,
+            );
+            expect(
+              await file.exists(),
+              isTrue,
+              reason: 'Server A ledger still owns file after B cleanup',
+            );
+            expect(await file.readAsBytes(), explicitSave ? [1, 2, 3] : []);
+            expect(await secondOrphan.exists(), isFalse);
+          });
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(seconds: 16));
+        }, _LoopbackHttp());
+      },
+    );
+  }
 }

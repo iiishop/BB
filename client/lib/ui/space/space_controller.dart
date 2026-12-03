@@ -1103,7 +1103,7 @@ class SpaceController extends ChangeNotifier {
   }
 
   void _startTimer() {
-    if (!autoPoll || pollInterval == null || _timer != null) {
+    if (_disposed || !autoPoll || pollInterval == null || _timer != null) {
       return;
     }
     _timer = Timer.periodic(pollInterval!, (_) {

@@ -195,7 +195,19 @@ class SpaceImageLoader extends ChangeNotifier {
         .toSet();
   }
 
-  Future<void> invalidatePost(String postId) async {
+  Future<void> invalidatePost(String postId) {
+    if (_state.invalidatedPosts.contains(postId)) return Future<void>.value();
+    return _state.postInvalidations.putIfAbsent(postId, () async {
+      try {
+        await _evictPostImages(postId);
+        _state.invalidatedPosts.add(postId);
+      } finally {
+        _state.postInvalidations.remove(postId);
+      }
+    });
+  }
+
+  Future<void> _evictPostImages(String postId) async {
     final images = _state.postImages[postId];
     if (images != null) {
       await Future.wait(images.map(invalidateImage));
@@ -265,6 +277,8 @@ class _SpaceImageState {
   final cache = <String, Uint8List>{};
   final inflight = <String, Future<Uint8List>>{};
   final invalidated = <String>{};
+  final invalidatedPosts = <String>{};
+  final postInvalidations = <String, Future<void>>{};
   final postImages = <String, Set<String>>{};
   final loaders = <WeakReference<SpaceImageLoader>>{};
 }

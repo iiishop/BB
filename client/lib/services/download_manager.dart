@@ -1082,9 +1082,12 @@ class DownloadManager {
 
   /// Clears re-downloadable default files. Explicit destinations and any file
   /// or reservation still needed by the task ledger are retained.
-  Future<void> clearPrivateCache(PrivateCacheScope? scope) => _locked(() async {
+  Future<void> clearPrivateCache(
+    PrivateCacheScope? scope, {
+    required File legacyLedger,
+  }) => _locked(() async {
     await Future.wait<void>(_active.values.toList());
-    final tasks = await ledger.allDownloads();
+    final tasks = await ledger.downloadsForCacheCleanup(legacyLedger);
     String pathKey(File file) {
       final path = file.absolute.uri.normalizePath().toString();
       return Platform.isWindows ? path.toLowerCase() : path;

@@ -254,8 +254,8 @@ class ChatLedger {
     required bool claimLegacy,
   }) async {
     final store = File.fromUri(
-      legacy.parent.uri.resolve(
-        'chat-ledgers/${cachePathToken(server.toString())}.json',
+      _serverLedgerDirectory(legacy).uri.resolve(
+        '${cachePathToken(server.toString())}.json',
       ),
     );
     if (claimLegacy && await legacy.exists() && !await store.exists()) {
@@ -978,14 +978,45 @@ class ChatLedger {
     });
   }
 
-  Future<List<DownloadTask>> allDownloads() => _locked(() async {
+  static Directory _serverLedgerDirectory(File legacy) =>
+      Directory.fromUri(legacy.parent.uri.resolve('chat-ledgers/'));
+
+  static final _serverLedgerName = RegExp(r'^[a-f0-9]{64}\.json$');
+
+  /// Cleanup can touch paths shared by every server. Read committed snapshots
+  /// without opening other ledgers for mutation or triggering their migration.
+  Future<List<DownloadTask>> downloadsForCacheCleanup(File legacy) =>
+      _locked(() async {
+        final tasks = _downloadTasks(_data);
+        if (await legacy.exists()) {
+          tasks.addAll(_downloadTasks(jsonDecode(await legacy.readAsString())));
+        }
+        final archives = _serverLedgerDirectory(legacy);
+        if (await archives.exists()) {
+          await for (final file in archives.list(followLinks: false)) {
+            if (file is File &&
+                _serverLedgerName.hasMatch(file.uri.pathSegments.last)) {
+              tasks.addAll(_downloadTasks(jsonDecode(await file.readAsString())));
+            }
+          }
+        }
+        return tasks;
+      });
+
+  static List<DownloadTask> _downloadTasks(Object? document) {
+    if (document is! Map<String, dynamic> ||
+        (document['version'] != _version && document['version'] != 2) ||
+        document['accounts'] is! Map<String, dynamic>) {
+      throw const FormatException('invalid chat ledger during cache cleanup');
+    }
+    final accounts = document['accounts'] as Map<String, dynamic>;
     return [
-      for (final account in (_data['accounts'] as Map<String, dynamic>).values)
-        if (account is Map && account['downloads'] is Map)
-          for (final value in (account['downloads'] as Map).values)
-            if (value is Map<String, dynamic>) DownloadTask.fromJson(value),
+      for (final account in accounts.values)
+        if ((account as Map<String, dynamic>)['downloads'] case final downloads?)
+          for (final value in (downloads as Map<String, dynamic>).values)
+            DownloadTask.fromJson(value),
     ];
-  });
+  }
 
   Future<void> saveDownloadOperation(
     String account,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/services/avatar_cache.dart';
 import 'package:bb_client/services/media_disk_cache.dart';
 import 'package:bb_client/services/private_cache_scope.dart';
@@ -135,6 +136,138 @@ void main() {
         await SpaceImageLoader(otherScope, disk: disk).peek('img-1'),
         spaceTinyPng,
       );
+    },
+  );
+
+  for (final variant in ['thumb', 'original']) {
+    test('detail not-found clears $variant from disk', () async {
+      final post = spacePost(images: [spaceImage()]);
+      final gateway = FakeSpaceGateway()
+        ..posts[post.postId] = post
+        ..imageBytes['img-1'] = spaceTinyPng;
+      final loader = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      final controller = SpaceController(
+        gateway: gateway,
+        store: SpaceLocalStore(scopeKey: gateway.scopeKey),
+        images: loader,
+        autoPoll: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      await controller.openPost(post.postId);
+      await loader.load('img-1', variant: variant);
+      controller.closeDetail();
+      gateway.posts.remove(post.postId);
+      final detail = await controller.openPost(post.postId);
+      expect(detail!.deleted, isTrue);
+      expect(detail.post, isNull);
+      expect(loader.cached('img-1', variant: variant), isNull);
+      final cold = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      expect(
+        await cold.peek('img-1', variant: variant),
+        isNull,
+        reason: 'detail already observed deletion',
+      );
+    });
+  }
+
+  test(
+    'temporary detail failure recovers before refresh confirms deletion',
+    () async {
+      final post = spacePost(images: [spaceImage()]);
+      final gateway = FakeSpaceGateway()
+        ..posts[post.postId] = post
+        ..imageBytes['img-1'] = spaceTinyPng;
+      final loader = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      final controller = SpaceController(
+        gateway: gateway,
+        store: SpaceLocalStore(scopeKey: gateway.scopeKey),
+        images: loader,
+        autoPoll: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      await loader.load('img-1');
+      gateway.failNext(
+        'get_post',
+        const AuthFailure(
+          status: 503,
+          code: 'upstream_unavailable',
+          message: 'synthetic temporary failure',
+        ),
+      );
+      final detail = (await controller.openPost(post.postId))!;
+      expect(detail.offline, isTrue);
+      expect(detail.deleted, isFalse);
+      expect(await loader.peek('img-1'), spaceTinyPng);
+      await detail.load();
+      expect(detail.offline, isFalse);
+      expect(detail.post?.postId, post.postId);
+      gateway.posts.remove(post.postId);
+      await detail.refreshFacts();
+      expect(detail.deleted, isTrue);
+      expect(detail.post, isNull);
+      final cold = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      expect(await cold.peek('img-1'), isNull);
+    },
+  );
+
+  test(
+    'duplicate deletion after a cold detail 404 keeps other images',
+    () async {
+      final gateway = FakeSpaceGateway()
+        ..imageBytes['img-1'] = spaceTinyPng
+        ..imageBytes['unrelated'] = spaceTinyPng;
+      final prior = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      await prior.saveEventCursor(10);
+      await prior.load('img-1');
+
+      final loader = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      final controller = SpaceController(
+        gateway: gateway,
+        store: SpaceLocalStore(scopeKey: gateway.scopeKey),
+        images: loader,
+        autoPoll: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.start();
+      expect(await loader.peek('img-1'), spaceTinyPng);
+      final missing = (await controller.openPost('post-1'))!;
+      expect(missing.deleted, isTrue);
+      expect(await loader.peek('img-1'), isNull);
+      await loader.load('unrelated');
+      gateway.eventPages.add(
+        spaceEventPage([
+          spaceEvent(eventId: 11, type: 'post.deleted'),
+        ], nextEventId: 11),
+      );
+      await controller.pollEventsOnce();
+
+      final cold = SpaceImageLoader(
+        gateway,
+        disk: MediaDiskCache(directory: root),
+      );
+      expect(await cold.peek('img-1'), isNull);
+      expect(await cold.peek('unrelated'), spaceTinyPng);
+      expect(await cold.restoreEventCursor(11), 11);
     },
   );
 

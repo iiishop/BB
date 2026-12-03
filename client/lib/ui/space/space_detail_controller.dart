@@ -96,10 +96,7 @@ class SpaceDetailController extends ChangeNotifier {
   /// Returns the post to render, or null when a deletion was already observed.
   SpacePost? _admitPost(SpacePost loaded) {
     if (isTombstoned?.call(loaded.postId) ?? false) {
-      deleted = true;
-      phase = SpacePhase.error;
-      error = '这条说说已被删除';
-      post = null;
+      _markDeleted();
       return null;
     }
     SpacePost result = loaded;
@@ -151,14 +148,12 @@ class SpaceDetailController extends ChangeNotifier {
         onSessionExpired?.call();
       }
       if (failure.status == 404) {
-        deleted = true;
-        phase = SpacePhase.error;
-        error = '这条说说已被删除';
-      } else {
-        offline = isSpaceOffline(failure);
-        phase = post == null ? SpacePhase.error : phase;
-        error = spaceErrorText(failure);
+        await _reportNotFound();
+        return;
       }
+      offline = isSpaceOffline(failure);
+      phase = post == null ? SpacePhase.error : phase;
+      error = spaceErrorText(failure);
       _notify();
     } catch (failure) {
       offline = isSpaceOffline(failure);
@@ -183,8 +178,25 @@ class SpaceDetailController extends ChangeNotifier {
       }
       post = admitted;
       _notify();
+    } on AuthFailure catch (failure) {
+      if (failure.status == 404) {
+        await _reportNotFound();
+      }
     } catch (_) {
       // The invalidation event is retried by the next explicit refresh.
+    }
+  }
+
+  Future<void> _reportNotFound() async {
+    _markDeleted();
+    _notify();
+    try {
+      await onPostDeleted?.call(postId);
+    } catch (failure) {
+      // The authoritative deletion still applies. Event replay can retry
+      // physical cleanup if the disk was temporarily unavailable.
+      error = spaceErrorText(failure);
+      _notify();
     }
   }
 
@@ -533,7 +545,7 @@ class SpaceDetailController extends ChangeNotifier {
         operationId:
             'space-del-post-$visitId-${DateTime.now().microsecondsSinceEpoch}',
       );
-      deleted = true;
+      _markDeleted();
       await onPostDeleted?.call(postId);
       _notify();
       return true;
@@ -562,9 +574,16 @@ class SpaceDetailController extends ChangeNotifier {
   }
 
   void onDeletedEvent() {
+    _markDeleted();
+    _notify();
+  }
+
+  void _markDeleted() {
     deleted = true;
     post = null;
-    _notify();
+    phase = SpacePhase.error;
+    error = '这条说说已被删除';
+    offline = false;
   }
 
   /// Drops a cached reference snapshot whose source post was deleted. The

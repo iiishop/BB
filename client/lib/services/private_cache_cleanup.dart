@@ -56,7 +56,7 @@ class ClientPrivateCaches {
       avatars.clearScope(scope),
       groupAvatars.clearScope(scope),
       media.clearScope(scope),
-      downloads.clearPrivateCache(scope),
+      downloads.clearPrivateCache(scope, legacyLedger: _legacyLedger),
       downloads.ledger.clearMigrationBackups(_legacyLedger),
     ]);
   }
