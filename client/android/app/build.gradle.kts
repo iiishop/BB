@@ -1,3 +1,5 @@
+import com.flutter.gradle.FlutterPluginConstants
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -27,6 +29,21 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Flutter's non-split default keeps all supported ABIs, even if it
+        // compiles the app for a subset. Match the AAR libraries to that subset.
+        val targetPlatforms = providers.gradleProperty("target-platform").orNull
+        if (targetPlatforms != null &&
+            !providers.gradleProperty("split-per-abi").orNull.toBoolean() &&
+            !providers.gradleProperty("disable-abi-filtering").orNull.toBoolean()
+        ) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(targetPlatforms.split(",").map {
+                    FlutterPluginConstants.PLATFORM_ARCH_MAP.getValue(it)
+                })
+            }
+        }
     }
 
     packaging {
