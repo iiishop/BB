@@ -184,6 +184,18 @@ def fixtures():
                             "operation_id": "example-announcement-delete",
                         },
                     },
+                    "stage_group_announcement_image": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "filename": "announcement.png",
+                        "mime_type": "image/png",
+                        "base64": old["inputs"]["send_message"]["content"][1]["source"]["base64"],
+                    },
+                    "read_group_announcement_image": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "announcement_id": "announcement-example",
+                        "media_id": "announcement-image",
+                        "variant": "original",
+                    },
                     "get_context": {
                         "message_id": "m1",
                         "before_limit": 10,
@@ -479,6 +491,18 @@ def fixtures():
             "reedit_until": "2026-01-01T00:01:00Z",
         },
         "read_group_announcements": {"type": "page", "items": [], "next_cursor": None},
+        "stage_group_announcement_image": {
+            "media_id": "announcement-image",
+            "media_type": "image",
+            "filename": "announcement.png",
+            "mime_type": "image/png",
+            "byte_size": len(base64.b64decode(inputs["stage_group_announcement_image"]["base64"], validate=True)),
+            "cover_media_id": None,
+        },
+        "read_group_announcement_image": {
+            "mime_type": "image/png",
+            "base64": inputs["stage_group_announcement_image"]["base64"],
+        },
         "publish_group_announcement": {
             "type": "announcement",
             "announcement": {

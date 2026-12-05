@@ -92,6 +92,7 @@ class AppHistoryPage(chat.MessagePage):
 
 
 class AppMessageContext(chat_query.MessageContext):
+    conversation: AppConversationRef | None = None
     items: list[Message]
 
 

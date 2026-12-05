@@ -7,7 +7,8 @@ from pydantic import Field, model_validator
 from .chat import Media, OpaqueId, OperationId
 from .conversation import GroupConversationRef
 from .federation_chat import GroupGrant, GroupViewer, Position
-from .federation_media import FederationMediaChunk
+from .federation_media import MAX_BYTES, FederationMediaChunk
+from .media import MediaVariant
 from .wire import Wire
 
 
@@ -69,6 +70,37 @@ Command = Annotated[
 class AppAnnouncementRequest(Wire):
     conversation: GroupConversationRef
     command: Command
+
+
+ImageMime = Literal["image/png", "image/jpeg", "image/webp"]
+ImageBase64 = Annotated[
+    str,
+    Field(
+        min_length=4,
+        max_length=4 * ((MAX_BYTES + 2) // 3),
+        pattern=r"^[A-Za-z0-9+/]+={0,2}$",
+        repr=False,
+    ),
+]
+
+
+class AnnouncementImageUpload(Wire):
+    conversation: GroupConversationRef
+    filename: str = Field(min_length=1, max_length=200)
+    mime_type: ImageMime
+    base64: ImageBase64
+
+
+class AnnouncementImageRead(Wire):
+    conversation: GroupConversationRef
+    announcement_id: OpaqueId
+    media_id: OpaqueId
+    variant: MediaVariant = "original"
+
+
+class AnnouncementImageData(Wire):
+    mime_type: ImageMime
+    base64: ImageBase64
 
 
 class PeerAnnouncementRequest(GroupViewer):

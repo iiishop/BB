@@ -1,5 +1,7 @@
 """Group-home announcements over the existing group media and peer boundaries."""
 
+import base64
+import binascii
 import io
 from uuid import uuid4
 
@@ -7,7 +9,8 @@ from bb_auth_contract import announcements as contract
 from bb_auth_contract.chat import Media
 from bb_auth_contract.federation_media import CHUNK_BYTES
 from bb_auth_contract.media import THUMB_MIME
-from fastapi import Response
+from fastapi import Response, UploadFile
+from starlette.datastructures import Headers
 
 from . import chat_recall, chat_store
 from .chat import fail, media_view, readable_media
@@ -382,7 +385,32 @@ def client_command(chat, media, actor, group, command):
     return result
 
 
-def client_image(chat, actor, group, announcement_id, media_id, variant):
+def stage_image(chat, media, actor, group, body):
+    local = actor.user.instance_id
+    if group.instance_id == local:
+        with connection(chat.federation.database) as db:
+            _, owner = group_role(db, local, group.group_id, actor.user)
+    else:
+        access = chat.group_invitation_access(actor.user, group)
+        if access.role is None:
+            fail(404, "not_found")
+        owner = access.role == "owner"
+    if not owner:
+        fail(403, "forbidden")
+    try:
+        data = base64.b64decode(body.base64, validate=True)
+    except binascii.Error:
+        fail(422, "validation_error")
+    with io.BytesIO(data) as stream:
+        upload = UploadFile(
+            stream,
+            filename=body.filename,
+            headers=Headers({"content-type": body.mime_type}),
+        )
+        return media.upload(actor, upload, body.conversation.id, None, None)
+
+
+def client_image_data(chat, actor, group, announcement_id, media_id, variant):
     local, remote = actor.user.instance_id, group.instance_id
     generation = chat.federation.store.generation(remote) if local != remote else None
 
@@ -411,6 +439,13 @@ def client_image(chat, actor, group, announcement_id, media_id, variant):
     mime = metadata["mime_type"]
     if variant == "thumb":
         data, mime = encode_stream(io.BytesIO(data)), THUMB_MIME
+    return mime, data
+
+
+def client_image(chat, actor, group, announcement_id, media_id, variant):
+    mime, data = client_image_data(
+        chat, actor, group, announcement_id, media_id, variant
+    )
     return Response(
         data,
         media_type=mime,

@@ -837,8 +837,19 @@ class AppMessages:
     def message(self, account, message_id, association):
         return self._anchor(account, message_id, association)[1]
 
-    def context(self, account, message_id, before_limit, after_limit, association):
+    def context(
+        self,
+        account,
+        message_id,
+        before_limit,
+        after_limit,
+        association,
+        *,
+        expected_conversation=None,
+    ):
         id, anchor = self._anchor(account, message_id, association)
+        if expected_conversation is not None and expected_conversation != id:
+            fail(404, "not_found")
         position = anchor["position"]
         before = self._context_side(
             account, id, position, before_limit, association, before=True
@@ -858,9 +869,10 @@ class AppMessages:
             target = {"conversation": chat_store.group_ref(id)}
         elif is_projected_direct(id):
             target = {
+                "conversation": {"type": "direct", "id": id},
                 "peer_account": anchor["target_account"]
                 if anchor["sender_id"] == user_id(self.directory.viewer(account).user)
-                else anchor["sender_account"]
+                else anchor["sender_account"],
             }
         else:
             with connection(self.path) as db:
