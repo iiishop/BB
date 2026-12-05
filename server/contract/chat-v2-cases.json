@@ -301,7 +301,8 @@
         "auth_generation": "generation-A-1",
         "consumer_id": "consumer-A",
         "binding_revision": 1
-      }
+      },
+      "conversation": null
     },
     "list_users": {
       "after_account": "",
@@ -641,6 +642,36 @@
         "image_ids": [],
         "action": "update",
         "announcement_id": "announcement-example"
+      }
+    },
+    "stage_group_announcement_image": {
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "filename": "announcement.png",
+      "mime_type": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      }
+    },
+    "read_group_announcement_image": {
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "announcement_id": "announcement-example",
+      "media_id": "announcement-image",
+      "variant": "original",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
       }
     },
     "delete_group_announcement": {
@@ -1033,7 +1064,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "last_activity_at": "2026-11-11T00:00:00Z",
             "conversation": {
@@ -1067,7 +1101,10 @@
               }
             ],
             "attachment": null,
-            "target_account": "10000001"
+            "target_account": "10000001",
+            "sender_id": null,
+            "sender_username": null,
+            "target_user_id": null
           },
           "presentation": {
             "receipt_id": "example-receipt",
@@ -1117,7 +1154,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1339,7 +1379,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1380,7 +1423,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1629,6 +1675,34 @@
         "type": "page",
         "items": [],
         "next_cursor": null
+      }
+    },
+    "stage_group_announcement_image": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "media_id": "announcement-image",
+        "media_type": "image",
+        "filename": "announcement.png",
+        "mime_type": "image/png",
+        "byte_size": 69,
+        "cover_media_id": null
+      }
+    },
+    "read_group_announcement_image": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "mime_type": "image/png",
+        "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
       }
     },
     "publish_group_announcement": {
@@ -2432,6 +2506,32 @@
           "operation_id": "example-announcement-update",
           "markdown": "## Weekly update (edited)"
         }
+      }
+    },
+    {
+      "id": "stage_group_announcement_image-missing-identity",
+      "operation": "stage_group_announcement_image",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "filename": "announcement.png",
+        "mime_type": "image/png",
+        "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+      }
+    },
+    {
+      "id": "read_group_announcement_image-missing-identity",
+      "operation": "read_group_announcement_image",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "announcement_id": "announcement-example",
+        "media_id": "announcement-image",
+        "variant": "original"
       }
     },
     {

@@ -179,6 +179,42 @@ def install(app, current_session, no_query, directory, notices, native_media):
             messages.chat, media, actor, group, body.command
         )
 
+    @app.post(
+        PREFIX + announcements.IMAGE_STAGE_PATH,
+        response_model=Media,
+        responses={**errors, 413: {"model": ErrorResponse}},
+        dependencies=[Depends(no_query)],
+    )
+    def stage_announcement_image(
+        body: announcements.AnnouncementImageUpload, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, body.conversation.id)
+        response.headers["Cache-Control"] = "private, no-store"
+        return chat_announcements.stage_image(messages.chat, media, actor, group, body)
+
+    @app.post(
+        PREFIX + "/groups/announcements/images/read",
+        response_model=announcements.AnnouncementImageData,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def read_announcement_image(
+        body: announcements.AnnouncementImageRead, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, body.conversation.id)
+        mime, data = chat_announcements.client_image_data(
+            messages.chat,
+            actor,
+            group,
+            body.announcement_id,
+            body.media_id,
+            body.variant,
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"mime_type": mime, "base64": base64.b64encode(data).decode("ascii")}
+
     @app.get(
         PREFIX
         + "/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}",
@@ -221,11 +257,17 @@ def install(app, current_session, no_query, directory, notices, native_media):
         message_id: MessageId,
         before_limit: int = Query(10, ge=0, le=49),
         after_limit: int = Query(10, ge=0, le=49),
+        conversation_id: AppConversationId | None = None,
         identity=auth,
         associated=association,
     ):
         return messages.context(
-            identity["account"], message_id, before_limit, after_limit, associated
+            identity["account"],
+            message_id,
+            before_limit,
+            after_limit,
+            associated,
+            expected_conversation=conversation_id,
         )
 
     @app.post(

@@ -178,3 +178,31 @@ def test_explicit_group_uses_existing_guarded_chat_tools():
     data["conversation"]["id"] = expected_identity["account"]
     with pytest.raises(ValidationError):
         v2.Send.model_validate(data)
+
+
+def test_v2_federated_direct_address_preserves_legacy_discovery_and_reads():
+    identity = CASES["inputs"]["recall_message"]["expected_identity"]
+    address = {"type": "direct", "id": "dm:" + "a" * 64}
+    for name in ("recall_message", "read_messages", "get_context", "events_subscribe"):
+        _, model, _, _, _ = v2.OPERATIONS[name]
+        payload = {
+            **CASES["inputs"][name],
+            "expected_identity": identity,
+            "conversation": address,
+        }
+        payload.pop("account", None)
+        payload.pop("peer_account", None)
+        payload.pop("discover", None)
+        assert model.model_validate(payload).conversation.id == address["id"]
+        for invalid in ("dm:" + "a" * 63, "dm:" + "A" * 64, "dm:10000002:10000001"):
+            with pytest.raises(ValidationError):
+                model.model_validate(
+                    {**payload, "conversation": {"type": "direct", "id": invalid}}
+                )
+    legacy = v2.Read.model_validate(
+        {
+            "expected_identity": identity,
+            "conversation": {"id": "dm:10000001:10000002"},
+        }
+    )
+    assert legacy.conversation.type == "direct"

@@ -1,7 +1,12 @@
+import base64
 import sqlite3
 
 import pytest
-from bb_auth_contract.announcements import AppAnnouncementRequest
+from bb_auth_contract.announcements import (
+    IMAGE_STAGE_PATH,
+    MAX_IMAGE_BASE64,
+    AppAnnouncementRequest,
+)
 from bb_auth_contract.chat import (
     MessageRecallAttemptEvent,
     MessageRecalledEvent,
@@ -9,6 +14,7 @@ from bb_auth_contract.chat import (
 )
 from bb_auth_contract.chat_app import AppRecallMessage
 from bb_auth_contract.chat_v2 import OPERATIONS, ErrorEnvelope
+from bb_auth_contract.federation_media import MAX_BYTES
 from fastapi.testclient import TestClient
 from space_support import register
 from test_chat_app import (
@@ -24,6 +30,7 @@ from test_chat_app import (
 from test_federation import DOMAINS
 from test_federation_directory import ACCOUNT, SECOND, _login
 from test_federation_recovery import _until
+from test_media import picture
 from test_space import png
 
 from bb_server.app import create_app
@@ -291,6 +298,84 @@ def test_federated_direct_recall_uses_ordering_clock_and_drains_to_receiver(tmp_
             == "recall_window_elapsed"
         )
         recent = _send(bp, bh, ref, "remote-sender-audit")
+        identity = agent_identity()
+        _, request_model, reply_model, _, _ = OPERATIONS["read_messages"]
+        request = request_model.model_validate(
+            {"expected_identity": identity, "conversation": ref}
+        )
+        found = next(
+            item
+            for item in _chat(bp, bh, "/conversations")["items"]
+            if item["conversation"] == ref
+        )
+        discovery_fields = (
+            "conversation",
+            "display_name",
+            "peer_account",
+            "peer_user_id",
+            "last_message",
+            "last_activity_at",
+            "latest_position",
+        )
+        discovered = {key: found[key] for key in discovery_fields}
+        discovered.update(
+            consumed_through=found["latest_position"],
+            unconsumed_positions=0,
+            incoming_unread=0,
+            latest_unread=None,
+        )
+        page = OPERATIONS["list_conversations"][2].model_validate(
+            {
+                "identity": identity,
+                "result": {"items": [discovered], "next_cursor": None},
+            }
+        )
+        assert page.result.items[0].conversation == request.conversation
+        assert len(request.conversation.id) == 67
+        history = _history(bp, bh, request.conversation.model_dump())
+        result = reply_model.model_validate(
+            {
+                "identity": identity,
+                "result": {
+                    "items": [
+                        {"message": row, "blocks": []} for row in history["items"]
+                    ],
+                    "next_position": history["next_position"],
+                    "has_more": history["has_more"],
+                },
+            }
+        )
+        assert result.result.items[-1].message.sender_id == recent["sender_id"]
+        _, context_request, context_reply, _, _ = OPERATIONS["get_context"]
+        anchor = context_request.model_validate(
+            {
+                "expected_identity": identity,
+                "message_id": recent["id"],
+                "conversation": ref,
+            }
+        )
+        context_path = f"/messages/{anchor.message_id}/context"
+        context = _chat(
+            bp, bh, context_path, params={"conversation_id": anchor.conversation.id}
+        )
+        context["items"] = [{"message": row, "blocks": []} for row in context["items"]]
+        local_context = context_reply.model_validate(
+            {
+                "identity": identity,
+                "result": {
+                    **context,
+                    "missing_media_ids": [],
+                },
+            }
+        )
+        assert local_context.result.conversation == anchor.conversation
+        _chat(
+            bp,
+            bh,
+            context_path,
+            status=404,
+            params={"conversation_id": "dm:" + "0" * 64},
+        )
         assert recall(bp, bh, ref, recent["id"])["reedit_until"]
         assert (
             audit(admins[replica], replica_node, ref, recent["id"])["original"]["text"]
@@ -522,18 +607,22 @@ def announcement(api, auth, ref, action, *, status=200, **fields):
     )
 
 
+def agent_identity(account=ACCOUNT):
+    return {
+        "account": account,
+        "auth_generation": "synthetic-generation",
+        "consumer_id": "synthetic-consumer",
+        "binding_revision": 1,
+    }
+
+
 def agent_announcement(
     api, auth, ref, action, *, account=ACCOUNT, status=200, **fields
 ):
     _, request_model, response_model, success_status, _ = OPERATIONS[
         f"{action}_group_announcement"
     ]
-    identity = {
-        "account": account,
-        "auth_generation": "synthetic-generation",
-        "consumer_id": "synthetic-consumer",
-        "binding_revision": 1,
-    }
+    identity = agent_identity(account)
     request = request_model.model_validate(
         {
             "expected_identity": identity,
@@ -556,6 +645,36 @@ def agent_announcement(
     else:
         assert ErrorEnvelope.model_validate(result).error.code == "forbidden"
     return result
+
+
+def agent_announcement_image(
+    api, auth, ref, action, *, status=200, account=ACCOUNT, **fields
+):
+    local_path, request_model, response_model, _, _ = OPERATIONS[
+        f"{action}_group_announcement_image"
+    ]
+    identity = agent_identity(account)
+    request = request_model.model_validate(
+        {"expected_identity": identity, "conversation": ref, **fields}
+    )
+    result = _chat(
+        api,
+        auth,
+        local_path.removeprefix("/v2"),
+        request.model_dump(exclude={"expected_identity"}),
+        status=status,
+    )
+    if status == 200:
+        response_model.model_validate({"identity": identity, "result": result})
+    return result
+
+
+def announcement_upload_fields(content):
+    return {
+        "filename": "announcement.png",
+        "mime_type": "image/png",
+        "base64": base64.b64encode(content).decode("ascii"),
+    }
 
 
 def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path):
@@ -630,7 +749,28 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
         first = agent_announcement(
             bp, bh, home, "publish", markdown="**first**", operation_id="first"
         )
-        upload = _upload(bp, bh, home, png(), "announcement.png", "image/png")
+        image_bytes = picture((160, 160))
+        assert len(image_bytes) > 64 * 1024
+        upload_fields = announcement_upload_fields(image_bytes)
+        agent_announcement_image(ap, ah, remote, "stage", status=403, **upload_fields)
+        agent_announcement_image(
+            ap, other, remote, "stage", status=404, account=SECOND, **upload_fields
+        )
+        agent_announcement_image(
+            bp, bh, home, "stage", status=415, **announcement_upload_fields(b"bad png")
+        )
+        upload = agent_announcement_image(bp, bh, home, "stage", **upload_fields)
+        _chat(
+            bp,
+            bh,
+            "/groups/announcements/images/stage",
+            {
+                "conversation": home,
+                **upload_fields,
+                "base64": "aaaaa",
+            },
+            status=422,
+        )
         mid = upload["media_id"]
         fields = {"markdown": "## latest", "image_ids": [mid], "operation_id": "latest"}
         latest = agent_announcement(bp, bh, home, "publish", **fields)["announcement"]
@@ -693,7 +833,66 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
         media = (
             f"{PREFIX}/groups/{remote['id']}/announcements/{latest['id']}/images/{mid}"
         )
-        assert ap.get(media, headers=ah).content == png()
+        assert ap.get(media, headers=ah).content == image_bytes
+        image_ref = {"announcement_id": latest["id"], "media_id": mid}
+        assert agent_announcement_image(ap, ah, remote, "read", **image_ref) == {
+            "mime_type": "image/png",
+            "base64": upload_fields["base64"],
+        }
+        assert (
+            agent_announcement_image(bp, bh, home, "read", **image_ref)["base64"]
+            == upload_fields["base64"]
+        )
+        assert (
+            agent_announcement_image(
+                ap, ah, remote, "read", variant="thumb", **image_ref
+            )["mime_type"]
+            == "image/jpeg"
+        )
+        agent_announcement_image(
+            ap, other, remote, "read", status=404, account=SECOND, **image_ref
+        )
+        agent_announcement_image(
+            ap, ah, remote, "read", status=404, announcement_id=old_id, media_id=mid
+        )
+        _chat(ap, other, "/groups/apply", {"conversation": remote})
+        requests = _request(bp, bh, "/chat/notices/list", {"filter": "pending"})[
+            "items"
+        ]
+        application = next(
+            item for item in requests if item["type"] == "group_application"
+        )
+        _request(
+            bp,
+            bh,
+            "/chat/notices/execute_action",
+            {
+                "notification_id": application["id"],
+                "action_id": "approve",
+            },
+        )
+        _until(
+            lambda: _chat(ap, other, "/conversations")["items"],
+            lambda rows: any(row["conversation"] == remote for row in rows),
+        )
+        assert (
+            agent_announcement_image(
+                ap, other, remote, "read", account=SECOND, **image_ref
+            )["base64"]
+            == upload_fields["base64"]
+        )
+        _chat(
+            bp,
+            bh,
+            "/groups/remove_member",
+            {
+                "conversation": home,
+                "user_id": _chat(ap, other, "/me")["user_id"],
+            },
+        )
+        agent_announcement_image(
+            ap, other, remote, "read", status=404, account=SECOND, **image_ref
+        )
         assert ap.get(media, headers=other).status_code == 404
         assert (
             ap.get(media + "?variant=thumb", headers=ah).headers["content-type"]
@@ -703,6 +902,7 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
             bp, bh, home, "delete", announcement_id=latest["id"], operation_id="delete"
         )
         assert ap.get(media, headers=ah).status_code == 404
+        agent_announcement_image(ap, ah, remote, "read", status=404, **image_ref)
         assert announcement(ap, ah, remote, "list")["items"][0]["id"] == old_id
         _until(
             lambda: ap.get("/events?include_groups=true", headers=ah).json()["items"],
@@ -713,6 +913,45 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
                 for item in items
             ),
         )
+
+
+def test_announcement_image_stage_keeps_request_and_decoded_size_limits(tmp_path):
+    path = tmp_path / "image-limit.db"
+    with TestClient(create_app(path)) as api:
+        _, auth = register(api, "Group owner")
+        group = _request(
+            api,
+            auth,
+            "/chat/groups/create",
+            {
+                "name": "Announcement media",
+                "operation_id": "image-limit-group",
+            },
+        )["conversation"]
+        route = PREFIX + IMAGE_STAGE_PATH
+        request_budget = MAX_IMAGE_BASE64 + 64 * 1024
+        oversized_request = api.post(
+            route,
+            headers={
+                **auth,
+                "Content-Type": "application/json",
+                "Content-Length": str(request_budget + 1),
+            },
+            content=b"{}",
+        )
+        assert oversized_request.status_code == 413
+        assert oversized_request.json()["error"]["code"] == "payload_too_large"
+
+        oversized_image = announcement_upload_fields(bytes(MAX_BYTES + 1))
+        assert len(oversized_image["base64"]) == MAX_IMAGE_BASE64
+        body = {"conversation": group, **oversized_image}
+        request = api.build_request("POST", route, headers=auth, json=body)
+        assert int(request.headers["content-length"]) < request_budget
+        response = api.send(request)
+        assert response.status_code == 413
+        assert response.json()["error"]["code"] == "payload_too_large"
+    with connection(path) as db:
+        assert db.execute("SELECT count(*) FROM media").fetchone()[0] == 0
 
 
 def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path):
@@ -741,7 +980,9 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
         )
         assert audit(ba, b, home, item["id"])["original"] is not None
         assert _history(ap, ah, remote)["items"][0]["status"] == "recalled"
-        upload = _upload(ap, ah, remote, png(), "remote.png", "image/png")
+        upload = agent_announcement_image(
+            ap, ah, remote, "stage", **announcement_upload_fields(png())
+        )
         mid = upload["media_id"]
         fields = {
             "markdown": "Remote owner",
@@ -755,6 +996,9 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             agent_announcement(ap, ah, remote, "publish", **fields)["announcement"]
             == article
         )
+        replacement = agent_announcement_image(
+            ap, ah, remote, "stage", **announcement_upload_fields(png("blue"))
+        )
         updated = agent_announcement(
             ap,
             ah,
@@ -762,7 +1006,7 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             "update",
             announcement_id=article["id"],
             markdown="**Remote owner edited**",
-            image_ids=[mid],
+            image_ids=[replacement["media_id"]],
             operation_id="remote-update",
         )["announcement"]
         assert updated["id"] == article["id"]
@@ -771,7 +1015,13 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
         path = (
             f"{PREFIX}/groups/{remote['id']}/announcements/{article['id']}/images/{mid}"
         )
-        assert ap.get(path, headers=ah).content == png()
+        assert ap.get(path, headers=ah).status_code == 404
+        current_ref = {
+            "announcement_id": article["id"],
+            "media_id": replacement["media_id"],
+        }
+        result = agent_announcement_image(ap, ah, remote, "read", **current_ref)
+        assert base64.b64decode(result["base64"], validate=True) == png("blue")
         removed = agent_announcement(
             ap,
             ah,
@@ -781,7 +1031,7 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             operation_id="remote-delete",
         )
         assert removed["announcement_id"] == article["id"]
-        assert ap.get(path, headers=ah).status_code == 404
+        agent_announcement_image(ap, ah, remote, "read", status=404, **current_ref)
         with connection(b.database) as db:
             assert not db.execute(
                 "SELECT 1 FROM chat_announcement_media WHERE media_id=?", (mid,)

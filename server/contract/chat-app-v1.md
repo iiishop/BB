@@ -11,7 +11,7 @@ The application uses its existing BB Bearer token. Chat locality is private to t
 | POST /chat/app/messages | Existing `SendMessage` JSON, with the returned `conversation` address. Each selected inline mention or mention range may include its `user_id`. | Existing message shape. |
 | POST /chat/app/messages/attachments | Existing `SendAttachment` JSON with the returned `conversation`. | Existing message shape. |
 | GET /chat/app/messages/{message_id} | Message ID | Existing message shape. |
-| GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` | Existing message context shape. |
+| GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` and optional `conversation_id` to match the anchor | Existing message context shape. Federated direct context includes the full `conversation` reference. |
 | POST /chat/app/media | Same multipart fields as /media (`file`, `conversation_id` or `target_account`, optional `cover_media_id`). | Existing Media shape. |
 | GET /chat/app/media/{media_id} | Optional `variant` and Range, as on /media | Original or thumbnail bytes, with normal authenticated media handling. |
 | GET /chat/app/media/{media_id}/metadata | Media ID | Existing Media shape. |
@@ -49,6 +49,10 @@ The separate management listener exposes a scoped recall list and a single-recor
 `POST /chat/app/groups/announcements` accepts the full group `conversation` reference and a tagged `command`. Current members can use `list` and `get`. The current owner can use `publish`, `update` and `delete` with an operation ID. Results use the `page`, `announcement` or `deleted` discriminator. Lists sort by `created_at DESC, id DESC` and return the cursor for the next page. Edits retain the initial publish timestamp.
 
 Attach image IDs from the scoped group upload and fetch each variant at `GET /chat/app/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}`. This endpoint checks live membership and the current announcement reference on every request. Publish appends a `group.announcement_published` system item. The `group.announcement_changed` replay event identifies the announcement and mutation so consumers can refresh or remove their private copies.
+
+Guarded Agent clients can stage a PNG, JPEG or WebP using `POST /v2/groups/announcements/images/stage` and the standard expected identity and owner capability. The JSON carries `conversation`, `filename`, `mime_type` and raw padded standard `base64`. The image may be up to 32 MiB decoded. The returned `media_id` is ready for the announcement command's `image_ids`. Only the current group owner may stage an image. The server counterpart is `POST /chat/app/groups/announcements/images/stage`; it reuses group media staging without attaching a chat message.
+
+`POST /v2/groups/announcements/images/read` and its `/chat/app` counterpart take the full group reference, `announcement_id`, `media_id` and optional `variant` (`original` or `thumb`). The reply carries `mime_type` and `base64`. Each read checks current membership and the association on that announcement. The guarded `list_conversations` returns the opaque federated direct address unchanged. Clients pass the returned address to `read_messages`, `get_context` and `recall_message` instead of deriving it from display account numbers.
 
 ## Directory, groups and notices
 
