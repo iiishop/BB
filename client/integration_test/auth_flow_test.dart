@@ -49,6 +49,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as webrtc;
 import 'package:video_player/video_player.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -69,6 +70,33 @@ import 'application_chat_probe.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('WebRTC desktop plugin creates a peer without media capture', (
+    WidgetTester tester,
+  ) async {
+    final peer = await webrtc
+        .createPeerConnection({'iceServers': <Object>[]})
+        .timeout(const Duration(seconds: 15));
+    try {
+      expect(
+        await peer.getSignalingState().timeout(const Duration(seconds: 15)),
+        webrtc.RTCSignalingState.RTCSignalingStateStable,
+      );
+      final devices = await webrtc.navigator.mediaDevices
+          .enumerateDevices()
+          .timeout(const Duration(seconds: 15));
+      final inputs = devices
+          .where((device) => device.kind == 'audioinput')
+          .length;
+      final outputs = devices
+          .where((device) => device.kind == 'audiooutput')
+          .length;
+      debugPrint(
+        'WebRTC device count: audioinput=$inputs audiooutput=$outputs',
+      );
+    } finally {
+      await peer.dispose().timeout(const Duration(seconds: 15));
+    }
+  });
   const MethodChannel badge = MethodChannel('bb/desktop_badge');
   testWidgets('DEA-548 Linux has no application icon badge channel', (
     WidgetTester tester,

@@ -26,6 +26,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>BB uses your microphone for voice calls.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>
