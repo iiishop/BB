@@ -101,6 +101,40 @@ test("one discovery subscription feeds summaries and preserves download scan", a
   assert.equal(f.cursors.size, 0);
 });
 
+test("recall events filter exact scoped previews without advancing consumption", async t => {
+  const f = await fixture(t);
+  const bridge = f.bridge;
+  const conversation = {type: "direct", id: "dm:" + "a".repeat(64)};
+  const make = (type, message_id, origin_identity = bridge.client.identity) => ({
+    version: 2, type, event_id: `event-${message_id}`, conversation, message_id, origin_identity,
+  });
+  const events = [
+    make("message.recall_pending", "pending"),
+    make("message.recall_failed", "failed"),
+    make("message.recalled", "recalled"),
+    make("message.recalled", "stale", {...bridge.client.identity, binding_revision: 2}),
+  ];
+  const calls = [];
+  bridge.client.call = async path => {
+    calls.push(path);
+    if (path === "events/read") return {
+      items: events.map((event, index) => ({event, cursor: index + 1})),
+      has_more: false,
+    };
+    assert.equal(path, "events/subscribe");
+  };
+  const preview = message_id => ({conversation, last_message: {message_id}});
+  bridge.notifications.tick = async () => {
+    assert.deepEqual(bridge.notifications.currentPreviews(
+      ["pending", "failed", "recalled", "stale", "next"].map(preview), new Map(),
+    ).map(item => item.last_message.message_id), ["stale", "next"]);
+  };
+  await bridge.tick();
+  await bridge.tick();
+  assert.deepEqual(calls, ["events/subscribe", "events/read", "events/subscribe", "events/read"]);
+  assert.equal(bridge.journal.list().length, 0);
+});
+
 for (const failure of [
   { status: 409, code: "stale_identity" },
   { status: 409, code: "stale_binding" },
@@ -117,6 +151,10 @@ for (const failure of [
 test("poll errors remain visible instead of being swallowed", async (t) => {
   const f = await fixture(t);
   const failure = new Error("Session flush failed");
+  f.bridge.client.call = async path => {
+    if (path === "events/read") return {items: [], has_more: false};
+    assert.equal(path, "events/subscribe");
+  };
   f.bridge.notifications.tick = async () => { throw failure; };
   await assert.rejects(f.bridge.tick(a), (error) => error === failure);
 });

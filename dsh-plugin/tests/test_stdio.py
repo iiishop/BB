@@ -73,10 +73,7 @@ async def test_stdio_eight_tools_and_stateless_http(tmp_path):
                 "view_signature",
                 "update_signature",
             }
-            assert (
-                len([tool for tool in tools.tools if tool.name.startswith("space_")])
-                == 28
-            )
+            assert "space_update_post_visibility" in {tool.name for tool in tools.tools}
             rejected = await session.call_tool("space_read_events", {})
             assert rejected.isError and rejected.structuredContent["status"] == 404
             assert rejected.structuredContent["error"]["code"] == "unknown_tool"

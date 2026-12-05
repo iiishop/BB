@@ -35,6 +35,10 @@ async function signOut() {
         <span class="nav__dot" aria-hidden="true"></span>
         用户与群组
       </RouterLink>
+      <RouterLink class="nav__link" :to="{ name: 'chat-audit' }">
+        <span class="nav__dot" aria-hidden="true"></span>
+        聊天审计
+      </RouterLink>
       <RouterLink class="nav__link" :to="{ name: 'federation' }">
         <span class="nav__dot" aria-hidden="true"></span>
         跨服互联

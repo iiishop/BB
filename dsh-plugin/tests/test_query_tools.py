@@ -19,6 +19,120 @@ IDENTITY = CASES["inputs"]["read_messages"]["expected_identity"]
 OWNER = "x" * 43
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "read_group_announcements",
+        "publish_group_announcement",
+        "update_group_announcement",
+        "delete_group_announcement",
+        "stage_group_announcement_image",
+        "read_group_announcement_image",
+        "recall_message",
+    ],
+)
+async def test_wave_one_tools_use_only_guarded_shared_routes(name):
+    path, request_model, response_model, status, _ = v2.BUSINESS[name]
+    arguments = copy.deepcopy(CASES["inputs"][name])
+    arguments.pop("expected_identity")
+    response = copy.deepcopy(CASES["outputs"][name])
+    if name == "recall_message":
+        arguments["conversation"]["id"] = "dm:" + "a" * 64
+        response["result"].update(pending=True, reedit_until=None)
+    response_model.model_validate(response)
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        assert request.url.path == path
+        assert request.headers[v2.OWNER_HEADER] == OWNER
+        body = request_model.model_validate_json(request.content)
+        assert body == request_model(expected_identity=IDENTITY, **arguments)
+        return httpx.Response(status, json=response)
+
+    guarded = GuardedTransport(
+        "http://127.0.0.1", OWNER, IDENTITY, transport=httpx.MockTransport(handle)
+    )
+    value = await invoke_guarded(guarded, name, arguments)
+    assert not value.isError
+    assert calls == [path]
+    if name == "read_group_announcement_image":
+        assert value.content[0].type == "image"
+        assert value.structuredContent["media_id"] == arguments["media_id"]
+        assert "base64" not in value.structuredContent
+    else:
+        assert value.structuredContent == response["result"]
+
+
+@pytest.mark.parametrize("state", ["recalled", "pending", "failed"])
+async def test_cross_server_history_only_renders_original_after_an_authorized_failure(
+    state,
+):
+    path, request_model, response_model, _, _ = v2.BUSINESS["read_messages"]
+    remote = {"type": "direct", "id": "dm:" + "a" * 64}
+    response = copy.deepcopy(CASES["outputs"]["read_messages"])
+    item = response["result"]["items"][0]
+    message = item["message"]
+    if state == "recalled":
+        message.update(
+            status=state, recall=CASES["outputs"]["recall_message"]["result"]["recall"]
+        )
+    else:
+        message["recall_state"] = state
+    if state != "failed":
+        message["content"] = None
+        item["blocks"] = []
+        item["presentation"] = None
+    else:
+        message["recall_error"] = "recall_window_elapsed"
+    response_model.model_validate(response)
+
+    def handle(request):
+        assert request.url.path == path
+        assert (
+            request_model.model_validate_json(request.content).conversation.id
+            == remote["id"]
+        )
+        return httpx.Response(200, json=response)
+
+    guarded = GuardedTransport(
+        "http://127.0.0.1", OWNER, IDENTITY, transport=httpx.MockTransport(handle)
+    )
+    result = await invoke_guarded(guarded, "read_messages", {"conversation": remote})
+    assert not result.isError
+    assert ("hello" in result.model_dump_json()) == (state == "failed")
+    if state != "failed":
+        item["blocks"] = [{"type": "text", "text": "unredacted text"}]
+        response_model.model_validate(response)
+        result = await invoke_guarded(
+            guarded, "read_messages", {"conversation": remote}
+        )
+        assert result.isError and "unredacted text" not in result.model_dump_json()
+
+
+async def test_recalled_quote_does_not_render_old_preview():
+    response = copy.deepcopy(CASES["outputs"]["get_message"])
+    response["result"]["item"]["message"]["reply_to"] = {
+        "message_id": "original",
+        "sender_account": "10000002",
+        "sender_username": "former sender",
+        "preview": "old quoted text",
+        "recalled": True,
+    }
+    client = GuardedTransport(
+        "http://127.0.0.1",
+        OWNER,
+        IDENTITY,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=response)),
+    )
+    result = await invoke_guarded(client, "get_message", {"message_id": "m1"})
+    assert not result.isError
+    quote = result.structuredContent["item"]["message"]["reply_to"]
+    assert quote["preview"] == "引用消息已撤回"
+    assert quote["sender_username"] is None
+    assert "old quoted text" not in result.model_dump_json()
+
+
 @pytest.mark.asyncio
 async def test_unbound_server_never_falls_back_for_any_business_tool():
     from mcp.types import CallToolRequest, CallToolRequestParams

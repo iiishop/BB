@@ -10,6 +10,7 @@ import json
 import httpx
 from bb_auth_contract import ContractError, space, structural_error
 from bb_auth_contract import chat_v2 as v2
+from bb_auth_contract.announcements import MAX_BYTES as MAX_ANNOUNCEMENT_IMAGE_BYTES
 from bb_auth_contract.cover import MAX_COVER_BYTES, MAX_DISPLAY_BYTES, READ_PATH
 from bb_auth_contract.profile import PROFILE_TOOLS, parse_profile_tool
 from mcp.types import CallToolResult, ImageContent, TextContent
@@ -29,6 +30,8 @@ INTERNAL = {
 }
 GUARDED_OPERATIONS = v2.BUSINESS | v2.GROUP_BUSINESS
 BODY_SENDS = {"send_message", "send_reply", "send_group_mention"}
+VISIBLE_QUERIES = {"get_message", "get_context", "read_messages", "wait_messages"}
+HIDDEN_FIELDS = ("content", "attachment", "reply_to", "body_format", "mention_spans")
 # The local sender resolves media (20 s), uploads (120 s) and submits (15 s).
 # Allow the local sender to finish evaluating timeouts before we time out its reply.
 MARKDOWN_SEND_TIMEOUT = 165
@@ -47,6 +50,36 @@ TOOL_MODELS = {
 }
 TOOL_MODELS.update(PROFILE_TOOLS)
 TOOL_MODELS["update_cover"] = CoverImageInput
+
+
+def _project_message(message):
+    if not message:
+        return
+    if (
+        message.get("status") == "recalled" or message.get("recall_state") == "pending"
+    ) and any(message.get(key) for key in HIDDEN_FIELDS):
+        raise ValueError("Hidden message has a content projection")
+    quote = message.get("reply_to")
+    if quote and quote.get("recalled") is True:
+        quote.update(
+            sender_account=None, sender_username=None, preview="引用消息已撤回"
+        )
+
+
+def _check_chat_projection(operation, result):
+    if operation == "list_conversations":
+        for conversation in result["items"]:
+            _project_message(conversation["last_message"])
+    elif operation in VISIBLE_QUERIES:
+        items = [result["item"]] if operation == "get_message" else result["items"]
+        for item in items:
+            message = item["message"]
+            _project_message(message)
+            if (
+                message.get("status") == "recalled"
+                or message.get("recall_state") == "pending"
+            ) and item["blocks"]:
+                raise ValueError("Hidden message has rendered content")
 
 
 class AwaitingBinding:
@@ -148,6 +181,7 @@ class GuardedTransport:
                         or result.get("account", account) != account
                     ):
                         raise ValueError("Unexpected cover account")
+                _check_chat_projection(operation, result)
                 return result
             error = v2.ErrorEnvelope.model_validate(response.json()).error
             expected_status = (SPACE_ERRORS.get(error.code) if operation in SPACE_TOOLS
@@ -182,6 +216,31 @@ async def invoke_guarded(client, name, arguments):
         except ValidationError as error:
             raise structural_error(error.errors(include_input=False)) from None
         body = await client.call(name, payload)
+        if name == "read_group_announcement_image":
+            mime = body["mime_type"]
+            try:
+                data = base64.b64decode(body["base64"], validate=True)
+                if len(data) > MAX_ANNOUNCEMENT_IMAGE_BYTES or not _image_matches_mime(
+                    data, mime
+                ):
+                    raise ValueError("Image size or MIME mismatch")
+            except ValueError:
+                raise ContractError(
+                    502, "upstream_unavailable", "Invalid announcement image bytes"
+                ) from None
+            metadata = {
+                "announcement_id": payload["announcement_id"],
+                "media_id": payload["media_id"],
+                "mime_type": mime,
+            }
+            return CallToolResult(
+                isError=False,
+                structuredContent=metadata,
+                content=[
+                    ImageContent(type="image", data=body["base64"], mimeType=mime),
+                    TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)),
+                ],
+            )
         if name in {"view_avatar", "view_cover"}:
             try:
                 data = base64.b64decode(body["data"], validate=True)
@@ -209,7 +268,7 @@ async def invoke_guarded(client, name, arguments):
                 ],
             )
         items = [body["item"]] if name == "get_message" else body.get("items", [])
-        if name not in {"get_message", "get_context", "read_messages", "wait_messages"}:
+        if name not in VISIBLE_QUERIES:
             return result(body)
         blocks = []
         for item in items:
