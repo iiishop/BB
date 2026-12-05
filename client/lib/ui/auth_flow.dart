@@ -90,7 +90,7 @@ class _AuthFlowState extends State<AuthFlow> {
         _handlingExpiry) {
       return;
     }
-    unawaited(_handleExpiredSession());
+    unawaited(_handleExpiredSession(_signedInGeneration));
   }
 
   String? get _sessionGeneration {
@@ -98,12 +98,12 @@ class _AuthFlowState extends State<AuthFlow> {
     return gateway is AuthService ? gateway.session.authGeneration : null;
   }
 
-  Future<void> _handleExpiredSession() async {
+  Future<void> _handleExpiredSession(String? viewGeneration) async {
     if (_handlingExpiry || _step != _AuthStep.signedIn) return;
     final gateway = widget.gateway;
     final owner = gateway is AuthService ? gateway.session.identity : null;
     if (gateway is AuthService &&
-        (owner == null || owner.authGeneration != _signedInGeneration)) {
+        (owner == null || owner.authGeneration != viewGeneration)) {
       return;
     }
 
@@ -312,6 +312,7 @@ class _AuthFlowState extends State<AuthFlow> {
         final ProfileGateway? profile = widget.profile;
         final HeartbeatController? heartbeat = widget.heartbeat;
         if (profile != null && heartbeat != null) {
+          final viewGeneration = _signedInGeneration;
           return HomeView(
             key: ValueKey(
               widget.groups?.session.authGeneration ?? _user!.account,
@@ -324,8 +325,14 @@ class _AuthFlowState extends State<AuthFlow> {
             groups: widget.groups,
             shared: widget.shared,
             space: widget.space,
-            onSignedOut: _handleSignedOut,
-            onSessionExpired: () => unawaited(_handleExpiredSession()),
+            onSignedOut: (result) {
+              if (_step == _AuthStep.signedIn &&
+                  viewGeneration == _signedInGeneration) {
+                _handleSignedOut(result);
+              }
+            },
+            onSessionExpired: () =>
+                unawaited(_handleExpiredSession(viewGeneration)),
           );
         }
         return SignedInView(

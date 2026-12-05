@@ -30,6 +30,17 @@ class _ScriptedAuthApi extends AuthApiClient {
   int logoutCalls = 0;
 
   @override
+  Future<LoginResult> login({
+    required String account,
+    required String password,
+  }) async {
+    return LoginResult(
+      user: AuthUser(account: account, username: account),
+      token: 'test-$account',
+    );
+  }
+
+  @override
   Future<void> heartbeat(String token) async {
     heartbeatCalls += 1;
     if (heartbeatStatus == 401) {
@@ -388,4 +399,43 @@ void main() {
       expect(heartbeat.phase, HeartbeatPhase.idle);
     },
   );
+  testWidgets('a retired Home callback cannot expire a replacement login', (
+    tester,
+  ) async {
+    final heartbeat = HeartbeatController(auth: auth);
+    addTearDown(heartbeat.dispose);
+    await tester.pumpWidget(
+      BbClientApp(
+        authGateway: auth,
+        profile: FakeProfileGateway(),
+        heartbeat: heartbeat,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> signIn(String account) async {
+      final login = tester.widget<LoginPage>(find.byType(LoginPage));
+      login.onAuthenticated(
+        await auth.login(account: account, password: 'test'),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await signIn(_user.account);
+    final oldHome = tester.widget<HomeView>(find.byType(HomeView));
+    oldHome.onSignedOut(await auth.logout());
+    await tester.pumpAndSettle();
+
+    const newAccount = '40218766';
+    await signIn(newAccount);
+    oldHome.onSessionExpired();
+    await tester.pumpAndSettle();
+
+    expect(session.identity?.account, newAccount);
+    expect(
+      tester.widget<HomeView>(find.byType(HomeView)).user.account,
+      newAccount,
+    );
+    expect(find.byType(LoginPage), findsNothing);
+  });
 }
