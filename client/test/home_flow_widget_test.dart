@@ -402,11 +402,12 @@ void main() {
   testWidgets('a retired Home callback cannot expire a replacement login', (
     tester,
   ) async {
-    final heartbeat = HeartbeatController(auth: auth);
+    final gateway = AuthService(api: api, session: AuthSession());
+    final heartbeat = HeartbeatController(auth: gateway);
     addTearDown(heartbeat.dispose);
     await tester.pumpWidget(
       BbClientApp(
-        authGateway: auth,
+        authGateway: gateway,
         profile: FakeProfileGateway(),
         heartbeat: heartbeat,
       ),
@@ -414,16 +415,20 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> signIn(String account) async {
-      final login = tester.widget<LoginPage>(find.byType(LoginPage));
-      login.onAuthenticated(
-        await auth.login(account: account, password: 'test'),
+      await tester.enterText(find.byKey(LoginPage.accountFieldKey), account);
+      await tester.enterText(
+        find.byKey(LoginPage.passwordFieldKey),
+        'Secret42',
       );
+      await tester.tap(find.byKey(LoginPage.submitButtonKey));
       await tester.pumpAndSettle();
     }
 
     await signIn(_user.account);
     final oldHome = tester.widget<HomeView>(find.byType(HomeView));
-    oldHome.onSignedOut(await auth.logout());
+    await tester.tap(find.byKey(HomeView.avatarEntryKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ProfilePanel.logoutButtonKey));
     await tester.pumpAndSettle();
 
     const newAccount = '40218766';
@@ -431,11 +436,14 @@ void main() {
     oldHome.onSessionExpired();
     await tester.pumpAndSettle();
 
-    expect(session.identity?.account, newAccount);
+    expect(gateway.session.identity?.account, newAccount);
     expect(
       tester.widget<HomeView>(find.byType(HomeView)).user.account,
       newAccount,
     );
     expect(find.byType(LoginPage), findsNothing);
+    expect(heartbeat.isRunning, isTrue);
+    heartbeat.stop();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
