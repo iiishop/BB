@@ -69,7 +69,9 @@ def run(entitlements, work):
         check=True,
     )
     subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
-    signed = subprocess.check_output(["codesign", "-d", "--entitlements", "-", binary])
+    signed = subprocess.check_output(
+        ["codesign", "-d", "--entitlements", "-", "--xml", binary]
+    )
     if plistlib.loads(signed) != expected:
         raise RuntimeError("signed UDP probe entitlements differ from Runner")
     print(f"Signed entitlements match Runner: {sorted(expected)}")
