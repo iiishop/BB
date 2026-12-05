@@ -11,6 +11,7 @@ import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/server_address_store.dart';
 import 'package:bb_client/services/session_store.dart';
+import 'package:bb_client/ui/home_view.dart';
 import 'package:bb_client/ui/server_settings_scope.dart';
 import 'package:bb_client/ui/server_setup_page.dart';
 import 'package:flutter/widgets.dart';
@@ -213,6 +214,7 @@ void main() {
           );
           await tester.pump();
         } else if (transition == 'account change') {
+          final oldView = tester.widget<HomeView>(find.byType(HomeView));
           backend.validAccount = '10000002';
           backend.issuedToken = 'replacement-token';
           await _drive(
@@ -223,13 +225,19 @@ void main() {
               password: backend.validPassword,
             ),
           );
+          oldView.onSessionExpired();
+          await tester.pump();
+          expect(auth!.session.identity?.account, '10000002');
         } else {
           final result = await _drive(tester, 'logout', auth!.logout);
-          expect(result?.serverNotified, isTrue);
+          expect(result?.serverNotified, isFalse);
           expect(result?.warning, isNull);
         }
 
         await _drive(tester, 'verify disk and retained ledger', () async {
+          if (transition == 'account change') {
+            expect((await session.read())?.account, '10000002');
+          }
           for (final file in dropped) {
             expect(await file.exists(), isFalse, reason: file.path);
           }

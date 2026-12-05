@@ -187,22 +187,36 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   int _loadMoreGeneration = 0;
   String? _inFlightLoadMoreCursor;
 
+  StreamSubscription<void>? _noticeChanges;
+
+  void _listenToNoticeChanges() {
+    unawaited(_noticeChanges?.cancel());
+    _noticeChanges = widget.groups.noticeChanges.listen(
+      (_) => _onRefreshSignal(),
+    );
+  }
+
   void _onRefreshSignal() {
     if (mounted) {
-      unawaited(reload(silent: true));
+      final minimumPages = _feed.pagesLoaded + (_loadingMore ? 1 : 0);
+      _loadMoreGeneration++;
+      _inFlightLoadMoreCursor = null;
+      unawaited(reload(silent: true, minimumPages: minimumPages));
     }
   }
 
   @override
   void initState() {
     super.initState();
-    widget.refreshTrigger?.addListener(_onRefreshSignal);
+    widget.refreshTrigger?.addListener(_manualRefresh);
+    _listenToNoticeChanges();
     unawaited(reload());
   }
 
   @override
   void dispose() {
-    widget.refreshTrigger?.removeListener(_onRefreshSignal);
+    widget.refreshTrigger?.removeListener(_manualRefresh);
+    unawaited(_noticeChanges?.cancel());
     super.dispose();
   }
 
@@ -210,10 +224,14 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
   void didUpdateWidget(covariant NotificationCenterHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.refreshTrigger != widget.refreshTrigger) {
-      oldWidget.refreshTrigger?.removeListener(_onRefreshSignal);
-      widget.refreshTrigger?.addListener(_onRefreshSignal);
+      oldWidget.refreshTrigger?.removeListener(_manualRefresh);
+      widget.refreshTrigger?.addListener(_manualRefresh);
     }
-    if (!oldWidget.active && widget.active) {
+    if (oldWidget.groups != widget.groups) {
+      _feed = const _NoticeFeed();
+      _listenToNoticeChanges();
+      unawaited(reload());
+    } else if (!oldWidget.active && widget.active) {
       unawaited(reload(silent: true));
     }
   }
@@ -237,7 +255,9 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
     return List<Notice>.unmodifiable(merged);
   }
 
-  Future<void> reload({bool silent = false}) async {
+  void _manualRefresh() => widget.groups.invalidateNotices();
+
+  Future<void> reload({bool silent = false, int minimumPages = 1}) async {
     final _NoticeFeed previous = _feed;
     final int reloadGen = ++_reloadGeneration;
     if ((!silent || !previous.loaded) && mounted) {
@@ -261,7 +281,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       while (true) {
         final NoticePage page = await widget.groups.listNotices(
           cursor: cursor,
-          limit: 100,
+          limit: GroupService.noticeFeedPageSize,
         );
         if (!mounted || reloadGen != _reloadGeneration) {
           return;
@@ -278,7 +298,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         // Re-check expanded page count after each page fetch so a concurrent
         // loadMore() that completed while refresh was in flight keeps its pages.
         final int desiredPages = math.max(
-          math.max(1, previous.pagesLoaded),
+          math.max(minimumPages, previous.pagesLoaded),
           _feed.pagesLoaded,
         );
         if (pagesLoaded >= desiredPages ||
@@ -351,7 +371,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
         final int reloadCommitBefore = _reloadCommitEpoch;
         final NoticePage page = await widget.groups.listNotices(
           cursor: cursor,
-          limit: 100,
+          limit: GroupService.noticeFeedPageSize,
         );
         if (!mounted || loadMoreGen != _loadMoreGeneration) {
           return;
@@ -537,7 +557,7 @@ class NotificationCenterHostState extends State<NotificationCenterHost> {
       available: true,
       loading: _loading && feed.items.isEmpty,
       error: _error,
-      onRetry: reload,
+      onRetry: _manualRefresh,
       hasMore: feed.nextCursor != null,
       loadingMore: _loadingMore,
       loadMoreError: _loadMoreError,

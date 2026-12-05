@@ -1,63 +1,76 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
-import '../../models/group_models.dart';
 import '../../services/auth_session.dart';
 import '../../services/group_service.dart';
 
 /// Last confirmed count for this sign-in. A failed read keeps the last value.
 class PendingNoticeCount extends ChangeNotifier
     implements ValueListenable<int?> {
-  PendingNoticeCount(this.groups) : _identity = groups.session.identity;
+  PendingNoticeCount(this.groups) : _identity = groups.session.identity {
+    _noticeChanges = groups.noticeChanges.listen((_) {
+      _revision++;
+      _reading = null;
+      _dirty = true;
+      unawaited(retry());
+    });
+  }
 
   final GroupService groups;
   final AuthIdentity? _identity;
+  late final StreamSubscription<void> _noticeChanges;
   int? _value;
+  int _revision = 0;
   bool _dirty = true;
-  bool _reading = false;
+  Future<void>? _reading;
   bool _disposed = false;
 
   @override
   int? get value => groups.session.isCurrent(_identity) ? _value : null;
 
   Future<void> refresh() {
-    _dirty = true;
+    groups.invalidateNotices();
     return retry();
   }
 
-  Future<void> retry() async {
-    final AuthIdentity? identity = _identity;
+  Future<void> retry() {
+    final identity = _identity;
     if (!_dirty ||
-        _reading ||
         _disposed ||
         identity == null ||
         !groups.session.isCurrent(identity)) {
-      return;
+      return Future.value();
     }
-    _reading = true;
+    return _reading ??= _read(identity, _revision);
+  }
+
+  Future<void> _read(AuthIdentity identity, int revision) async {
     try {
-      while (_dirty && !_disposed && groups.session.isCurrent(identity)) {
+      final page = await groups.listNotices(
+        limit: GroupService.noticeFeedPageSize,
+        captured: identity,
+      );
+      if (!_disposed &&
+          revision == _revision &&
+          groups.session.isCurrent(identity)) {
         _dirty = false;
-        final NoticePage page = await groups.listNotices(
-          filter: NoticeFilter.pending,
-          limit: 1,
-          captured: identity,
-        );
-        // An event or action committed during this read. Use the next snapshot.
-        if (!_dirty && !_disposed && _value != page.pendingCount) {
+        if (_value != page.pendingCount) {
           _value = page.pendingCount;
           notifyListeners();
         }
       }
     } catch (_) {
-      _dirty = true;
+      // A later foreground retry keeps the last confirmed count visible.
     } finally {
-      _reading = false;
+      if (revision == _revision) _reading = null;
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_noticeChanges.cancel());
     super.dispose();
   }
 }

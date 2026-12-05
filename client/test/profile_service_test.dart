@@ -140,9 +140,10 @@ void main() {
 
   test('logout deletes the server session and the local credential', () async {
     await service.logout();
-    expect(backend.tokenValid, isFalse);
     expect(session.hasToken, isFalse);
     expect(await store.read(), isNull);
+    await backend.logoutCompleted.future.timeout(const Duration(seconds: 2));
+    expect(backend.tokenValid, isFalse);
   });
 
   test('heartbeat succeeds online and surfaces a 503 failure', () async {

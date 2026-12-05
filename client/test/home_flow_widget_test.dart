@@ -30,6 +30,17 @@ class _ScriptedAuthApi extends AuthApiClient {
   int logoutCalls = 0;
 
   @override
+  Future<LoginResult> login({
+    required String account,
+    required String password,
+  }) async {
+    return LoginResult(
+      user: AuthUser(account: account, username: account),
+      token: 'test-$account',
+    );
+  }
+
+  @override
   Future<void> heartbeat(String token) async {
     heartbeatCalls += 1;
     if (heartbeatStatus == 401) {
@@ -388,4 +399,51 @@ void main() {
       expect(heartbeat.phase, HeartbeatPhase.idle);
     },
   );
+  testWidgets('a retired Home callback cannot expire a replacement login', (
+    tester,
+  ) async {
+    final gateway = AuthService(api: api, session: AuthSession());
+    final heartbeat = HeartbeatController(auth: gateway);
+    addTearDown(heartbeat.dispose);
+    await tester.pumpWidget(
+      BbClientApp(
+        authGateway: gateway,
+        profile: FakeProfileGateway(),
+        heartbeat: heartbeat,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> signIn(String account) async {
+      await tester.enterText(find.byKey(LoginPage.accountFieldKey), account);
+      await tester.enterText(
+        find.byKey(LoginPage.passwordFieldKey),
+        'Secret42',
+      );
+      await tester.tap(find.byKey(LoginPage.submitButtonKey));
+      await tester.pumpAndSettle();
+    }
+
+    await signIn(_user.account);
+    final oldHome = tester.widget<HomeView>(find.byType(HomeView));
+    await tester.tap(find.byKey(HomeView.avatarEntryKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ProfilePanel.logoutButtonKey));
+    await tester.pumpAndSettle();
+
+    const newAccount = '40218766';
+    await signIn(newAccount);
+    oldHome.onSessionExpired();
+    await tester.pumpAndSettle();
+
+    expect(gateway.session.identity?.account, newAccount);
+    expect(
+      tester.widget<HomeView>(find.byType(HomeView)).user.account,
+      newAccount,
+    );
+    expect(find.byType(LoginPage), findsNothing);
+    expect(heartbeat.isRunning, isTrue);
+    heartbeat.stop();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

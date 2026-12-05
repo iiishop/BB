@@ -140,9 +140,8 @@ const AuthFailure sessionStorageUnavailable = AuthFailure(
 
 /// Outcome of a "退出登录" action.
 ///
-/// [serverNotified] is false when the server could not be reached; the local
-/// credential is still cleared (the user asked to leave), but the UI can say the
-/// server-side session was not confirmed and will expire/clean up later.
+/// [serverNotified] reports whether revocation was already confirmed when
+/// local logout completed. The default service revokes asynchronously.
 class LogoutResult {
   const LogoutResult({required this.serverNotified, this.warning});
 

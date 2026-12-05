@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bb_client/models/auth_models.dart';
@@ -8,6 +9,29 @@ import 'package:bb_client/services/session_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_backend.dart';
+
+class _HeldLogoutApi extends AuthApiClient {
+  _HeldLogoutApi(Uri baseUri) : super(baseUri: baseUri);
+
+  final started = Completer<String>();
+  final reply = Completer<void>();
+  final restoreStarted = Completer<String>();
+  final restoreReply = Completer<AuthUser>();
+  int calls = 0;
+
+  @override
+  Future<AuthUser> fetchSession(String token) {
+    restoreStarted.complete(token);
+    return restoreReply.future;
+  }
+
+  @override
+  Future<void> logout(String token) {
+    calls += 1;
+    started.complete(token);
+    return reply.future;
+  }
+}
 
 void main() {
   late FakeAuthBackend backend;
@@ -42,6 +66,146 @@ void main() {
       store: SessionStore.atPath(store.file.path),
     );
   }
+
+  test('local logout is complete while old token revocation is held', () async {
+    final api = _HeldLogoutApi(backend.baseUri);
+    final file = File('${directory.path}/old-cache');
+    await file.writeAsString('private');
+    final auth = AuthService(
+      api: api,
+      session: session,
+      store: store,
+      clearPrivateCaches: (account) async {
+        expect(account, '40218765');
+        await file.delete();
+      },
+    );
+    await auth.login(account: '40218765', password: 'Secret42');
+    final logout = auth.logout();
+    addTearDown(() async {
+      if (!api.reply.isCompleted) api.reply.complete();
+      await logout;
+    });
+    expect(await api.started.future, backend.issuedToken);
+    await logout.timeout(const Duration(seconds: 2));
+    expect(session.hasToken, isFalse);
+    expect(await store.read(), isNull);
+    expect(await file.exists(), isFalse);
+    expect(api.calls, 1);
+  });
+
+  for (final switchServer in [false, true]) {
+    test(
+      'old auth replies cannot change new credentials or cache (switch server: $switchServer)',
+      () async {
+        final api = _HeldLogoutApi(backend.baseUri);
+        final oldCache = File('${directory.path}/alice-cache');
+        await oldCache.writeAsString('alice');
+        final purgeAccounts = <String?>[];
+        final previous = AuthService(
+          api: api,
+          session: session,
+          store: store,
+          clearPrivateCaches: (account) async {
+            purgeAccounts.add(account);
+            if (await oldCache.exists()) await oldCache.delete();
+          },
+        );
+        const alice = AuthUser(account: '40218765', username: 'Alice');
+        await previous.login(account: alice.account, password: 'Secret42');
+        final oldIdentity = session.identity!;
+        final restoring = previous.restoreSession();
+        final staleRestore = expectLater(
+          restoring,
+          throwsA(
+            isA<AuthFailure>().having(
+              (err) => err.code,
+              'code',
+              'stale_identity',
+            ),
+          ),
+        );
+        expect(await api.restoreStarted.future, oldIdentity.token);
+
+        final logout = previous.logout();
+        final duplicateLogout = previous.logout();
+        expect(await api.started.future, oldIdentity.token);
+        await Future.wait([logout, duplicateLogout])
+            .timeout(const Duration(seconds: 2));
+        expect(await oldCache.exists(), isFalse);
+        expect(await store.read(), isNull);
+
+        final replacementBackend = switchServer
+            ? await FakeAuthBackend.start()
+            : backend;
+        if (switchServer) addTearDown(replacementBackend.close);
+        replacementBackend.validAccount = '40218766';
+        replacementBackend.issuedToken = 'new-token';
+        final AuthService next;
+        if (switchServer) {
+          await previous.retire();
+          next = AuthService(
+            api: AuthApiClient(baseUri: replacementBackend.baseUri),
+            session: AuthSession(),
+            store: SessionStore(store.file),
+          );
+        } else {
+          next = previous;
+        }
+        await next.login(account: '40218766', password: 'Secret42');
+        final newCache = File('${directory.path}/bob-cache');
+        await newCache.writeAsString('bob');
+        final newIdentity = next.session.identity!;
+
+        api.restoreReply.complete(alice);
+        api.reply.completeError(
+          TimeoutException('controlled old logout timeout'),
+        );
+        await staleRestore;
+        await Future<void>.delayed(Duration.zero);
+        expect(next.session.isCurrent(newIdentity), isTrue);
+        expect(next.session.isCurrent(oldIdentity), isFalse);
+        expect((await store.read())?.token, 'new-token');
+        expect(await newCache.readAsString(), 'bob');
+        expect(purgeAccounts.whereType<String>(), [alice.account]);
+        expect(api.calls, 1);
+      },
+    );
+  }
+
+  test('old expiry during account cache cleanup cannot cancel the replacement login', () async {
+    final retiring = Completer<void>();
+    final releasePurge = Completer<void>();
+    final auth = AuthService(
+      api: AuthApiClient(baseUri: backend.baseUri),
+      session: session,
+      store: store,
+      clearPrivateCaches: (account) async {
+        expect(account, '40218765');
+        retiring.complete();
+        await releasePurge.future;
+      },
+    );
+    await auth.login(account: '40218765', password: 'Secret42');
+    final old = session.identity!;
+    backend.validAccount = '40218766';
+    backend.issuedToken = 'next-token';
+    final replacement = auth.login(account: '40218766', password: 'Secret42');
+    final signIn = expectLater(
+      replacement,
+      completion(
+        isA<AuthUser>().having((user) => user.account, 'account', '40218766'),
+      ),
+    );
+    await retiring.future.timeout(const Duration(seconds: 2));
+    expect(session.isCurrent(old), isFalse);
+    final lateExpiry = auth.signOut(expectedToken: old.token);
+    releasePurge.complete();
+    await lateExpiry;
+    await signIn;
+    expect(session.tokenForRequest, 'next-token');
+    expect((await store.read())?.token, 'next-token');
+  });
 
   test('register returns the server-assigned account', () async {
     final AuthUser user = await service.register(

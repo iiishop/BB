@@ -127,10 +127,10 @@ class ConversationAccessController {
     final Set<String> mediaIds = Set<String>.from(entry.mediaIds);
     entry.mediaIds.clear();
     _notify();
-    for (final ConversationCachePurger purger
-        in List<ConversationCachePurger>.of(_purgers)) {
-      await purger(account, conversationId, mediaIds);
-    }
+    await Future.wait([
+      for (final purger in _purgers.toList())
+        Future<void>.sync(() => purger(account, conversationId, mediaIds)),
+    ]);
     return true;
   }
 

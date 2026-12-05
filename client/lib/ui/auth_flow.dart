@@ -57,6 +57,7 @@ class _AuthFlowState extends State<AuthFlow> {
   _AuthStep _step = _AuthStep.restoring;
   String? _pendingAccount;
   AuthUser? _user;
+  String? _signedInGeneration;
   bool _restored = false;
   String? _restoreNotice;
   bool _restoreNoticeIsError = false;
@@ -89,19 +90,36 @@ class _AuthFlowState extends State<AuthFlow> {
         _handlingExpiry) {
       return;
     }
-    unawaited(_handleExpiredSession());
+    unawaited(_handleExpiredSession(_signedInGeneration));
   }
 
-  Future<void> _handleExpiredSession() async {
+  String? get _sessionGeneration {
+    final gateway = widget.gateway;
+    return gateway is AuthService ? gateway.session.authGeneration : null;
+  }
+
+  Future<void> _handleExpiredSession(String? viewGeneration) async {
+    if (_handlingExpiry || _step != _AuthStep.signedIn) return;
+    final gateway = widget.gateway;
+    final owner = gateway is AuthService ? gateway.session.identity : null;
+    if (gateway is AuthService &&
+        (owner == null || owner.authGeneration != viewGeneration)) {
+      return;
+    }
+
     _handlingExpiry = true;
     widget.heartbeat?.stop();
     try {
-      // The server rejected the token: local removal is the only safe action.
-      await widget.gateway.signOut();
+      // The rejected request came from the session that supplied this view.
+      if (gateway is AuthService) {
+        await gateway.signOut(expectedToken: owner!.token);
+      } else {
+        await gateway.signOut();
+      }
     } catch (_) {
-      // Even if the local file cannot be removed, do not keep using the token.
+      // A failed disk clear still revokes the rejected credential in memory.
     }
-    if (!mounted) {
+    if (!mounted || (gateway is AuthService && gateway.session.hasToken)) {
       _handlingExpiry = false;
       return;
     }
@@ -134,6 +152,7 @@ class _AuthFlowState extends State<AuthFlow> {
           _user = null;
         } else {
           _user = user;
+          _signedInGeneration = _sessionGeneration;
           _restored = true;
           _step = _AuthStep.signedIn;
         }
@@ -203,6 +222,7 @@ class _AuthFlowState extends State<AuthFlow> {
   void _handleAuthenticated(AuthUser user) {
     setState(() {
       _user = user;
+      _signedInGeneration = _sessionGeneration;
       _restored = false;
       _step = _AuthStep.signedIn;
       _restoreNotice = null;
@@ -258,7 +278,6 @@ class _AuthFlowState extends State<AuthFlow> {
       _pendingAccount = null;
       _step = _AuthStep.login;
       final notices = [
-        if (result?.serverNotified == false) '已退出登录，但服务器暂时无法确认，该会话会在稍后过期',
         if (result?.warning?.code == 'private_cache_cleanup_failed')
           result!.warning!.message,
       ];
@@ -293,6 +312,7 @@ class _AuthFlowState extends State<AuthFlow> {
         final ProfileGateway? profile = widget.profile;
         final HeartbeatController? heartbeat = widget.heartbeat;
         if (profile != null && heartbeat != null) {
+          final viewGeneration = _signedInGeneration;
           return HomeView(
             key: ValueKey(
               widget.groups?.session.authGeneration ?? _user!.account,
@@ -305,8 +325,14 @@ class _AuthFlowState extends State<AuthFlow> {
             groups: widget.groups,
             shared: widget.shared,
             space: widget.space,
-            onSignedOut: _handleSignedOut,
-            onSessionExpired: () => unawaited(_handleExpiredSession()),
+            onSignedOut: (result) {
+              if (_step == _AuthStep.signedIn &&
+                  viewGeneration == _signedInGeneration) {
+                _handleSignedOut(result);
+              }
+            },
+            onSessionExpired: () =>
+                unawaited(_handleExpiredSession(viewGeneration)),
           );
         }
         return SignedInView(

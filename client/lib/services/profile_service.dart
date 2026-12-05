@@ -531,6 +531,7 @@ class ProfileService implements ProfileGateway {
     ProfilePatch patch, {
     AuthIdentity? captured,
   }) async {
+    captured ??= auth.session.identity;
     final ProfilePatch normalized = ProfilePatch(
       setUsername: patch.setUsername,
       username: patch.setUsername ? normalizeUsername(patch.username) : null,

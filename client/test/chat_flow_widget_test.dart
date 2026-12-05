@@ -296,10 +296,7 @@ void main() {
         find.text('已保存到所选位置：chosen-${attachment.filename}'),
         findsOneWidget,
       );
-      expect(chat.originalCalls, <String>[
-        attachment.mediaId,
-        attachment.mediaId,
-      ]);
+      expect(chat.originalCalls, <String>[attachment.mediaId]);
       expect(chat.savedPaths, isEmpty);
     }, variant: _android);
   }

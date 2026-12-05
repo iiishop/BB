@@ -1146,6 +1146,9 @@ class ServerEvent {
   final int? historyThrough;
   final String notificationId;
 
+  bool get invalidatesMessageMedia =>
+      type == 'message.deleted' || type == 'message.recalled';
+
   bool get isAccessChanged => type == 'conversation.access_changed';
 
   bool get isNotificationAvailable => type == 'notification.available';
@@ -1184,6 +1187,22 @@ class ServerEvent {
         type: type,
         occurredAt: timestamp.toUtc(),
         notificationId: notificationId,
+      );
+    }
+
+    if (type == 'message.deleted' || type == 'message.recalled') {
+      final messageId = json['message_id'];
+      if (messageId is! String || messageId.isEmpty) {
+        throw const FormatException(
+          'message invalidation is missing message_id',
+        );
+      }
+      return ServerEvent(
+        eventId: eventId,
+        type: type,
+        occurredAt: timestamp.toUtc(),
+        conversation: ConversationRef.fromJson(json['conversation']),
+        messageId: messageId,
       );
     }
 

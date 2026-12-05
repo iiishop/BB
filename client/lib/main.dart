@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
@@ -13,11 +14,8 @@ import 'services/auth_service.dart';
 import 'services/auth_session.dart';
 import 'services/chat_api_client.dart';
 import 'services/chat_service.dart';
-import 'services/conversation_access.dart';
-import 'services/group_api_client.dart';
 import 'services/group_service.dart';
 import 'services/heartbeat_controller.dart';
-import 'services/media_disk_cache.dart';
 import 'services/private_cache_cleanup.dart';
 import 'services/profile_api_client.dart';
 import 'services/profile_service.dart';
@@ -136,7 +134,8 @@ class _BbRootState extends State<BbRoot> {
     }
     if (changed) {
       if (previous != null) {
-        await _resetCredentialState(previous);
+        previous.heartbeat.stop();
+        await previous.auth.retire();
       }
       await widget.addressStore.write(address);
     }
@@ -220,7 +219,6 @@ class _AppServices {
     required this.groups,
     required this.shared,
     required this.space,
-    required this.clearPrivateCaches,
   });
 
   final Uri baseUri;
@@ -231,7 +229,6 @@ class _AppServices {
   final GroupService groups;
   final SharedConversationService shared;
   final SpaceService space;
-  final Future<void> Function(String?) clearPrivateCaches;
 
   static Future<_AppServices> create(Uri baseUri, File sessionFile) async {
     final session = AuthSession();
@@ -261,9 +258,23 @@ class _AppServices {
       ledger: await caches.openLedger(claimLegacy: true),
       cacheRoot: caches.chatDirectory,
       mediaDisk: caches.media,
+      groupAvatarCache: caches.groupAvatars,
+      attachmentCacheRoot: () async {
+        try {
+          final directory = await getApplicationCacheDirectory();
+          return Directory.fromUri(directory.uri.resolve('chat-attachments/'));
+        } on MissingPluginException {
+          return null;
+        }
+      },
     );
-    Future<void> clearPrivateCaches(String? account) =>
-        caches.clearAccount(account, downloads: chat.downloads);
+    Future<void> clearPrivateCaches(String? account) async {
+      await Future.wait([
+        caches.clearAccount(account, downloads: chat.downloads),
+        chat.clearOpenedAttachments(account),
+      ]);
+    }
+
     final AuthService auth = AuthService(
       api: AuthApiClient(baseUri: baseUri),
       session: session,
@@ -277,24 +288,6 @@ class _AppServices {
     );
     final HeartbeatController heartbeat = HeartbeatController(auth: auth);
     chat.start();
-    final ConversationAccessController access = ConversationAccessController();
-    registerDiskCachePurger(
-      access: access,
-      disk: caches.media,
-      serverUri: baseUri,
-    );
-    final GroupService groups = GroupService(
-      api: GroupApiClient(baseUri: baseUri, application: true),
-      session: session,
-      avatarCache: caches.groupAvatars,
-      access: access,
-    );
-    final SharedConversationService shared = SharedConversationService(
-      api: chat.api,
-      session: session,
-      access: access,
-      durableChat: chat,
-    );
     final SpaceService space = SpaceService(
       api: SpaceApiClient(baseUri: baseUri),
       session: session,
@@ -306,33 +299,18 @@ class _AppServices {
       profile: profile,
       heartbeat: heartbeat,
       chat: chat,
-      groups: groups,
-      shared: shared,
+      groups: chat.groups,
+      shared: chat.sharedConversations,
       space: space,
-      clearPrivateCaches: clearPrivateCaches,
     );
   }
 
   Future<void> dispose() async {
     heartbeat.stop();
-    shared.dispose();
     // Teardown is not consent to discard unsaved content. Server changes are
     // refused above while drafts exist; account drafts remain isolated.
-    await chat.dispose();
+    await chat.dispose(waitForDownloads: auth.session.hasToken);
   }
-}
-
-/// Fence the retiring identity before deleting its cache. The scoped ledger
-/// remains available for reconciliation when the old server is selected again.
-Future<void> _resetCredentialState(_AppServices services) async {
-  final auth = services.auth;
-  final store = auth.store!;
-  final account =
-      auth.session.identity?.account ?? (await store.read())?.account;
-  services.heartbeat.stop();
-  auth.session.clear();
-  await services.clearPrivateCaches(account);
-  await store.clear();
 }
 
 File _serverAddressFile(File sessionFile) {

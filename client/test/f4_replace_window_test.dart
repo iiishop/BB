@@ -82,7 +82,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -157,78 +159,92 @@ void main() {
     }
   });
 
-  Map<String, dynamic> expected() =>
-      <String, dynamic>{'expected_identity': identity};
+  Map<String, dynamic> expected() => <String, dynamic>{
+    'expected_identity': identity,
+  };
 
-  Future<void> reachPausedRepair() async {
+  Future<void> reachPausedReplace() async {
     final oldRequest = post('/v2/chat/list_users', expected(), ownerKey: owner);
-    await store.clearEntered.future;
+    addTearDown(() async {
+      if (!store.clearRelease.isCompleted) store.clearRelease.complete();
+      if (!gate.release.isCompleted) gate.release.complete();
+      expect((await oldRequest)['status'], 401);
+    });
+    await store.clearEntered.future.timeout(const Duration(seconds: 5));
     backend.issuedToken = 'token-new';
-    final login = await post('/auth/login', <String, dynamic>{
+    gate.armed = true;
+    final login = post('/auth/login', <String, dynamic>{
       'account': backend.validAccount,
       'password': backend.validPassword,
     });
-    expect(login['status'], 200);
-    expect(session.tokenForRequest, 'token-new');
-    gate.armed = true;
     store.clearRelease.complete();
     await gate.entered.future.timeout(const Duration(seconds: 5));
     addTearDown(() async {
       if (!gate.release.isCompleted) gate.release.complete();
-      await oldRequest;
+      expect((await login)['status'], 409);
     });
   }
 
-  test('a newer login queues behind a paused replace and remains the file owner',
-      () async {
-    await reachPausedRepair();
-    backend.issuedToken = 'token-latest';
-    final Future<Map<String, dynamic>> latest = post('/auth/login', {
-      'account': backend.validAccount,
-      'password': backend.validPassword,
-    });
-    // The login is serialized behind the in-flight replacement: it must not
-    // complete or replace the file while the old commit owns it.
-    bool loginCompleted = false;
-    Object? loginError;
-    latest.then<void>(
-      (_) => loginCompleted = true,
-      onError: (Object error) {
-        loginCompleted = true;
-        loginError = error;
-      },
-    );
-    for (int i = 0; i < 20 && !loginCompleted; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    expect(loginError, isNull);
-    expect(loginCompleted, isFalse,
-        reason: 'login must wait for the in-flight credential commit');
-    expect((await store.read())?.token, 'token-new');
-    gate.release.complete();
-    final Map<String, dynamic> response = await latest.timeout(
-      const Duration(seconds: 5),
-    );
-    expect(response['status'], 200);
-    expect(session.tokenForRequest, 'token-latest');
-    expect((await store.read())?.token, 'token-latest');
-    expect(unauthorizedCalls, 1);
-  });
+  test(
+    'a newer login queues behind a paused replace and remains the file owner',
+    () async {
+      await reachPausedReplace();
+      backend.issuedToken = 'token-latest';
+      final Future<Map<String, dynamic>> latest = post('/auth/login', {
+        'account': backend.validAccount,
+        'password': backend.validPassword,
+      });
+      // The login is serialized behind the in-flight replacement: it must not
+      // complete or replace the file while the old commit owns it.
+      bool loginCompleted = false;
+      Object? loginError;
+      latest.then<void>(
+        (_) => loginCompleted = true,
+        onError: (Object error) {
+          loginCompleted = true;
+          loginError = error;
+        },
+      );
+      for (int i = 0; i < 20 && !loginCompleted; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(loginError, isNull);
+      expect(
+        loginCompleted,
+        isFalse,
+        reason: 'login must wait for the in-flight credential commit',
+      );
+      expect(await store.read(), isNull);
+      gate.release.complete();
+      final Map<String, dynamic> response = await latest.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(response['status'], 200);
+      expect(session.tokenForRequest, 'token-latest');
+      expect((await store.read())?.token, 'token-latest');
+      expect(unauthorizedCalls, 1);
+    },
+  );
 
-  test('a logout queues behind a paused replace and leaves no credential',
-      () async {
-    await reachPausedRepair();
-    final Future<void> logout = auth.signOut();
-    bool logoutCompleted = false;
-    logout.then<void>((_) => logoutCompleted = true);
-    for (int i = 0; i < 20 && !logoutCompleted; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    expect(logoutCompleted, isFalse,
-        reason: 'logout must wait for the in-flight credential commit');
-    gate.release.complete();
-    await logout.timeout(const Duration(seconds: 5));
-    expect(session.hasToken, isFalse);
-    expect(await store.read(), isNull);
-  });
+  test(
+    'a logout queues behind a paused replace and leaves no credential',
+    () async {
+      await reachPausedReplace();
+      final Future<void> logout = auth.signOut();
+      bool logoutCompleted = false;
+      logout.then<void>((_) => logoutCompleted = true);
+      for (int i = 0; i < 20 && !logoutCompleted; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        logoutCompleted,
+        isFalse,
+        reason: 'logout must wait for the in-flight credential commit',
+      );
+      gate.release.complete();
+      await logout.timeout(const Duration(seconds: 5));
+      expect(session.hasToken, isFalse);
+      expect(await store.read(), isNull);
+    },
+  );
 }

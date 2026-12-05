@@ -609,7 +609,7 @@ class FakeChatService extends ChatService {
   }
 
   @override
-  Future<Uint8List> mediaBytes(String mediaId) async {
+  Future<Uint8List> mediaBytes(String mediaId, {String? conversationId}) async {
     mediaBytesCalls.add(mediaId);
     return mediaId.contains('2') ? greenBytes : pngBytes;
   }
@@ -618,6 +618,7 @@ class FakeChatService extends ChatService {
   Future<MediaPreview> loadMediaPreview(
     String mediaId, {
     bool thumbnail = false,
+    String? conversationId,
   }) async {
     previewCalls.add(mediaId);
     previewThumbnailFlags.add(thumbnail);
@@ -644,7 +645,10 @@ class FakeChatService extends ChatService {
   }
 
   @override
-  Future<Uint8List> loadListPreview(String mediaId) async {
+  Future<Uint8List> loadListPreview(
+    String mediaId, {
+    String? conversationId,
+  }) async {
     listPreviewCalls.add(mediaId);
     if (listPreviewFails) {
       throw const AuthFailure(
@@ -702,6 +706,7 @@ class FakeChatService extends ChatService {
   Future<String> saveAs({
     required String mediaId,
     required String targetPath,
+    ChatMediaAccess? access,
   }) async {
     savedPaths.add(targetPath);
     return targetPath;
@@ -751,6 +756,9 @@ class FakeDownloads extends DownloadManager {
     required String mediaId,
     String? directory,
     ExpectedIdentity? expectedIdentity,
+    Attachment? attachment,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
   }) async {
     starts.add(mediaId);
     for (final DownloadTask prior in tasks.values) {
@@ -785,6 +793,8 @@ class FakeDownloads extends DownloadManager {
   Future<String> saveAsCopy({
     required String mediaId,
     required String targetPath,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
   }) async {
     return targetPath;
   }

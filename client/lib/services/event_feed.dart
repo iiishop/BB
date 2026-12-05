@@ -322,6 +322,14 @@ class EventFeed {
               throw upstreamMalformed;
             }
             kind = LocalEventType.conversationAccessChanged;
+          case 'notification.changed':
+          case 'message.deleted':
+          case 'message.recalled':
+            if (onGroupEvent != null) {
+              await onGroupEvent!(captured.account, ServerEvent.fromJson(event));
+              requireCurrent();
+            }
+            continue;
           case 'notification.available':
             if (noticeId is! String || !RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(noticeId)) {
               throw upstreamMalformed;
@@ -330,7 +338,8 @@ class EventFeed {
           default:
             continue;
         }
-        if (groupId != null && onGroupEvent != null) {
+        if ((groupId != null || kind == LocalEventType.notificationAvailable) &&
+            onGroupEvent != null) {
           final disposition = await onGroupEvent!(captured.account, ServerEvent.fromJson(event));
           requireCurrent();
           if (disposition == ServerEventDisposition.staleAccessEvent ||

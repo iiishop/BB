@@ -2561,9 +2561,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ?.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _saveAs(Attachment attachment) async {
+  ChatMediaAccess _attachmentAccess(ChatMessage message) => ChatMediaAccess(
+    chat: widget.chat,
+    mediaId: message.attachment!.mediaId,
+    messageId: message.id,
+    conversation: message.conversation ?? _alertConversation,
+    access: _access,
+  );
+
+  Future<void> _saveAs(ChatMessage message) async {
+    final attachment = message.attachment!;
+    final access = _attachmentAccess(message);
     if (_saveService.usesAndroidAttachmentStorage) {
-      await _saveAndroidAttachment(attachment, chooseLocation: true);
+      await _saveAndroidAttachment(attachment, access, chooseLocation: true);
       return;
     }
     try {
@@ -2577,6 +2587,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final String saved = await widget.chat.saveAs(
         mediaId: attachment.mediaId,
         targetPath: path,
+        access: access,
       );
       _snack('已保存到 $saved');
     } on AuthFailure catch (failure) {
@@ -2588,9 +2599,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _download(Attachment attachment) async {
+  Future<void> _download(ChatMessage message) async {
+    final attachment = message.attachment!;
+    final access = _attachmentAccess(message);
     if (_saveService.usesAndroidAttachmentStorage) {
-      await _saveAndroidAttachment(attachment, chooseLocation: false);
+      await _saveAndroidAttachment(attachment, access, chooseLocation: false);
       return;
     }
     if (_busyMedia.contains(attachment.mediaId)) {
@@ -2599,11 +2612,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _setBusy(attachment.mediaId, true);
     try {
       final String operationId =
-          'ui-dl-${attachment.mediaId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')}';
+          'ui-dl-${cachePathToken('$_scopeId|${attachment.mediaId}')}';
       Future<DownloadTask> start(String id) => widget.chat.downloads.start(
         operationId: id,
         consumerSession: _consumerSession,
         mediaId: attachment.mediaId,
+        attachment: attachment,
+        loadOriginal: access.loadOriginal,
+        requireAccess: access.requireAccess,
       );
       DownloadTask done = await _waitForDownload(await start(operationId));
       final path = done.actualPath;
@@ -2631,7 +2647,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _saveAndroidAttachment(
-    Attachment attachment, {
+    Attachment attachment,
+    ChatMediaAccess access, {
     required bool chooseLocation,
   }) async {
     if (_busyMedia.contains(attachment.mediaId)) {
@@ -2642,6 +2659,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final MediaSaveResult result = await _saveService.saveAndroidAttachment(
         attachment,
         chooseLocation: chooseLocation,
+        access: access,
       );
       if (result.status == MediaSaveStatus.cancelled) {
         return;
@@ -2785,7 +2803,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _openMedia(ChatMessage message, int? partIndex) async {
     final Attachment? attachment = message.attachment;
     if (partIndex == null && attachment != null && attachment.opensExternally) {
-      await _openAttachment(attachment);
+      await _openAttachment(message);
       return;
     }
     final List<ChatMediaItem> items = _buildMediaItems();
@@ -2799,6 +2817,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final originAccess = ChatMediaAccess(
       chat: widget.chat,
       mediaId: items[index].mediaId,
+      messageId: message.id,
       conversation: _alertConversation,
       access: _access,
     );
@@ -2862,7 +2881,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openAttachment(Attachment attachment) async {
+  Future<void> _openAttachment(ChatMessage message) async {
+    final attachment = message.attachment!;
+    final access = _attachmentAccess(message);
     final String mediaId = attachment.mediaId;
     if (_busyMedia.contains(mediaId)) {
       return;
@@ -2877,9 +2898,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
     _setBusy(mediaId, true);
     try {
-      final bytes = (await widget.chat.fetchOriginalMedia(mediaId)).bytes;
+      final bytes = await access.loadOriginal();
       if (mounted && pageEpoch == _pageEpoch) {
-        await MediaActions.openAttachment(attachment, bytes);
+        await MediaActions.openAttachment(
+          attachment,
+          bytes,
+          directory: await access.stagingDirectory(),
+          requireAccess: access.requireAccess,
+        );
       }
     } on AuthFailure catch (failure) {
       showFailure('无法打开$label。${failure.message}');
@@ -3525,10 +3551,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             originKeyFor: (ChatMessage message, int? partIndex) =>
                 _mediaOriginKey(_mediaOriginToken(message, partIndex)),
             onSaveAs: committed && attachment != null
-                ? () => _saveAs(attachment)
+                ? () => _saveAs(message)
                 : null,
             onDownload: committed && attachment != null
-                ? () => _download(attachment)
+                ? () => _download(message)
                 : null,
             onPlay:
                 committed &&

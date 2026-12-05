@@ -42,25 +42,42 @@ class _PausedClearStore extends SessionStore {
   _PausedClearStore(String path) : super.atPath(path);
   final entered = Completer<void>();
   final release = Completer<void>();
-  bool pauseRepair = false;
-  final repairEntered = Completer<void>();
-  final repairRelease = Completer<void>();
+
   @override
   Future<void> write(PersistedSession value) async {
-    if (pauseRepair && value.token == 'token-new') {
-      pauseRepair = false;
-      repairEntered.complete();
-      await repairRelease.future;
+    if (value.token == 'token-new') {
+      expect(
+        release.isCompleted,
+        isTrue,
+        reason: 'the old clear owns the local commit',
+      );
     }
-    await super.write(value); // Actual credential file replacement.
+    await super.write(value);
   }
+
   @override
   Future<void> clear() async {
-    await super.clear(); // Actual file removal, then pause the completion.
+    await super.clear();
     if (!entered.isCompleted) {
       entered.complete();
       await release.future;
     }
+  }
+}
+
+class _ObservedLoginApi extends AuthApiClient {
+  _ObservedLoginApi(Uri baseUri) : super(baseUri: baseUri);
+
+  final newLoginReplied = Completer<void>();
+
+  @override
+  Future<LoginResult> login({
+    required String account,
+    required String password,
+  }) async {
+    final result = await super.login(account: account, password: password);
+    if (result.token == 'token-new') newLoginReplied.complete();
+    return result;
   }
 }
 
@@ -69,6 +86,7 @@ void main() {
   late Directory directory;
   late AuthSession session;
   late AuthService auth;
+  late _ObservedLoginApi authApi;
   late _PausedClearStore pausedStore;
   late _RejectingApi api;
   late ChatService chat;
@@ -85,7 +103,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -105,11 +125,8 @@ void main() {
     directory = await Directory.systemTemp.createTemp('bb-v2-401-');
     session = AuthSession();
     pausedStore = _PausedClearStore('${directory.path}/session.json');
-    auth = AuthService(
-      api: AuthApiClient(baseUri: backend.baseUri),
-      session: session,
-      store: pausedStore,
-    );
+    authApi = _ObservedLoginApi(backend.baseUri);
+    auth = AuthService(api: authApi, session: session, store: pausedStore);
     await auth.login(
       account: backend.validAccount,
       password: backend.validPassword,
@@ -160,34 +177,40 @@ void main() {
     }
   });
 
-  Map<String, dynamic> expected() =>
-      <String, dynamic>{'expected_identity': identity};
+  Map<String, dynamic> expected() => <String, dynamic>{
+    'expected_identity': identity,
+  };
 
-  test('old cleanup repair must not resurrect a completed logout', () async {
+  test('old cleanup cannot race a new credential commit or undo a subsequent logout', () async {
     final oldRequest = post('/v2/chat/list_users', expected(), ownerKey: owner);
-    await pausedStore.entered.future;
-    backend.issuedToken = 'token-new';
-    final login = await post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
+    addTearDown(() {
+      if (!pausedStore.release.isCompleted) pausedStore.release.complete();
     });
-    expect(login['status'], 200);
-    expect(session.tokenForRequest, 'token-new');
-    pausedStore.pauseRepair = true;
+    await pausedStore.entered.future.timeout(const Duration(seconds: 5));
+    backend.issuedToken = 'token-new';
+    final loginReply = post('/auth/login', {
+      'account': backend.validAccount,
+      'password': backend.validPassword,
+    });
+    await authApi.newLoginReplied.future.timeout(const Duration(seconds: 5));
+    expect(session.tokenForRequest, isNot('token-new'));
+    expect(await pausedStore.read(), isNull);
+
     pausedStore.release.complete();
-    await pausedStore.repairEntered.future.timeout(const Duration(seconds: 5));
-    await auth.signOut(); // Existing explicit local logout, real file deletion.
+    expect((await loginReply)['status'], 200);
+    expect(session.tokenForRequest, 'token-new');
+    expect((await pausedStore.read())?.token, 'token-new');
+    await auth.signOut();
     expect(session.hasToken, isFalse);
     expect(await pausedStore.read(), isNull);
-    // ignore: avoid_print
-    print('before old repair release: logout returned, memory/disk both empty');
-    pausedStore.repairRelease.complete();
-    final old = await oldRequest;
-    expect(old['status'], 401);
+
+    expect((await oldRequest)['status'], 401);
     expect(unauthorizedCalls, 1);
-    final persisted = await pausedStore.read();
-    // ignore: avoid_print
-    print('after old repair: logged_out=${!session.hasToken}; credential_absent=${persisted == null}');
     expect(session.hasToken, isFalse);
-    expect(persisted, isNull, reason: 'Completed logout must not be undone by old cleanup');
+    expect(
+      await pausedStore.read(),
+      isNull,
+      reason: 'Completed logout must not be undone by old cleanup',
+    );
   });
 }

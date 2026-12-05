@@ -554,6 +554,7 @@ class MessageBubble extends StatelessWidget {
                 chat: chat,
                 conversation: mediaConversation ?? message.conversation,
                 access: mediaAccess,
+                messageId: message.id,
                 mediaId: part.mediaId,
                 localBytes: localMediaPreview?.call(part.mediaId),
                 maxWidth: maxWidth,
@@ -743,6 +744,7 @@ class MessageBubble extends StatelessWidget {
           chat: chat,
           conversation: mediaConversation ?? message.conversation,
           access: mediaAccess,
+          messageId: message.id,
           mediaId: part.mediaId,
           localBytes: localMediaPreview?.call(part.mediaId),
           maxWidth: 220,
@@ -1837,6 +1839,7 @@ class _AttachmentCard extends StatelessWidget {
                             chat: chat,
                             conversation: conversation,
                             access: access,
+                            messageId: message.id,
                             mediaId: attachment.coverMediaId!,
                             localBytes: localMediaPreview?.call(
                               attachment.coverMediaId!,
@@ -2030,6 +2033,7 @@ abstract class _ChatImage extends StatefulWidget {
     required this.conversation,
     required this.access,
     required this.mediaId,
+    required this.messageId,
     this.localBytes,
   });
 
@@ -2037,6 +2041,7 @@ abstract class _ChatImage extends StatefulWidget {
   final ConversationRef? conversation;
   final ConversationAccessController? access;
   final String mediaId;
+  final String messageId;
   final Uint8List? localBytes;
 }
 
@@ -2054,6 +2059,7 @@ abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
   void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mediaId != widget.mediaId ||
+        oldWidget.messageId != widget.messageId ||
         oldWidget.chat != widget.chat ||
         oldWidget.conversation != widget.conversation ||
         oldWidget.access != widget.access) {
@@ -2069,6 +2075,7 @@ abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
     _access = ChatMediaAccess(
       chat: widget.chat,
       mediaId: widget.mediaId,
+      messageId: widget.messageId,
       conversation: widget.conversation,
       access: widget.access,
     )..addListener(_onAccessChanged);
@@ -2094,6 +2101,7 @@ class _MediaImage extends _ChatImage {
     required super.conversation,
     required super.access,
     required super.mediaId,
+    required super.messageId,
     super.localBytes,
     this.width,
     this.height,
@@ -2393,6 +2401,7 @@ class _BodyPhoto extends _ChatImage {
     required super.conversation,
     required super.access,
     required super.mediaId,
+    required super.messageId,
     required this.maxWidth,
     super.localBytes,
     this.animateResize = false,

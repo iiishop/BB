@@ -190,7 +190,11 @@ class _MediaViewerState extends State<MediaViewer> {
       return;
     }
     setState(() => _saving = true);
-    final MediaSaveResult result = await widget.saveService.save(_current);
+    final MediaSaveResult result = await widget.saveService.save(
+      _current,
+      conversation: widget.conversation,
+      accessController: widget.access,
+    );
     if (!mounted) {
       return;
     }

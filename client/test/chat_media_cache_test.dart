@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -13,6 +14,7 @@ import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/media_disk_cache.dart';
 import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/ui/chat/chat_photo_source.dart';
+import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:bb_client/ui/media/photo_page.dart';
 
@@ -24,7 +26,10 @@ class _FakeMediaApi extends ChatApiClient {
   int originalCalls = 0;
   int thumbCalls = 0;
   bool failThumb = false;
+  Completer<void>? originalStarted;
+  Completer<Uint8List>? originalResponse;
   int? deniedStatus;
+  bool metadataUnavailable = false;
   Completer<void>? thumbRequested;
   Completer<void>? thumbResponse;
 
@@ -64,11 +69,16 @@ class _FakeMediaApi extends ChatApiClient {
       );
     }
     originalCalls += 1;
+    final response = originalResponse;
+    originalStarted?.complete();
+    final bytes = response == null
+        ? Uint8List.fromList(<int>[0x89, 0x50, 0x4E, 0x47, 1])
+        : await response.future;
     return MediaResponse(
       status: 200,
-      bytes: Uint8List.fromList(<int>[0x89, 0x50, 0x4E, 0x47, 1]),
+      bytes: bytes,
       mimeType: 'image/png',
-      byteSize: 5,
+      byteSize: bytes.length,
     );
   }
 
@@ -78,6 +88,13 @@ class _FakeMediaApi extends ChatApiClient {
     required String mediaId,
   }) async {
     metadataCalls.add(mediaId);
+    if (metadataUnavailable) {
+      throw const AuthFailure(
+        status: 503,
+        code: 'unavailable',
+        message: 'metadata unavailable',
+      );
+    }
     return Attachment(
       mediaId: mediaId,
       kind: AttachmentKind.image,
@@ -88,12 +105,18 @@ class _FakeMediaApi extends ChatApiClient {
   }
 }
 
-ChatService _chat(_FakeMediaApi api, AuthSession session) {
+ChatService _chat(
+  _FakeMediaApi api,
+  AuthSession session, {
+  MediaDiskCache? disk,
+  Directory? cacheRoot,
+}) {
   return ChatService(
     api: api,
     session: session,
     ledger: ChatLedger.inMemory(),
-    cacheRoot: Directory.systemTemp,
+    cacheRoot: cacheRoot ?? Directory.systemTemp,
+    mediaDisk: disk,
     webSocketHints: false,
   );
 }
@@ -118,6 +141,273 @@ class _ObservedDisk extends MediaDiskCache {
 }
 
 void main() {
+  test(
+    'explicit original reads disk without metadata or a network request',
+    () async {
+      final root = await Directory.systemTemp.createTemp('bb-original-');
+      addTearDown(() => root.delete(recursive: true));
+      final session = AuthSession()
+        ..establish(
+          token: 'token',
+          user: const AuthUser(account: '10000001', username: 'alice'),
+        );
+      final api = _FakeMediaApi(Uri.parse('https://bb.test'));
+      final disk = MediaDiskCache(directory: root);
+      final chat = _chat(api, session, disk: disk);
+      addTearDown(chat.dispose);
+      final source = ChatPhotoSource(
+        item: ChatMediaItem(
+          message: ChatMessage(
+            id: 'message',
+            position: 1,
+            createdAt: DateTime.utc(2026),
+            kind: ChatMessageKind.body,
+          ),
+          kind: ChatMediaKind.image,
+          mediaId: 'image',
+          senderLabel: 'alice',
+        ),
+        chat: chat,
+        disk: disk,
+        conversation: ConversationRef.direct('10000001', '10000002'),
+      );
+      addTearDown(source.dispose);
+      final bytes = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+      await disk.write(source.diskKey!, bytes);
+      await chat.loadMediaMetadata('image');
+      for (var i = 0; i < 256; i++) {
+        await chat.loadMediaMetadata('other-$i');
+      }
+      api.metadataCalls.clear();
+      api.deniedStatus = 503;
+
+      expect(await source.loadOriginal(), bytes);
+      final target = File('${root.path}/saved.png');
+      final result =
+          await MediaSaveService(
+            chat: chat,
+            pickSaveLocation: (_) async => target.path,
+          ).save(
+            source.item,
+            conversation: ConversationRef.direct('10000001', '10000002'),
+          );
+      expect(result.status, MediaSaveStatus.saved);
+      expect(await target.readAsBytes(), bytes);
+      // The attachment opener uses the same scoped original reader.
+      final opening = ChatMediaAccess(
+        chat: chat,
+        mediaId: 'image',
+        messageId: 'message',
+        conversation: ConversationRef.direct('10000001', '10000002'),
+      );
+      expect(await opening.loadOriginal(), bytes);
+      expect(api.variants, isEmpty);
+      expect(api.metadataCalls, isEmpty);
+    },
+  );
+
+  test('cache-only thumbnail can never open or save as an original', () async {
+    final root = await Directory.systemTemp.createTemp('bb-thumb-');
+    addTearDown(() => root.delete(recursive: true));
+    final session = AuthSession()
+      ..establish(
+        token: 'token',
+        user: const AuthUser(account: '10000001', username: 'alice'),
+      );
+    final api = _FakeMediaApi(Uri.parse('https://bb.test'));
+    final chat = _chat(api, session, disk: MediaDiskCache(directory: root));
+    addTearDown(chat.dispose);
+    final conversation = ConversationRef.direct('10000001', '10000002');
+    final thumb = await chat.loadThumbnail('image');
+    expect(thumb, isNotEmpty);
+    api.deniedStatus = 503;
+    final access = ChatMediaAccess(
+      chat: chat,
+      mediaId: 'image',
+      conversation: conversation,
+    );
+    await expectLater(access.loadOriginal(), throwsA(isA<AuthFailure>()));
+    final target = File('${root.path}/image.png');
+    await expectLater(
+      chat.saveAs(mediaId: 'image', targetPath: target.path, access: access),
+      throwsA(isA<AuthFailure>()),
+    );
+    expect(await target.exists(), isFalse);
+    expect(api.variants, ['thumb', null, null]);
+  });
+
+  test('an existing scoped DownloadManager original opens and saves offline, then is purged on denial', () async {
+    final root = await Directory.systemTemp.createTemp('bb-existing-download-');
+    addTearDown(() => root.delete(recursive: true));
+    final session = AuthSession()
+      ..establish(
+        token: 'token',
+        user: const AuthUser(account: '10000001', username: 'alice'),
+      );
+    final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+      ..deniedStatus = 503
+      ..metadataUnavailable = true;
+    final chat = _chat(api, session, cacheRoot: root);
+    addTearDown(chat.dispose);
+    final conversation = ConversationRef.direct('10000001', '10000002');
+    final scope = PrivateCacheScope.of(api.baseUri, '10000001')!;
+    final file = File.fromUri(
+      scope.directory(root).uri.resolve('images/legacy.png'),
+    );
+    await file.parent.create(recursive: true);
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMv8AAAAASUVORK5CYII=',
+    );
+    await file.writeAsBytes(png);
+    await chat.ledger.saveDownload(
+      '10000001',
+      DownloadTask(
+        taskId: 'prior-download',
+        operationId: 'prior-download',
+        consumerSession: 'ui:10000001:10000002',
+        status: DownloadStatus.succeeded,
+        plannedPath: file.path,
+        actualPath: file.path,
+        mediaId: 'image',
+        privateCache: true,
+      ),
+    );
+    final access = ChatMediaAccess(
+      chat: chat,
+      mediaId: 'image',
+      conversation: conversation,
+    );
+    expect(await access.loadOriginal(), png);
+    final item = buildConversationMedia(
+      messages: [
+        ChatMessage(
+          id: 'message',
+          position: 1,
+          createdAt: DateTime.utc(2026),
+          kind: ChatMessageKind.body,
+          conversation: conversation,
+          parts: const [ImagePart('image')],
+        ),
+      ],
+      selfAccount: '10000001',
+      selfName: 'alice',
+      peerName: 'bob',
+    ).single;
+    final target = File.fromUri(root.uri.resolve('export.png'));
+    final result = await MediaSaveService(
+      chat: chat,
+      pickSaveLocation: (_) async => target.path,
+    ).save(item);
+    expect(
+      (result.status, api.metadataCalls.length, await target.exists()),
+      (MediaSaveStatus.saved, 0, true),
+    );
+    expect(await target.readAsBytes(), png);
+    expect(api.variants, isEmpty);
+    api.deniedStatus = 404;
+    await expectLater(
+      access.read(() => chat.fetchOriginalMedia('image')),
+      throwsA(isA<AuthFailure>()),
+    );
+    expect(await file.exists(), isFalse);
+    expect(await target.readAsBytes(), png);
+  });
+
+  test('late original is fenced even when the next sign-in reuses the disk partition', () async {
+    final root = await Directory.systemTemp.createTemp('bb-media-epoch-');
+    addTearDown(() => root.delete(recursive: true));
+    const alice = AuthUser(account: '10000001', username: 'alice');
+    final session = AuthSession()..establish(token: 'old-token', user: alice);
+    final requested = Completer<void>();
+    final oldReply = Completer<Uint8List>();
+    final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+      ..originalStarted = requested
+      ..originalResponse = oldReply;
+    final disk = MediaDiskCache(directory: root);
+    final chat = _chat(api, session, disk: disk, cacheRoot: root);
+    addTearDown(chat.dispose);
+    final conversation = ConversationRef.direct('10000001', '10000002');
+    ChatMediaAccess open() => ChatMediaAccess(
+      chat: chat,
+      mediaId: 'image',
+      conversation: conversation,
+    );
+    final old = open();
+    final rejected = expectLater(
+      old.loadOriginal(),
+      throwsA(isA<AuthFailure>()),
+    );
+    await requested.future;
+    session.clear();
+    await disk.clearScope(PrivateCacheScope.of(api.baseUri, alice.account));
+    session.establish(token: 'new-token', user: alice);
+    api
+      ..originalStarted = null
+      ..originalResponse = null;
+    final current = open();
+    final freshBytes = await current.loadOriginal();
+    oldReply.complete(Uint8List.fromList([200, 201]));
+    await rejected;
+    expect(await disk.read(current.diskKey!), freshBytes);
+    expect(await current.loadOriginal(), freshBytes);
+    expect(api.originalCalls, 2);
+  });
+
+  for (final signal in [
+    'message.deleted',
+    'message.recalled',
+    'conversation.access_changed',
+  ]) {
+    test(
+      '$signal rejects old viewers and removes private original bytes',
+      () async {
+        final root = await Directory.systemTemp.createTemp('bb-revoked-');
+        addTearDown(() => root.delete(recursive: true));
+        final disk = MediaDiskCache(directory: root);
+        final session = AuthSession()
+          ..establish(
+            token: 'token',
+            user: const AuthUser(account: '10000001', username: 'alice'),
+          );
+        final api = _FakeMediaApi(Uri.parse('https://bb.test'));
+        final chat = _chat(api, session, disk: disk);
+        addTearDown(chat.dispose);
+        final conversation = ConversationRef.group('group:${'a' * 32}');
+        ChatMediaAccess open() => ChatMediaAccess(
+          chat: chat,
+          mediaId: 'image',
+          messageId: 'message',
+          conversation: conversation,
+        );
+        final access = open();
+        await access.loadOriginal();
+        expect(await disk.read(access.diskKey!), isNotEmpty);
+
+        final event = ServerEvent.fromJson({
+          'event_id': 1,
+          'type': signal,
+          'occurred_at': '2026-12-05T13:00:00Z',
+          'conversation': conversation.toJson(),
+          if (signal == 'conversation.access_changed') ...{
+            'active': false,
+            'membership_revision': 2,
+            'history_through': 0,
+          } else
+            'message_id': 'message',
+        });
+        final purge = chat.sharedConversations.applyServerEvent(
+          '10000001',
+          event,
+        );
+        expect(access.invalidated, isTrue);
+        await purge;
+        expect(await disk.read(access.diskKey!), isNull);
+        await expectLater(open().loadOriginal(), throwsA(isA<AuthFailure>()));
+        expect(api.originalCalls, 1);
+      },
+    );
+  }
+
   for (final status in [401, 403, 404]) {
     test(
       'Chat cache-only read and authority withdrawal on HTTP $status',
@@ -172,7 +462,14 @@ void main() {
         expect(api.variants, isEmpty);
 
         api.deniedStatus = status;
-        await page.loadOriginal();
+        // An independent server lookup produces authoritative denial while the
+        // open page is displaying the cached original.
+        await expectLater(
+          access.read(() => chat.fetchOriginalMedia('photo')),
+          throwsA(
+            isA<AuthFailure>().having((err) => err.status, 'status', status),
+          ),
+        );
         expect(page.bytes, isNull);
         expect(page.phase, PhotoPhase.failed);
         expect(await disk.read(source.diskKey!), isNull);

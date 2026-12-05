@@ -254,7 +254,8 @@ void main() {
 
     launchSucceeds = true;
     await tapFile(tester, _text.filename);
-    expect(chat.originalCalls, [_text.mediaId, _text.mediaId]);
+    expect(chat.originalCalls, [_text.mediaId]);
+    expect(opened, hasLength(2));
     expect(opened.last.existsSync(), isTrue);
   });
 }
