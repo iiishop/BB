@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../app.dart';
@@ -112,20 +114,38 @@ class _SpacePostDetailPageState extends State<SpacePostDetailPage> {
       focusCommentId: widget.focusCommentId,
       onSessionExpired: widget.onSessionExpired,
       onPostDeleted: widget.images.invalidatePost,
+      isAccessRevoked: (id) => widget.images.revokedPosts.contains(id),
       onPostObserved: (SpacePost post) {
         widget.images.observePost(post);
         widget.followStore.seedFromPosts(<SpacePost>[post]);
       },
     );
     _detail.addListener(_onChanged);
+    widget.images.addListener(_onAccessChanged);
     _detail.load();
   }
 
   @override
   void dispose() {
+    widget.images.removeListener(_onAccessChanged);
     _detail.removeListener(_onChanged);
     _detail.dispose();
     super.dispose();
+  }
+
+  void _onAccessChanged() {
+    final revoked = widget.images.revokedPosts;
+    if (revoked.contains(widget.postId)) {
+      if (!_detail.deleted) _detail.onAccessRevoked();
+    } else if (_detail.deleted && _detail.error == '当前无法查看这条说说') {
+      unawaited(_detail.reopenAfterAccessChange());
+    } else if (_detail.post?.reference case final reference?) {
+      if (revoked.contains(reference.postId)) {
+        _detail.onReferenceDeletedEvent(reference.postId, restricted: true);
+      } else if (reference.visibilityRestricted) {
+        unawaited(_detail.refreshFacts());
+      }
+    }
   }
 
   void _onChanged() {

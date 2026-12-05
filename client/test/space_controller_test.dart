@@ -25,6 +25,61 @@ SpaceController controllerFor(
 }
 
 void main() {
+  test('access revocation scrubs Space media and a later grant restores the reference', () async {
+    final gateway = FakeSpaceGateway();
+    final photo = spaceImage(imageId: 'source-image');
+    final source = spacePost(
+      postId: 'source',
+      text: 'original',
+      images: [photo],
+    );
+    final repost = spacePost(
+      postId: 'repost',
+      reference: SpaceReference(
+        postId: source.postId,
+        deleted: false,
+        visibilityRestricted: false,
+        author: source.author,
+        text: source.text,
+        image: photo,
+      ),
+    );
+    gateway.posts.addAll({source.postId: source, repost.postId: repost});
+    gateway.postPages[''] = spacePagePost([source, repost]);
+    gateway.overviewResult = spaceOverview(latestEventId: 1);
+    final controller = controllerFor(gateway);
+    await controller.start();
+    gateway.eventPages.add(
+      spaceEventPage([
+        spaceEvent(
+          eventId: 2,
+          type: 'post.access_revoked',
+          postId: source.postId,
+        ),
+      ]),
+    );
+    await controller.pollEventsOnce();
+    final restricted = controller.posts.single.reference!;
+    expect(restricted.visibilityRestricted, isTrue);
+    expect(restricted.deleted, isFalse);
+    expect(restricted.author, isNull);
+    expect(restricted.text, isNull);
+    expect(restricted.image, isNull);
+    expect(controller.images.imageInvalidated(photo.imageId), isTrue);
+    gateway.eventPages.add(
+      spaceEventPage([
+        spaceEvent(eventId: 3, type: 'post.changed', postId: source.postId),
+        spaceEvent(eventId: 4, type: 'post.changed', postId: repost.postId),
+      ]),
+    );
+    await controller.pollEventsOnce();
+    expect(
+      controller.posts.single.reference!.toJson(),
+      repost.reference!.toJson(),
+    );
+    expect(controller.images.imageInvalidated(photo.imageId), isFalse);
+  });
+
   test(
     'background refresh reports new posts without moving the list',
     () async {
@@ -123,6 +178,7 @@ void main() {
         text: 'repost text',
         reference: SpaceReference(
           postId: 'post-1',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'deleted secret',
@@ -167,6 +223,7 @@ void main() {
         text: 'repost',
         reference: SpaceReference(
           postId: 'post-1',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'source secret',
@@ -221,6 +278,7 @@ void main() {
         text: 'repost',
         reference: SpaceReference(
           postId: 'post-1',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'source secret',
@@ -260,6 +318,7 @@ void main() {
         text: 'repost',
         reference: SpaceReference(
           postId: 'post-1',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'deleted source secret',
@@ -321,6 +380,7 @@ void main() {
         text: 'repost',
         reference: SpaceReference(
           postId: 'post-1',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'deleted source secret',
@@ -753,6 +813,7 @@ void main() {
         text: 'repost',
         reference: SpaceReference(
           postId: 'source',
+          visibilityRestricted: false,
           deleted: false,
           author: source.author,
           text: 'source',

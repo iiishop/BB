@@ -237,7 +237,7 @@ class EventFeed {
         } while (true);
       }
       for (final String peer in peers) {
-        if (isGroupId(peer)) continue;
+        if (isGroupId(peer) || opaqueDirectConversationIdPattern.hasMatch(peer)) continue;
         requireCurrentReplay();
         try {
           await _pollConsumer(
@@ -324,11 +324,32 @@ class EventFeed {
             kind = LocalEventType.conversationAccessChanged;
           case 'notification.changed':
           case 'message.deleted':
-          case 'message.recalled':
             if (onGroupEvent != null) {
               await onGroupEvent!(captured.account, ServerEvent.fromJson(event));
               requireCurrent();
             }
+            continue;
+          case 'message.recalled':
+          case 'message.recall_pending':
+          case 'message.recall_failed':
+          case 'group.announcement_changed':
+            final lifecycle = ServerEvent.fromJson(event);
+            if (onGroupEvent != null) {
+              await onGroupEvent!(captured.account, lifecycle);
+              requireCurrent();
+            }
+            events.add(LocalEvent(
+              eventId: 'server:$id',
+              account: captured.account,
+              consumerSession: consumer,
+              type: LocalEventType.tryParse(type)!,
+              conversation: lifecycle.conversation,
+              messageId: lifecycle.messageId.isEmpty ? null : lifecycle.messageId,
+              announcementId: lifecycle.announcementId,
+              action: lifecycle.action,
+              errorCode: lifecycle.errorCode,
+              originIdentity: origin.toJson(),
+            ));
             continue;
           case 'notification.available':
             if (noticeId is! String || !RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(noticeId)) {

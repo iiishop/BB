@@ -968,6 +968,7 @@ class _GateSpaceGateway extends FakeSpaceGateway {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   }) async {
     final Completer<void>? gate = updateGate;
@@ -980,6 +981,7 @@ class _GateSpaceGateway extends FakeSpaceGateway {
       expectedVersion: expectedVersion,
       text: text,
       referenceId: referenceId,
+      visibility: visibility,
       imageIds: imageIds,
     );
   }

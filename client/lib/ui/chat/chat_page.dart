@@ -17,6 +17,7 @@ import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/client_identity.dart';
+import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
 import '../../services/avatar_reads.dart';
@@ -34,8 +35,10 @@ import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
 import 'chat_header.dart';
+import 'chat_recall_entry.dart';
 import 'chat_reply_helpers.dart';
 import 'chat_system_entry.dart';
+import 'group_announcements.dart';
 import 'clipboard_paste.dart';
 import 'media_actions.dart';
 import 'media_save.dart';
@@ -185,6 +188,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final GlobalKey _timelineSliverKey = GlobalKey();
   final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   final List<ChatMessage> _messages = <ChatMessage>[];
+  final _recallStamps = <String, ({ChatRecallInfo info, bool pending})>{};
+  final _recallEvents = <int>{};
+  final _recallVersion = <String, int>{};
+  final _recalling = <String>{};
+  final _reedit = <String, ({String text, DateTime deadline})>{};
+  StreamSubscription<ServerEvent>? _chatChanges;
+  Timer? _reeditExpiry;
+  GroupAnnouncement? _latestAnnouncement;
+  int _announcementLoadId = 0;
   // A checkpoint per inspected page boundary, without retaining its bubbles.
   final Map<int, _TimeLabelSeed> _timeLabelSeeds = <int, _TimeLabelSeed>{};
   final Set<String> _busyMedia = <String>{};
@@ -403,6 +415,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       accounts: initialAccounts,
     )..addListener(_onAvatarsChanged);
     _scrollController.addListener(_onScrolled);
+    _chatChanges = widget.chat.chatChanges.listen(_onChatChange);
     if (!_isGroup) {
       unawaited(_avatars.ensureContact(widget._peer!));
       widget.presence?.addListener(_onPresenceChanged);
@@ -410,6 +423,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } else {
       _attachGroupAccess();
       _subscribeGroupUpdates();
+      unawaited(_loadRecallRole());
+      unawaited(_loadLatestAnnouncement());
       unawaited(_loadGroupAvatar());
     }
     _attachAlerts();
@@ -542,6 +557,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     _localPreviews.clear();
     _localPreviewOrder.clear();
+    _reedit.clear();
+    _reeditExpiry?.cancel();
     if (mounted) {
       setState(() {
         _messages.clear();
@@ -566,6 +583,287 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _groupUpdatesSub = _isGroup
         ? widget.groups?.groupUpdates.listen(_onGroupProfileUpdated)
         : null;
+  }
+
+  Future<void> _loadRecallRole() async {
+    final group = widget.group;
+    if (group == null || widget.groups == null) return;
+    try {
+      final profile = await widget.groups!.groupProfile(
+        group.conversation,
+        groupNumber: group.groupNumber,
+      );
+      _onGroupProfileUpdated(profile);
+    } on AuthFailure {
+      // The authority will still validate a sender's request.
+    }
+  }
+
+  bool _canRecall(ChatMessage message) {
+    if (_revoked ||
+        message.isSystem ||
+        message.isRecalled ||
+        _recalling.contains(message.id) ||
+        _alertConversation == null) {
+      return false;
+    }
+    return _liveGroupProfile?.role == GroupRole.owner ||
+        (_isMine(message) &&
+            DateTime.now().difference(message.createdAt) <=
+                const Duration(minutes: 2));
+  }
+
+  void _scheduleReeditExpiry() {
+    _reeditExpiry?.cancel();
+    if (_reedit.isEmpty) return;
+    final now = DateTime.now();
+    final first = _reedit.values
+        .map((value) => value.deadline)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    _reeditExpiry = Timer(first.difference(now), () {
+      if (!mounted) return;
+      setState(
+        () => _reedit.removeWhere(
+          (_, value) => !DateTime.now().isBefore(value.deadline),
+        ),
+      );
+      _scheduleReeditExpiry();
+    });
+  }
+
+  Future<void> _recall(ChatMessage message) async {
+    final identity = widget.chat.session.identity;
+    final conversation = _alertConversation;
+    if (identity == null || conversation == null || !_canRecall(message)) {
+      return;
+    }
+    _recalling.add(message.id);
+    final epoch = _pageEpoch;
+    try {
+      final result = await widget.chat.recallMessage(
+        identity,
+        conversation,
+        message.id,
+      );
+      if (!mounted ||
+          _pageEpoch != epoch ||
+          !widget.chat.session.isCurrent(identity)) {
+        return;
+      }
+      final info = ChatRecallInfo.fromJson(result['recall']);
+      final pending = result['pending'] == true;
+      if (pending && _recallStamps[message.id]?.pending == false) return;
+      final rawDeadline = result['reedit_until'];
+      final deadline = rawDeadline is String
+          ? DateTime.tryParse(rawDeadline)
+          : null;
+      final text =
+          _isMine(message) &&
+              message.attachment == null &&
+              message.parts.isNotEmpty &&
+              message.parts.every((part) => part is TextPart)
+          ? message.parts.cast<TextPart>().map((part) => part.text).join()
+          : null;
+      if (!pending &&
+          text != null &&
+          deadline != null &&
+          DateTime.now().isBefore(deadline)) {
+        _reedit[message.id] = (text: text, deadline: deadline);
+        _scheduleReeditExpiry();
+      }
+      _applyRecallStamp(message.id, info, pending);
+    } on AuthFailure catch (failure) {
+      if (mounted &&
+          _pageEpoch == epoch &&
+          widget.chat.session.isCurrent(identity)) {
+        _showRecallFeedback(
+          failure.code == 'recall_window_elapsed' ? '已超过撤回时限' : '撤回失败',
+        );
+      }
+    } finally {
+      _recalling.remove(message.id);
+    }
+  }
+
+  void _showRecallFeedback(String text) {
+    if (widget.active) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  void _applyRecallStamp(String id, ChatRecallInfo info, bool pending) {
+    _recallStamps[id] = (info: info, pending: pending);
+    if (_composerController.replyTarget?.messageId == id) {
+      _composerController.clearReplyTarget();
+    }
+    setState(() {
+      for (var i = 0; i < _messages.length; i++) {
+        _messages[i] = _withRecallProjection(_messages[i]);
+      }
+      _pendingDisplayed.removeWhere(
+        (_, message) => message.id == id || message.replyTo?.messageId == id,
+      );
+    });
+    widget.onMessagesChanged?.call(List.unmodifiable(_messages));
+    widget.onGroupsChanged?.call();
+  }
+
+  ChatMessage _withRecallProjection(ChatMessage message) {
+    final stamp = _recallStamps[message.id];
+    if (stamp != null && !message.isRecalled) {
+      return message.recalledCopy(stamp.info, pending: stamp.pending);
+    }
+    if (_recallStamps.containsKey(message.replyTo?.messageId)) {
+      return message.withoutRecalledQuote();
+    }
+    return message;
+  }
+
+  void _onChatChange(ServerEvent event) {
+    if (!mounted ||
+        _revoked ||
+        event.conversation != _alertConversation ||
+        !_recallEvents.add(event.eventId)) {
+      return;
+    }
+    if (_recallEvents.length > 256) _recallEvents.remove(_recallEvents.first);
+    if (_isGroup &&
+        (event.type == 'group.announcement_changed' || event.isAccessChanged)) {
+      if (event.type == 'group.announcement_changed' &&
+          event.action == 'publish') {
+        widget.chat.dismissedGroupAnnouncements.remove(_scopeId);
+      }
+      if (event.isAccessChanged ||
+          event.action == 'delete' &&
+              event.announcementId == _latestAnnouncement?.id) {
+        setState(() => _latestAnnouncement = null);
+      }
+      unawaited(_loadLatestAnnouncement());
+    }
+    if (event.type == 'message.recalled' || event.isRecallAttempt) {
+      if (event.eventId < (_recallVersion[event.messageId] ?? 0)) return;
+      _recallVersion[event.messageId] = event.eventId;
+      unawaited(_refreshRecall(event));
+    }
+  }
+
+  Future<void> _loadLatestAnnouncement() async {
+    final group = widget.group;
+    if (group == null || _revoked || !widget.chat.api.application) return;
+    final turn = ++_announcementLoadId;
+    try {
+      final value = await latestGroupAnnouncement(
+        widget.chat,
+        group.conversation,
+      );
+      if (!mounted || _revoked || turn != _announcementLoadId) return;
+      setState(() => _latestAnnouncement = value);
+    } on AuthFailure catch (failure) {
+      if (mounted && turn == _announcementLoadId && failure.deniesAccess) {
+        setState(() => _latestAnnouncement = null);
+      }
+    }
+  }
+
+  Future<void> _openAnnouncements([String? id]) async {
+    final group = widget.group;
+    if (group == null || _revoked) return;
+    await _runCoveringRoute(
+      () => openGroupAnnouncements(
+        context,
+        chat: widget.chat,
+        conversation: group.conversation,
+        owner: _liveGroupProfile?.role == GroupRole.owner,
+        announcementId: id,
+      ),
+    );
+    if (mounted) unawaited(_loadLatestAnnouncement());
+  }
+
+  Widget _announcementStrip(GroupAnnouncement item) => Material(
+    color: AppColors.accentSoft,
+    child: SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => _openAnnouncements(item.id),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                child: Row(
+                  children: [
+                    const Icon(Icons.campaign_outlined, size: 18),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(child: GroupAnnouncementText(item.title)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 48),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _refreshRecall(ServerEvent event) async {
+    final identity = widget.chat.session.identity;
+    if (identity == null) return;
+    final epoch = _pageEpoch;
+    final id = event.messageId;
+    final failed = event.type == 'message.recall_failed';
+    if (!failed) {
+      final info =
+          _recallStamps[id]?.info ??
+          ChatRecallInfo(by: '', byName: '', at: event.occurredAt);
+      _applyRecallStamp(id, info, event.type == 'message.recall_pending');
+    }
+    final ids = <String>{id};
+    if (failed) {
+      for (final message in _messages) {
+        if (message.replyTo?.messageId == id) ids.add(message.id);
+      }
+    }
+    try {
+      final results = await Future.wait(
+        ids.map(
+          (id) =>
+              widget.chat.api.messageById(token: identity.token, messageId: id),
+        ),
+      );
+      if (!mounted ||
+          _pageEpoch != epoch ||
+          !widget.chat.session.isCurrent(identity) ||
+          _recallVersion[event.messageId] != event.eventId) {
+        return;
+      }
+      final loaded = {
+        for (final message in results.whereType<ChatMessage>())
+          message.id: message,
+      };
+      if (failed && loaded[id]?.isRecalled == false) {
+        _recallStamps.remove(id);
+        if (loaded[id]?.recallError != null) _showRecallFeedback('撤回失败');
+      } else if (loaded[id]?.recall case final ChatRecallInfo recall) {
+        _recallStamps[id] = (
+          info: recall,
+          pending: loaded[id]?.recallState == 'pending',
+        );
+      }
+      setState(() {
+        for (var i = 0; i < _messages.length; i++) {
+          final message = _messages[i];
+          final replacement = loaded[message.id];
+          if (replacement != null) {
+            _messages[i] = _withRecallProjection(replacement);
+          }
+        }
+      });
+    } on AuthFailure {
+      // Reconnect and explicit refresh continue to use the authoritative read.
+    }
   }
 
   void _onGroupProfileUpdated(GroupProfile profile) {
@@ -657,6 +955,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         oldWidget._peer?.conversation?.id ??
         oldWidget._peer!.account;
     final String newScope = _scopeId;
+    if (oldWidget.chat != widget.chat) {
+      unawaited(_chatChanges?.cancel());
+      _chatChanges = widget.chat.chatChanges.listen(_onChatChange);
+    }
     if (oldScope != newScope ||
         oldWidget.alerts != widget.alerts ||
         oldWidget.shared != widget.shared) {
@@ -708,6 +1010,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // this page. A real navigation creates a new state; this guard also
       // covers a parent that reuses the widget with another target.
       _pageEpoch += 1;
+      _announcementLoadId++;
+      _latestAnnouncement = null;
+      _recallStamps.clear();
+      _recallEvents.clear();
+      _recallVersion.clear();
+      _reedit.clear();
+      _reeditExpiry?.cancel();
       _revoked = false;
       _sendCapability = null;
       _sendCapabilityGeneration += 1;
@@ -757,6 +1066,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _suppressViewportAlerts = false;
       if (_isGroup) {
         _attachGroupAccess();
+        unawaited(_loadRecallRole());
+        unawaited(_loadLatestAnnouncement());
         unawaited(_loadGroupAvatar());
       }
       _syncConversationAlerts();
@@ -809,6 +1120,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _clearAlertViewport();
     _viewportAlertTimer?.cancel();
+    _reeditExpiry?.cancel();
+    unawaited(_chatChanges?.cancel());
     _quoteSuppressTimer?.cancel();
     unawaited(_groupUpdatesSub?.cancel());
     _groupUpdatesSub = null;
@@ -1082,6 +1395,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_isGroup) {
       unawaited(_refreshGroupCounts(showLoading: true));
       unawaited(_refreshMentionRoster());
+      unawaited(_loadLatestAnnouncement());
     }
     unawaited(
       _loadInitial(refreshGroupCounts: false, keepReadingPosition: true),
@@ -1752,7 +2066,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     };
     final bool hadMentions = _mentionedAccounts.isNotEmpty;
     final Set<String> newMentionAccounts = <String>{};
-    for (final ChatMessage message in incoming) {
+    for (final ChatMessage item in incoming) {
+      final message = _withRecallProjection(item);
       byIdentity.putIfAbsent(message.identity, () => message);
       if (_isGroup) {
         for (final MessagePart part in message.parts) {
@@ -3149,6 +3464,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       SendCapability(canSend: false, :final message) => message,
       _ => null,
     };
+    final announcement = _latestAnnouncement;
+    final showAnnouncement =
+        announcement != null &&
+        !_revoked &&
+        widget.chat.dismissedGroupAnnouncements[_scopeId] != announcement.id;
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -3169,6 +3489,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             : '查看 $_displayName 的资料',
         onAvatarTap: _openHeaderProfile,
         onRefresh: _revoked ? null : _refreshFromHeader,
+        onAnnouncements: _isGroup && !_revoked && widget.chat.api.application
+            ? _openAnnouncements
+            : null,
         groupNumber: widget.group?.groupNumber,
         groupCounts: _groupCounts,
         groupCountsLoading: _groupCountsLoading,
@@ -3179,126 +3502,150 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       body: Padding(
         key: ChatPage.keyboardBodyKey,
         padding: EdgeInsets.only(bottom: keyboardInset),
-        child: Column(
-          children: <Widget>[
-            if (_isGroup && readOnlyMessage != null)
-              Semantics(
-                key: ChatPage.sendDisabledReasonKey,
-                liveRegion: true,
-                child: Container(
-                  decoration: const BoxDecoration(
-                    color: AppColors.warningSurface,
-                    border: Border(
-                      bottom: BorderSide(color: AppColors.warningBorder),
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const Icon(
-                        Icons.lock_outline_rounded,
-                        size: 16,
-                        color: AppColors.warning,
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          readOnlyMessage,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: AppColors.warning),
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                if (showAnnouncement) _announcementStrip(announcement),
+                if (_isGroup && readOnlyMessage != null)
+                  Semantics(
+                    key: ChatPage.sendDisabledReasonKey,
+                    liveRegion: true,
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        color: AppColors.warningSurface,
+                        border: Border(
+                          bottom: BorderSide(color: AppColors.warningBorder),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints box) {
-                  final bool compactJump =
-                      MediaQuery.sizeOf(context).width < 600;
-                  final double jumpTop = (box.maxHeight * 0.30).clamp(
-                    12.0,
-                    math.max(12.0, box.maxHeight - 56.0),
-                  );
-                  return Stack(
-                    children: <Widget>[
-                      Positioned.fill(
-                        child: KeyedSubtree(
-                          key: _listViewportKey,
-                          child: _buildBody(),
-                        ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
                       ),
-                      if (latestAlert != null && alertJumpCount > 0)
-                        Positioned(
-                          right: compactJump ? 12 : 18,
-                          top: jumpTop,
-                          child: FloatingAlertJumpButton(
-                            latestAlert: latestAlert,
-                            unreadMessageCount: alertJumpCount,
-                            compact: compactJump,
-                            loading: _jumpingToMessage,
-                            onTap: _jumpToNextAlert,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            size: 16,
+                            color: AppColors.warning,
                           ),
-                        ),
-                      if (_unseenNew > 0)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: AppSpacing.sm,
-                          child: Center(
-                            child: _NewMessagesPill(
-                              count: _unseenNew,
-                              onTap: _goToLatest,
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              readOnlyMessage,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: AppColors.warning),
                             ),
                           ),
-                        ),
-                    ],
-                  );
-                },
-              ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints box) {
+                      final bool compactJump =
+                          MediaQuery.sizeOf(context).width < 600;
+                      final double jumpTop = (box.maxHeight * 0.30).clamp(
+                        12.0,
+                        math.max(12.0, box.maxHeight - 56.0),
+                      );
+                      return Stack(
+                        children: <Widget>[
+                          Positioned.fill(
+                            child: KeyedSubtree(
+                              key: _listViewportKey,
+                              child: _buildBody(),
+                            ),
+                          ),
+                          if (latestAlert != null && alertJumpCount > 0)
+                            Positioned(
+                              right: compactJump ? 12 : 18,
+                              top: jumpTop,
+                              child: FloatingAlertJumpButton(
+                                latestAlert: latestAlert,
+                                unreadMessageCount: alertJumpCount,
+                                compact: compactJump,
+                                loading: _jumpingToMessage,
+                                onTap: _jumpToNextAlert,
+                              ),
+                            ),
+                          if (_unseenNew > 0)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: AppSpacing.sm,
+                              child: Center(
+                                child: _NewMessagesPill(
+                                  count: _unseenNew,
+                                  onTap: _goToLatest,
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                if (!_isGroup && readOnlyMessage != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: ChatSystemEntry(
+                      key: ChatPage.sendDisabledReasonKey,
+                      text: readOnlyMessage,
+                    ),
+                  ),
+                ChatComposer(
+                  key: ValueKey<String>('chat-composer-$_scopeId'),
+                  chat: widget.chat,
+                  peerAccount: widget._peer?.account ?? '',
+                  conversation: _conversation,
+                  shared: widget.shared,
+                  groups: widget.groups,
+                  profile: widget.profile,
+                  draftKey: _scopeId,
+                  conversationName: _displayName,
+                  latestMessage: () => _messages.lastOrNull,
+                  coverTranscript: _runCoveringRoute<void>,
+                  enabled: _canSend,
+                  onSendFailure: _onSendFailure,
+                  selfUserId: _selfUserId,
+                  clipboard: widget.clipboard,
+                  coverExtractor: widget.coverExtractor,
+                  controller: _composerController,
+                  onSent: _onSent,
+                  onSentOperations: _onSentOperations,
+                  onPendingChanged: _onPendingChanged,
+                  onReplyTargetChanged: (ReplyQuote? target) {
+                    if (mounted) {
+                      setState(() {
+                        _composingReplyTargetId = target?.messageId;
+                      });
+                    }
+                  },
+                ),
+              ],
             ),
-            if (!_isGroup && readOnlyMessage != null)
-              Semantics(
-                liveRegion: true,
-                child: ChatSystemEntry(
-                  key: ChatPage.sendDisabledReasonKey,
-                  text: readOnlyMessage,
+            if (showAnnouncement)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: SizedBox.square(
+                  dimension: 48,
+                  child: IconButton(
+                    tooltip: '收起群公告',
+                    onPressed: () => setState(() {
+                      widget.chat.dismissedGroupAnnouncements[_scopeId] =
+                          announcement.id;
+                    }),
+                    icon: const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ),
                 ),
               ),
-            ChatComposer(
-              key: ValueKey<String>('chat-composer-$_scopeId'),
-              chat: widget.chat,
-              peerAccount: widget._peer?.account ?? '',
-              conversation: _conversation,
-              shared: widget.shared,
-              groups: widget.groups,
-              profile: widget.profile,
-              draftKey: _scopeId,
-              conversationName: _displayName,
-              latestMessage: () => _messages.lastOrNull,
-              coverTranscript: _runCoveringRoute<void>,
-              enabled: _canSend,
-              onSendFailure: _onSendFailure,
-              selfUserId: _selfUserId,
-              clipboard: widget.clipboard,
-              coverExtractor: widget.coverExtractor,
-              controller: _composerController,
-              onSent: _onSent,
-              onSentOperations: _onSentOperations,
-              onPendingChanged: _onPendingChanged,
-              onReplyTargetChanged: (ReplyQuote? target) {
-                if (mounted) {
-                  setState(() {
-                    _composingReplyTargetId = target?.messageId;
-                  });
-                }
-              },
-            ),
           ],
         ),
       ),
@@ -3469,6 +3816,46 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             );
             continue;
           }
+          if (message.isRecalled) {
+            final info = message.recall!;
+            final reedit = _reedit[message.id];
+            final sender = message.senderUsername ?? _displayName;
+            final actorIsSender = info.by == message.senderId;
+            final actorIsSelf = info.by == _selfUserId;
+            final label = message.recallState == 'pending'
+                ? '撤回待确认'
+                : info.byName.isEmpty
+                ? '消息已撤回'
+                : actorIsSender && actorIsSelf
+                ? '你撤回了一条消息'
+                : actorIsSender
+                ? '$sender 刚才撤回了一条消息'
+                : '$sender 的消息被 ${info.byName} 撤回了';
+            timeline.add(
+              _readingColumn(
+                key: _messageColumnKey(rowId),
+                child: KeyedSubtree(
+                  key: _rowKeyFor(message.identity),
+                  child: ChatRecallEntry(
+                    label: label,
+                    deadline: reedit?.deadline,
+                    onReedit: reedit == null
+                        ? null
+                        : () {
+                            if (!_canSend ||
+                                !DateTime.now().isBefore(reedit.deadline)) {
+                              return;
+                            }
+                            _composerController.reedit(reedit.text);
+                            setState(() => _reedit.remove(message.id));
+                            _scheduleReeditExpiry();
+                          },
+                  ),
+                ),
+              ),
+            );
+            continue;
+          }
           final bool committed = entry.pending == null;
           final bool runStart = index == 0 || !sameRun(index - 1, index);
           final bool runEnd =
@@ -3542,6 +3929,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ? () => _composerController.retryFailed(entry.operationId!)
                 : null,
             onReply: committed && _canSend ? () => _enterReply(message) : null,
+            onRecall: committed ? () => unawaited(_recall(message)) : null,
+            canRecall: committed ? () => _canRecall(message) : null,
             onTapQuote: committed ? _jumpToQuotedOriginal : null,
             highlightKind: committed && highlighted ? _highlightedKind : null,
             composingReplyTarget:

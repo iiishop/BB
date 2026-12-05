@@ -81,6 +81,7 @@ class SpaceDraftBuffer {
     required this.text,
     required this.imageIds,
     this.serverText,
+    this.visibility,
     this.serverImageIds = const <String>[],
     this.dirty = false,
     this.images = const <SpaceImage>[],
@@ -90,6 +91,7 @@ class SpaceDraftBuffer {
   final String text;
   final List<String> imageIds;
   final String? serverText;
+  final String? visibility;
   final List<String> serverImageIds;
   final bool dirty;
   final List<SpaceImage> images;
@@ -99,6 +101,7 @@ class SpaceDraftBuffer {
     text: text,
     imageIds: List<String>.of(imageIds),
     serverText: serverText,
+    visibility: visibility,
     serverImageIds: List<String>.of(serverImageIds),
     dirty: dirty,
     images: List<SpaceImage>.of(images),

@@ -208,6 +208,8 @@ class ChatQueryService {
     required String messageId,
     int beforeLimit = 10,
     int afterLimit = 10,
+    ConversationRef? conversation,
+    ChatApiClient? projection,
   }) async {
     final AuthIdentity captured = _requireLogin();
     if (!_messageIdPattern.hasMatch(messageId)) {
@@ -219,21 +221,33 @@ class ChatQueryService {
     if (afterLimit < 0 || afterLimit > 49) {
       throw _validation('after_limit');
     }
-    final MessageContextRecord? record = await api.messageContext(
-      token: captured.token,
-      messageId: messageId,
-      beforeLimit: beforeLimit,
-      afterLimit: afterLimit,
-    );
+    final MessageContextRecord? record = projection == null
+        ? await api.messageContext(
+            token: captured.token,
+            messageId: messageId,
+            beforeLimit: beforeLimit,
+            afterLimit: afterLimit,
+          )
+        : await projection.scopedMessageContext(
+            token: captured.token,
+            messageId: messageId,
+            beforeLimit: beforeLimit,
+            afterLimit: afterLimit,
+            conversation: conversation,
+          );
     _ensureCurrent(captured);
     if (record == null) {
       return null;
     }
-    await ledger.observeMessageAssociations(
-      captured.account,
-      record.items,
-      peerAccount: record.peerAccount,
-    );
+    final address = record.conversation;
+    if (address == null ||
+        !opaqueDirectConversationIdPattern.hasMatch(address.id)) {
+      await ledger.observeMessageAssociations(
+        captured.account,
+        record.items,
+        peerAccount: address?.isGroup == true ? null : record.peerAccount,
+      );
+    }
     _ensureCurrent(captured);
     return ContextResult(
       items: record.items,

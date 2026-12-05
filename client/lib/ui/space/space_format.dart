@@ -123,6 +123,7 @@ String draftPreview(SpaceDraft draft) {
 /// The reference card is one level deep by contract; this label states whether
 /// the direct source can still be opened.
 String referenceStateLabel(SpaceReference reference) {
+  if (reference.visibilityRestricted) return '原帖收紧了可见范围';
   if (reference.deleted) {
     return '原说说已被删除';
   }

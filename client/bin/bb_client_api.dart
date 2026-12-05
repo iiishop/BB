@@ -65,6 +65,7 @@ Future<void> main(List<String> args) async {
   );
   final chat = ChatService(
     api: ChatApiClient(baseUri: baseUri),
+    applicationApi: ChatApiClient(baseUri: baseUri, application: true),
     session: session,
     ledger: await caches.openLedger(
       claimLegacy: saved == null || saved == baseUri,

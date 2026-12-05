@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -613,7 +611,7 @@ void main() {
   );
 
   testWidgets(
-    'mobile phone long-press action sheet & left-swipe threshold work on own and peer messages without narrow overflow',
+    'mobile long press anchors the menu to the bubble and preserves left swipe',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(360, 760);
       tester.view.devicePixelRatio = 1;
@@ -644,7 +642,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Long-press peer message -> compact bottom sheet with 回复, 复制整条, 取消.
+      // Long press uses the same anchored menu as a pointer.
       final Finder peerBubble = find.byKey(
         const ValueKey<String>('chat-bubble-m-1@1'),
       );
@@ -655,39 +653,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
       expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
-      expect(find.byKey(MessageBubble.sheetCancelKey), findsOneWidget);
-
-      final Finder backdrop = find.byType(BackdropFilter);
-      expect(backdrop, findsOneWidget);
-      final BackdropFilter filter = tester.widget<BackdropFilter>(backdrop);
-      expect(filter.enabled, isTrue);
-      expect(filter.filter, ImageFilter.blur(sigmaX: 7, sigmaY: 7));
-      final AnimatedModalBarrier barrier = tester.widget<AnimatedModalBarrier>(
-        find.descendant(
-          of: backdrop,
-          matching: find.byType(AnimatedModalBarrier),
-        ),
-      );
-      expect(barrier.color.value, AppColors.ink.withValues(alpha: 0.26));
+      final bubble = tester.getRect(peerBubble);
+      final actions = tester.getRect(find.byKey(MessageBubble.replyActionKey));
       expect(
-        find.descendant(
-          of: backdrop,
-          matching: find.byKey(MessageBubble.replyActionKey),
-        ),
-        findsNothing,
+        actions.bottom <= bubble.top || actions.top >= bubble.bottom,
+        isTrue,
       );
-
-      await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
+      expect(find.byType(BackdropFilter), findsNothing);
+      await tester.tapAt(const Offset(12, 12));
       await tester.pumpAndSettle();
-      expect(backdrop, findsNothing);
+      expect(find.byKey(MessageBubble.replyActionKey), findsNothing);
       expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
 
       await tester.longPress(peerBubble);
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(100, 100));
       await tester.pumpAndSettle();
-      expect(backdrop, findsNothing);
-      expect(find.byKey(MessageBubble.sheetCancelKey), findsNothing);
+      expect(find.byKey(MessageBubble.copyActionKey), findsNothing);
 
       // Left-swipe -30px on own message -> springs back without entering reply.
       await tester.timedDrag(

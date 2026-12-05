@@ -8,6 +8,7 @@ import '../models/mention_models.dart';
 import '../models/profile_models.dart';
 import '../models/reply_models.dart';
 import 'auth_session.dart';
+import 'chat_api_client.dart';
 import 'chat_query.dart';
 import 'chat_delivery_remote.dart';
 import 'chat_service.dart';
@@ -95,6 +96,7 @@ class ChatV2Router {
     '/v2/chat/get_context': <String>{
       'expected_identity',
       'message_id',
+      'conversation',
       'before_limit',
       'after_limit',
     },
@@ -201,6 +203,8 @@ class ChatV2Router {
     'forbidden': 403,
     'action_unavailable': 409,
     'group_unavailable': 409,
+    'message_already_recalled': 409,
+    'recall_window_elapsed': 409,
     'storage_unavailable': 503,
     'upstream_unavailable': 502,
     'upstream_timeout': 504,
@@ -221,6 +225,8 @@ class ChatV2Router {
     'forbidden': '当前角色无权执行该操作',
     'action_unavailable': '该通知操作已不可用',
     'group_unavailable': '该群已不可用',
+    'message_already_recalled': '消息已撤回',
+    'recall_window_elapsed': '已超过撤回时限',
     'storage_unavailable': '客户端存储不可用',
     'upstream_unavailable': '上游结果不确定，请先对账',
     'upstream_timeout': '上游超时，结果不确定',
@@ -589,9 +595,14 @@ class ChatV2Router {
         return _queryReply(expected, service, context.identity, context.binding, (
           Set<String> created,
         ) async {
-          final ChatMessage? message = await service.query.messageById(
-            args.values['message_id'] as String,
+          final messageId = args.values['message_id'] as String;
+          final projected = service.applicationApi;
+          final anchor = projected == null ? null : await service.query.getContext(
+            messageId: messageId, beforeLimit: 0, afterLimit: 0, projection: projected,
           );
+          final ChatMessage? message = projected == null
+            ? await service.query.messageById(messageId)
+            : anchor?.items.singleOrNull;
           if (message == null) {
             throw _V2Error(404, 'not_found', _messageByCode['not_found']!);
           }
@@ -600,7 +611,8 @@ class ChatV2Router {
           final QueryVisibleMessage visible = await service.visibleMessageForQuery(
             captured: context.identity,
             binding: context.binding,
-            peerAccount: group == null ? _peerOf(message, context.identity.account) :
+            peerAccount: group == null ? message.conversation?.id ??
+                _peerOf(message, context.identity.account) :
                 ChatService.groupConsumptionKey(group.conversation.id, group.membershipRevision),
             message: message,
             createdReceiptIds: created,
@@ -620,6 +632,8 @@ class ChatV2Router {
             messageId: args.values['message_id'] as String,
             beforeLimit: (args.values['before_limit'] as int?) ?? 10,
             afterLimit: (args.values['after_limit'] as int?) ?? 10,
+            conversation: args.values['conversation'] as ConversationRef?,
+            projection: service.applicationApi,
           );
           if (contextResult == null) {
             throw _V2Error(404, 'not_found', _messageByCode['not_found']!);
@@ -628,7 +642,8 @@ class ChatV2Router {
           final Set<String> missing = <String>{};
           final group = contextResult.conversation?.isGroup == true ? await service.requireGroup(
             context.identity, contextResult.conversation!.id) : null;
-          final peer = group == null ? contextResult.peerAccount :
+          final scope = contextResult.conversation;
+          final peer = group == null ? scope?.id ?? contextResult.peerAccount :
               ChatService.groupConsumptionKey(group.conversation.id, group.membershipRevision);
           for (final ChatMessage message in contextResult.items) {
             final QueryVisibleMessage visible =
@@ -645,8 +660,9 @@ class ChatV2Router {
           }
           await service.requireSameGroupMembership(context.identity, group);
           return <String, dynamic>{
-            if (group == null) 'peer_account': contextResult.peerAccount
-            else 'conversation': group.conversation.toJson(),
+            if (scope != null) 'conversation': scope.toJson(),
+            if (group == null && contextResult.peerAccount.isNotEmpty)
+              'peer_account': contextResult.peerAccount,
             'anchor_message_id': contextResult.anchorMessageId,
             'range': <String, dynamic>{
               'start_position': contextResult.startPosition,
@@ -709,7 +725,13 @@ class ChatV2Router {
               createdReceiptIds: created,
             );
           }
-          final HistoryPage history = await service.query.readHistory(
+          final projected = opaqueDirectConversationIdPattern.hasMatch(peer);
+          final HistoryPage history = projected
+            ? await service.projectedHistory(context.identity, peer,
+              afterPosition: args.values['after_position'] as int?,
+              beforePosition: args.values['before_position'] as int?,
+              limit: args.values['limit'] as int? ?? 50,
+            ) : await service.query.readHistory(
             peerAccount: peer,
             afterPosition: args.values['after_position'] as int?,
             beforePosition: args.values['before_position'] as int?,
@@ -718,8 +740,14 @@ class ChatV2Router {
           final List<Map<String, dynamic>> items = <Map<String, dynamic>>[];
           final displayed = args.values['unread_only'] == true
               ? await service.ledger.displayedMessageIds(expected.account) : null;
+          final viewerId = projected && displayed != null
+            ? await service.applicationApi!.applicationUserId(token: context.identity.token) : null;
           for (final ChatMessage message in history.items) {
-            if (displayed != null && (message.targetAccount != expected.account || displayed.contains(message.id))) continue;
+            if (displayed != null && (message.isRecalled ||
+                message.isMine(expected.account, selfUserId: viewerId) ||
+                displayed.contains(message.id))) {
+              continue;
+            }
             final QueryVisibleMessage visible =
                 await service.visibleMessageForQuery(
                   captured: context.identity,
@@ -837,9 +865,12 @@ class ChatV2Router {
           discover: args.values['discover'] as bool,
         );
         return _reply(expected, <String, dynamic>{
-          'peer_account': peer != null && !isGroupId(peer) ? peer : null,
+          'peer_account': peer != null && !isGroupId(peer) &&
+              !opaqueDirectConversationIdPattern.hasMatch(peer) ? peer : null,
           'conversation': peer == null ? null :
-              isGroupId(peer) ? groupRef(peer) : directConversation(expected.account, peer),
+              peer.startsWith('dm:') || isGroupId(peer)
+                ? ConversationRef.parseId(peer).toJson()
+                : directConversation(expected.account, peer),
           'discover': args.values['discover'],
         });
       case '/v2/events/read':
@@ -1016,6 +1047,10 @@ class ChatV2Router {
           'message_id',
           RegExp(r'^[A-Za-z0-9_-]{1,200}$'),
         );
+        if (request.raw['conversation'] != null) {
+          final ref = request.object('conversation', {'type', 'id'});
+          args.values['conversation'] = ConversationRef.fromJson({'type': 'direct', ...ref});
+        }
         args.values['before_limit'] = request.optionalInteger(
           'before_limit',
           0,
@@ -1082,7 +1117,7 @@ class ChatV2Router {
         args.attachment = _attachment(request);
       case '/v2/chat/read_messages':
         args.values['unread_only'] = request.boolean('unread_only', false);
-        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account');
+        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account', allowProjected: true);
         final int? after = request.nullableInteger(
           'after_position',
           0,
@@ -1100,7 +1135,7 @@ class ChatV2Router {
         args.values['before_position'] = before;
         args.values['limit'] = request.optionalInteger('limit', 1, 100);
       case '/v2/chat/wait_messages':
-        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account');
+        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account', allowProjected: true);
         args.values['seen_position'] = request.integer(
           'seen_position',
           0,
@@ -1108,14 +1143,14 @@ class ChatV2Router {
         );
         args.values['timeout'] = request.timeout();
       case '/v2/chat/ack_messages':
-        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account');
+        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account', allowProjected: true);
         args.values['through_position'] = request.integer(
           'through_position',
           0,
           maxBindingRevision,
         );
       case '/v2/chat/consumption':
-        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account');
+        args.values['account'] = _chatTarget(request, args.expectedIdentity!.account, 'account', allowProjected: true);
       case '/v2/chat/confirm_presentation':
         args.values['attempt_id'] = request.opaque('attempt_id');
         args.values['request_digest'] = request.pattern(
@@ -1156,7 +1191,7 @@ class ChatV2Router {
           throw _validation('conversation');
         }
         final target = discover ? null :
-            _chatTarget(request, args.expectedIdentity!.account, 'peer_account');
+            _chatTarget(request, args.expectedIdentity!.account, 'peer_account', allowProjected: true);
         if (target == args.expectedIdentity!.account) throw _validation('peer_account');
         args.values['peer_account'] = target;
         args.values['discover'] = discover;
@@ -1335,15 +1370,15 @@ class ChatV2Router {
     }
   }
 
-  String _chatTarget(_Request request, String self, String legacy) {
+  String _chatTarget(_Request request, String self, String legacy, {bool allowProjected = false}) {
     final account = request.raw[legacy];
     final conversation = request.raw['conversation'];
     if ((account == null) == (conversation == null)) throw _validation('conversation');
     if (account != null) return request.account(legacy);
-    return _conversationTarget(request, self);
+    return _conversationTarget(request, self, allowProjected: allowProjected);
   }
 
-  String _conversationTarget(_Request request, String self) {
+  String _conversationTarget(_Request request, String self, {bool allowProjected = false}) {
     final ref = request.object('conversation', {'type', 'id'});
     final id = ref['id'];
     if (id is! String) throw _validation('conversation');
@@ -1351,6 +1386,7 @@ class ChatV2Router {
     final type = ref.containsKey('type') ? ref['type'] : 'direct';
     if (type != parsed.type.wire) throw _validation('conversation');
     if (parsed.isGroup) return parsed.id;
+    if (allowProjected && opaqueDirectConversationIdPattern.hasMatch(parsed.id)) return parsed.id;
     if (!parsed.containsDirectAccount(self)) throw _validation('conversation');
     return parsed.id.split(':').skip(1).firstWhere((member) => member != self);
   }
@@ -1441,6 +1477,24 @@ class ChatV2Router {
       'origin_identity': origin.toJson(),
     };
     switch (event.type) {
+      case LocalEventType.messageRecalled:
+      case LocalEventType.messageRecallPending:
+      case LocalEventType.messageRecallFailed:
+        return {
+          ...base,
+          'type': event.type.wire,
+          'conversation': event.conversation!.toJson(),
+          'message_id': event.messageId!,
+          'error_code': ?event.errorCode,
+        };
+      case LocalEventType.announcementChanged:
+        return {
+          ...base,
+          'type': event.type.wire,
+          'conversation': event.conversation!.toJson(),
+          'announcement_id': event.announcementId!,
+          'action': event.action!,
+        };
       case LocalEventType.conversationAccessChanged:
         return {
           ...base,

@@ -16,6 +16,26 @@ const AuthFailure spaceNotFound = AuthFailure(
 /// Scriptable Space gateway. Every response it returns is contract-valid; the
 /// fake only replaces the network, never the DTO shape.
 class FakeSpaceGateway implements SpaceGateway {
+  @override
+  Future<SpaceOperation> updatePostVisibility(
+    SpacePost post,
+    String visibility, {
+    required String operationId,
+  }) async {
+    _record('update_post_visibility');
+    posts[post.postId] = SpacePost.fromJson({
+      ...post.toJson(),
+      'visibility': visibility,
+      'version': post.version + 1,
+    });
+    return spaceOperation(
+      operationId: operationId,
+      action: 'update_post_visibility',
+      resourceId: post.postId,
+      resourceVersion: post.version + 1,
+    );
+  }
+
   FakeSpaceGateway({
     this.account = spaceSelfAccount,
     this.uri = 'http://space.test',
@@ -397,6 +417,7 @@ class FakeSpaceGateway implements SpaceGateway {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   }) async {
     updateOperationIds.add(operationId);
@@ -417,6 +438,7 @@ class FakeSpaceGateway implements SpaceGateway {
       draftId: draftId,
       version: draft.version + 1,
       text: text,
+      visibility: visibility ?? draft.visibility,
       referenceId: referenceId,
       images: images,
     );
@@ -465,6 +487,7 @@ class FakeSpaceGateway implements SpaceGateway {
       draftId: draftId,
       version: draft.version + 1,
       text: draft.text,
+      visibility: draft.visibility,
       referenceId: draft.referenceId,
       images: <SpaceImage>[...draft.images, image],
     );
