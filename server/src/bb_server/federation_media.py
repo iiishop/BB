@@ -227,11 +227,15 @@ def staged_chunk(db, body, visible_after):
 
 def media_ids(presentation):
     if presentation:
-        for part in presentation.segments:
-            if part.type == "media":
-                yield part.media.media_id
-                if part.media.cover_media_id:
-                    yield part.media.cover_media_id
+        yield from segment_media_ids(presentation.segments)
+
+
+def segment_media_ids(segments):
+    for part in segments or ():
+        if part.type == "media":
+            yield part.media.media_id
+            if part.media.cover_media_id:
+                yield part.media.cover_media_id
 
 
 def chunk_from_upload(row, offset):

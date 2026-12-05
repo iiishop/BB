@@ -20,6 +20,7 @@ from .chat_app_ids import group_address, user_id
 from .chat_media_gc import collect_committed
 from .federation_direct_chat import conversation_id
 from .federation_group_chat import _grant, _remote_owner, _require_grant
+from .federation_media import segment_media_ids
 from .federation_tombstones import require_local_user, require_remote_user
 from .storage import connection
 
@@ -162,6 +163,18 @@ def redact_group_home(db, local, gid, item, info, original, deadline):
         (redacted.model_dump_json(), gid, item.id),
     )
     db.execute("DELETE FROM chat_app_peer_uploads WHERE message_id=?", (item.id,))
+    if item.author and item.author.instance_id == local:
+        native_ids = [
+            media_id
+            for media_id in segment_media_ids(item.segments)
+            if db.execute(
+                """SELECT 1 FROM media m JOIN users u ON u.account=m.owner
+                   WHERE m.id=? AND m.group_id=? AND u.federation_id=?""",
+                (media_id, gid, item.author.user_id),
+            ).fetchone()
+        ]
+        if native_ids:
+            recall.retire_media(db, native_ids)
     db.execute(
         "DELETE FROM chat_app_alerts WHERE conversation_id=? AND message_id=?",
         (gid, item.id),
@@ -339,10 +352,36 @@ def apply_group_change(db, viewer, group, change, *, original=None):
            WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)""",
         scope,
     ).fetchone()
-    if original is None and row and info.recalled_by == user_id(viewer):
-        candidate = FederatedGroupMessage.model_validate_json(row["payload"])
-        if not candidate.recall:
-            original = row["payload"]
+    item = FederatedGroupMessage.model_validate_json(row["payload"]) if row else None
+    if item and item.id != mid:
+        recall.fail(409, "conflict")
+    source = (
+        row
+        if item and not item.recall
+        else db.execute(
+            """SELECT result AS payload FROM federation_outbox WHERE kind='group'
+           AND (viewer_id,target_instance,target_id)=(?,?,?) AND json_extract(result,'$.id')=?""",
+            (*scope[:3], mid),
+        ).fetchone()
+    )
+    if (
+        source
+        and (
+            copy := FederatedGroupMessage.model_validate_json(source["payload"])
+        ).recall
+        is None
+    ):
+        if original is None and info.recalled_by == user_id(viewer):
+            original = source["payload"]
+        if copy.author == viewer:
+            db.executemany(
+                """DELETE FROM chat_app_uploads WHERE
+                   (viewer_id,group_instance,group_id,id)=(?,?,?,?)""",
+                (
+                    (*scope[:3], media_id)
+                    for media_id in segment_media_ids(copy.segments)
+                ),
+            )
     recall.audit(db, cid, {"id": mid, "position": position}, info, original=original)
     redact_group_outbox(
         db,
@@ -352,21 +391,8 @@ def apply_group_change(db, viewer, group, change, *, original=None):
         viewer_id=viewer.user_id,
         target_instance=group.instance_id,
     )
-    if row:
-        item = FederatedGroupMessage.model_validate_json(row["payload"])
-        if item.id != mid:
-            recall.fail(409, "conflict")
+    if item:
         if not item.recall:
-            if item.author == viewer:
-                db.executemany(
-                    """DELETE FROM chat_app_uploads WHERE
-                       (viewer_id,group_instance,group_id,id)=(?,?,?,?)""",
-                    (
-                        (*scope[:3], p.media.media_id)
-                        for p in item.segments or ()
-                        if p.type == "media"
-                    ),
-                )
             db.execute(
                 """UPDATE federation_group_cache SET payload=?
                    WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)""",

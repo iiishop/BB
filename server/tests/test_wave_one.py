@@ -229,6 +229,25 @@ def test_group_recall_syncs_old_positions_and_erases_recipient_media(tmp_path):
             )
         assert _chat(ap, ah, f"/messages/{reply['id']}")["reply_to"]["recalled"] is True
 
+        # A native upload can still back a home-authored federated reply.
+        staged = _upload(bp, bh, home, png("blue"), "adapted.png", "image/png")
+        source_id = staged["media_id"]
+        adapted = _send(
+            bp,
+            bh,
+            home,
+            "adapted-home-reply",
+            reply_to_message_id=reply["id"],
+            content=[{"type": "image", "media_id": source_id}],
+        )
+        projected = PREFIX + "/media/" + adapted["content"][0]["media_id"]
+        assert bp.get(projected, headers=bh).content == png("blue")
+        assert (b.root / "media" / source_id).is_file()
+        recall(bp, bh, home, adapted["id"])
+        assert bp.get(projected, headers=bh).status_code == 404
+        assert bp.get("/media/" + source_id, headers=bh).status_code == 404
+        assert not (b.root / "media" / source_id).exists()
+
 
 def test_federated_direct_recall_uses_ordering_clock_and_drains_to_receiver(tmp_path):
     with app_nodes(tmp_path) as (nodes, apis, admins, bindings, routes, _, _):
