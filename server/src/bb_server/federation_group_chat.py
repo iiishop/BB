@@ -758,6 +758,7 @@ class GroupChat:
                             position=item.position,
                             recall=item.recall,
                         ),
+                        generation=generation,
                     )
                 projected.append(item)
             for item in inserted:

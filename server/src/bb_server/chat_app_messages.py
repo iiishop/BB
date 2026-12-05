@@ -164,6 +164,11 @@ class AppMessages:
 
     def group_message(self, viewer, ref, item, quote=None):
         key = group_address(viewer.user.instance_id, ref)
+        generation = (
+            self.recovery._generation(ref.instance_id)
+            if ref.instance_id != viewer.user.instance_id
+            else None
+        )
         out = {
             "id": item.id,
             "position": item.position,
@@ -191,7 +196,9 @@ class AppMessages:
             sender_id=user_id(item.author) if item.author else None,
         )
         info, fields = (
-            recall_attempts.projected(self.path, viewer.account, key, item.id)
+            recall_attempts.projected(
+                self.path, viewer.account, key, item.id, generation
+            )
             if not item.recall
             else (item.recall, {})
         )
@@ -216,6 +223,7 @@ class AppMessages:
                 item.reply_to,
                 quote,
                 quote.author if quote else None,
+                generation,
             )
         return out
 
@@ -248,7 +256,9 @@ class AppMessages:
             "attachment": attachment,
         }
 
-    def _render_quote(self, viewer, conversation_id, id, quote, author):
+    def _render_quote(
+        self, viewer, conversation_id, id, quote, author, generation=None
+    ):
         account, username = (
             self.display_author(viewer, author) if author else (None, None)
         )
@@ -261,7 +271,7 @@ class AppMessages:
         recalled = quote is not None and quote.recall is not None
         if not recalled:
             info, _ = recall_attempts.projected(
-                self.path, viewer.account, conversation_id, id
+                self.path, viewer.account, conversation_id, id, generation
             )
             recalled = info is not None
         if recalled:

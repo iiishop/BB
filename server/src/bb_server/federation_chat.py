@@ -47,7 +47,7 @@ from fastapi import Depends, Response
 from . import chat_announcements, federation_recall
 from .chat import fail
 from .chat_app_ids import group_address
-from .chat_recall_attempts import SignedRecallDenial, hidden
+from .chat_recall_attempts import SignedRecallDenial, hidden, pair_generation
 from .federation_direct_chat import DirectChat, conversation_id
 from .federation_directory_store import DirectoryStore
 from .federation_group_chat import GroupChat
@@ -219,7 +219,15 @@ class FederationChat:
         local = self._local()
         viewer = self._viewer(local, account).user
         with connection(self.federation.database) as db:
-            if hidden(db, account, group_address(local, body.group), body.message_id):
+            if hidden(
+                db,
+                account,
+                group_address(local, body.group),
+                body.message_id,
+                pair_generation(self.federation.store, body.group.instance_id)
+                if local != body.group.instance_id
+                else None,
+            ):
                 fail(404, "not_found")
         request = PeerGroupMedia(**body.model_dump(), viewer=viewer)
         try:
@@ -515,10 +523,16 @@ def install(app, service, current_session, no_query):
                         result.message,
                     )
                 )
+            generation = None
             if isinstance(result, (GroupHistoryPage, FederatedGroupMessage)):
-                cid = group_address(service._local(), body.group)
+                local = service._local()
+                cid = group_address(local, body.group)
+                if body.group.instance_id != local:
+                    generation = pair_generation(
+                        service.federation.store, body.group.instance_id
+                    )
                 if isinstance(result, FederatedGroupMessage):
-                    return project(path, account, cid, result)
+                    return project(path, account, cid, result, generation)
             elif isinstance(result, DirectHistoryPage):
                 cid = "dm:" + result.conversation_id
             else:
@@ -526,7 +540,8 @@ def install(app, service, current_session, no_query):
             return result.model_copy(
                 update={
                     "items": [
-                        project(path, account, cid, item) for item in result.items
+                        project(path, account, cid, item, generation)
+                        for item in result.items
                     ]
                 }
             )

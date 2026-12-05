@@ -27,6 +27,7 @@ from test_federation_recovery import _until
 from test_space import png
 
 from bb_server.app import create_app
+from bb_server.chat_recall_attempts import hidden
 from bb_server.storage import connection
 
 
@@ -785,3 +786,203 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             assert not db.execute(
                 "SELECT 1 FROM chat_announcement_media WHERE media_id=?", (mid,)
             ).fetchone()
+
+
+@pytest.mark.parametrize("accept", [True, False], ids=["accepted", "rejected"])
+def test_origin_group_recall_covers_active_local_readers(tmp_path, accept):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, bindings, routes, _, _):
+        sender, reader, owner = (
+            _login(ap, ACCOUNT),
+            _login(ap, SECOND),
+            _login(bp, ACCOUNT),
+        )
+        _, frozen = register(ap, "Frozen reader")
+        _, home, remote = _joined(a, b, ap, bp, sender, owner)
+        for member in (reader, frozen):
+            _chat(ap, member, "/groups/apply", {"conversation": remote})
+            requests = _request(bp, owner, "/chat/notices/list", {"filter": "pending"})
+            application = next(
+                x for x in requests["items"] if x["type"] == "group_application"
+            )
+            _request(
+                bp,
+                owner,
+                "/chat/notices/execute_action",
+                {
+                    "notification_id": application["id"],
+                    "action_id": "approve",
+                },
+            )
+            _history(ap, member, remote)
+
+        upload = _upload(ap, sender, remote, png(), "origin.png", "image/png")
+        item = _send(
+            ap,
+            sender,
+            remote,
+            "origin-group",
+            content=[
+                {"type": "text", "text": "original group body"},
+                {"type": "image", "media_id": upload["media_id"]},
+            ],
+        )
+        mid = item["id"]
+        reply = _send(ap, sender, remote, "origin-quote", reply_to_message_id=mid)
+
+        def message(api, auth, conversation):
+            return next(
+                row
+                for row in _history(api, auth, conversation)["items"]
+                if row["id"] == mid
+            )
+
+        def quote(auth):
+            return _chat(ap, auth, f"/messages/{reply['id']}")["reply_to"]
+
+        def events(auth):
+            return [
+                row
+                for row in _request(ap, auth, "/events?include_groups=true")["items"]
+                if row.get("message_id") == mid
+            ]
+
+        saved = message(ap, reader, remote)
+        assert saved["content"] == item["content"]
+        assert message(ap, frozen, remote)["content"] == saved["content"]
+        owner_copy = message(bp, owner, home)
+        original_quote = quote(reader)
+        image = PREFIX + "/media/" + saved["content"][1]["media_id"]
+        for member in (reader, frozen):
+            assert ap.get(image, headers=member).content == png()
+
+        _chat(
+            bp,
+            owner,
+            "/groups/remove_member",
+            {
+                "conversation": home,
+                "user_id": _chat(ap, frozen, "/me")["user_id"],
+            },
+        )
+        _until(
+            lambda: _history(ap, frozen, remote),
+            lambda page: page["send_capability"]["reason"] == "not_member",
+        )
+        assert message(ap, frozen, remote)["content"] == saved["content"]
+        backup = dict(routes)
+        routes.clear()
+        try:
+            assert recall(ap, sender, remote, mid)["pending"]
+            with connection(a.database, write=True) as db:
+                (attempt,) = db.execute(
+                    "SELECT generation,target_instance,target_id,position FROM chat_recall_attempts WHERE message_id=?",
+                    (mid,),
+                ).fetchall()
+                generation = attempt["generation"]
+                assert hidden(db, SECOND, remote["id"], mid, generation)
+                assert not hidden(db, SECOND, remote["id"], mid, None)
+                assert not hidden(db, SECOND, remote["id"], mid, "repaired-generation")
+                for field, value in (
+                    ("visible_after", attempt["position"]),
+                    ("verified_generation", "old-generation"),
+                ):
+                    db.execute("SAVEPOINT grant_boundary")
+                    db.execute(
+                        f"""UPDATE federation_group_cache_grants SET {field}=?
+                            WHERE (group_instance,group_id)=(?,?)
+                            AND viewer_id=(SELECT federation_id FROM users WHERE account=?)""",
+                        (
+                            value,
+                            attempt["target_instance"],
+                            attempt["target_id"],
+                            SECOND,
+                        ),
+                    )
+                    assert not hidden(db, SECOND, remote["id"], mid, generation)
+                    db.execute("ROLLBACK TO grant_boundary")
+                    db.execute("RELEASE grant_boundary")
+            for member in (sender, reader):
+                observed = message(ap, member, remote)
+                assert (
+                    observed["status"] == "recalled"
+                    and observed["recall_state"] == "pending"
+                )
+                assert observed["content"] is None
+                assert (
+                    quote(member)["recalled"]
+                    and quote(member)["preview"] == "引用消息已撤回"
+                )
+                assert (
+                    ap.get(image + "?variant=thumb", headers=member).status_code == 404
+                )
+                assert ap.get(image + "/metadata", headers=member).status_code == 404
+                assert (
+                    sum(
+                        row["type"] == "message.recall_pending"
+                        for row in events(member)
+                    )
+                    == 1
+                )
+            assert message(bp, owner, home)["content"] == owner_copy["content"]
+            assert message(ap, frozen, remote)["content"] == saved["content"]
+            assert quote(frozen) == original_quote
+            assert ap.get(image, headers=frozen).content == png()
+
+            from test_federation_directory import _call
+
+            low_level = _call(
+                ap,
+                "/groups/cached-history",
+                {
+                    "group": {
+                        "instance_id": bindings[1]["identity"]["instance_id"],
+                        "group_id": home["id"],
+                    }
+                },
+                reader,
+            )
+            assert next(row for row in low_level["items"] if row["id"] == mid)["recall"]
+
+            if not accept:
+                with connection(b.database, write=True) as db:
+                    db.execute(
+                        "UPDATE federation_group_messages SET payload=json_set(payload,'$.created_at','2020-01-01T00:00:00Z') WHERE id=?",
+                        (mid,),
+                    )
+        finally:
+            routes.update(backup)
+
+        terminal = "message.recalled" if accept else "message.recall_failed"
+        for member in (sender, reader):
+            observed_events = _until(
+                lambda member=member: events(member),
+                lambda rows: any(row["type"] == terminal for row in rows),
+            )
+            assert sum(row["type"] == terminal for row in observed_events) == 1
+        if accept:
+            assert message(ap, reader, remote)["content"] is None
+            assert quote(reader)["recalled"]
+            assert ap.get(image, headers=reader).status_code == 404
+            with connection(a.database) as db:
+                assert not db.execute(
+                    "SELECT 1 FROM chat_app_group_media WHERE id=?",
+                    (image.rsplit("/", 1)[1],),
+                ).fetchone()
+        else:
+            assert message(ap, reader, remote) == {
+                **saved,
+                "created_at": "2020-01-01T00:00:00Z",
+            }
+            assert quote(reader) == original_quote
+            assert ap.get(image, headers=reader).content == png()
+            failed = message(ap, sender, remote)
+            assert (
+                failed["recall_state"] == "failed"
+                and failed["content"] == item["content"]
+            )
+        assert message(ap, frozen, remote)["content"] == saved["content"]
+        assert quote(frozen) == original_quote
+        assert ap.get(image, headers=frozen).content == png()
+        assert not any(
+            row["type"].startswith("message.recall") for row in events(frozen)
+        )

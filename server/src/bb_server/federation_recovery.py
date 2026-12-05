@@ -213,7 +213,11 @@ class Recovery:
             elif isinstance(item.result, FederatedGroupMessage):
                 cid = group_address(viewer.instance_id, item.target)
                 item.result = federation_recall.client_projection(
-                    self.path, account, cid, item.result
+                    self.path,
+                    account,
+                    cid,
+                    item.result,
+                    self._generation(item.target.instance_id),
                 )
         return QueuePage(
             items=items,
@@ -523,11 +527,12 @@ def install(app, recovery, current_session, no_query):
             result = getattr(recovery, name)(account, body)
             if name == "cached_history":
                 cid = group_address(recovery.chat._local(), body.group)
+                generation = recovery._generation(body.group.instance_id)
                 return result.model_copy(
                     update={
                         "items": [
                             federation_recall.client_projection(
-                                recovery.path, account, cid, item
+                                recovery.path, account, cid, item, generation
                             )
                             for item in result.items
                         ]

@@ -11,6 +11,47 @@ class SignedRecallDenial(ContractError):
     """An authenticated business response, as opposed to a failed exchange."""
 
 
+def pair_generation(store, instance_id):
+    try:
+        return store.generation(instance_id)
+    except ContractError as error:
+        if error.body["error"]["code"] != "peer_required":
+            raise
+        return None
+
+
+_GROUP_SCOPE = """
+    g.group_instance=a.target_instance AND g.group_id=a.target_id
+    AND g.active=1 AND g.verified_generation=a.generation AND a.position>g.visible_after
+"""
+
+
+def group_readers(db, cid, mid, generation):
+    return db.execute(
+        f"""SELECT DISTINCT u.account,u.federation_id FROM chat_recall_attempts a
+            JOIN federation_group_cache_grants g ON {_GROUP_SCOPE}
+            JOIN users u ON u.federation_id=g.viewer_id AND u.deleted_at IS NULL
+            WHERE a.kind='group' AND a.conversation_id=? AND a.message_id=?
+            AND a.generation=? AND a.error_code IS NULL""",
+        (cid, mid, generation),
+    ).fetchall()
+
+
+def _visible_attempt(db, account, cid, mid, generation):
+    own = get(db, account, cid, mid)
+    if own is not None or generation is None:
+        return own
+    return db.execute(
+        f"""SELECT a.* FROM chat_recall_attempts a
+            JOIN federation_group_cache_grants g ON {_GROUP_SCOPE}
+            JOIN users u ON u.federation_id=g.viewer_id AND u.deleted_at IS NULL
+            WHERE a.kind='group' AND a.conversation_id=? AND a.message_id=?
+            AND a.generation=? AND a.error_code IS NULL AND u.account=?
+            ORDER BY a.account LIMIT 1""",
+        (cid, mid, generation, account),
+    ).fetchone()
+
+
 def get(db, account, conversation_id, message_id):
     return db.execute(
         """SELECT * FROM chat_recall_attempts
@@ -71,6 +112,10 @@ def enqueue(db, actor, cid, item, kind, target, generation, revision, now):
         ),
     )
     _event(db, actor.account, cid, item.id, now)
+    if kind == "group":
+        for reader in group_readers(db, cid, item.id, generation):
+            if reader["account"] != actor.account:
+                _event(db, reader["account"], cid, item.id, now)
     return RecallReceipt(message_id=item.id, recall=info, pending=True)
 
 
@@ -101,7 +146,13 @@ def due(db, now):
     )
 
 
-def reject(db, row, code, *, restore, now):
+def reject(db, row, code, *, restore, now, generation=None):
+    readers = (
+        group_readers(db, row["conversation_id"], row["message_id"], generation)
+        if row["kind"] == "group" and generation == row["generation"]
+        else ()
+    )
+
     if db.execute(
         """UPDATE chat_recall_attempts SET error_code=?,hidden=?
            WHERE (account,conversation_id,message_id)=(?,?,?) AND error_code IS NULL
@@ -116,6 +167,16 @@ def reject(db, row, code, *, restore, now):
         ),
     ).rowcount:
         _event(db, row["account"], row["conversation_id"], row["message_id"], now, code)
+        for reader in readers:
+            if reader["account"] != row["account"]:
+                _event(
+                    db,
+                    reader["account"],
+                    row["conversation_id"],
+                    row["message_id"],
+                    now,
+                    code,
+                )
 
 
 def _confirmed(db, account, cid, mid):
@@ -127,12 +188,12 @@ def _confirmed(db, account, cid, mid):
     ).fetchone()
 
 
-def projected(path, account, cid, mid):
+def projected(path, account, cid, mid, generation=None):
     with connection(path) as db:
         final = _confirmed(db, account, cid, mid)
         if final:
             return RecallInfo.model_validate_json(final["recall"]), {}
-        row = get(db, account, cid, mid)
+        row = _visible_attempt(db, account, cid, mid, generation)
     if row is None:
         return None, {}
     info = RecallInfo.model_validate_json(row["recall"]) if row["hidden"] else None
@@ -141,6 +202,6 @@ def projected(path, account, cid, mid):
     return info, {"recall_state": "failed", "recall_error": row["error_code"]}
 
 
-def hidden(db, account, cid, mid):
-    row = get(db, account, cid, mid)
+def hidden(db, account, cid, mid, generation=None):
+    row = _visible_attempt(db, account, cid, mid, generation)
     return bool((row and row["hidden"]) or _confirmed(db, account, cid, mid))

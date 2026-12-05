@@ -352,7 +352,19 @@ def direct_changes(path, local, body):
         return changes(db, "dm:" + sid, body.after)
 
 
-def apply_group_change(db, viewer, group, change, *, original=None):
+def apply_group_change(db, viewer, group, change, *, original=None, generation=None):
+    cid = group_address(viewer.instance_id, group)
+    readers = attempts.group_readers(db, cid, change.message_id, generation)
+    _apply_group_change(db, viewer, group, change, original=original)
+    for row in readers:
+        if row["federation_id"] != viewer.user_id:
+            reader = UserRef(
+                instance_id=viewer.instance_id, user_id=row["federation_id"]
+            )
+            _apply_group_change(db, reader, group, change)
+
+
+def _apply_group_change(db, viewer, group, change, *, original=None):
     db.execute("PRAGMA secure_delete=ON")
     cid = group_address(viewer.instance_id, group)
     mid, position, info = change.message_id, change.position, change.recall
@@ -583,7 +595,12 @@ def _apply_remote_commit(chat, viewer, target, mid, kind, generation, result):
             recall.fail(409, "pairing_changed")
         if kind == "group":
             apply_group_change(
-                db, viewer, target, change, original=result.audit_payload
+                db,
+                viewer,
+                target,
+                change,
+                original=result.audit_payload,
+                generation=generation,
             )
         else:
             apply_direct_change(
@@ -627,10 +644,10 @@ def _can_restore(chat, actor, target, row):
     )
 
 
-def client_projection(path, account, cid, item):
+def client_projection(path, account, cid, item, generation=None):
     if item.recall:
         return item
-    info, _ = attempts.projected(path, account, cid, item.id)
+    info, _ = attempts.projected(path, account, cid, item.id, generation)
     if info is None:
         return item
     if isinstance(item, DirectMessage):
@@ -710,7 +727,14 @@ def deliver_pending(chat):
                     require_remote_user(db, target)
             except recall.ContractError:
                 restore = False
-        attempts.reject(db, row, code, restore=restore, now=clock())
+        active_generation = (
+            attempts.pair_generation(chat.federation.store, remote)
+            if kind == "group"
+            else None
+        )
+        attempts.reject(
+            db, row, code, restore=restore, now=clock(), generation=active_generation
+        )
 
 
 def sync_group(chat, viewer, group, generation):
@@ -755,7 +779,7 @@ def sync_group(chat, viewer, group, generation):
         for item in data.items:
             if item.position <= grant.visible_after:
                 recall.fail(502, "invalid_recall_history")
-            apply_group_change(db, viewer, group, item)
+            apply_group_change(db, viewer, group, item, generation=generation)
     return data.has_more
 
 

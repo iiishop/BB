@@ -55,7 +55,11 @@ class AppMedia:
         scope = (viewer.user.user_id, ref.instance_id, ref.group_id, item.position)
         with connection(self.path, write=True) as db:
             if hidden(
-                db, viewer.account, group_address(viewer.user.instance_id, ref), item.id
+                db,
+                viewer.account,
+                group_address(viewer.user.instance_id, ref),
+                item.id,
+                self.directory.recovery._generation(ref.instance_id),
             ):
                 fail(404, "not_found")
             conditions = """WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)
@@ -105,7 +109,11 @@ class AppMedia:
             ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
             item = FederatedGroupMessage.model_validate_json(row["payload"])
             if item.recall or hidden(
-                db, viewer.account, group_address(viewer.user.instance_id, ref), item.id
+                db,
+                viewer.account,
+                group_address(viewer.user.instance_id, ref),
+                item.id,
+                self.directory.recovery._generation(ref.instance_id),
             ):
                 fail(404, "not_found")
         access = self.directory.group_access(viewer, ref)
