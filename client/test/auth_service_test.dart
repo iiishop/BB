@@ -173,6 +173,40 @@ void main() {
     );
   }
 
+  test('old expiry during account cache cleanup cannot cancel the replacement login', () async {
+    final retiring = Completer<void>();
+    final releasePurge = Completer<void>();
+    final auth = AuthService(
+      api: AuthApiClient(baseUri: backend.baseUri),
+      session: session,
+      store: store,
+      clearPrivateCaches: (account) async {
+        expect(account, '40218765');
+        retiring.complete();
+        await releasePurge.future;
+      },
+    );
+    await auth.login(account: '40218765', password: 'Secret42');
+    final old = session.identity!;
+    backend.validAccount = '40218766';
+    backend.issuedToken = 'next-token';
+    final replacement = auth.login(account: '40218766', password: 'Secret42');
+    final signIn = expectLater(
+      replacement,
+      completion(
+        isA<AuthUser>().having((user) => user.account, 'account', '40218766'),
+      ),
+    );
+    await retiring.future.timeout(const Duration(seconds: 2));
+    expect(session.isCurrent(old), isFalse);
+    final lateExpiry = auth.signOut(expectedToken: old.token);
+    releasePurge.complete();
+    await lateExpiry;
+    await signIn;
+    expect(session.tokenForRequest, 'next-token');
+    expect((await store.read())?.token, 'next-token');
+  });
+
   test('register returns the server-assigned account', () async {
     final AuthUser user = await service.register(
       username: '  muse  ',

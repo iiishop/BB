@@ -57,6 +57,7 @@ class _AuthFlowState extends State<AuthFlow> {
   _AuthStep _step = _AuthStep.restoring;
   String? _pendingAccount;
   AuthUser? _user;
+  String? _signedInGeneration;
   bool _restored = false;
   String? _restoreNotice;
   bool _restoreNoticeIsError = false;
@@ -92,21 +93,32 @@ class _AuthFlowState extends State<AuthFlow> {
     unawaited(_handleExpiredSession());
   }
 
+  String? get _sessionGeneration {
+    final gateway = widget.gateway;
+    return gateway is AuthService ? gateway.session.authGeneration : null;
+  }
+
   Future<void> _handleExpiredSession() async {
+    if (_handlingExpiry || _step != _AuthStep.signedIn) return;
+    final gateway = widget.gateway;
+    final owner = gateway is AuthService ? gateway.session.identity : null;
+    if (gateway is AuthService &&
+        (owner == null || owner.authGeneration != _signedInGeneration)) {
+      return;
+    }
+
     _handlingExpiry = true;
     widget.heartbeat?.stop();
     try {
-      // The server rejected the token: local removal is the only safe action.
-      final gateway = widget.gateway;
+      // The rejected request came from the session that supplied this view.
       if (gateway is AuthService) {
-        await gateway.signOut(expectedToken: gateway.session.tokenForRequest);
+        await gateway.signOut(expectedToken: owner!.token);
       } else {
         await gateway.signOut();
       }
     } catch (_) {
-      // Even if the local file cannot be removed, do not keep using the token.
+      // A failed disk clear still revokes the rejected credential in memory.
     }
-    final gateway = widget.gateway;
     if (!mounted || (gateway is AuthService && gateway.session.hasToken)) {
       _handlingExpiry = false;
       return;
@@ -140,6 +152,7 @@ class _AuthFlowState extends State<AuthFlow> {
           _user = null;
         } else {
           _user = user;
+          _signedInGeneration = _sessionGeneration;
           _restored = true;
           _step = _AuthStep.signedIn;
         }
@@ -209,6 +222,7 @@ class _AuthFlowState extends State<AuthFlow> {
   void _handleAuthenticated(AuthUser user) {
     setState(() {
       _user = user;
+      _signedInGeneration = _sessionGeneration;
       _restored = false;
       _step = _AuthStep.signedIn;
       _restoreNotice = null;

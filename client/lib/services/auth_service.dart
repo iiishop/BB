@@ -131,16 +131,22 @@ class AuthService implements AuthGateway {
     final SessionStore? store = this.store;
     if (store == null) return null;
     final int attempt = ++_authAttempt;
-    _requireAttempt(attempt);
+    final int generation = session.generation;
+    void requireCurrentRestore() {
+      _requireAttempt(attempt);
+      if (session.generation != generation) throw staleIdentity;
+    }
+
+    requireCurrentRestore();
     final PersistedSession? stored;
     try {
       stored = await _commitLocally(store.read);
     } on SessionStorageException {
-      _requireAttempt(attempt);
+      requireCurrentRestore();
       session.clear();
       throw sessionStorageUnavailable;
     }
-    _requireAttempt(attempt);
+    requireCurrentRestore();
     final credential = stored;
     if (credential == null) return null;
     final AuthUser user;
@@ -148,7 +154,7 @@ class AuthService implements AuthGateway {
       user = await api.fetchSession(credential.token);
     } on AuthFailure catch (failure) {
       await _commitLocally(() async {
-        _requireAttempt(attempt);
+        requireCurrentRestore();
         if (failure.status == 401) {
           await _clearCredential(
             expectedToken: credential.token,
@@ -160,7 +166,7 @@ class AuthService implements AuthGateway {
       rethrow;
     }
     return _commitLocally(() async {
-      _requireAttempt(attempt);
+      requireCurrentRestore();
       if (user.account != credential.account) {
         session.clear();
         await _purgePrivateCaches(credential.account);
@@ -193,14 +199,13 @@ class AuthService implements AuthGateway {
   Future<void> signOut({String? expectedToken}) async {
     if (_retired) return;
     final owner = session.identity;
-    if (expectedToken != null &&
-        owner != null &&
-        owner.token != expectedToken) {
-      return;
-    }
-    ++_authAttempt;
+    if (expectedToken != null && owner?.token != expectedToken) return;
+    // An expiry owns the authenticated token. It cannot supersede a login
+    // that is still fetching or committing its replacement credential.
+    if (expectedToken == null) ++_authAttempt;
     await _commitLocally(() async {
       if (_retired ||
+          (expectedToken != null && !session.isCurrent(owner)) ||
           (owner != null && session.hasToken && !session.isCurrent(owner))) {
         return;
       }
