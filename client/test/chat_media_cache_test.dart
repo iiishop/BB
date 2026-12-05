@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -28,6 +29,7 @@ class _FakeMediaApi extends ChatApiClient {
   Completer<void>? originalStarted;
   Completer<Uint8List>? originalResponse;
   int? deniedStatus;
+  bool metadataUnavailable = false;
   Completer<void>? thumbRequested;
   Completer<void>? thumbResponse;
 
@@ -86,6 +88,13 @@ class _FakeMediaApi extends ChatApiClient {
     required String mediaId,
   }) async {
     metadataCalls.add(mediaId);
+    if (metadataUnavailable) {
+      throw const AuthFailure(
+        status: 503,
+        code: 'unavailable',
+        message: 'metadata unavailable',
+      );
+    }
     return Attachment(
       mediaId: mediaId,
       kind: AttachmentKind.image,
@@ -227,7 +236,7 @@ void main() {
     expect(api.variants, ['thumb', null, null]);
   });
 
-  test('an existing scoped DownloadManager original opens offline and is purged on denial', () async {
+  test('an existing scoped DownloadManager original opens and saves offline, then is purged on denial', () async {
     final root = await Directory.systemTemp.createTemp('bb-existing-download-');
     addTearDown(() => root.delete(recursive: true));
     final session = AuthSession()
@@ -235,7 +244,9 @@ void main() {
         token: 'token',
         user: const AuthUser(account: '10000001', username: 'alice'),
       );
-    final api = _FakeMediaApi(Uri.parse('https://bb.test'))..deniedStatus = 503;
+    final api = _FakeMediaApi(Uri.parse('https://bb.test'))
+      ..deniedStatus = 503
+      ..metadataUnavailable = true;
     final chat = _chat(api, session, cacheRoot: root);
     addTearDown(chat.dispose);
     final conversation = ConversationRef.direct('10000001', '10000002');
@@ -244,7 +255,10 @@ void main() {
       scope.directory(root).uri.resolve('images/legacy.png'),
     );
     await file.parent.create(recursive: true);
-    await file.writeAsBytes([1, 2, 3]);
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMv8AAAAASUVORK5CYII=',
+    );
+    await file.writeAsBytes(png);
     await chat.ledger.saveDownload(
       '10000001',
       DownloadTask(
@@ -263,7 +277,32 @@ void main() {
       mediaId: 'image',
       conversation: conversation,
     );
-    expect(await access.loadOriginal(), [1, 2, 3]);
+    expect(await access.loadOriginal(), png);
+    final item = buildConversationMedia(
+      messages: [
+        ChatMessage(
+          id: 'message',
+          position: 1,
+          createdAt: DateTime.utc(2026),
+          kind: ChatMessageKind.body,
+          conversation: conversation,
+          parts: const [ImagePart('image')],
+        ),
+      ],
+      selfAccount: '10000001',
+      selfName: 'alice',
+      peerName: 'bob',
+    ).single;
+    final target = File.fromUri(root.uri.resolve('export.png'));
+    final result = await MediaSaveService(
+      chat: chat,
+      pickSaveLocation: (_) async => target.path,
+    ).save(item);
+    expect(
+      (result.status, api.metadataCalls.length, await target.exists()),
+      (MediaSaveStatus.saved, 0, true),
+    );
+    expect(await target.readAsBytes(), png);
     expect(api.variants, isEmpty);
     api.deniedStatus = 404;
     await expectLater(
@@ -271,6 +310,7 @@ void main() {
       throwsA(isA<AuthFailure>()),
     );
     expect(await file.exists(), isFalse);
+    expect(await target.readAsBytes(), png);
   });
 
   test('late original is fenced even when the next sign-in reuses the disk partition', () async {

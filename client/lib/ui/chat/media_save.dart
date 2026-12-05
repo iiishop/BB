@@ -341,7 +341,7 @@ class MediaSaveService {
       mimeType ??= cachedMetadata?.mimeType;
     }
     if (filename == null || mimeType == null) {
-      final bytes = await access.readCachedOriginal();
+      final bytes = await access.readLocalOriginal();
       if (bytes != null) {
         filename ??= item.mediaId;
         mimeType ??= sniffMime(bytes);

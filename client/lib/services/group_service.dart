@@ -72,11 +72,13 @@ class GroupService {
   final _noticePages = <_NoticeQuery, ({Duration expires, NoticePage page})>{};
   final _noticeChanges = StreamController<void>.broadcast(sync: true);
   int _noticeRevision = 0;
+  int _noticeMutations = 0;
   int? _lastNoticeEvent;
   bool _disposed = false;
 
   void _resetNotices() {
     _lastNoticeEvent = null;
+    _noticeMutations = 0;
     _clearNoticeSnapshots();
   }
 
@@ -100,6 +102,26 @@ class GroupService {
   void invalidateNotices() {
     _clearNoticeSnapshots();
     if (!_noticeChanges.isClosed) _noticeChanges.add(null);
+  }
+
+  Future<T> _mutateNotices<T>(
+    AuthIdentity identity,
+    Future<T> Function() request,
+  ) async {
+    // Force later reads to query the server while the mutation is pending.
+    // Refresh listeners after the reply, when the final state can be read.
+    _noticeMutations++;
+    _clearNoticeSnapshots();
+    try {
+      final result = await request();
+      _ensureCurrent(identity);
+      return result;
+    } finally {
+      if (session.isCurrent(identity)) {
+        _noticeMutations--;
+        invalidateNotices();
+      }
+    }
   }
 
   void dispose() {
@@ -555,18 +577,14 @@ class GroupService {
         throw _validation('accounts', '账号必须是 8 位 BB 号');
       }
     }
-    final GroupRequestsResult result;
-    try {
-      result = await api.inviteToGroup(
+    return _mutateNotices(
+      identity,
+      () => api.inviteToGroup(
         token: identity.token,
         conversation: conversation,
         accounts: accounts,
-      );
-    } finally {
-      if (session.isCurrent(identity)) invalidateNotices();
-    }
-    _ensureCurrent(identity);
-    return result;
+      ),
+    );
   }
 
   Future<GroupRequestsResult> applyToGroup({
@@ -575,17 +593,10 @@ class GroupService {
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
     _requireGroupConversation(conversation);
-    final GroupRequestsResult result;
-    try {
-      result = await api.applyToGroup(
-        token: identity.token,
-        conversation: conversation,
-      );
-    } finally {
-      if (session.isCurrent(identity)) invalidateNotices();
-    }
-    _ensureCurrent(identity);
-    return result;
+    return _mutateNotices(
+      identity,
+      () => api.applyToGroup(token: identity.token, conversation: conversation),
+    );
   }
 
   Future<GroupProfile> leaveGroup({
@@ -711,7 +722,9 @@ class GroupService {
       cursor: cursor,
       limit: limit,
     );
-    if (session.isCurrent(identity) && revision == _noticeRevision) {
+    if (session.isCurrent(identity) &&
+        revision == _noticeRevision &&
+        _noticeMutations == 0) {
       _noticePages.remove(query);
       _noticePages[query] = (
         expires: _noticeClock.elapsed + _noticeSnapshotLifetime,
@@ -763,17 +776,13 @@ class GroupService {
     if (!opaqueIdPattern.hasMatch(notificationId)) {
       throw _validation('notification_id', 'notification_id 无效');
     }
-    final Notice notice;
-    try {
-      notice = await api.markNoticeRead(
+    return _mutateNotices(
+      identity,
+      () => api.markNoticeRead(
         token: identity.token,
         notificationId: notificationId,
-      );
-    } finally {
-      if (session.isCurrent(identity)) invalidateNotices();
-    }
-    _ensureCurrent(identity);
-    return notice;
+      ),
+    );
   }
 
   Future<Notice> executeNoticeAction({
@@ -788,18 +797,14 @@ class GroupService {
     if (!opaqueIdPattern.hasMatch(actionId)) {
       throw _validation('action_id', 'action_id 无效');
     }
-    final Notice notice;
-    try {
-      notice = await api.executeNoticeAction(
+    return _mutateNotices(
+      identity,
+      () => api.executeNoticeAction(
         token: identity.token,
         notificationId: notificationId,
         actionId: actionId,
-      );
-    } finally {
-      if (session.isCurrent(identity)) invalidateNotices();
-    }
-    _ensureCurrent(identity);
-    return notice;
+      ),
+    );
   }
 
   String _avatarTarget(String groupNumber, ConversationRef? conversation) {

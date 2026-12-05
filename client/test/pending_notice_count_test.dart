@@ -14,6 +14,7 @@ class _PendingApi extends GroupApiClient {
 
   final reads = <({String token, Completer<NoticePage> response})>[];
   final actions = <(String, String, String)>[];
+  Completer<void>? approvalReply;
 
   @override
   Future<Notice> executeNoticeAction({
@@ -22,6 +23,7 @@ class _PendingApi extends GroupApiClient {
     required String actionId,
   }) async {
     actions.add((token, notificationId, actionId));
+    await approvalReply?.future;
     return Notice(
       id: notificationId,
       type: 'group.join_request',
@@ -138,6 +140,67 @@ void main() {
       await checkReload(3, 1);
       unawaited(count.refresh());
       await checkReload(4, 0);
+    },
+  );
+
+  test(
+    'held approval invalidates the cached page before and after its reply',
+    () async {
+      final approvalReply = api.approvalReply = Completer<void>();
+      addTearDown(() {
+        if (!approvalReply.isCompleted) approvalReply.complete();
+      });
+      Future<NoticePage> list() =>
+          groups.listNotices(limit: GroupService.noticeFeedPageSize);
+      final pendingNotice = Notice(
+        id: 'request-1',
+        type: 'group.join_request',
+        title: '申请入群',
+        text: '',
+        createdAt: DateTime.utc(2026),
+        read: false,
+        state: NoticeState.pending,
+        actions: const [
+          NoticeAction(id: 'approve', label: '同意', available: true),
+        ],
+      );
+      final before = list();
+      api.reads.single.response.complete(
+        NoticePage(items: [pendingNotice], pendingCount: 1, unreadCount: 1),
+      );
+      final notice = (await before).items.single;
+      final action = groups.executeNoticeAction(
+        notificationId: notice.id,
+        actionId: notice.actions.single.id,
+      );
+      expect(api.actions, [('alice-token', 'request-1', 'approve')]);
+
+      final during = list();
+      final concurrent = list();
+      final readCount = api.reads.length;
+      if (readCount > 1) {
+        api.reads.last.response.complete(_page(0));
+      }
+      expect((readCount, (await during).pendingCount), (2, 0));
+      expect(await concurrent, same(await during));
+
+      // A pre-commit read can succeed with the old server state. Pages
+      // returned while an approval is unsettled never become snapshots.
+      final later = list();
+      expect(api.reads, hasLength(3));
+      api.reads.last.response.complete(_page(0));
+      expect((await later).pendingCount, 0);
+
+      approvalReply.complete();
+      final resolved = await action;
+      expect(resolved.state, NoticeState.processed);
+      final after = list();
+      expect(api.reads, hasLength(4));
+      api.reads.last.response.complete(
+        NoticePage(items: [resolved], pendingCount: 0, unreadCount: 0),
+      );
+      expect((await after).items.single.actions, isEmpty);
+      expect(await list(), same(await after));
     },
   );
 

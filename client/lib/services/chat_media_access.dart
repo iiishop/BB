@@ -162,16 +162,27 @@ class ChatMediaAccess {
     return invalidated || bytes == null || bytes.isEmpty ? null : bytes;
   }
 
+  /// Checks the scoped stores used by explicit reads and exports. The
+  /// transcript preview keeps its own bounded memory/disk lookup.
+  Future<Uint8List?> readLocalOriginal() async {
+    final cached = await readCachedOriginal();
+    if (invalidated) return null;
+    if (cached != null) return cached;
+    final identity = _identity;
+    final ref = conversation;
+    if (identity == null || ref == null || diskKey == null) return null;
+    final original = await chat.downloads.readOriginalDownload(
+      identity,
+      ref,
+      mediaId,
+    );
+    return invalidated ? null : original;
+  }
+
   Future<Uint8List> loadOriginal({
     void Function(int received, int? total)? onProgress,
   }) => read(() async {
-    final identity = _identity;
-    final ref = conversation;
-    final cached =
-        await readCachedOriginal() ??
-        (identity != null && ref != null && diskKey != null && !invalidated
-            ? await chat.downloads.readOriginalDownload(identity, ref, mediaId)
-            : null);
+    final cached = await readLocalOriginal();
     requireAccess();
     if (cached != null) return cached;
     final media = await chat.fetchOriginalMedia(
