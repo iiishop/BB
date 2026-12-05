@@ -109,11 +109,13 @@ extension SpaceApiClientMethods on SpaceApiClient {
     required String operationId,
     String text = "",
     String? referenceId,
+    String visibility = "public",
   }) async {
     final body = await call('create_draft', {
       'operation_id': operationId,
       'text': text,
       'reference_id': referenceId,
+      'visibility': visibility,
     }, token: token);
     return SpaceOperation.fromJson(body);
   }
@@ -145,6 +147,7 @@ extension SpaceApiClientMethods on SpaceApiClient {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   }) async {
     final body = await call('update_draft', {
@@ -153,6 +156,7 @@ extension SpaceApiClientMethods on SpaceApiClient {
       'expected_version': expectedVersion,
       'text': text,
       'reference_id': referenceId,
+      'visibility': visibility,
       'image_ids': imageIds.map((v) => v).toList(),
     }, token: token);
     return SpaceOperation.fromJson(body);
@@ -212,6 +216,22 @@ extension SpaceApiClientMethods on SpaceApiClient {
     final body = await call('delete_post', {
       'post_id': postId,
       'operation_id': operationId,
+    }, token: token);
+    return SpaceOperation.fromJson(body);
+  }
+
+  Future<SpaceOperation> updatePostVisibility({
+    required String token,
+    required String postId,
+    required String operationId,
+    required int expectedVersion,
+    required String visibility,
+  }) async {
+    final body = await call('update_post_visibility', {
+      'post_id': postId,
+      'operation_id': operationId,
+      'expected_version': expectedVersion,
+      'visibility': visibility,
     }, token: token);
     return SpaceOperation.fromJson(body);
   }
@@ -490,11 +510,13 @@ extension SpaceServiceMethods on SpaceService {
     required String operationId,
     String text = "",
     String? referenceId,
+    String visibility = "public",
   }) async {
     final body = await call('create_draft', {
       'operation_id': operationId,
       'text': text,
       'reference_id': referenceId,
+      'visibility': visibility,
     }, expectedIdentity: expectedIdentity);
     return SpaceOperation.fromJson(body);
   }
@@ -528,6 +550,7 @@ extension SpaceServiceMethods on SpaceService {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   }) async {
     final body = await call('update_draft', {
@@ -536,6 +559,7 @@ extension SpaceServiceMethods on SpaceService {
       'expected_version': expectedVersion,
       'text': text,
       'reference_id': referenceId,
+      'visibility': visibility,
       'image_ids': imageIds.map((v) => v).toList(),
     }, expectedIdentity: expectedIdentity);
     return SpaceOperation.fromJson(body);
@@ -595,6 +619,22 @@ extension SpaceServiceMethods on SpaceService {
     final body = await call('delete_post', {
       'post_id': postId,
       'operation_id': operationId,
+    }, expectedIdentity: expectedIdentity);
+    return SpaceOperation.fromJson(body);
+  }
+
+  Future<SpaceOperation> updatePostVisibility({
+    ExpectedIdentity? expectedIdentity,
+    required String postId,
+    required String operationId,
+    required int expectedVersion,
+    required String visibility,
+  }) async {
+    final body = await call('update_post_visibility', {
+      'post_id': postId,
+      'operation_id': operationId,
+      'expected_version': expectedVersion,
+      'visibility': visibility,
     }, expectedIdentity: expectedIdentity);
     return SpaceOperation.fromJson(body);
   }
