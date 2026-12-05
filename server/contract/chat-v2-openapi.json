@@ -5540,6 +5540,290 @@
         }
       }
     },
+    "/v2/chat/recall_message": {
+      "post": {
+        "operationId": "recall_message",
+        "security": [
+          {
+            "consumerOwner": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecallMessage"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply_RecallReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/groups/announcements": {
+      "post": {
+        "operationId": "read_group_announcements",
+        "security": [
+          {
+            "consumerOwner": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadGroupAnnouncements"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAnnouncementsReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v2/groups/create": {
       "post": {
         "operationId": "create_group",
@@ -8906,6 +9190,27 @@
         "title": "ConsumerGroupConversation",
         "type": "object"
       },
+      "GroupAnnouncementPublished": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "group.announcement_published",
+            "title": "Type",
+            "type": "string"
+          },
+          "announcement_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "announcement_id"
+        ],
+        "title": "GroupAnnouncementPublished",
+        "type": "object"
+      },
       "GroupMessage": {
         "additionalProperties": false,
         "properties": {
@@ -8995,6 +9300,30 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
               },
               {
                 "type": "null"
@@ -9273,6 +9602,30 @@
             ],
             "default": null
           },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "target_account": {
             "pattern": "^[1-9][0-9]{7}$",
             "title": "Target Account",
@@ -9324,6 +9677,30 @@
           "part_index"
         ],
         "title": "MessageMentionSpan",
+        "type": "object"
+      },
+      "RecallInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "recalled_by": {
+            "title": "Recalled By",
+            "type": "string"
+          },
+          "recalled_by_name": {
+            "title": "Recalled By Name",
+            "type": "string"
+          },
+          "recalled_at": {
+            "title": "Recalled At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recalled_by",
+          "recalled_by_name",
+          "recalled_at"
+        ],
+        "title": "RecallInfo",
         "type": "object"
       },
       "RenderedMention": {
@@ -9409,6 +9786,19 @@
           "preview": {
             "title": "Preview",
             "type": "string"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recalled"
           }
         },
         "required": [
@@ -9446,6 +9836,7 @@
           "system": {
             "discriminator": {
               "mapping": {
+                "group.announcement_published": "#/components/schemas/GroupAnnouncementPublished",
                 "group.renamed": "#/components/schemas/GroupRenamed",
                 "member.joined": "#/components/schemas/MemberJoined"
               },
@@ -9457,6 +9848,9 @@
               },
               {
                 "$ref": "#/components/schemas/GroupRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/GroupAnnouncementPublished"
               }
             ],
             "title": "System"
@@ -10129,6 +10523,30 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
               },
               {
                 "type": "null"
@@ -11609,6 +12027,83 @@
         "title": "AccessChangedEvent",
         "type": "object"
       },
+      "AnnouncementChangedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "const": "group.announcement_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "announcement_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id",
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "publish",
+              "update",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "conversation",
+          "announcement_id",
+          "action"
+        ],
+        "title": "AnnouncementChangedEvent",
+        "type": "object"
+      },
+      "AppConversationRef": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "direct",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "AppConversationRef",
+        "type": "object"
+      },
       "BusinessNoticeEvent": {
         "additionalProperties": false,
         "properties": {
@@ -11780,6 +12275,12 @@
                 "$ref": "#/components/schemas/BusinessNoticeEvent"
               },
               {
+                "$ref": "#/components/schemas/MessageRecalledEvent"
+              },
+              {
+                "$ref": "#/components/schemas/AnnouncementChangedEvent"
+              },
+              {
                 "$ref": "#/components/schemas/DownloadSucceeded"
               },
               {
@@ -11924,6 +12425,49 @@
           "position"
         ],
         "title": "MessageEvent",
+        "type": "object"
+      },
+      "MessageRecalledEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "const": "message.recalled",
+            "title": "Type",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "conversation",
+          "message_id"
+        ],
+        "title": "MessageRecalledEvent",
         "type": "object"
       },
       "Reply_EventPage": {
@@ -12422,6 +12966,305 @@
           "result"
         ],
         "title": "Reply[GroupMessage]",
+        "type": "object"
+      },
+      "RecallMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_identity",
+          "conversation",
+          "message_id"
+        ],
+        "title": "RecallMessage",
+        "type": "object"
+      },
+      "RecallReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "recall": {
+            "$ref": "#/components/schemas/RecallInfo"
+          },
+          "reedit_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reedit Until"
+          }
+        },
+        "required": [
+          "message_id",
+          "recall"
+        ],
+        "title": "RecallReceipt",
+        "type": "object"
+      },
+      "Reply_RecallReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RecallReceipt"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[RecallReceipt]",
+        "type": "object"
+      },
+      "Cursor": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "maxLength": 32,
+            "minLength": 20,
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id"
+        ],
+        "title": "Cursor",
+        "type": "object"
+      },
+      "GetAnnouncement": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "get",
+            "title": "Action",
+            "type": "string"
+          },
+          "announcement_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "announcement_id"
+        ],
+        "title": "GetAnnouncement",
+        "type": "object"
+      },
+      "ListAnnouncements": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "list",
+            "title": "Action",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ListAnnouncements",
+        "type": "object"
+      },
+      "ReadGroupAnnouncements": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "command": {
+            "discriminator": {
+              "mapping": {
+                "get": "#/components/schemas/GetAnnouncement",
+                "list": "#/components/schemas/ListAnnouncements"
+              },
+              "propertyName": "action"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListAnnouncements"
+              },
+              {
+                "$ref": "#/components/schemas/GetAnnouncement"
+              }
+            ],
+            "title": "Command"
+          }
+        },
+        "required": [
+          "expected_identity",
+          "conversation",
+          "command"
+        ],
+        "title": "ReadGroupAnnouncements",
+        "type": "object"
+      },
+      "Announcement": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            },
+            "title": "Images",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "markdown",
+          "created_at",
+          "updated_at",
+          "images"
+        ],
+        "title": "Announcement",
+        "type": "object"
+      },
+      "AnnouncementDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "announcement",
+            "default": "announcement",
+            "title": "Type",
+            "type": "string"
+          },
+          "announcement": {
+            "$ref": "#/components/schemas/Announcement"
+          }
+        },
+        "required": [
+          "announcement"
+        ],
+        "title": "AnnouncementDetail",
+        "type": "object"
+      },
+      "AnnouncementsPage": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "page",
+            "default": "page",
+            "title": "Type",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AnnouncementsPage",
+        "type": "object"
+      },
+      "GroupAnnouncementsReply": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncementsPage"
+              },
+              {
+                "$ref": "#/components/schemas/AnnouncementDetail"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "GroupAnnouncementsReply",
         "type": "object"
       },
       "CreateGroup": {
@@ -13353,6 +14196,14 @@
     "unsupported_media_type": {
       "status": 415,
       "recovery": "Use a supported media type."
+    },
+    "message_already_recalled": {
+      "status": 409,
+      "recovery": "Refresh the message projection."
+    },
+    "recall_window_elapsed": {
+      "status": 409,
+      "recovery": "The sender's recall window expired at the conversation authority."
     },
     "group_receipt_expired": {
       "status": 404,

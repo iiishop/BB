@@ -2,17 +2,16 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from . import chat, chat_alerts, chat_query, group
+from . import chat, chat_alerts, chat_query, conversation, group
 from .chat_association import AssociatedGroupMessage, AssociatedMessage
-from .conversation import CONVERSATION_PATTERN
+from .conversation import AppConversationId, AppConversationRef
 from .profile import ProfileResponse
 from .wire import Wire
 
 PREFIX = "/chat/app"
-APP_CONVERSATION_PATTERN = CONVERSATION_PATTERN[:-2] + r"|dm:[a-f0-9]{64})$"
-AppConversationId = Annotated[str, Field(pattern=APP_CONVERSATION_PATTERN)]
+APP_CONVERSATION_PATTERN = conversation.APP_CONVERSATION_PATTERN
 UserId = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
@@ -28,19 +27,6 @@ class SendCapability(Wire):
     can_send: bool
     reason: str | None
     message: str | None
-
-
-class AppConversationRef(Wire):
-    type: Literal["direct", "group"]
-    id: AppConversationId
-
-    @model_validator(mode="after")
-    def canonical(self):
-        if (self.type == "group") != self.id.startswith("group:"):
-            raise ValueError("conversation type must match its id")
-        if self.id.count(":") == 2 and self.id.split(":")[1] >= self.id.split(":")[2]:
-            raise ValueError("direct conversation requires sorted distinct accounts")
-        return self
 
 
 class AppAddress(chat.SendTarget):
@@ -69,6 +55,10 @@ class AppSendAttachment(AppAddress, chat.SendAttachment):
     pass
 
 
+class AppRecallMessage(Wire):
+    conversation: AppConversationRef
+
+
 class AppDirectMessage(AssociatedMessage):
     sender_id: UserId | None = None
     sender_username: str | None = None
@@ -85,7 +75,11 @@ class PlainSystem(Wire):
 
 class AppSystemMessage(chat.SystemMessage):
     system: Annotated[
-        chat.MemberJoined | chat.GroupRenamed | PlainSystem, Field(discriminator="type")
+        chat.MemberJoined
+        | chat.GroupRenamed
+        | chat.GroupAnnouncementPublished
+        | PlainSystem,
+        Field(discriminator="type"),
     ]
 
 

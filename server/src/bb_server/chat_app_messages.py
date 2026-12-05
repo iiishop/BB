@@ -18,7 +18,7 @@ from bb_auth_contract.federation_chat import (
 from bb_auth_contract.federation_directory import GroupRef, UserCard, UserRef
 from bb_auth_contract.federation_media import GroupPresentation
 
-from . import avatars, chat, chat_queries, chat_store
+from . import avatars, chat, chat_queries, chat_recall, chat_store
 from .chat import fail
 from .chat_app_direct_media import MissingDirectMessage
 from .chat_app_directory import AVAILABLE, SendDenied, disabled, retry_send
@@ -124,14 +124,18 @@ class AppMessages:
             "sender_id": user_id(item.sender),
             "target_account": recipient,
             "target_user_id": user_id(item.recipient),
-            **self._render_parts(
+        }
+        if item.recall:
+            return {**out, "kind": "body", "status": "recalled", "recall": item.recall}
+        out.update(
+            self._render_parts(
                 presentation.segments if presentation else (),
                 presentation.kind if presentation else "text",
                 item.text,
                 lambda media: self.media.direct.project(viewer, item, media),
                 viewer,
-            ),
-        }
+            )
+        )
         if presentation and presentation.body_format:
             out["body_format"] = presentation.body_format
         if item.reply_to:
@@ -144,7 +148,9 @@ class AppMessages:
                 ).fetchone()
             quote = DirectMessage.model_validate_json(row["payload"]) if row else None
             author = quote.sender if quote else None
-            out["reply_to"] = self._render_quote(viewer, item.reply_to, quote, author)
+            out["reply_to"] = self._render_quote(
+                viewer, "dm:" + item.conversation_id, item.reply_to, quote, author
+            )
         return out
 
     def group_message(self, viewer, ref, item, quote=None):
@@ -159,7 +165,14 @@ class AppMessages:
             return {
                 **out,
                 "kind": "system",
-                "system": {"type": "text"},
+                "system": (
+                    {
+                        "type": "group.announcement_published",
+                        "announcement_id": item.announcement_id,
+                    }
+                    if item.announcement_id
+                    else {"type": "text"}
+                ),
                 "text": item.text,
             }
         account, name = self.display_author(viewer, item.author)
@@ -167,19 +180,24 @@ class AppMessages:
             sender_account=account,
             sender_username=name,
             sender_id=user_id(item.author) if item.author else None,
-            **self._render_parts(
+        )
+        if item.recall:
+            return {**out, "kind": "body", "status": "recalled", "recall": item.recall}
+        out.update(
+            self._render_parts(
                 item.segments or (),
                 item.kind,
                 item.text,
                 lambda media: self.media.project(viewer, ref, item, media),
                 viewer,
-            ),
+            )
         )
         if item.body_format:
             out["body_format"] = item.body_format
         if item.reply_to:
             out["reply_to"] = self._render_quote(
                 viewer,
+                key,
                 item.reply_to,
                 quote,
                 quote.author if quote else None,
@@ -215,16 +233,30 @@ class AppMessages:
             "attachment": attachment,
         }
 
-    def _render_quote(self, viewer, id, quote, author):
+    def _render_quote(self, viewer, conversation_id, id, quote, author):
         account, username = (
             self.display_author(viewer, author) if author else (None, None)
         )
-        return {
+        out = {
             "message_id": id,
             "sender_account": account,
             "sender_username": username,
             "preview": quote.text[:160] if quote else "消息",
         }
+        recalled = quote is not None and quote.recall is not None
+        if quote is None:
+            with connection(self.path) as db:
+                recalled = (
+                    db.execute(
+                        """SELECT 1 FROM chat_recall_events
+                       WHERE account=? AND conversation_id=? AND message_id=?""",
+                        (viewer.account, conversation_id, id),
+                    ).fetchone()
+                    is not None
+                )
+        if recalled:
+            out.update(preview=chat_recall.RECALLED_QUOTE, recalled=True)
+        return out
 
     def _direct_history(self, viewer, sid, after, before, limit):
         bound, direction = ("<", "DESC") if before is not None else (">", "ASC")
@@ -726,7 +758,7 @@ class AppMessages:
         if access.grant:
             from bb_auth_contract.federation_chat import GroupGrant
 
-            self.chat.group.cache(
+            (item,) = self.chat.group.cache(
                 viewer.user,
                 ref,
                 GroupGrant(

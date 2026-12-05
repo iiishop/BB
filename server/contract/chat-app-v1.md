@@ -32,6 +32,20 @@ History during temporary connection failures uses the last authorized local copy
 
 The app reads and updates mention and reply alerts through `POST /chat/app/alerts/summary`, `POST /chat/app/alerts/list`, and `POST /chat/app/alerts/mark_seen`. Requests and responses match the existing corresponding alert endpoints and accept all application conversation IDs.
 
+## Recall
+
+`POST /chat/app/messages/{message_id}/recall` accepts the existing full `conversation` reference. The sender has 120 seconds from the authority's committed message timestamp. The current group owner can recall any user-authored message in that group. Retrying as the successful operator returns the same recall stamp. A different operator receives `message_already_recalled` if they are otherwise authorized.
+
+The business projection retains position and sender metadata and returns `status: "recalled"` and `recall`. It omits the original body, attachments and quoted preview. A reply that quotes a recalled message returns `reply_to.recalled: true` with the unavailable preview. `message.recalled` in the existing replay stream names the full conversation and message ID for cache invalidation. The recall response supplies `reedit_until` only for a still-eligible sender recalling their own text-only message. The caller may reuse the text it already has until that deadline. The server does not serve the original text through a re-edit or history endpoint.
+
+The separate management listener exposes a scoped recall list and a single-record lookup at `/admin/api/chat/recalls`. The authority and initiating instance may return their retained audit original on lookup. A synchronized receiver's record carries the recall metadata and `original: null`.
+
+## Group announcements
+
+`POST /chat/app/groups/announcements` accepts the full group `conversation` reference and a tagged `command`. Current members can use `list` and `get`. The current owner can use `publish`, `update` and `delete` with an operation ID. Results use the `page`, `announcement` or `deleted` discriminator. Lists sort by `created_at DESC, id DESC` and return the cursor for the next page. Edits retain the initial publish timestamp.
+
+Attach image IDs from the scoped group upload and fetch each variant at `GET /chat/app/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}`. This endpoint checks live membership and the current announcement reference on every request. Publish appends a `group.announcement_published` system item. The `group.announcement_changed` replay event identifies the announcement and mutation so consumers can refresh or remove their private copies.
+
 ## Directory, groups and notices
 
 JSON POST inputs and outputs use the existing group DTO field names unless specified below.

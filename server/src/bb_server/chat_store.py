@@ -162,6 +162,17 @@ def next_position(db, conversation_id):
     ).fetchone()[0]
 
 
+def next_event_id(db):
+    # Invalidation tables share the native stream's monotonic cursor.
+    db.execute(
+        "INSERT INTO sqlite_sequence(name,seq) SELECT 'events',0 "
+        "WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='events')"
+    )
+    return db.execute(
+        "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='events' RETURNING seq"
+    ).fetchone()[0]
+
+
 def append_entry(
     db, conversation_id, fields, created_at, *, direct_accounts=None, media_ids=()
 ):

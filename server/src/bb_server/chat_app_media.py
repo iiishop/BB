@@ -53,7 +53,8 @@ class AppMedia:
             return result
         scope = (viewer.user.user_id, ref.instance_id, ref.group_id, item.position)
         with connection(self.path, write=True) as db:
-            conditions = "WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)"
+            conditions = """WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)
+                              AND json_extract(payload,'$.recall') IS NULL"""
             if db.execute(
                 "SELECT 1 FROM federation_group_cache " + conditions, scope
             ).fetchone():

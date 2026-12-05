@@ -5937,6 +5937,122 @@
         ]
       }
     },
+    "/space/update_post_visibility": {
+      "post": {
+        "tags": [
+          "space"
+        ],
+        "summary": "Space Update Post Visibility",
+        "operationId": "space_update_post_visibility_space_update_post_visibility_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePostVisibility"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bb_auth_contract__space__Operation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/space/set_like": {
       "post": {
         "tags": [
@@ -13298,6 +13414,224 @@
         "security": []
       }
     },
+    "/federation/v1/chat/group-recall": {
+      "post": {
+        "summary": "Peer Chat Group Recall",
+        "operationId": "peer_chat_group_recall_federation_v1_chat_group_recall_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerGroupRecall__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_RecallCommit___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/group-recalls": {
+      "post": {
+        "summary": "Peer Chat Group Recalls",
+        "operationId": "peer_chat_group_recalls_federation_v1_chat_group_recalls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_GroupRecalls__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_RecallChanges___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/federation/v1/chat/direct-send": {
       "post": {
         "summary": "Peer Chat Direct Send",
@@ -13537,6 +13871,224 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_FederationMediaChunk___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/direct-recall": {
+      "post": {
+        "summary": "Peer Chat Direct Recall",
+        "operationId": "peer_chat_direct_recall_federation_v1_chat_direct_recall_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerDirectRecall__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_RecallCommit___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/direct-recalls": {
+      "post": {
+        "summary": "Peer Chat Direct Recalls",
+        "operationId": "peer_chat_direct_recalls_federation_v1_chat_direct_recalls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_DirectRecalls__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_RecallChanges___"
                 }
               }
             }
@@ -14191,6 +14743,343 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_GroupGrant___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/group-announcements": {
+      "post": {
+        "summary": "Peer Chat Group Announcements",
+        "operationId": "peer_chat_group_announcements_federation_v1_chat_group_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerAnnouncementRequest__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type______"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/group-announcement-image": {
+      "post": {
+        "summary": "Peer Chat Group Announcement Image",
+        "operationId": "peer_chat_group_announcement_image_federation_v1_chat_group_announcement_image_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerAnnouncementImage__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_FederationMediaChunk___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Range Not Satisfiable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/federation/v1/chat/group-announcement-changes": {
+      "post": {
+        "summary": "Peer Chat Group Announcement Changes",
+        "operationId": "peer_chat_group_announcement_changes_federation_v1_chat_group_announcement_changes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerAnnouncementChanges__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_AnnouncementChanges___"
                 }
               }
             }
@@ -15829,6 +16718,409 @@
                     }
                   ],
                   "title": "Response Message Chat App Messages  Message Id  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/chat/app/messages/{message_id}/recall": {
+      "post": {
+        "summary": "Recall Message",
+        "operationId": "recall_message_chat_app_messages__message_id__recall_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppRecallMessage"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/chat/app/groups/announcements": {
+      "post": {
+        "summary": "Group Announcements",
+        "operationId": "group_announcements_chat_app_groups_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AnnouncementsPage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnnouncementDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnnouncementRemoved"
+                    }
+                  ],
+                  "title": "Response Group Announcements Chat App Groups Announcements Post",
+                  "discriminator": {
+                    "propertyName": "type",
+                    "mapping": {
+                      "page": "#/components/schemas/AnnouncementsPage",
+                      "announcement": "#/components/schemas/AnnouncementDetail",
+                      "deleted": "#/components/schemas/AnnouncementRemoved"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}": {
+      "get": {
+        "summary": "Announcement Image",
+        "operationId": "announcement_image_chat_app_groups__conversation_id__announcements__announcement_id__images__media_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^group:[a-f0-9]{32}$",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "announcement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,200}$",
+              "title": "Announcement Id"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,200}$",
+              "title": "Media Id"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "original",
+                "thumb"
+              ],
+              "type": "string",
+              "default": "original",
+              "title": "Variant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/bmp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -18018,6 +19310,240 @@
         "type": "object",
         "title": "AlertSummaryQuery"
       },
+      "Announcement": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Id"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            },
+            "type": "array",
+            "title": "Images"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "markdown",
+          "created_at",
+          "updated_at",
+          "images"
+        ],
+        "title": "Announcement"
+      },
+      "AnnouncementChange": {
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Sequence"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "update",
+              "delete"
+            ],
+            "title": "Action"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sequence",
+          "announcement_id",
+          "action",
+          "occurred_at"
+        ],
+        "title": "AnnouncementChange"
+      },
+      "AnnouncementChangedEvent": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "group.announcement_changed",
+            "title": "Type",
+            "default": "group.announcement_changed"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "update",
+              "delete"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "conversation",
+          "announcement_id",
+          "action"
+        ],
+        "title": "AnnouncementChangedEvent"
+      },
+      "AnnouncementChanges": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementChange"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Items"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/GroupGrant"
+          },
+          "next_after": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Next After"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "grant",
+          "next_after",
+          "has_more"
+        ],
+        "title": "AnnouncementChanges"
+      },
+      "AnnouncementDetail": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "announcement",
+            "title": "Type",
+            "default": "announcement"
+          },
+          "announcement": {
+            "$ref": "#/components/schemas/Announcement"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "announcement"
+        ],
+        "title": "AnnouncementDetail"
+      },
+      "AnnouncementRemoved": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "deleted",
+            "title": "Type",
+            "default": "deleted"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "announcement_id"
+        ],
+        "title": "AnnouncementRemoved"
+      },
+      "AnnouncementsPage": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "page",
+            "title": "Type",
+            "default": "page"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AnnouncementsPage"
+      },
       "AppAlertQuery": {
         "properties": {
           "conversation_id": {
@@ -18146,6 +19672,50 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AppAlertSummaryQuery"
+      },
+      "AppAnnouncementRequest": {
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "command": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListAnnouncements"
+              },
+              {
+                "$ref": "#/components/schemas/GetAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/PublishAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/UpdateAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/DeleteAnnouncement"
+              }
+            ],
+            "title": "Command",
+            "discriminator": {
+              "propertyName": "action",
+              "mapping": {
+                "delete": "#/components/schemas/DeleteAnnouncement",
+                "get": "#/components/schemas/GetAnnouncement",
+                "list": "#/components/schemas/ListAnnouncements",
+                "publish": "#/components/schemas/PublishAnnouncement",
+                "update": "#/components/schemas/UpdateAnnouncement"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversation",
+          "command"
+        ],
+        "title": "AppAnnouncementRequest"
       },
       "AppContact": {
         "properties": {
@@ -18480,6 +20050,28 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
               },
               {
                 "type": "null"
@@ -18965,6 +20557,28 @@
               }
             ]
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -19388,6 +21002,19 @@
         ],
         "title": "AppMessageContext"
       },
+      "AppRecallMessage": {
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversation"
+        ],
+        "title": "AppRecallMessage"
+      },
       "AppSendAttachment": {
         "properties": {
           "target_account": {
@@ -19572,6 +21199,9 @@
                 "$ref": "#/components/schemas/GroupRenamed"
               },
               {
+                "$ref": "#/components/schemas/GroupAnnouncementPublished"
+              },
+              {
                 "$ref": "#/components/schemas/PlainSystem"
               }
             ],
@@ -19579,6 +21209,7 @@
             "discriminator": {
               "propertyName": "type",
               "mapping": {
+                "group.announcement_published": "#/components/schemas/GroupAnnouncementPublished",
                 "group.renamed": "#/components/schemas/GroupRenamed",
                 "member.joined": "#/components/schemas/MemberJoined",
                 "text": "#/components/schemas/PlainSystem"
@@ -20034,6 +21665,28 @@
               }
             ]
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -20168,6 +21821,28 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
               },
               {
                 "type": "null"
@@ -20771,6 +22446,79 @@
         ],
         "title": "ChatDenial"
       },
+      "ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type____": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AnnouncementsPage"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AnnouncementDetail"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AnnouncementRemoved"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "announcement": "#/components/schemas/AnnouncementDetail",
+                    "deleted": "#/components/schemas/AnnouncementRemoved",
+                    "page": "#/components/schemas/AnnouncementsPage"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[Annotated[Union[AnnouncementsPage, AnnouncementDetail, AnnouncementRemoved], FieldInfo(annotation=NoneType, required=True, discriminator='type')]]"
+      },
+      "ChatPeerAnswer_AnnouncementChanges_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncementChanges"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[AnnouncementChanges]"
+      },
       "ChatPeerAnswer_DirectResult_": {
         "properties": {
           "body": {
@@ -21094,6 +22842,60 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[LifecyclePage]"
+      },
+      "ChatPeerAnswer_RecallChanges_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallChanges"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[RecallChanges]"
+      },
+      "ChatPeerAnswer_RecallCommit_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallCommit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[RecallCommit]"
       },
       "ChatPeerAnswer_RequestPage_": {
         "properties": {
@@ -21743,6 +23545,16 @@
               }
             ],
             "title": "Reference Id"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "default": "public"
           }
         },
         "additionalProperties": false,
@@ -21751,6 +23563,55 @@
           "operation_id"
         ],
         "title": "CreateDraft"
+      },
+      "Cursor": {
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 20,
+            "title": "Created At"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "created_at",
+          "id"
+        ],
+        "title": "Cursor"
+      },
+      "DeleteAnnouncement": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "delete",
+            "title": "Action"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "announcement_id",
+          "operation_id"
+        ],
+        "title": "DeleteAnnouncement"
       },
       "DeleteComment": {
         "properties": {
@@ -21958,7 +23819,6 @@
           "text": {
             "type": "string",
             "maxLength": 1600,
-            "minLength": 1,
             "title": "Text"
           },
           "reply_to": {
@@ -21982,6 +23842,16 @@
                 "type": "null"
               }
             ]
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -21996,6 +23866,30 @@
           "text"
         ],
         "title": "DirectMessage"
+      },
+      "DirectRecalls": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "after": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "After",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "viewer"
+        ],
+        "title": "DirectRecalls"
       },
       "DirectRepliesQuery": {
         "properties": {
@@ -22318,6 +24212,16 @@
             "maximum": 9007199254740991.0,
             "minimum": 1.0,
             "title": "Version"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "default": "public"
           },
           "state": {
             "type": "string",
@@ -22696,6 +24600,28 @@
               }
             ],
             "title": "Segments"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "announcement_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,200}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Announcement Id"
           }
         },
         "additionalProperties": false,
@@ -22950,6 +24876,27 @@
         ],
         "title": "FollowTarget"
       },
+      "GetAnnouncement": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "get",
+            "title": "Action"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "announcement_id"
+        ],
+        "title": "GetAnnouncement"
+      },
       "GetImage": {
         "properties": {
           "image_id": {
@@ -23006,6 +24953,27 @@
           "post_id"
         ],
         "title": "GetPost"
+      },
+      "GroupAnnouncementPublished": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "group.announcement_published",
+            "title": "Type"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "announcement_id"
+        ],
+        "title": "GroupAnnouncementPublished"
       },
       "GroupApplications": {
         "properties": {
@@ -23747,6 +25715,28 @@
               }
             ]
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conversation": {
             "$ref": "#/components/schemas/GroupConversationRef"
           },
@@ -24058,6 +26048,30 @@
           "status"
         ],
         "title": "GroupProfile"
+      },
+      "GroupRecalls": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "after": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "After",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer"
+        ],
+        "title": "GroupRecalls"
       },
       "GroupRef": {
         "properties": {
@@ -24701,6 +26715,38 @@
         "type": "object",
         "title": "LifecycleQuery"
       },
+      "ListAnnouncements": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "list",
+            "title": "Action"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 20
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "ListAnnouncements"
+      },
       "LocatedGroup": {
         "properties": {
           "group": {
@@ -25204,6 +27250,28 @@
               }
             ]
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "target_account": {
             "type": "string",
             "pattern": "^[1-9][0-9]{7}$",
@@ -25392,6 +27460,47 @@
           "has_more"
         ],
         "title": "MessagePage"
+      },
+      "MessageRecalledEvent": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "message.recalled",
+            "title": "Type",
+            "default": "message.recalled"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "message_id",
+          "conversation"
+        ],
+        "title": "MessageRecalledEvent"
       },
       "Notice": {
         "properties": {
@@ -26348,6 +28457,114 @@
         ],
         "title": "PeerAccessQuery"
       },
+      "PeerAnnouncementChanges": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "after": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "After",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer"
+        ],
+        "title": "PeerAnnouncementChanges"
+      },
+      "PeerAnnouncementImage": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          },
+          "media_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Media Id"
+          },
+          "offset": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer",
+          "announcement_id",
+          "media_id"
+        ],
+        "title": "PeerAnnouncementImage"
+      },
+      "PeerAnnouncementRequest": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "command": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListAnnouncements"
+              },
+              {
+                "$ref": "#/components/schemas/GetAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/PublishAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/UpdateAnnouncement"
+              },
+              {
+                "$ref": "#/components/schemas/DeleteAnnouncement"
+              }
+            ],
+            "title": "Command",
+            "discriminator": {
+              "propertyName": "action",
+              "mapping": {
+                "delete": "#/components/schemas/DeleteAnnouncement",
+                "get": "#/components/schemas/GetAnnouncement",
+                "list": "#/components/schemas/ListAnnouncements",
+                "publish": "#/components/schemas/PublishAnnouncement",
+                "update": "#/components/schemas/UpdateAnnouncement"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer",
+          "command"
+        ],
+        "title": "PeerAnnouncementRequest"
+      },
       "PeerCall_DirectMessage_": {
         "properties": {
           "sender": {
@@ -26407,6 +28624,66 @@
           "body"
         ],
         "title": "PeerCall[DirectMessage]"
+      },
+      "PeerCall_DirectRecalls_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/DirectRecalls"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[DirectRecalls]"
       },
       "PeerCall_FederatedGroupInvite_": {
         "properties": {
@@ -26708,6 +28985,66 @@
         ],
         "title": "PeerCall[GroupOwnerRemoval]"
       },
+      "PeerCall_GroupRecalls_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/GroupRecalls"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[GroupRecalls]"
+      },
       "PeerCall_GroupViewer_": {
         "properties": {
           "sender": {
@@ -26888,6 +29225,186 @@
         ],
         "title": "PeerCall[LifecycleQuery]"
       },
+      "PeerCall_PeerAnnouncementChanges_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerAnnouncementChanges"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerAnnouncementChanges]"
+      },
+      "PeerCall_PeerAnnouncementImage_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerAnnouncementImage"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerAnnouncementImage]"
+      },
+      "PeerCall_PeerAnnouncementRequest_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerAnnouncementRequest"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerAnnouncementRequest]"
+      },
       "PeerCall_PeerDirectMedia_": {
         "properties": {
           "sender": {
@@ -26947,6 +29464,66 @@
           "body"
         ],
         "title": "PeerCall[PeerDirectMedia]"
+      },
+      "PeerCall_PeerDirectRecall_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerDirectRecall"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerDirectRecall]"
       },
       "PeerCall_PeerDirectSend_": {
         "properties": {
@@ -27368,6 +29945,66 @@
         ],
         "title": "PeerCall[PeerGroupMembers]"
       },
+      "PeerCall_PeerGroupRecall_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerGroupRecall"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerGroupRecall]"
+      },
       "PeerCall_PeerGroupSend_": {
         "properties": {
           "sender": {
@@ -27708,6 +30345,29 @@
         ],
         "title": "PeerDirectMedia"
       },
+      "PeerDirectRecall": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/UserCard"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "actor",
+          "message_id"
+        ],
+        "title": "PeerDirectRecall"
+      },
       "PeerDirectSend": {
         "properties": {
           "client_nonce": {
@@ -27971,6 +30631,29 @@
         ],
         "title": "PeerGroupMembers"
       },
+      "PeerGroupRecall": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer",
+          "message_id"
+        ],
+        "title": "PeerGroupRecall"
+      },
       "PeerGroupSend": {
         "properties": {
           "group": {
@@ -28030,6 +30713,48 @@
           "text"
         ],
         "title": "PeerGroupSend"
+      },
+      "PeerResult_ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type_____": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type____"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[Annotated[Union[AnnouncementsPage, AnnouncementDetail, AnnouncementRemoved], FieldInfo(annotation=NoneType, required=True, discriminator='type')]]]"
+      },
+      "PeerResult_ChatPeerAnswer_AnnouncementChanges__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_AnnouncementChanges_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[AnnouncementChanges]]"
       },
       "PeerResult_ChatPeerAnswer_DirectResult__": {
         "properties": {
@@ -28282,6 +31007,48 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[LifecyclePage]]"
+      },
+      "PeerResult_ChatPeerAnswer_RecallChanges__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_RecallChanges_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[RecallChanges]]"
+      },
+      "PeerResult_ChatPeerAnswer_RecallCommit__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_RecallCommit_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[RecallCommit]]"
       },
       "PeerResult_ChatPeerAnswer_RequestPage__": {
         "properties": {
@@ -28579,6 +31346,23 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Post Id"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "default": "public"
+          },
+          "version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Version",
+            "default": 1
           },
           "author": {
             "$ref": "#/components/schemas/Author"
@@ -29011,6 +31795,42 @@
         ],
         "title": "ProfileTimeline"
       },
+      "PublishAnnouncement": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          },
+          "markdown": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Markdown"
+          },
+          "image_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,200}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Image Ids"
+          },
+          "action": {
+            "type": "string",
+            "const": "publish",
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "markdown",
+          "action"
+        ],
+        "title": "PublishAnnouncement"
+      },
       "QueueId": {
         "properties": {
           "id": {
@@ -29278,6 +32098,157 @@
         ],
         "title": "QueuedSend"
       },
+      "RecallChange": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "position": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Position"
+          },
+          "recall": {
+            "$ref": "#/components/schemas/RecallInfo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message_id",
+          "position",
+          "recall"
+        ],
+        "title": "RecallChange"
+      },
+      "RecallChanges": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecallChange"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Items"
+          },
+          "next_after": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Next After"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "group_grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupGrant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "next_after",
+          "has_more"
+        ],
+        "title": "RecallChanges"
+      },
+      "RecallCommit": {
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/RecallReceipt"
+          },
+          "position": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Position"
+          },
+          "audit_payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audit Payload"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "receipt",
+          "position"
+        ],
+        "title": "RecallCommit"
+      },
+      "RecallInfo": {
+        "properties": {
+          "recalled_by": {
+            "type": "string",
+            "title": "Recalled By"
+          },
+          "recalled_by_name": {
+            "type": "string",
+            "title": "Recalled By Name"
+          },
+          "recalled_at": {
+            "type": "string",
+            "title": "Recalled At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recalled_by",
+          "recalled_by_name",
+          "recalled_at"
+        ],
+        "title": "RecallInfo"
+      },
+      "RecallReceipt": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "recall": {
+            "$ref": "#/components/schemas/RecallInfo"
+          },
+          "reedit_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reedit Until"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message_id",
+          "recall"
+        ],
+        "title": "RecallReceipt"
+      },
       "Receipt": {
         "properties": {
           "request_digest": {
@@ -29315,6 +32286,11 @@
           "deleted": {
             "type": "boolean",
             "title": "Deleted"
+          },
+          "visibility_restricted": {
+            "type": "boolean",
+            "title": "Visibility Restricted",
+            "default": false
           },
           "author": {
             "anyOf": [
@@ -29802,6 +32778,28 @@
               }
             ]
           },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sender_username": {
             "type": "string",
             "title": "Sender Username"
@@ -29868,6 +32866,18 @@
           "preview": {
             "type": "string",
             "title": "Preview"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recalled"
           }
         },
         "additionalProperties": false,
@@ -30317,6 +33327,27 @@
         ],
         "title": "Signed[PeerCall[DirectMessage]]"
       },
+      "Signed_PeerCall_DirectRecalls__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_DirectRecalls_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[DirectRecalls]]"
+      },
       "Signed_PeerCall_FederatedGroupInvite__": {
         "properties": {
           "payload": {
@@ -30422,6 +33453,27 @@
         ],
         "title": "Signed[PeerCall[GroupOwnerRemoval]]"
       },
+      "Signed_PeerCall_GroupRecalls__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_GroupRecalls_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[GroupRecalls]]"
+      },
       "Signed_PeerCall_GroupViewer__": {
         "properties": {
           "payload": {
@@ -30485,6 +33537,69 @@
         ],
         "title": "Signed[PeerCall[LifecycleQuery]]"
       },
+      "Signed_PeerCall_PeerAnnouncementChanges__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerAnnouncementChanges_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerAnnouncementChanges]]"
+      },
+      "Signed_PeerCall_PeerAnnouncementImage__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerAnnouncementImage_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerAnnouncementImage]]"
+      },
+      "Signed_PeerCall_PeerAnnouncementRequest__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerAnnouncementRequest_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerAnnouncementRequest]]"
+      },
       "Signed_PeerCall_PeerDirectMedia__": {
         "properties": {
           "payload": {
@@ -30505,6 +33620,27 @@
           "signature"
         ],
         "title": "Signed[PeerCall[PeerDirectMedia]]"
+      },
+      "Signed_PeerCall_PeerDirectRecall__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerDirectRecall_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerDirectRecall]]"
       },
       "Signed_PeerCall_PeerDirectSend__": {
         "properties": {
@@ -30653,6 +33789,27 @@
         ],
         "title": "Signed[PeerCall[PeerGroupMembers]]"
       },
+      "Signed_PeerCall_PeerGroupRecall__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerGroupRecall_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerGroupRecall]]"
+      },
       "Signed_PeerCall_PeerGroupSend__": {
         "properties": {
           "payload": {
@@ -30757,6 +33914,48 @@
           "signature"
         ],
         "title": "Signed[PeerCall[UserRef]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type______": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type_____"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[Annotated[Union[AnnouncementsPage, AnnouncementDetail, AnnouncementRemoved], FieldInfo(annotation=NoneType, required=True, discriminator='type')]]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_AnnouncementChanges___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_AnnouncementChanges__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[AnnouncementChanges]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_DirectResult___": {
         "properties": {
@@ -31009,6 +34208,48 @@
           "signature"
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[LifecyclePage]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_RecallChanges___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_RecallChanges__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[RecallChanges]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_RecallCommit___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_RecallCommit__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[RecallCommit]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_RequestPage___": {
         "properties": {
@@ -31274,12 +34515,16 @@
               },
               {
                 "$ref": "#/components/schemas/GroupRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/GroupAnnouncementPublished"
               }
             ],
             "title": "System",
             "discriminator": {
               "propertyName": "type",
               "mapping": {
+                "group.announcement_published": "#/components/schemas/GroupAnnouncementPublished",
                 "group.renamed": "#/components/schemas/GroupRenamed",
                 "member.joined": "#/components/schemas/MemberJoined"
               }
@@ -31431,6 +34676,48 @@
         ],
         "title": "UnreadReplyPage"
       },
+      "UpdateAnnouncement": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          },
+          "markdown": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Markdown"
+          },
+          "image_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,200}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "title": "Image Ids"
+          },
+          "action": {
+            "type": "string",
+            "const": "update",
+            "title": "Action"
+          },
+          "announcement_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "markdown",
+          "action",
+          "announcement_id"
+        ],
+        "title": "UpdateAnnouncement"
+      },
       "UpdateDraft": {
         "properties": {
           "draft_id": {
@@ -31472,6 +34759,22 @@
             ],
             "title": "Reference Id"
           },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
           "image_ids": {
             "items": {
               "type": "string",
@@ -31493,6 +34796,48 @@
           "image_ids"
         ],
         "title": "UpdateDraft"
+      },
+      "UpdatePostVisibility": {
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Post Id"
+          },
+          "operation_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Operation Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "post_id",
+          "operation_id",
+          "expected_version",
+          "visibility"
+        ],
+        "title": "UpdatePostVisibility"
       },
       "User": {
         "properties": {
@@ -31974,6 +35319,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/NotificationChangedEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/MessageRecalledEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/AnnouncementChangedEvent"
                 }
               ]
             },
@@ -32123,6 +35474,7 @@
             "enum": [
               "post.changed",
               "post.deleted",
+              "post.access_revoked",
               "comment.deleted",
               "notification.changed",
               "read.changed",

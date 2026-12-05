@@ -7,10 +7,10 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import ConfigDict, Field, model_validator
 
+from . import announcements, chat_alerts, cover, group, mentions, profile, replies
 from . import chat as v1
-from . import chat_alerts, cover, group, mentions, profile, replies
 from . import chat_query as query
-from .conversation import GroupConversationRef
+from .conversation import AppConversationRef, GroupConversationRef
 
 VERSION = "dea467-local-v2"
 Opaque = Annotated[
@@ -417,6 +417,19 @@ class BusinessNoticeEvent(EventBase):
     notification_id: group.OpaqueId
 
 
+class MessageRecalledEvent(EventBase):
+    type: Literal["message.recalled"]
+    conversation: AppConversationRef
+    message_id: v1.OpaqueId
+
+
+class AnnouncementChangedEvent(EventBase):
+    type: Literal["group.announcement_changed"]
+    conversation: GroupConversationRef
+    announcement_id: v1.OpaqueId
+    action: Literal["publish", "update", "delete"]
+
+
 class DownloadSucceeded(EventBase):
     type: Literal["download.succeeded"]
     task_id: Opaque
@@ -436,6 +449,8 @@ LocalEvent = (
     | GroupMessageEvent
     | AccessChangedEvent
     | BusinessNoticeEvent
+    | MessageRecalledEvent
+    | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed
 )
@@ -466,6 +481,25 @@ T = TypeVar("T")
 class Reply(v1.Wire, Generic[T]):
     identity: ExpectedIdentity
     result: T
+
+
+class RecallMessage(Protected):
+    conversation: AppConversationRef
+    message_id: v1.OpaqueId
+
+
+class ReadGroupAnnouncements(Protected):
+    conversation: GroupConversationRef
+    command: Annotated[
+        announcements.ListAnnouncements | announcements.GetAnnouncement,
+        Field(discriminator="action"),
+    ]
+
+
+class GroupAnnouncementsReply(
+    Reply[announcements.AnnouncementsPage | announcements.AnnouncementDetail]
+):
+    pass
 
 
 class Error(v1.Wire):
@@ -794,6 +828,24 @@ GROUP_BUSINESS = {
         True,
     ),
 }
+BUSINESS.update(
+    {
+        "recall_message": (
+            "/v2/chat/recall_message",
+            RecallMessage,
+            Reply[v1.RecallReceipt],
+            200,
+            True,
+        ),
+        "read_group_announcements": (
+            "/v2/groups/announcements",
+            ReadGroupAnnouncements,
+            GroupAnnouncementsReply,
+            200,
+            True,
+        ),
+    }
+)
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
 ERRORS = {
     "validation_error": (
@@ -836,7 +888,15 @@ ERRORS = {
 }
 
 GROUP_ERRORS = {
-    "group_receipt_expired": (404, "Group membership for this presentation receipt ended; retire it without ACK."),
+    "message_already_recalled": (409, "Refresh the message projection."),
+    "recall_window_elapsed": (
+        409,
+        "The sender's recall window expired at the conversation authority.",
+    ),
+    "group_receipt_expired": (
+        404,
+        "Group membership for this presentation receipt ended; retire it without ACK.",
+    ),
     "forbidden": (403, "Role lacks permission; refresh the resource."),
     "action_unavailable": (
         409,

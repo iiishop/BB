@@ -623,6 +623,23 @@
                 "title": "Post Id",
                 "type": "string"
               },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "version": {
+                "default": 1,
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
               "author": {
                 "$ref": "#/$defs/Author"
               },
@@ -738,6 +755,11 @@
               },
               "deleted": {
                 "title": "Deleted",
+                "type": "boolean"
+              },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
                 "type": "boolean"
               },
               "author": {
@@ -1188,6 +1210,23 @@
                 "title": "Post Id",
                 "type": "string"
               },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "version": {
+                "default": 1,
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
               "author": {
                 "$ref": "#/$defs/Author"
               },
@@ -1303,6 +1342,11 @@
               },
               "deleted": {
                 "title": "Deleted",
+                "type": "boolean"
+              },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
                 "type": "boolean"
               },
               "author": {
@@ -2263,6 +2307,23 @@
                 "title": "Post Id",
                 "type": "string"
               },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "version": {
+                "default": 1,
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
               "author": {
                 "$ref": "#/$defs/Author"
               },
@@ -2378,6 +2439,11 @@
               },
               "deleted": {
                 "title": "Deleted",
+                "type": "boolean"
+              },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
                 "type": "boolean"
               },
               "author": {
@@ -2829,6 +2895,23 @@
                 "title": "Post Id",
                 "type": "string"
               },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "version": {
+                "default": 1,
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
               "author": {
                 "$ref": "#/$defs/Author"
               },
@@ -2944,6 +3027,11 @@
               },
               "deleted": {
                 "title": "Deleted",
+                "type": "boolean"
+              },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
                 "type": "boolean"
               },
               "author": {
@@ -3246,6 +3334,11 @@
                 "title": "Deleted",
                 "type": "boolean"
               },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
+                "type": "boolean"
+              },
               "author": {
                 "anyOf": [
                   {
@@ -3297,6 +3390,23 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Post Id",
             "type": "string"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
           },
           "author": {
             "$ref": "#/$defs/Author"
@@ -3715,6 +3825,23 @@
                 "title": "Post Id",
                 "type": "string"
               },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "version": {
+                "default": 1,
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
               "author": {
                 "$ref": "#/$defs/Author"
               },
@@ -3832,6 +3959,11 @@
                 "title": "Deleted",
                 "type": "boolean"
               },
+              "visibility_restricted": {
+                "default": false,
+                "title": "Visibility Restricted",
+                "type": "boolean"
+              },
               "author": {
                 "anyOf": [
                   {
@@ -3926,6 +4058,16 @@
             ],
             "default": null,
             "title": "Reference Id"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
           }
         },
         "required": [
@@ -4061,6 +4203,16 @@
             ],
             "default": null,
             "title": "Reference Id"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
           },
           "expected_identity": {
             "$ref": "#/$defs/ExpectedIdentity"
@@ -4274,6 +4426,16 @@
             "title": "Version",
             "type": "integer"
           },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
           "state": {
             "enum": [
               "draft",
@@ -4418,6 +4580,16 @@
                 "minimum": 1,
                 "title": "Version",
                 "type": "integer"
+              },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
               },
               "state": {
                 "enum": [
@@ -4637,6 +4809,16 @@
                 "minimum": 1,
                 "title": "Version",
                 "type": "integer"
+              },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
               },
               "state": {
                 "enum": [
@@ -4876,6 +5058,16 @@
                 "minimum": 1,
                 "title": "Version",
                 "type": "integer"
+              },
+              "visibility": {
+                "default": "public",
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
               },
               "state": {
                 "enum": [
@@ -5127,6 +5319,23 @@
             "default": null,
             "title": "Reference Id"
           },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Visibility"
+          },
           "image_ids": {
             "items": {
               "maxLength": 200,
@@ -5287,6 +5496,23 @@
             ],
             "default": null,
             "title": "Reference Id"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Visibility"
           },
           "image_ids": {
             "items": {
@@ -6461,6 +6687,310 @@
           "expected_identity"
         ],
         "title": "LocalSpaceDeletePost",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "operation_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Operation Id",
+                "type": "string"
+              },
+              "status": {
+                "const": "succeeded",
+                "default": "succeeded",
+                "title": "Status",
+                "type": "string"
+              },
+              "action": {
+                "title": "Action",
+                "type": "string"
+              },
+              "resource_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Resource Id"
+              },
+              "resource_version": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Resource Version"
+              }
+            },
+            "required": [
+              "operation_id",
+              "action"
+            ],
+            "title": "Operation",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/Operation"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[Operation]",
+        "type": "object"
+      }
+    },
+    "update_post_visibility": {
+      "method": "POST",
+      "server_path": "/space/update_post_visibility",
+      "local_path": "/v2/space/update_post_visibility",
+      "request": {
+        "additionalProperties": false,
+        "properties": {
+          "post_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Post Id",
+            "type": "string"
+          },
+          "operation_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post_id",
+          "operation_id",
+          "expected_version",
+          "visibility"
+        ],
+        "title": "UpdatePostVisibility",
+        "type": "object"
+      },
+      "response": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "succeeded",
+            "default": "succeeded",
+            "title": "Status",
+            "type": "string"
+          },
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resource Id"
+          },
+          "resource_version": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resource Version"
+          }
+        },
+        "required": [
+          "operation_id",
+          "action"
+        ],
+        "title": "Operation",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Post Id",
+            "type": "string"
+          },
+          "operation_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post_id",
+          "operation_id",
+          "expected_version",
+          "visibility",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceUpdatePostVisibility",
         "type": "object"
       },
       "local_response": {
@@ -10744,6 +11274,7 @@
                 "enum": [
                   "post.changed",
                   "post.deleted",
+                  "post.access_revoked",
                   "comment.deleted",
                   "notification.changed",
                   "read.changed",
@@ -10928,6 +11459,7 @@
                 "enum": [
                   "post.changed",
                   "post.deleted",
+                  "post.access_revoked",
                   "comment.deleted",
                   "notification.changed",
                   "read.changed",

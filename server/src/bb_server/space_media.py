@@ -12,7 +12,7 @@ from bb_auth_contract.space import MAX_IMAGE_BYTES
 from PIL import Image, UnidentifiedImageError
 
 from .media_thumbnails import thumbnail
-from .space_queries import fail
+from .space_queries import fail, visible
 from .storage import connection
 
 
@@ -105,9 +105,10 @@ def read(db, directory, account, image_id, variant):
         """SELECT i.* FROM space_images i
         LEFT JOIN space_posts p ON p.id=i.post_id
         LEFT JOIN space_drafts d ON d.id=i.draft_id
-        WHERE i.id=? AND ((p.id IS NOT NULL AND p.deleted=0)
-          OR (d.author=? AND d.state='draft'))""",
-        (image_id, account),
+        WHERE i.id=? AND ((p.id IS NOT NULL AND p.deleted=0 AND """
+        + visible("p")
+        + ") OR (d.author=? AND d.state='draft'))",
+        (image_id, account, account, account),
     ).fetchone()
     if row is None:
         fail(404, "not_found")

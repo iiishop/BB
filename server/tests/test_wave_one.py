@@ -1,0 +1,433 @@
+import sqlite3
+
+from bb_auth_contract.chat import MessageRecalledEvent, RecallReceipt
+from bb_auth_contract.chat_app import AppRecallMessage
+from fastapi.testclient import TestClient
+from space_support import register
+from test_chat_app import PREFIX, _chat, _history, _joined, _send, _upload, app_nodes
+from test_federation import DOMAINS
+from test_federation_directory import ACCOUNT, SECOND, _login
+from test_federation_recovery import _until
+from test_space import png
+
+from bb_server.app import create_app
+from bb_server.storage import connection
+
+
+def recall(api, auth, conversation, message_id, *, status=200):
+    body = AppRecallMessage.model_validate({"conversation": conversation}).model_dump()
+    result = _chat(api, auth, f"/messages/{message_id}/recall", body, status=status)
+    if status == 200:
+        RecallReceipt.model_validate(result)
+    return result
+
+
+def test_native_recall_window_reply_projection_media_and_replay(tmp_path):
+    path = tmp_path / "native.db"
+    clock = [1800000000.0]
+    with TestClient(create_app(path, clock=lambda: clock[0])) as api:
+        alice, bob = [register(api, name) for name in ("Alice", "Bob")]
+        source, target = alice[1], bob[1]
+        ref = {"type": "direct", "id": "dm:" + ":".join(sorted((alice[0], bob[0])))}
+        item = _send(api, source, ref, "original-body")
+        reply = _send(api, target, ref, "reply-body", reply_to_message_id=item["id"])
+        assert reply["reply_to"]["preview"] == "original-body"
+        recall(api, target, ref, item["id"], status=403)
+        clock[0] += 120
+        applied = recall(api, source, ref, item["id"])
+        assert applied["reedit_until"]
+        assert "original-body" not in str(applied)
+        projection = _chat(api, target, f"/messages/{item['id']}")
+        assert projection["status"] == "recalled"
+        assert projection["content"] is projection["attachment"] is None
+        assert _chat(api, target, f"/messages/{reply['id']}")["reply_to"]["recalled"]
+        assert "original-body" not in str(
+            _chat(api, target, f"/messages/{item['id']}/context")
+        )
+        assert _send(api, source, ref, "original-body")["status"] == "recalled"
+        events = api.get("/events", headers=target).json()["items"]
+        (tombstone,) = [e for e in events if e["type"] == "message.recalled"]
+        assert MessageRecalledEvent.model_validate(tombstone).message_id == item["id"]
+        assert not any(
+            e["type"] == "message.available" and e["message_id"] == item["id"]
+            for e in events
+        )
+        clock[0] += 60
+        assert recall(api, source, ref, item["id"])["reedit_until"] is None
+        recalled_events = [
+            e
+            for e in api.get("/events", headers=target).json()["items"]
+            if e["type"] == "message.recalled"
+        ]
+        assert recalled_events == [tombstone]
+        old = _send(api, source, ref, "past-the-window")
+        clock[0] += 120.000001
+        assert (
+            recall(api, source, ref, old["id"], status=409)["error"]["code"]
+            == "recall_window_elapsed"
+        )
+
+        upload = _upload(api, source, ref, png(), "native.png", "image/png")
+        mid = upload["media_id"]
+        with_media = _send(
+            api, source, ref, "with-image", content=[{"type": "image", "media_id": mid}]
+        )
+        media_url = PREFIX + "/media/" + mid
+        assert api.get(media_url, headers=target).content == png()
+        assert recall(api, source, ref, with_media["id"])["reedit_until"] is None
+        assert api.get(media_url, headers=target).status_code == 404
+        assert api.get(media_url + "?variant=thumb", headers=source).status_code == 404
+        with sqlite3.connect(path) as db:
+            assert db.execute(
+                "SELECT original_payload FROM chat_recall_audit WHERE message_id=?",
+                (with_media["id"],),
+            ).fetchone()[0]
+            assert not db.execute("SELECT 1 FROM media WHERE id=?", (mid,)).fetchone()
+        assert not (tmp_path / "native.db.media" / mid).exists()
+
+    with TestClient(create_app(path, clock=lambda: clock[0])) as restarted:
+        assert (
+            _chat(restarted, target, f"/messages/{item['id']}")["status"] == "recalled"
+        )
+        replay = restarted.get(
+            "/events",
+            headers=target,
+            params={"after_event_id": tombstone["event_id"] - 1},
+        ).json()
+        assert replay["items"][0] == tombstone
+
+
+def audit(api, node, ref, mid):
+    response = api.get(
+        f"/admin/api/chat/recalls/{ref['id']}/{mid}", headers=node.headers
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_group_recall_syncs_old_positions_and_erases_recipient_media(tmp_path):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), (aa, ba), _, routes, _, _):
+        ah, bh, removed = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        _chat(ap, removed, "/groups/apply", {"conversation": remote})
+        pending = bp.post("/chat/notices/list", headers=bh, json={"filter": "pending"})
+        (application,) = [
+            item
+            for item in pending.json()["items"]
+            if item["type"] == "group_application"
+        ]
+        approval = bp.post(
+            "/chat/notices/execute_action",
+            headers=bh,
+            json={"notification_id": application["id"], "action_id": "approve"},
+        )
+        assert approval.status_code == 200
+        upload = _upload(bp, bh, home, png(), "group.png", "image/png")
+        item = _send(
+            bp,
+            bh,
+            home,
+            "group-secret",
+            content=[
+                {"type": "text", "text": "group secret"},
+                {"type": "image", "media_id": upload["media_id"]},
+            ],
+        )
+        visible = _history(ap, ah, remote)["items"][0]
+        projected_image = visible["content"][1]["media_id"]
+        image_url = PREFIX + "/media/" + projected_image
+        assert ap.get(image_url, headers=ah).content == png()
+        assert _history(ap, removed, remote)["items"][0]["id"] == item["id"]
+        assert ap.get(image_url, headers=removed).content == png()
+        _chat(
+            bp,
+            bh,
+            "/groups/remove_member",
+            {
+                "conversation": home,
+                "user_id": _chat(ap, removed, "/me")["user_id"],
+            },
+        )
+        _until(
+            lambda: _history(ap, removed, remote),
+            lambda page: page["send_capability"]["reason"] == "not_member",
+        )
+        reply = _send(
+            ap, ah, remote, "cross-site-reply", reply_to_message_id=item["id"]
+        )
+        assert _history(ap, ah, remote)["items"][-1]["reply_to"]["preview"].startswith(
+            "group secret"
+        )
+        assert (
+            recall(ap, ah, remote, item["id"], status=403)["error"]["code"]
+            == "forbidden"
+        )
+
+        # Keep the group member's copy readable while the home is unreachable.
+        port = routes.pop(DOMAINS[1])
+        try:
+            with connection(b.database, write=True) as db:
+                db.execute(
+                    "UPDATE messages SET created_at='2020-01-01T00:00:00Z' WHERE id=?",
+                    (item["id"],),
+                )
+            receipt = recall(bp, bh, home, item["id"])
+            assert receipt["reedit_until"] is None
+            assert (
+                _history(ap, ah, remote)["items"][0]["content"][0]["text"]
+                == "group secret"
+            )
+            assert ap.get(image_url, headers=ah).content == png()
+            assert (
+                audit(ba, b, home, item["id"])["original"]["content"][0]["text"]
+                == "group secret"
+            )
+        finally:
+            routes[DOMAINS[1]] = port
+
+        def recipient_event():
+            return ap.get("/events?include_groups=true", headers=ah).json()["items"]
+
+        events = _until(
+            recipient_event,
+            lambda items: any(e["type"] == "message.recalled" for e in items),
+        )
+        assert [e["message_id"] for e in events if e["type"] == "message.recalled"] == [
+            item["id"]
+        ]
+        assert ap.get(image_url, headers=ah).status_code == 404
+        assert _chat(ap, ah, f"/messages/{item['id']}")["content"] is None
+        assert (
+            _chat(ap, ah, f"/messages/{reply['id']}")["reply_to"]["preview"]
+            == "引用消息已撤回"
+        )
+        record = audit(aa, a, remote, item["id"])
+        assert record["original"] is None and record["status"] == "recalled"
+        assert record["recall"] == receipt["recall"]
+        listing = aa.get(
+            "/admin/api/chat/recalls",
+            headers=a.headers,
+            params={"conversation_id": remote["id"]},
+        ).json()["items"]
+        assert [(item["message_id"], item["has_original"]) for item in listing] == [
+            (visible["id"], False)
+        ]
+        assert (
+            _history(ap, removed, remote)["items"][0]["content"][0]["text"]
+            == "group secret"
+        )
+        assert ap.get(image_url, headers=removed).content == png()
+        with connection(a.database) as db:
+            assert not db.execute(
+                "SELECT 1 FROM chat_app_group_media WHERE id=?", (projected_image,)
+            ).fetchone()
+        with connection(a.database, write=True) as db:
+            db.execute(
+                """DELETE FROM federation_group_cache
+                   WHERE json_extract(payload,'$.id')=? AND json_extract(payload,'$.recall') IS NOT NULL""",
+                (item["id"],),
+            )
+        assert _chat(ap, ah, f"/messages/{reply['id']}")["reply_to"]["recalled"] is True
+
+
+def test_federated_direct_recall_uses_ordering_clock_and_drains_to_receiver(tmp_path):
+    with app_nodes(tmp_path) as (nodes, apis, admins, bindings, routes, _, _):
+        authority = min(range(2), key=lambda i: bindings[i]["identity"]["instance_id"])
+        replica = 1 - authority
+        auth = [_login(api, ACCOUNT) for api in apis]
+        ap, bp = apis[authority], apis[replica]
+        ah, bh = auth[authority], auth[replica]
+        home_node, replica_node = nodes[authority], nodes[replica]
+        ref = next(
+            item["conversation"]
+            for item in _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"]
+            if item["conversation"] is not None
+        )
+        _send(ap, ah, ref, "establish-session")
+        remote_send = _send(bp, bh, ref, "authority-clock")
+        with connection(home_node.database, write=True) as db:
+            db.execute(
+                "UPDATE federation_direct_messages SET payload=json_set(payload,'$.created_at','2020-01-01T00:00:00Z') WHERE id=?",
+                (remote_send["id"],),
+            )
+        assert (
+            recall(bp, bh, ref, remote_send["id"], status=409)["error"]["code"]
+            == "recall_window_elapsed"
+        )
+        recent = _send(bp, bh, ref, "remote-sender-audit")
+        assert recall(bp, bh, ref, recent["id"])["reedit_until"]
+        assert (
+            audit(admins[replica], replica_node, ref, recent["id"])["original"]["text"]
+            == "remote-sender-audit"
+        )
+
+        sent = _send(ap, ah, ref, "bilateral-copy")
+        _history(bp, bh, ref)
+        port = routes.pop(DOMAINS[authority])
+        try:
+            recall(ap, ah, ref, sent["id"])
+            assert (
+                _history(bp, bh, ref)["items"][-1]["content"][0]["text"]
+                == "bilateral-copy"
+            )
+        finally:
+            routes[DOMAINS[authority]] = port
+        _until(
+            lambda: _history(bp, bh, ref)["items"][-1],
+            lambda row: row.get("status") == "recalled",
+        )
+        assert audit(admins[replica], replica_node, ref, sent["id"])["original"] is None
+        assert (
+            audit(admins[authority], home_node, ref, sent["id"])["original"]["text"]
+            == "bilateral-copy"
+        )
+
+
+def announcement(api, auth, ref, action, *, status=200, **fields):
+    return _chat(
+        api,
+        auth,
+        "/groups/announcements",
+        {
+            "conversation": ref,
+            "command": {"action": action, **fields},
+        },
+        status=status,
+    )
+
+
+def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, _, _, _):
+        ah, bh, other = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        assert announcement(ap, ah, remote, "list")["items"] == []
+        announcement(ap, other, remote, "list", status=404)
+        announcement(
+            ap,
+            ah,
+            remote,
+            "publish",
+            markdown="forbidden",
+            operation_id="denied",
+            status=403,
+        )
+        first = announcement(
+            bp, bh, home, "publish", markdown="**first**", operation_id="first"
+        )
+        upload = _upload(bp, bh, home, png(), "announcement.png", "image/png")
+        mid = upload["media_id"]
+        fields = {"markdown": "## latest", "image_ids": [mid], "operation_id": "latest"}
+        latest = announcement(bp, bh, home, "publish", **fields)["announcement"]
+        assert announcement(bp, bh, home, "publish", **fields)["announcement"] == latest
+        assert (
+            announcement(ap, ah, remote, "get", announcement_id=latest["id"])[
+                "announcement"
+            ]
+            == latest
+        )
+        old_id = first["announcement"]["id"]
+        announcement(
+            bp,
+            bh,
+            home,
+            "update",
+            announcement_id=old_id,
+            markdown="edited",
+            operation_id="edit",
+        )
+        page = announcement(ap, ah, remote, "list", limit=1)
+        assert page["items"] == [latest]
+        assert (
+            announcement(ap, ah, remote, "list", before=page["next_cursor"])["items"][
+                0
+            ]["id"]
+            == old_id
+        )
+        notices = [
+            m
+            for m in _history(ap, ah, remote)["items"]
+            if m.get("system", {}).get("type") == "group.announcement_published"
+        ]
+        assert [m["system"]["announcement_id"] for m in notices] == [
+            old_id,
+            latest["id"],
+        ]
+        media = (
+            f"{PREFIX}/groups/{remote['id']}/announcements/{latest['id']}/images/{mid}"
+        )
+        assert ap.get(media, headers=ah).content == png()
+        assert ap.get(media, headers=other).status_code == 404
+        assert (
+            ap.get(media + "?variant=thumb", headers=ah).headers["content-type"]
+            == "image/jpeg"
+        )
+        announcement(
+            bp, bh, home, "delete", announcement_id=latest["id"], operation_id="delete"
+        )
+        assert ap.get(media, headers=ah).status_code == 404
+        assert announcement(ap, ah, remote, "list")["items"][0]["id"] == old_id
+        _until(
+            lambda: ap.get("/events?include_groups=true", headers=ah).json()["items"],
+            lambda items: any(
+                item["type"] == "group.announcement_changed"
+                and item["action"] == "delete"
+                and item["announcement_id"] == latest["id"]
+                for item in items
+            ),
+        )
+
+
+def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), (aa, ba), _, _, _, _):
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        item = _send(bp, bh, home, "before-owner-inheritance")
+        _history(ap, ah, remote)
+        deleted = bp.post(
+            "/me/account/delete", headers=bh, json={"confirm_account": ACCOUNT}
+        )
+        assert deleted.status_code == 204, deleted.text
+        _until(
+            lambda: _chat(ap, ah, "/groups/profile", {"conversation": remote}),
+            lambda profile: profile.get("role") == "owner",
+        )
+        with connection(b.database, write=True) as db:
+            db.execute(
+                "UPDATE messages SET created_at='2020-01-01T00:00:00Z' WHERE id=?",
+                (item["id"],),
+            )
+        assert recall(ap, ah, remote, item["id"])["reedit_until"] is None
+        assert (
+            audit(aa, a, remote, item["id"])["original"]["content"][0]["text"]
+            == "before-owner-inheritance"
+        )
+        assert audit(ba, b, home, item["id"])["original"] is not None
+        assert _history(ap, ah, remote)["items"][0]["status"] == "recalled"
+        upload = _upload(ap, ah, remote, png(), "remote.png", "image/png")
+        mid = upload["media_id"]
+        fields = {
+            "markdown": "Remote owner",
+            "image_ids": [mid],
+            "operation_id": "remote-owner",
+        }
+        article = announcement(ap, ah, remote, "publish", **fields)["announcement"]
+        assert (
+            announcement(ap, ah, remote, "publish", **fields)["announcement"] == article
+        )
+        path = (
+            f"{PREFIX}/groups/{remote['id']}/announcements/{article['id']}/images/{mid}"
+        )
+        assert ap.get(path, headers=ah).content == png()
+        announcement(
+            ap,
+            ah,
+            remote,
+            "delete",
+            announcement_id=article["id"],
+            operation_id="remote-delete",
+        )
+        assert ap.get(path, headers=ah).status_code == 404
+        with connection(b.database) as db:
+            assert not db.execute(
+                "SELECT 1 FROM chat_announcement_media WHERE media_id=?", (mid,)
+            ).fetchone()
