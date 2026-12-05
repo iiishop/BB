@@ -101,21 +101,21 @@ class HeartbeatController {
 
   /// Sends one heartbeat now. Exposed so tests and logout paths are explicit.
   Future<void> beatNow() async {
-    final String? token = auth.session.tokenForRequest;
-    if (token == null) {
+    final identity = auth.session.identity;
+    if (identity == null) {
       return;
     }
     try {
-      await auth.api.heartbeat(token);
+      await auth.api.heartbeat(identity.token);
       // A late response from the previous session must not touch the state of a
       // newly logged-in one (QA-465-02).
-      if (!_owns(token)) {
+      if (!auth.session.isCurrent(identity)) {
         return;
       }
       _missed = 0;
       _setPhase(HeartbeatPhase.online);
     } on AuthFailure catch (failure) {
-      if (!_owns(token)) {
+      if (!auth.session.isCurrent(identity)) {
         return;
       }
       if (failure.status == 401) {
@@ -129,7 +129,7 @@ class HeartbeatController {
         _setPhase(HeartbeatPhase.reconnecting);
       }
     } catch (_) {
-      if (!_owns(token)) {
+      if (!auth.session.isCurrent(identity)) {
         return;
       }
       // Unknown transport errors are treated exactly like a missed beat: keep
@@ -140,10 +140,6 @@ class HeartbeatController {
       }
     }
   }
-
-  /// True while the request's token is still the session's current token.
-  /// Login replaces the token; a pending old request must become a no-op.
-  bool _owns(String token) => auth.session.tokenForRequest == token;
 
   void _setPhase(HeartbeatPhase phase) {
     if (_disposed || _phase == phase) {

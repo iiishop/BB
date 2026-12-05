@@ -28,6 +28,10 @@ class FakeAuthBackend {
   String? signature;
 
   /// Token the fake login returns; it is also what protected routes accept.
+  final logoutCompleted = Completer<void>();
+  Completer<void>? holdLogout;
+  void Function(String token)? onLogin;
+
   String issuedToken = 'fake-token-0123456789abcdef0123456789abcdef';
   bool tokenValid = true;
 
@@ -436,8 +440,10 @@ class FakeAuthBackend {
       return;
     }
     tokenValid = false;
+    await holdLogout?.future;
     request.response.statusCode = 204;
     await request.response.close();
+    if (!logoutCompleted.isCompleted) logoutCompleted.complete();
   }
 
   Future<void> _handleHeartbeat(HttpRequest request) async {
@@ -507,11 +513,13 @@ class FakeAuthBackend {
     final Object? password = json['password'];
     if (account == validAccount && password == validPassword) {
       tokenValid = true;
+      final token = issuedToken;
       await _write(request, 200, <String, dynamic>{
         'account': validAccount,
         'username': username,
-        'token': issuedToken,
+        'token': token,
       });
+      onLogin?.call(token);
       return;
     }
     await _write(request, 401, _error('invalid_credentials', '账号或密码错误'));

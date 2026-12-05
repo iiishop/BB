@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -68,67 +69,73 @@ class DownloadManager {
     required String mediaId,
     String? directory,
     ExpectedIdentity? expectedIdentity,
-  }) {
-    return _locked(() async {
-      if (!_operationIdPattern.hasMatch(operationId)) {
-        throw _validation('operation_id 只能包含 A-Z a-z 0-9 _ -，长度 1–128');
+    Attachment? attachment,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
+  }) async {
+    if (!_operationIdPattern.hasMatch(operationId)) {
+      throw _validation('operation_id 只能包含 A-Z a-z 0-9 _ -，长度 1–128');
+    }
+    if (consumerSession.trim().isEmpty || consumerSession.length > 200) {
+      throw _validation('consumer_session 无效');
+    }
+    final captured = session.identity;
+    if (captured == null) throw unauthenticated;
+    final account = captured.account;
+
+    Future<DownloadTask?> existing() async {
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      requireAccess?.call();
+      final id = await ledger.downloadTaskForOperation(account, operationId);
+      if (id == null) return null;
+      final prior = await ledger.download(account, id);
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      requireAccess?.call();
+      if (prior == null) throw upstreamMalformed;
+      if (prior.mediaId != null && prior.mediaId != mediaId) {
+        throw _conflict('operation_id 已用于另一份附件');
       }
-      if (consumerSession.trim().isEmpty || consumerSession.length > 200) {
-        throw _validation('consumer_session 无效');
+      if (prior.consumerSession != consumerSession) {
+        throw _conflict('operation_id 已绑定另一个会话');
       }
-      final AuthIdentity? captured = session.identity;
-      if (captured == null) {
-        throw unauthenticated;
-      }
-      final String account = captured.account;
-      final String? existingTaskId = await ledger.downloadTaskForOperation(
-        account,
-        operationId,
-      );
-      if (existingTaskId != null) {
-        final DownloadTask? prior = await ledger.download(
-          account,
-          existingTaskId,
+      if (!prior.status.terminal) {
+        _spawn(
+          captured,
+          prior,
+          resumed: true,
+          loadOriginal: loadOriginal,
+          requireAccess: requireAccess,
         );
-        if (prior == null) {
-          throw upstreamMalformed;
-        }
-        if (prior.mediaId != null && prior.mediaId != mediaId) {
-          throw _conflict('operation_id 已用于另一份附件');
-        }
-        if (prior.consumerSession != consumerSession) {
-          throw _conflict('operation_id 已绑定另一个会话');
-        }
-        if (prior.status == DownloadStatus.pending ||
-            prior.status == DownloadStatus.running) {
-          _spawn(account, captured.token, prior, resumed: true);
-        }
-        return prior;
       }
-      if (mediaId.isEmpty) {
-        throw _validation('media_id 不能为空');
-      }
-      final MediaProbe probe = await api.probeMedia(
-        token: captured.token,
-        mediaId: mediaId,
+      return prior;
+    }
+
+    final prior = await _locked(existing);
+    if (prior != null) return prior;
+    if (mediaId.isEmpty ||
+        (attachment != null && attachment.mediaId != mediaId)) {
+      throw _validation('media_id 无效');
+    }
+    // Keep the network outside the filesystem lock so logout can clean up
+    // even while a download probe or transfer is stalled.
+    final probe = attachment == null
+        ? await api.probeMedia(token: captured.token, mediaId: mediaId)
+        : null;
+    return _locked(() async {
+      final prior = await existing();
+      if (prior != null) return prior;
+      final kind = attachment?.kind ?? attachmentKindForMime(probe!.mimeType);
+      final filename = sanitizeFilename(
+        attachment?.filename ??
+            probe?.filename ??
+            'attachment-${_short(mediaId)}',
       );
-      if (!session.isCurrent(captured)) {
-        throw unauthenticated;
-      }
-      final AttachmentKind kind = attachmentKindForMime(probe.mimeType);
-      final String filename = sanitizeFilename(
-        probe.filename ?? 'attachment-${_short(mediaId)}',
-      );
-      final bool privateCache = directory == null || directory.trim().isEmpty;
-      final Directory targetDirectory = await _resolveDirectory(
-        directory,
-        kind,
-        account,
-      );
-      if (!session.isCurrent(captured)) throw unauthenticated;
-      final File planned = await _reserve(targetDirectory, filename);
-      if (!session.isCurrent(captured)) throw unauthenticated;
-      final DownloadTask task = DownloadTask(
+      final privateCache = directory == null || directory.trim().isEmpty;
+      final targetDirectory = await _resolveDirectory(directory, kind, account);
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      requireAccess?.call();
+      final planned = await _reserve(targetDirectory, filename);
+      final task = DownloadTask(
         taskId: _taskId(),
         operationId: operationId,
         consumerSession: consumerSession,
@@ -140,9 +147,16 @@ class DownloadManager {
         originIdentity: expectedIdentity?.toJson(),
         privateCache: privateCache,
       );
+      // Once reserved, record ownership even if logout began during reserve.
+      // Cleanup has to distinguish this accepted work from a disposable file.
       await ledger.saveDownload(account, task);
       await ledger.saveDownloadOperation(account, operationId, task.taskId);
-      _spawn(account, captured.token, task);
+      _spawn(
+        captured,
+        task,
+        loadOriginal: loadOriginal,
+        requireAccess: requireAccess,
+      );
       return task;
     });
   }
@@ -179,7 +193,7 @@ class DownloadManager {
       } else if ((task.status == DownloadStatus.pending ||
               task.status == DownloadStatus.running) &&
           !_active.containsKey(task.taskId)) {
-        _spawn(account, captured.token, task, resumed: true);
+        _spawn(captured, task, resumed: true);
       }
       if (!session.isCurrent(captured)) {
         throw unauthenticated;
@@ -199,7 +213,7 @@ class DownloadManager {
       if (!session.isCurrent(captured)) return;
       if (task.status == DownloadStatus.pending ||
           task.status == DownloadStatus.running) {
-        _spawn(captured.account, captured.token, task, resumed: true);
+        _spawn(captured, task, resumed: true);
       } else if (task.status.terminal) {
         final LocalEvent event = _terminalEvent(captured.account, task);
         await ledger.finishDownload(
@@ -222,15 +236,22 @@ class DownloadManager {
   }
 
   void _spawn(
-    String account,
-    String token,
+    AuthIdentity identity,
     DownloadTask task, {
     bool resumed = false,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
   }) {
     if (_disposed || _active.containsKey(task.taskId)) {
       return;
     }
-    final Future<void> work = _run(account, token, task, resumed: resumed);
+    final Future<void> work = _run(
+      identity,
+      task,
+      resumed: resumed,
+      loadOriginal: loadOriginal,
+      requireAccess: requireAccess,
+    );
     _active[task.taskId] = work;
     unawaited(
       work.whenComplete(() {
@@ -240,16 +261,124 @@ class DownloadManager {
   }
 
   Future<void> _run(
-    String account,
-    String token,
+    AuthIdentity identity,
     DownloadTask task, {
     bool resumed = false,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
   }) async {
+    final account = identity.account;
     bool normalPending = !resumed;
-    if (resumed) {
-      final _Recovery recovery = await _recoverPrepared(account, task);
-      if (recovery.task != null) {
-        final bool committed = await _commitSucceeded(account, recovery.task!);
+    try {
+      if (resumed) {
+        final _Recovery? recovery = await _locked(() async {
+          if (!session.isCurrent(identity)) return null;
+          requireAccess?.call();
+          return _recoverPrepared(account, task);
+        });
+        if (recovery == null || !session.isCurrent(identity)) return;
+        if (recovery.task != null) {
+          final bool committed = await _commitSucceeded(
+            account,
+            recovery.task!,
+          );
+          if (committed) {
+            await _cleanupPrepare(
+              task.taskId,
+              account: account,
+              consumerSession: task.consumerSession,
+            );
+          }
+          return;
+        }
+        if (recovery.blocked) {
+          return;
+        }
+        normalPending = recovery.normal;
+      }
+      if (!session.isCurrent(identity)) return;
+      requireAccess?.call();
+      final bytes = loadOriginal == null
+          ? (await api.fetchMedia(
+              token: identity.token,
+              mediaId: task.mediaId ?? '',
+            )).bytes
+          : await loadOriginal();
+      if (bytes.isEmpty) throw _failure('empty_file');
+
+      await _locked(() async {
+        if (!session.isCurrent(identity)) return;
+        requireAccess?.call();
+        File target = File(task.plannedPath);
+        // Reuse our own reservation only when it is still empty; never overwrite
+        // a file the user placed there in the meantime.
+        if (!await target.exists() || await target.length() != 0) {
+          await target.parent.create(recursive: true);
+          target = await _reserve(target.parent, task.filename ?? 'attachment');
+        }
+        final Directory stagingDirectory = Directory(
+          '${cacheRoot.path}${Platform.pathSeparator}.staging',
+        );
+        await stagingDirectory.create(recursive: true);
+        final int size = bytes.length;
+        final String digest = sha256.convert(bytes).toString();
+        // Persist the trusted expected length/digest before any staging bytes.
+        // Recovery must compare against this value, never re-derive it from a
+        // leftover staging file.
+        if (!await _writeExpected(
+          account: account,
+          task: task,
+          size: size,
+          digest: digest,
+        )) {
+          return;
+        }
+        final File staging = File(_stagingPath(task.taskId));
+        await staging.writeAsBytes(bytes, flush: true);
+        if (!await _matches(staging, size, digest)) {
+          return;
+        }
+        // Preparation is durable before the final path is touched. A failure to
+        // persist this record leaves only the task-specific staging file; it
+        // never places/overwrites the final file and never invents a transport
+        // failure.
+        if (!await _writePrepare(
+          account: account,
+          task: task,
+          stagingPath: staging.path,
+          finalPath: target.path,
+          size: size,
+          digest: digest,
+        )) {
+          return;
+        }
+        try {
+          requireAccess?.call();
+        } on AuthFailure {
+          await _cleanupPrepare(
+            task.taskId,
+            account: account,
+            consumerSession: task.consumerSession,
+          );
+          rethrow;
+        }
+        if (!await _placePrepared(
+          staging,
+          target,
+          size,
+          digest,
+          task.taskId,
+          account,
+          task.consumerSession,
+        )) {
+          return;
+        }
+        final DownloadTask done = task.copyWith(
+          status: DownloadStatus.succeeded,
+          plannedPath: target.path,
+          actualPath: target.path,
+        );
+        final bool committed = await _commitSucceeded(account, done);
         if (committed) {
           await _cleanupPrepare(
             task.taskId,
@@ -257,78 +386,9 @@ class DownloadManager {
             consumerSession: task.consumerSession,
           );
         }
-        return;
-      }
-      if (recovery.blocked) {
-        return;
-      }
-      normalPending = recovery.normal;
-    }
-    File target;
-    try {
-      final MediaResponse media = await api.fetchMedia(
-        token: token,
-        mediaId: task.mediaId ?? '',
-      );
-      if (media.bytes.isEmpty) {
-        throw _failure('empty_file');
-      }
-      target = File(task.plannedPath);
-      // Reuse our own reservation only when it is still empty; never overwrite
-      // a file the user placed there in the meantime.
-      if (!await target.exists() || await target.length() != 0) {
-        await target.parent.create(recursive: true);
-        target = await _reserve(target.parent, task.filename ?? 'attachment');
-      }
-      final Directory stagingDirectory = Directory(
-        '${cacheRoot.path}${Platform.pathSeparator}.staging',
-      );
-      await stagingDirectory.create(recursive: true);
-      final int size = media.bytes.length;
-      final String digest = sha256.convert(media.bytes).toString();
-      // Persist the trusted expected length/digest before any staging bytes.
-      // Recovery must compare against this value, never re-derive it from a
-      // leftover staging file.
-      if (!await _writeExpected(
-        account: account,
-        task: task,
-        size: size,
-        digest: digest,
-      )) {
-        return;
-      }
-      final File staging = File(_stagingPath(task.taskId));
-      await staging.writeAsBytes(media.bytes, flush: true);
-      if (!await _matches(staging, size, digest)) {
-        return;
-      }
-      // Preparation is durable before the final path is touched. A failure to
-      // persist this record leaves only the task-specific staging file; it
-      // never places/overwrites the final file and never invents a transport
-      // failure.
-      if (!await _writePrepare(
-        account: account,
-        task: task,
-        stagingPath: staging.path,
-        finalPath: target.path,
-        size: size,
-        digest: digest,
-      )) {
-        return;
-      }
-      if (!await _placePrepared(
-        staging,
-        target,
-        size,
-        digest,
-        task.taskId,
-        account,
-        task.consumerSession,
-      )) {
-        return;
-      }
+      });
     } catch (error) {
-      if (resumed && !normalPending) {
+      if (!session.isCurrent(identity) || (resumed && !normalPending)) {
         return;
       }
       if (error is AuthFailure &&
@@ -337,22 +397,12 @@ class DownloadManager {
         // leave the accepted task resumable for the origin account.
         return;
       }
-      await _recordFailed(account, task, error);
+      await _locked(() async {
+        if (session.isCurrent(identity)) {
+          await _recordFailed(account, task, error);
+        }
+      });
       return;
-    }
-
-    final DownloadTask done = task.copyWith(
-      status: DownloadStatus.succeeded,
-      plannedPath: target.path,
-      actualPath: target.path,
-    );
-    final bool committed = await _commitSucceeded(account, done);
-    if (committed) {
-      await _cleanupPrepare(
-        task.taskId,
-        account: account,
-        consumerSession: task.consumerSession,
-      );
     }
   }
 
@@ -957,6 +1007,8 @@ class DownloadManager {
   Future<String> saveAsCopy({
     required String mediaId,
     required String targetPath,
+    Future<Uint8List> Function()? loadOriginal,
+    void Function()? requireAccess,
   }) async {
     if (targetPath.trim().isEmpty) {
       throw _validation('保存路径不能为空');
@@ -966,13 +1018,15 @@ class DownloadManager {
       throw unauthenticated;
     }
     final String account = captured.account;
-    final MediaResponse media = await api.fetchMedia(
-      token: captured.token,
-      mediaId: mediaId,
-    );
-    if (!session.isCurrent(captured)) {
-      throw unauthenticated;
+    final bytes = loadOriginal == null
+        ? (await api.fetchMedia(token: captured.token, mediaId: mediaId)).bytes
+        : await loadOriginal();
+    void checkOwner() {
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      requireAccess?.call();
     }
+
+    checkOwner();
     final File chosen = await _uniqueFile(File(targetPath));
     final Directory parent = chosen.parent;
     if (!await parent.exists()) {
@@ -982,7 +1036,9 @@ class DownloadManager {
       '${chosen.path}.part-${DateTime.now().microsecondsSinceEpoch}',
     );
     try {
-      await temporary.writeAsBytes(media.bytes, flush: true);
+      checkOwner();
+      await temporary.writeAsBytes(bytes, flush: true);
+      checkOwner();
       await temporary.rename(chosen.path);
     } finally {
       if (await temporary.exists()) {
@@ -1082,11 +1138,83 @@ class DownloadManager {
 
   /// Clears re-downloadable default files. Explicit destinations and any file
   /// or reservation still needed by the task ledger are retained.
+  // Older clients already wrote full original downloads into the scoped
+  // private cache. Those records only admit completed, app-owned originals.
+  Future<Uint8List?> readOriginalDownload(
+    AuthIdentity identity,
+    ConversationRef conversation,
+    String mediaId,
+  ) async {
+    final scope = PrivateCacheScope.of(api.baseUri, identity.account);
+    if (scope == null || !session.isCurrent(identity)) return null;
+    final prefix = scope.directory(cacheRoot).absolute.uri.toString();
+    final legacyPeer = conversation.directPeerFor(identity.account);
+    final consumers = {
+      'ui:${identity.account}:${conversation.id}',
+      if (legacyPeer != null) 'ui:${identity.account}:$legacyPeer',
+    };
+    for (final task in await ledger.downloads(identity.account)) {
+      final path = task.actualPath;
+      if (path == null ||
+          task.privateCache != true ||
+          task.status != DownloadStatus.succeeded ||
+          task.mediaId != mediaId ||
+          !consumers.contains(task.consumerSession)) {
+        continue;
+      }
+      final file = File(path);
+      try {
+        if (file.absolute.uri.normalizePath().toString().startsWith(prefix) &&
+            await FileSystemEntity.type(file.path, followLinks: false) ==
+                FileSystemEntityType.file) {
+          final bytes = await file.readAsBytes();
+          if (!session.isCurrent(identity)) return null;
+          if (bytes.isNotEmpty) return bytes;
+        }
+      } on FileSystemException {
+        // Cache eviction can race the read.
+      }
+    }
+    return null;
+  }
+
+  Future<void> clearConversationDownloads(
+    PrivateCacheScope scope,
+    String account,
+    String conversationId,
+    Set<String> mediaIds, {
+    bool onlyMedia = false,
+  }) => _locked(() async {
+    final prefix = scope.directory(cacheRoot).absolute.uri.toString();
+    final legacyPeer = ConversationRef.parseId(conversationId)
+        .directPeerFor(account);
+    final consumers = {
+      'ui:$account:$conversationId',
+      if (legacyPeer != null) 'ui:$account:$legacyPeer',
+    };
+    for (final task in await ledger.downloads(account)) {
+      final path = task.actualPath;
+      if (path == null ||
+          task.privateCache != true ||
+          (task.consumerSession.startsWith('ui:')
+              ? !consumers.contains(task.consumerSession)
+              : !mediaIds.contains(task.mediaId)) ||
+          (onlyMedia && !mediaIds.contains(task.mediaId))) {
+        continue;
+      }
+      final file = File(path);
+      if (file.absolute.uri.normalizePath().toString().startsWith(prefix) &&
+          await FileSystemEntity.type(file.path, followLinks: false) ==
+              FileSystemEntityType.file) {
+        await file.delete();
+      }
+    }
+  });
+
   Future<void> clearPrivateCache(
     PrivateCacheScope? scope, {
     required File legacyLedger,
   }) => _locked(() async {
-    await Future.wait<void>(_active.values.toList());
     final tasks = await ledger.downloadsForCacheCleanup(legacyLedger);
     String pathKey(File file) {
       final path = file.absolute.uri.normalizePath().toString();
@@ -1135,9 +1263,13 @@ class DownloadManager {
     }
   });
 
-  Future<void> dispose() async {
+  Future<void> dispose({bool waitForTransfers = true}) async {
     _disposed = true;
-    await Future.wait<void>(_active.values.toList());
+    if (waitForTransfers) {
+      await Future.wait<void>(_active.values.toList());
+    } else {
+      await _locked(() async {});
+    }
   }
 
   static final RegExp _operationIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,128}$');

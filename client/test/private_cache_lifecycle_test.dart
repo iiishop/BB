@@ -225,7 +225,7 @@ void main() {
           );
         } else {
           final result = await _drive(tester, 'logout', auth!.logout);
-          expect(result?.serverNotified, isTrue);
+          expect(result?.serverNotified, isFalse);
           expect(result?.warning, isNull);
         }
 

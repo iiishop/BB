@@ -48,15 +48,6 @@ class _GatedStore extends SessionStore {
   _GatedStore(String path, this.gate) : super.atPath(path, replace: gate.call);
 
   final _ReplaceGate gate;
-  final Completer<void> latestQueued = Completer<void>();
-  @override
-  Future<void> write(PersistedSession value) async {
-    final pending = super.write(value);
-    if (value.token == 'token-latest' && !latestQueued.isCompleted) {
-      latestQueued.complete();
-    }
-    await pending;
-  }
   final Completer<void> clearEntered = Completer<void>();
   final Completer<void> clearRelease = Completer<void>();
 
@@ -83,7 +74,6 @@ void main() {
   late String owner;
   late Map<String, dynamic> identity;
   late int unauthorizedCalls;
-  late Future<Map<String, dynamic>> cleanup;
 
   Future<Map<String, dynamic>> post(
     String path,
@@ -92,7 +82,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -167,53 +159,52 @@ void main() {
     }
   });
 
-  Map<String, dynamic> expected() =>
-      <String, dynamic>{'expected_identity': identity};
+  Map<String, dynamic> expected() => <String, dynamic>{
+    'expected_identity': identity,
+  };
 
-  Future<void> reachPausedRepair() async {
-    final oldRequest = post('/v2/chat/list_users', expected(), ownerKey: owner);
-    cleanup = oldRequest;
-    await store.clearEntered.future;
+  test('queued old clear cannot invalidate a later queued successful login', () async {
+    final old = post('/v2/chat/list_users', expected(), ownerKey: owner);
+    addTearDown(() {
+      if (!store.clearRelease.isCompleted) store.clearRelease.complete();
+      if (!gate.release.isCompleted) gate.release.complete();
+    });
+    await store.clearEntered.future.timeout(const Duration(seconds: 5));
+    gate.armed = true;
     backend.issuedToken = 'token-new';
-    final login = await post('/auth/login', <String, dynamic>{
+    final superseded = post('/auth/login', {
       'account': backend.validAccount,
       'password': backend.validPassword,
     });
-    expect(login['status'], 200);
-    expect(session.tokenForRequest, 'token-new');
-    gate.armed = true;
     store.clearRelease.complete();
     await gate.entered.future.timeout(const Duration(seconds: 5));
-    addTearDown(() async {
-      if (!gate.release.isCompleted) gate.release.complete();
-      await oldRequest;
-    });
-  }
 
-  test('queued old clear cannot invalidate a later queued successful login', () async {
-    await reachPausedRepair();
-    // Both operations queue behind the same paused real replacement.
     final logout = auth.signOut();
     backend.issuedToken = 'token-latest';
+    final replied = Completer<void>();
+    backend.onLogin = (token) {
+      if (token == 'token-latest') replied.complete();
+    };
     final latest = post('/auth/login', {
       'account': backend.validAccount,
       'password': backend.validPassword,
     });
-    await store.latestQueued.future.timeout(const Duration(seconds: 5));
-    expect(session.tokenForRequest, 'token-latest');
+    await replied.future.timeout(const Duration(seconds: 5));
+    expect(session.tokenForRequest, isNot('token-latest'));
     gate.release.complete();
     await logout.timeout(const Duration(seconds: 5));
     final response = await latest.timeout(const Duration(seconds: 5));
-    final oldResponse = await cleanup.timeout(const Duration(seconds: 5));
+    expect((await superseded)['status'], 409);
+    expect((await old)['status'], 401);
     final cold = await SessionStore.atPath(store.file.path).read();
-    // ignore: avoid_print
-    print('login status=${response['status']}; old request=${oldResponse['status']}; '
-        'latest memory=${session.tokenForRequest == 'token-latest'}; '
-        'latest cold disk=${cold?.token == 'token-latest'}; credential absent=${cold == null}');
     expect(response['status'], 200);
     expect(unauthorizedCalls, 1);
     expect(session.tokenForRequest, 'token-latest');
-    expect(cold?.token, 'token-latest',
-        reason: 'A successful later login must survive earlier queued logout on disk');
+    expect(
+      cold?.token,
+      'token-latest',
+      reason:
+          'A successful later login must survive earlier queued logout on disk',
+    );
   });
 }

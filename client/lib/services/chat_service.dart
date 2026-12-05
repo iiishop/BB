@@ -9,6 +9,7 @@ import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import '../models/mention_models.dart';
 import 'auth_session.dart';
+import 'avatar_cache.dart';
 import 'install_safety_gate.dart';
 import 'chat_api_client.dart';
 import 'chat_delivery_remote.dart';
@@ -105,6 +106,8 @@ class ChatService {
     required this.ledger,
     required Directory cacheRoot,
     this.mediaDisk,
+    this.groupAvatarCache,
+    this.attachmentCacheRoot,
     MediaSourceResolver? resolver,
     VideoCoverExtractor? coverExtractor,
     DateTime Function()? clock,
@@ -114,12 +117,15 @@ class ChatService {
   }) : _resolver = resolver ?? MediaSourceResolver(),
        _coverExtractor = coverExtractor ?? FfmpegVideoCoverExtractor(),
        _clock = clock ?? (() => DateTime.now().toUtc()) {
+    session.addIdentityListener(_clearMediaMemory);
+    _groupAccess.registerPurger(_purgeConversationMedia);
     eventFeed = EventFeed(
       api: api,
       session: session,
       ledger: ledger,
       deliveryRemote: deliveryRemote,
-      onGroupEvent: (account, event) => sharedConversations.applyServerEvent(account, event),
+      onGroupEvent: (account, event) =>
+          sharedConversations.applyServerEvent(account, event),
       pollInterval: eventPollInterval,
       webSocketHints: webSocketHints,
     );
@@ -137,6 +143,8 @@ class ChatService {
   final AuthSession session;
   final ChatLedger ledger;
   final MediaDiskCache? mediaDisk;
+  final AvatarCacheStore? groupAvatarCache;
+  final Future<Directory?> Function()? attachmentCacheRoot;
   final MediaSourceResolver _resolver;
   final VideoCoverExtractor _coverExtractor;
   final DateTime Function() _clock;
@@ -148,16 +156,23 @@ class ChatService {
   final Future<void> Function()? beforeCommit;
 
   final _groupAccess = ConversationAccessController();
-  late final SharedConversationService sharedConversations = SharedConversationService(
-    api: api,
-    session: session,
-    access: _groupAccess,
-    resolver: _resolver,
-    durableChat: this,
-  );
+  late final SharedConversationService sharedConversations =
+      SharedConversationService(
+        api: api,
+        session: session,
+        access: _groupAccess,
+        resolver: _resolver,
+        durableChat: this,
+      );
   late final GroupService groups = GroupService(
-    api: GroupApiClient(baseUri: api.baseUri, timeout: api.timeout, transport: api.transport),
+    api: GroupApiClient(
+      baseUri: api.baseUri,
+      timeout: api.timeout,
+      transport: api.transport,
+      application: api.application,
+    ),
     session: session,
+    avatarCache: groupAvatarCache,
     access: _groupAccess,
   );
   late final ChatDeliveryRemote deliveryRemote = ChatDeliveryRemote(api);
@@ -174,14 +189,12 @@ class ChatService {
   );
 
   final Map<String, Uint8List> _mediaCache = <String, Uint8List>{};
-  final List<String> _mediaCacheOrder = <String>[];
   static const int _maxCachedMediaEntries = 48;
   static const int _maxCachedMediaBytes = 6 * 1024 * 1024;
 
   /// Thumbnail bytes are cached separately from originals (DEA-471): a cache
   /// key always carries server/account/media and never mixes with avatars.
   final Map<String, Uint8List> _thumbnailCache = <String, Uint8List>{};
-  final List<String> _thumbnailCacheOrder = <String>[];
   static const int _maxCachedThumbnailEntries = 96;
   static const int _maxCachedThumbnailBytes = 4 * 1024 * 1024;
 
@@ -204,10 +217,13 @@ class ChatService {
     await eventFeed.pollOnce();
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose({bool waitForDownloads = true}) async {
+    session.removeIdentityListener(_clearMediaMemory);
+    _clearMediaMemory();
+    groups.dispose();
     sharedConversations.dispose();
     await eventFeed.dispose();
-    await downloads.dispose();
+    await downloads.dispose(waitForTransfers: waitForDownloads);
     await mediaStreams.close();
   }
 
@@ -3317,6 +3333,115 @@ class ChatService {
   final _mediaDenialVersions = <String, int>{};
   final _mediaDenialListeners = <void Function()>{};
   String? _mediaDenialGeneration;
+  final _deletedMediaMessages = <(String, String)>{};
+
+  void _clearMediaMemory() {
+    _mediaCache.clear();
+    _thumbnailCache.clear();
+    _mediaMetadata.clear();
+    _mediaMetadataOrder.clear();
+    _mediaDenials.clear();
+    _mediaDenialVersions.clear();
+    _deletedMediaMessages.clear();
+    _mediaDenialGeneration = null;
+  }
+
+  Future<Directory?> _attachmentDirectory(
+    String? account, {
+    String? conversationId,
+    String? mediaId,
+  }) async {
+    final root = await attachmentCacheRoot?.call();
+    if (root == null) return null;
+    final scope = PrivateCacheScope.of(api.baseUri, account);
+    if (scope == null) return null;
+    var directory = scope.directory(root);
+    if (conversationId != null) {
+      directory = Directory.fromUri(
+        directory.uri.resolve('${cachePathToken(conversationId)}/'),
+      );
+    }
+    if (mediaId != null) {
+      directory = Directory.fromUri(
+        directory.uri.resolve('${cachePathToken(mediaId)}/'),
+      );
+    }
+    return directory;
+  }
+
+  Future<void> clearOpenedAttachments(
+    String? account, {
+    String? conversationId,
+    String? mediaId,
+  }) async {
+    final directory = await _attachmentDirectory(
+      account,
+      conversationId: conversationId,
+      mediaId: mediaId,
+    );
+    if (directory != null && await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  Future<void> _purgeConversationMedia(
+    String account,
+    String conversationId,
+    Set<String> mediaIds,
+  ) async {
+    _mediaCache.removeWhere(
+      (key, _) => key.endsWith('\u0001$conversationId\u0001original'),
+    );
+    final scope = PrivateCacheScope.of(api.baseUri, account);
+    if (scope != null) {
+      await Future.wait([
+        if (mediaDisk != null)
+          mediaDisk!.clearCategories(scope, {
+            chatOriginalCategory(conversationId),
+          }),
+        clearOpenedAttachments(account, conversationId: conversationId),
+        downloads.clearConversationDownloads(
+          scope,
+          account,
+          conversationId,
+          mediaIds,
+        ),
+      ]);
+    }
+  }
+
+  Future<void> invalidateMessageMedia(
+    AuthIdentity identity,
+    ConversationRef conversation,
+    String messageId,
+  ) async {
+    if (!session.isCurrent(identity) ||
+        !_deletedMediaMessages.add((conversation.id, messageId))) {
+      return;
+    }
+    for (final listener in _mediaDenialListeners.toList()) {
+      listener();
+    }
+    // Existing disk records predate message IDs. Purging the conversation
+    // also covers media whose parent message was never loaded this sign-in.
+    await _purgeConversationMedia(identity.account, conversation.id, const {});
+  }
+
+  static void _rememberMedia(
+    Map<String, Uint8List> cache,
+    String key,
+    Uint8List bytes,
+    int maxEntries,
+    int maxBytes,
+  ) {
+    if (bytes.isEmpty || bytes.length > maxBytes) return;
+    cache.remove(key);
+    cache[key] = bytes;
+    int size = cache.values.fold(0, (sum, item) => sum + item.length);
+    while (cache.length > maxEntries || size > maxBytes) {
+      size -= cache.remove(cache.keys.first)!.length;
+    }
+  }
 
   bool _mediaDenied(AuthIdentity? identity, (String?, int, String) scope) =>
       identity != null &&
@@ -3337,13 +3462,16 @@ class ChatService {
       (version) => version + 1,
       ifAbsent: () => 1,
     );
-    final original = _mediaCacheKey(identity.account, mediaId, 'original');
+    final original = _mediaCacheKey(
+      identity.account,
+      mediaId,
+      'original',
+      scope.$1,
+    );
     final thumb = _mediaCacheKey(identity.account, mediaId, 'thumb');
     final metadata = _mediaCacheKey(identity.account, mediaId, 'metadata');
     _mediaCache.remove(original);
-    _mediaCacheOrder.remove(original);
     _thumbnailCache.remove(thumb);
-    _thumbnailCacheOrder.remove(thumb);
     _mediaMetadata.remove(metadata);
     _mediaMetadataOrder.remove(metadata);
     for (final listener in _mediaDenialListeners.toList()) {
@@ -3355,11 +3483,15 @@ class ChatService {
 
   /// Cache identity is server + account + media + variant, so switching any
   /// of them can never reuse another context's bytes.
-  String _mediaCacheKey(String account, String mediaId, String variant) {
-    return '$_cacheServer\u0001${session.authGeneration}\u0001$account\u0001$mediaId\u0001$variant';
-  }
+  String _mediaCacheKey(
+    String account,
+    String mediaId,
+    String variant, [
+    String? conversationId,
+  ]) =>
+      '$_cacheServer\u0001${session.authGeneration}\u0001$account\u0001$mediaId\u0001${conversationId ?? ''}\u0001$variant';
 
-  Future<Uint8List> mediaBytes(String mediaId) async {
+  Future<Uint8List> mediaBytes(String mediaId, {String? conversationId}) async {
     final AuthIdentity? captured = session.identity;
     if (captured == null) {
       throw unauthenticated;
@@ -3368,6 +3500,7 @@ class ChatService {
       captured.account,
       mediaId,
       'original',
+      conversationId,
     );
     final Uint8List? cached = _mediaCache[cacheKey];
     if (cached != null) {
@@ -3380,14 +3513,13 @@ class ChatService {
     );
     if (!session.isCurrent(captured)) throw unauthenticated;
     if (_mediaDenialVersions[mediaId] != requestVersion) throw staleIdentity;
-    if (media.bytes.length <= _maxCachedMediaBytes) {
-      _mediaCache[cacheKey] = media.bytes;
-      _mediaCacheOrder.add(cacheKey);
-      while (_mediaCacheOrder.length > _maxCachedMediaEntries) {
-        final String evicted = _mediaCacheOrder.removeAt(0);
-        _mediaCache.remove(evicted);
-      }
-    }
+    _rememberMedia(
+      _mediaCache,
+      cacheKey,
+      media.bytes,
+      _maxCachedMediaEntries,
+      _maxCachedMediaBytes,
+    );
     return media.bytes;
   }
 
@@ -3396,12 +3528,17 @@ class ChatService {
   /// Metadata decides between the original (at or below the configured
   /// boundary) and the server's bounded thumbnail. Metadata failure is
   /// surfaced as an error, never as an implicit original download.
-  Future<Uint8List> loadListPreview(String mediaId) async {
+  Future<Uint8List> loadListPreview(
+    String mediaId, {
+    String? conversationId,
+  }) async {
+    final captured = session.identity;
     final Attachment metadata = await loadMediaMetadata(mediaId);
+    if (!session.isCurrent(captured)) throw staleIdentity;
     if (mediaNeedsExplicitOriginal(metadata.byteSize)) {
       return loadThumbnail(mediaId);
     }
-    return mediaBytes(mediaId);
+    return mediaBytes(mediaId, conversationId: conversationId);
   }
 
   /// Original media metadata from `GET /media/{id}/metadata`.
@@ -3453,14 +3590,13 @@ class ChatService {
     );
     if (!session.isCurrent(captured)) throw unauthenticated;
     if (_mediaDenialVersions[mediaId] != requestVersion) throw staleIdentity;
-    if (media.bytes.length <= _maxCachedThumbnailBytes) {
-      _thumbnailCache[cacheKey] = media.bytes;
-      _thumbnailCacheOrder.add(cacheKey);
-      while (_thumbnailCacheOrder.length > _maxCachedThumbnailEntries) {
-        final String evicted = _thumbnailCacheOrder.removeAt(0);
-        _thumbnailCache.remove(evicted);
-      }
-    }
+    _rememberMedia(
+      _thumbnailCache,
+      cacheKey,
+      media.bytes,
+      _maxCachedThumbnailEntries,
+      _maxCachedThumbnailBytes,
+    );
     return media.bytes;
   }
 
@@ -3471,17 +3607,30 @@ class ChatService {
   Future<MediaPreview> loadMediaPreview(
     String mediaId, {
     bool thumbnail = false,
+    String? conversationId,
   }) async {
     if (thumbnail) {
       final Uint8List bytes = await loadThumbnail(mediaId);
       return MediaPreview(bytes: bytes, isDerivative: true);
     }
-    final Uint8List bytes = await mediaBytes(mediaId);
+    final Uint8List bytes = await mediaBytes(
+      mediaId,
+      conversationId: conversationId,
+    );
     return MediaPreview(bytes: bytes, isDerivative: false);
   }
 
-  Future<String> saveAs({required String mediaId, required String targetPath}) {
-    return downloads.saveAsCopy(mediaId: mediaId, targetPath: targetPath);
+  Future<String> saveAs({
+    required String mediaId,
+    required String targetPath,
+    ChatMediaAccess? access,
+  }) {
+    return downloads.saveAsCopy(
+      mediaId: mediaId,
+      targetPath: targetPath,
+      loadOriginal: access?.loadOriginal,
+      requireAccess: access?.requireAccess,
+    );
   }
 
   /// Explicit original fetch used only after a human action (viewer "原图" /

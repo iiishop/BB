@@ -97,11 +97,17 @@ class _AuthFlowState extends State<AuthFlow> {
     widget.heartbeat?.stop();
     try {
       // The server rejected the token: local removal is the only safe action.
-      await widget.gateway.signOut();
+      final gateway = widget.gateway;
+      if (gateway is AuthService) {
+        await gateway.signOut(expectedToken: gateway.session.tokenForRequest);
+      } else {
+        await gateway.signOut();
+      }
     } catch (_) {
       // Even if the local file cannot be removed, do not keep using the token.
     }
-    if (!mounted) {
+    final gateway = widget.gateway;
+    if (!mounted || (gateway is AuthService && gateway.session.hasToken)) {
       _handlingExpiry = false;
       return;
     }
@@ -258,7 +264,6 @@ class _AuthFlowState extends State<AuthFlow> {
       _pendingAccount = null;
       _step = _AuthStep.login;
       final notices = [
-        if (result?.serverNotified == false) '已退出登录，但服务器暂时无法确认，该会话会在稍后过期',
         if (result?.warning?.code == 'private_cache_cleanup_failed')
           result!.warning!.message,
       ];

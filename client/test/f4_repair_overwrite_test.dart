@@ -42,18 +42,6 @@ class _PausedClearStore extends SessionStore {
   _PausedClearStore(String path) : super.atPath(path);
   final entered = Completer<void>();
   final release = Completer<void>();
-  bool pauseRepair = false;
-  final repairEntered = Completer<void>();
-  final repairRelease = Completer<void>();
-  @override
-  Future<void> write(PersistedSession value) async {
-    if (pauseRepair && value.token == 'token-new') {
-      pauseRepair = false;
-      repairEntered.complete();
-      await repairRelease.future;
-    }
-    await super.write(value); // Actual credential file replacement.
-  }
   @override
   Future<void> clear() async {
     await super.clear(); // Actual file removal, then pause the completion.
@@ -83,7 +71,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -158,37 +148,52 @@ void main() {
     }
   });
 
-  Map<String, dynamic> expected() =>
-      <String, dynamic>{'expected_identity': identity};
+  Map<String, dynamic> expected() => <String, dynamic>{
+    'expected_identity': identity,
+  };
 
-  test('old cleanup repair must not overwrite a later completed login', () async {
+  test('paused old cleanup cannot overwrite the last of 2 overlapping login replies', () async {
     final oldRequest = post('/v2/chat/list_users', expected(), ownerKey: owner);
-    await pausedStore.entered.future;
-    backend.issuedToken = 'token-new';
-    final login = await post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
+    addTearDown(() {
+      if (!pausedStore.release.isCompleted) pausedStore.release.complete();
     });
-    expect(login['status'], 200);
-    expect(session.tokenForRequest, 'token-new');
-    pausedStore.pauseRepair = true;
+    await pausedStore.entered.future.timeout(const Duration(seconds: 5));
+    final replies = <Future<Map<String, dynamic>>>[];
+    for (var index = 0; index < 2; index++) {
+      final token = 'token-latest-$index';
+      backend.issuedToken = token;
+      final replied = Completer<void>();
+      backend.onLogin = (value) {
+        if (value == token) replied.complete();
+      };
+      replies.add(
+        post('/auth/login', {
+          'account': backend.validAccount,
+          'password': backend.validPassword,
+        }),
+      );
+      await replied.future.timeout(const Duration(seconds: 5));
+      expect(session.tokenForRequest, isNot(token));
+      expect(await pausedStore.read(), isNull);
+    }
     pausedStore.release.complete();
-    await pausedStore.repairEntered.future.timeout(const Duration(seconds: 5));
-    backend.issuedToken = 'token-latest';
-    final latest = await post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
-    });
-    expect(latest['status'], 200);
-    expect((await pausedStore.read())?.token, 'token-latest');
-    expect(session.tokenForRequest, 'token-latest');
-    // ignore: avoid_print
-    print('before old repair release: latest login HTTP=${latest['status']}; latest disk=true; latest memory=true');
-    pausedStore.repairRelease.complete();
-    final old = await oldRequest;
-    expect(old['status'], 401);
+    final responses = await Future.wait(replies);
+    for (final reply in responses.take(1)) {
+      expect(reply['status'], 409);
+    }
+    expect(responses.last['status'], 200);
+    expect((await oldRequest)['status'], 401);
+    expect(unauthorizedCalls, 1);
     final persisted = await pausedStore.read();
-    // ignore: avoid_print
-    print('cleanup callback count=$unauthorizedCalls; new credential on disk=${persisted?.token == "token-latest"}; new login in memory=${session.tokenForRequest == "token-latest"}');
-    expect(session.tokenForRequest, 'token-latest', reason: 'The old 401 must not erase a completed new login');
-    expect(persisted?.token, 'token-latest', reason: 'The new credential must remain on disk');
+    expect(
+      session.tokenForRequest,
+      'token-latest-1',
+      reason: 'The old 401 must not erase a completed new login',
+    );
+    expect(
+      persisted?.token,
+      'token-latest-1',
+      reason: 'The new credential must remain on disk',
+    );
   });
 }

@@ -49,26 +49,6 @@ class _GatedStore extends SessionStore {
   _GatedStore(String path, this.gate) : super.atPath(path, replace: gate.call);
 
   final _ReplaceGate gate;
-  final Completer<void> latestQueued = Completer<void>();
-  @override
-  Future<void> write(PersistedSession value) async {
-    final pending = super.write(value);
-    if (value.token == 'token-latest' && !latestQueued.isCompleted) {
-      latestQueued.complete();
-    }
-    await pending;
-  }
-  final Completer<void> clearEntered = Completer<void>();
-  final Completer<void> clearRelease = Completer<void>();
-
-  @override
-  Future<void> clear() async {
-    await super.clear(); // Real deletion under the serialized commit lock.
-    if (!clearEntered.isCompleted) {
-      clearEntered.complete();
-      await clearRelease.future;
-    }
-  }
 }
 
 void main() {
@@ -90,7 +70,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -140,7 +122,6 @@ void main() {
       },
     );
     address = await server.start();
-
   });
 
   tearDown(() async {
@@ -156,25 +137,37 @@ void main() {
     gate.armed = true;
     backend.issuedToken = 'token-new';
     final first = post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
+      'account': backend.validAccount,
+      'password': backend.validPassword,
     });
     await gate.entered.future.timeout(const Duration(seconds: 5));
     backend.issuedToken = 'token-latest';
+    final replied = Completer<void>();
+    backend.onLogin = (token) {
+      if (token == 'token-latest') replied.complete();
+    };
     final latest = post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
+      'account': backend.validAccount,
+      'password': backend.validPassword,
     });
-    await store.latestQueued.future.timeout(const Duration(seconds: 5));
-    expect(session.tokenForRequest, 'token-latest');
+    await replied.future.timeout(const Duration(seconds: 5));
+    expect(session.tokenForRequest, isNot('token-latest'));
     gate.release.complete();
     final oldResponse = await first;
     final response = await latest;
     final cold = await SessionStore.atPath(store.file.path).read();
     // ignore: avoid_print
-    print('old login status=${oldResponse["status"]}; latest login status=${response["status"]}; latest memory=${session.tokenForRequest == "token-latest"}; latest cold disk=${cold?.token == "token-latest"}');
+    print(
+      'old login status=${oldResponse["status"]}; latest login status=${response["status"]}; latest memory=${session.tokenForRequest == "token-latest"}; latest cold disk=${cold?.token == "token-latest"}',
+    );
     expect(oldResponse['status'], isNot(200));
     expect(response['status'], 200);
     expect(cold?.token, 'token-latest');
-    expect(session.tokenForRequest, 'token-latest', reason: 'Failed old persistence must not clear a newer successful login');
+    expect(
+      session.tokenForRequest,
+      'token-latest',
+      reason: 'Failed old persistence must not clear a newer successful login',
+    );
     expect(unauthorizedCalls, 0);
   });
 }

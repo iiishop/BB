@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui'
@@ -400,6 +401,7 @@ void main() {
       await tester.tap(find.byKey(ProfilePanel.logoutButtonKey));
       await tester.pumpAndSettle();
       expect(find.byKey(LoginPage.submitButtonKey), findsOneWidget);
+      await backend.logoutCompleted.future.timeout(const Duration(seconds: 4));
       expect(backend.tokenValid, isFalse, reason: 'server session deleted');
       expect(service.session.hasToken, isFalse);
       expect(await store.read(), isNull);
@@ -512,12 +514,20 @@ void main() {
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
 
+      final held = Completer<void>();
+      backend.holdLogout = held;
+      addTearDown(() {
+        backend.holdLogout = null;
+        if (!held.isCompleted) held.complete();
+      });
       await tester.tap(find.byKey(ProfilePanel.logoutButtonKey));
       await tester.pumpAndSettle();
       expect(find.byKey(LoginPage.submitButtonKey), findsOneWidget);
-      expect(backend.tokenValid, isFalse);
       expect(service.session.hasToken, isFalse);
       expect(await store.read(), isNull);
+      expect(held.isCompleted, isFalse);
+      expect(find.textContaining('服务器暂时无法确认'), findsNothing);
+      held.complete();
       expect(tester.takeException(), isNull);
     },
   );

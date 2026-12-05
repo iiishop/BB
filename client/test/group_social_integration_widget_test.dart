@@ -509,30 +509,7 @@ class _UiSocialServer {
       return;
     }
     if (request.method == 'POST' && path == '/chat/notices/list') {
-      if (jsonBody?['limit'] == 1) {
-        pendingCountRequests.add(jsonBody!);
-        await _json(request, 200, <String, dynamic>{
-          'items': [
-            if (pendingCount > 0 && !inviteNoticeAccepted)
-              {
-                'id': 'notice-invite-1',
-                'type': 'group_invite',
-                'title': '群聊邀请',
-                'text': 'Bob 邀请你加入 Beta群',
-                'created_at': '2026-11-27T10:30:00Z',
-                'read': inviteNoticeRead,
-                'state': 'pending',
-                'actions': const <Object>[],
-              },
-          ],
-          'next_cursor': pendingCount > 1 && !inviteNoticeAccepted
-              ? 'more-pending-notices'
-              : null,
-          'unread_count': 23,
-          'pending_count': inviteNoticeAccepted ? 0 : pendingCount,
-        });
-        return;
-      }
+      if (jsonBody?['cursor'] == null) pendingCountRequests.add(jsonBody!);
       noticeListCalls += 1;
       if (paginatedNoticesMode) {
         final String? cursor = jsonBody?['cursor'] as String?;
@@ -1019,7 +996,7 @@ void main() {
         0; // The count endpoint still reports ordinary unreads.
     await pumpHome(tester, size: const Size(320, 844));
     expect(server.pendingCountRequests, [
-      {'filter': 'pending', 'limit': 1},
+      {'filter': 'all', 'limit': GroupService.noticeFeedPageSize},
     ]);
     expect(badge, findsNothing);
     expectDesktop([0, 0]);
@@ -1040,7 +1017,10 @@ void main() {
       server.noticeReplayQuery,
       containsPair('include_notice_changes', 'true'),
     );
-    expect(server.pendingCountRequests.last, {'filter': 'pending', 'limit': 1});
+    expect(server.pendingCountRequests.last, {
+      'filter': 'all',
+      'limit': GroupService.noticeFeedPageSize,
+    });
     expect(find.text('BB空间暂不可用'), findsOneWidget);
 
     await changeTotal(1, 'notification.changed', '1');
@@ -1059,6 +1039,7 @@ void main() {
 
     await tester.tap(nav);
     await _settle(tester);
+    expect(server.pendingCountRequests, hasLength(requestsBeforeMessage));
     expectInline('1');
     expect(find.byKey(const Key('notifications-all')), findsNothing);
     expect(find.byKey(const Key('notifications-pending')), findsNothing);
@@ -1785,13 +1766,13 @@ void main() {
       expect(server.noticeLoadMoreHeldStarted, isTrue);
 
       // Simulate group dissolution: page 1 keeps the SAME next_cursor while
-      // pending_count becomes 0 and page 2 now carries state=invalidated. Switch
-      // to Chat and back to Notifications to trigger page 1 refresh first.
+      // pending_count becomes 0 and page 2 now carries state=invalidated.
+      // Deliver the server's notice change while the old page is in flight.
       server.paginatedPendingInvalidated = true;
       final int callsBeforeRefresh = server.noticeListCalls;
-      await tester.tap(find.byKey(HomeView.navChatKey));
-      await _settle(tester);
-      await tester.tap(find.byKey(HomeView.navNotificationsKey));
+      server.notificationEventType = 'notification.changed';
+      server.notificationEventPending = true;
+      await tester.pump(const Duration(seconds: 3));
       await _settle(tester);
       expect(server.noticeListCalls, greaterThan(callsBeforeRefresh));
 

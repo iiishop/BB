@@ -34,6 +34,8 @@ import 'profile_api_client.dart';
 /// Group avatars live in their own [AvatarCacheStore] and use `'group-<number>'`
 /// keys so a group number identical to a user's 8-digit account can never
 /// collide with or overwrite a user's avatar cache.
+typedef _NoticeQuery = (NoticeFilter, String?, int);
+
 class GroupService {
   GroupService({
     required this.api,
@@ -44,6 +46,7 @@ class GroupService {
   }) : avatarCache = avatarCache ?? AvatarCache(),
        avatarSources = avatarSources ?? DefaultAvatarSourceReader() {
     access?.registerPurger(_onAccessRevoked);
+    session.addIdentityListener(_resetNotices);
   }
 
   final GroupApiClient api;
@@ -62,6 +65,51 @@ class GroupService {
   final Map<String, String> _knownAvatarVersions = <String, String>{};
   late final _avatarReads = AvatarReads(session, avatarCache);
   final _numberByConversation = <String, String>{};
+  static const noticeFeedPageSize = 100;
+  static const _noticeSnapshotLifetime = Duration(seconds: 5);
+  final _noticeClock = Stopwatch()..start();
+  final _noticeRequests = <_NoticeQuery, Future<NoticePage>>{};
+  final _noticePages = <_NoticeQuery, ({Duration expires, NoticePage page})>{};
+  final _noticeChanges = StreamController<void>.broadcast(sync: true);
+  int _noticeRevision = 0;
+  int? _lastNoticeEvent;
+  bool _disposed = false;
+
+  void _resetNotices() {
+    _lastNoticeEvent = null;
+    _clearNoticeSnapshots();
+  }
+
+  void applyNoticeEvent(ServerEvent event) {
+    if (!event.isNoticeEvent ||
+        (_lastNoticeEvent != null && event.eventId <= _lastNoticeEvent!)) {
+      return;
+    }
+    _lastNoticeEvent = event.eventId;
+    invalidateNotices();
+  }
+
+  Stream<void> get noticeChanges => _noticeChanges.stream;
+
+  void _clearNoticeSnapshots() {
+    _noticeRevision++;
+    _noticeRequests.clear();
+    _noticePages.clear();
+  }
+
+  void invalidateNotices() {
+    _clearNoticeSnapshots();
+    if (!_noticeChanges.isClosed) _noticeChanges.add(null);
+  }
+
+  void dispose() {
+    _disposed = true;
+    session.removeIdentityListener(_resetNotices);
+    access?.unregisterPurger(_onAccessRevoked);
+    _clearNoticeSnapshots();
+    unawaited(_noticeChanges.close());
+    unawaited(_groupUpdates.close());
+  }
 
   /// Broadcasts authoritative [GroupProfile] snapshots returned by group
   /// queries and mutations so open chat views stay synchronized.
@@ -485,7 +533,7 @@ class GroupService {
       _ensureCurrent(identity);
       return page;
     } on AuthFailure catch (failure) {
-      if (!api.application) {
+      if (!api.application && session.isCurrent(identity)) {
         await _maybeRevokeOnFailure(identity.account, conversation, failure);
       }
       rethrow;
@@ -507,11 +555,16 @@ class GroupService {
         throw _validation('accounts', '账号必须是 8 位 BB 号');
       }
     }
-    final GroupRequestsResult result = await api.inviteToGroup(
-      token: identity.token,
-      conversation: conversation,
-      accounts: accounts,
-    );
+    final GroupRequestsResult result;
+    try {
+      result = await api.inviteToGroup(
+        token: identity.token,
+        conversation: conversation,
+        accounts: accounts,
+      );
+    } finally {
+      if (session.isCurrent(identity)) invalidateNotices();
+    }
     _ensureCurrent(identity);
     return result;
   }
@@ -522,10 +575,15 @@ class GroupService {
   }) async {
     final AuthIdentity identity = _requireIdentity(captured);
     _requireGroupConversation(conversation);
-    final GroupRequestsResult result = await api.applyToGroup(
-      token: identity.token,
-      conversation: conversation,
-    );
+    final GroupRequestsResult result;
+    try {
+      result = await api.applyToGroup(
+        token: identity.token,
+        conversation: conversation,
+      );
+    } finally {
+      if (session.isCurrent(identity)) invalidateNotices();
+    }
     _ensureCurrent(identity);
     return result;
   }
@@ -541,10 +599,9 @@ class GroupService {
       conversation: conversation,
     );
     _ensureCurrent(identity);
-    if (!api.application) {
-      await access?.revoke(identity.account, conversation.id);
-    }
+    await access?.revoke(identity.account, conversation.id);
     _ensureCurrent(identity);
+    invalidateNotices();
     if (profile.revision != null) {
       return _emitGroupUpdate(profile, ticket: ++_profileTicket);
     }
@@ -615,13 +672,55 @@ class GroupService {
     if (limit < 1 || limit > 100) {
       throw _validation('limit', 'limit 必须在 1–100 之间');
     }
-    final NoticePage page = await api.listNotices(
+    final _NoticeQuery query = (filter, cursor, limit);
+    while (true) {
+      _ensureCurrent(identity);
+      if (_disposed) throw staleIdentity;
+      final snapshot = _noticePages[query];
+      if (snapshot != null && _noticeClock.elapsed < snapshot.expires) {
+        return snapshot.page;
+      }
+      final revision = _noticeRevision;
+      final pending = _noticeRequests.putIfAbsent(
+        query,
+        () => _loadNoticePage(query, identity, revision).whenComplete(() {
+          if (revision == _noticeRevision) _noticeRequests.remove(query);
+        }),
+      );
+      try {
+        final page = await pending;
+        _ensureCurrent(identity);
+        if (revision == _noticeRevision) return page;
+      } catch (_) {
+        _ensureCurrent(identity);
+        if (revision == _noticeRevision) rethrow;
+      }
+      if (cursor != null) throw staleIdentity;
+    }
+  }
+
+  Future<NoticePage> _loadNoticePage(
+    _NoticeQuery query,
+    AuthIdentity identity,
+    int revision,
+  ) async {
+    final (filter, cursor, limit) = query;
+    final page = await api.listNotices(
       token: identity.token,
       filter: filter,
       cursor: cursor,
       limit: limit,
     );
-    _ensureCurrent(identity);
+    if (session.isCurrent(identity) && revision == _noticeRevision) {
+      _noticePages.remove(query);
+      _noticePages[query] = (
+        expires: _noticeClock.elapsed + _noticeSnapshotLifetime,
+        page: page,
+      );
+      if (_noticePages.length > 32) {
+        _noticePages.remove(_noticePages.keys.first);
+      }
+    }
     return page;
   }
 
@@ -664,10 +763,15 @@ class GroupService {
     if (!opaqueIdPattern.hasMatch(notificationId)) {
       throw _validation('notification_id', 'notification_id 无效');
     }
-    final Notice notice = await api.markNoticeRead(
-      token: identity.token,
-      notificationId: notificationId,
-    );
+    final Notice notice;
+    try {
+      notice = await api.markNoticeRead(
+        token: identity.token,
+        notificationId: notificationId,
+      );
+    } finally {
+      if (session.isCurrent(identity)) invalidateNotices();
+    }
     _ensureCurrent(identity);
     return notice;
   }
@@ -684,11 +788,16 @@ class GroupService {
     if (!opaqueIdPattern.hasMatch(actionId)) {
       throw _validation('action_id', 'action_id 无效');
     }
-    final Notice notice = await api.executeNoticeAction(
-      token: identity.token,
-      notificationId: notificationId,
-      actionId: actionId,
-    );
+    final Notice notice;
+    try {
+      notice = await api.executeNoticeAction(
+        token: identity.token,
+        notificationId: notificationId,
+        actionId: actionId,
+      );
+    } finally {
+      if (session.isCurrent(identity)) invalidateNotices();
+    }
     _ensureCurrent(identity);
     return notice;
   }
@@ -883,6 +992,7 @@ class SharedConversationService {
     this.durableChat,
   }) : _resolver = resolver ?? MediaSourceResolver() {
     access.registerPurger(_purgeMemoryForConversation);
+    session.addIdentityListener(_clearMemory);
   }
 
   final ChatApiClient api;
@@ -901,13 +1011,18 @@ class SharedConversationService {
 
   Stream<void> get displayedChanges => _displayedChanges.stream;
 
-  void dispose() {
-    access.unregisterPurger(_purgeMemoryForConversation);
+  void _clearMemory() {
     _thumbCache.clear();
     _originalCache.clear();
     _metadataCache.clear();
     _scopeMedia.clear();
     _groupNumbers.clear();
+  }
+
+  void dispose() {
+    session.removeIdentityListener(_clearMemory);
+    access.unregisterPurger(_purgeMemoryForConversation);
+    _clearMemory();
     if (!_displayedChanges.isClosed) {
       unawaited(_displayedChanges.close());
     }
@@ -1928,6 +2043,7 @@ class SharedConversationService {
       return metadata;
     } on AuthFailure catch (failure) {
       if (!api.application &&
+          session.isCurrent(identity) &&
           conversation.isGroup &&
           (failure.status == 403 || failure.status == 404)) {
         await access.revoke(identity.account, conversation.id);
@@ -1980,6 +2096,7 @@ class SharedConversationService {
       return media.bytes;
     } on AuthFailure catch (failure) {
       if (!api.application &&
+          session.isCurrent(identity) &&
           conversation.isGroup &&
           (failure.status == 403 || failure.status == 404)) {
         await access.revoke(identity.account, conversation.id);
@@ -1996,6 +2113,20 @@ class SharedConversationService {
     String account,
     ServerEvent event,
   ) async {
+    final identity = session.identity;
+    if (identity == null || identity.account != account) {
+      return ServerEventDisposition.staleAccessEvent;
+    }
+    if (event.isNoticeEvent) durableChat?.groups.applyNoticeEvent(event);
+    final conversation = event.conversation;
+    if (event.invalidatesMessageMedia && conversation != null) {
+      await durableChat?.invalidateMessageMedia(
+        identity,
+        conversation,
+        event.messageId,
+      );
+      return ServerEventDisposition.directMessage;
+    }
     if (event.isNotificationAvailable) {
       return ServerEventDisposition.notificationAvailable;
     }

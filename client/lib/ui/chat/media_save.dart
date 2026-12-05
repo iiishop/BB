@@ -9,8 +9,8 @@ import 'package:flutter/services.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
-import '../../services/chat_api_client.dart';
 import '../../services/chat_service.dart';
+import '../../services/conversation_access.dart';
 import '../../services/media_source.dart';
 import 'media_actions.dart';
 
@@ -120,17 +120,16 @@ class MediaSaveService {
   Future<MediaSaveResult> saveAndroidAttachment(
     Attachment attachment, {
     required bool chooseLocation,
+    ChatMediaAccess? access,
   }) async {
     try {
       final String filename = sanitizeFilename(attachment.filename);
-      final MediaResponse media = await chat.fetchOriginalMedia(
-        attachment.mediaId,
-      );
-      final GalleryStagedFile staged = await _stageGalleryFile(
-        media.bytes,
-        filename,
-      );
+      final original =
+          access ?? ChatMediaAccess(chat: chat, mediaId: attachment.mediaId);
+      final bytes = await original.loadOriginal();
+      final GalleryStagedFile staged = await _stageGalleryFile(bytes, filename);
       try {
+        original.requireAccess();
         final Map<String, String>? saved = await PlatformGallerySaver.channel
             .invokeMapMethod<String, String>(
               chooseLocation ? 'saveAttachmentAs' : 'downloadAttachment',
@@ -217,12 +216,22 @@ class MediaSaveService {
 
   Future<MediaSaveResult> save(
     ChatMediaItem item, {
+    ConversationRef? conversation,
+    ConversationAccessController? accessController,
     void Function(int received, int? total)? onProgress,
   }) async {
     try {
-      final _ResolvedSaveMedia resolved = await _resolve(item);
+      final access = ChatMediaAccess(
+        chat: chat,
+        mediaId: item.mediaId,
+        messageId: item.message.id,
+        conversation:
+            conversation ?? item.conversation ?? item.message.conversation,
+        access: accessController,
+      );
+      final _ResolvedSaveMedia resolved = await _resolve(item, access);
       if (gallery.isSupported) {
-        return await _saveToGallery(item, resolved, onProgress);
+        return await _saveToGallery(access, resolved, onProgress);
       }
       final String? target = await _pickSaveLocation(resolved.filename);
       if (target == null || target.trim().isEmpty) {
@@ -231,6 +240,7 @@ class MediaSaveService {
       final String saved = await chat.saveAs(
         mediaId: item.mediaId,
         targetPath: target,
+        access: access,
       );
       return MediaSaveResult(
         status: MediaSaveStatus.saved,
@@ -263,19 +273,17 @@ class MediaSaveService {
   }
 
   Future<MediaSaveResult> _saveToGallery(
-    ChatMediaItem item,
+    ChatMediaAccess access,
     _ResolvedSaveMedia resolved,
     void Function(int received, int? total)? onProgress,
   ) async {
-    final MediaResponse media = await chat.fetchOriginalMedia(
-      item.mediaId,
-      onProgress: onProgress,
-    );
+    final bytes = await access.loadOriginal(onProgress: onProgress);
     final GalleryStagedFile staged = await _stageGalleryFile(
-      media.bytes,
+      bytes,
       resolved.filename,
     );
     try {
+      access.requireAccess();
       final GallerySaveOutcome outcome = await gallery.save(
         path: staged.path,
         filename: resolved.filename,
@@ -320,14 +328,32 @@ class MediaSaveService {
     return GalleryStagedFile(path: staged.path, cleanup: cleanup);
   }
 
-  Future<_ResolvedSaveMedia> _resolve(ChatMediaItem item) async {
+  Future<_ResolvedSaveMedia> _resolve(
+    ChatMediaItem item,
+    ChatMediaAccess access,
+  ) async {
     String? filename = item.filename;
     String? mimeType = item.mimeType;
+    access.requireAccess();
     if (filename == null || mimeType == null) {
-      final Attachment metadata = await chat.loadMediaMetadata(item.mediaId);
-      filename ??= metadata.filename;
-      mimeType ??= metadata.mimeType;
+      final cachedMetadata = access.cachedMetadata;
+      filename ??= cachedMetadata?.filename;
+      mimeType ??= cachedMetadata?.mimeType;
     }
+    if (filename == null || mimeType == null) {
+      final bytes = await access.readCachedOriginal();
+      if (bytes != null) {
+        filename ??= item.mediaId;
+        mimeType ??= sniffMime(bytes);
+      } else {
+        final metadata = await access.read(
+          () => chat.loadMediaMetadata(item.mediaId),
+        );
+        filename ??= metadata.filename;
+        mimeType ??= metadata.mimeType;
+      }
+    }
+    access.requireAccess();
     final bool isVideo = item.isVideo;
     final String resolvedMime = mimeType;
     final String resolvedFilename = filename;

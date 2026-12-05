@@ -11,10 +11,8 @@ library;
 import 'package:flutter/foundation.dart';
 
 import '../../config/media_policy.dart';
-import '../../models/auth_models.dart';
 import '../../models/chat_media.dart';
 import '../../models/chat_models.dart';
-import '../../services/chat_api_client.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
 import '../../services/media_disk_cache.dart';
@@ -35,6 +33,7 @@ class ChatPhotoSource implements PhotoSource {
          mediaId: item.mediaId,
          conversation:
              conversation ?? item.conversation ?? item.message.conversation,
+         messageId: item.message.id,
          disk: disk,
          expectedAccount: account,
          access: access,
@@ -78,17 +77,13 @@ class ChatPhotoSource implements PhotoSource {
 
   @override
   Future<PhotoPreview> loadPreview() => _scope.read(() async {
-    if (_size == null) {
-      try {
-        _size = (await chat.loadMediaMetadata(item.mediaId)).byteSize;
-      } on AuthFailure catch (failure) {
-        if (failure.deniesAccess) rethrow;
-      }
-    }
-    final int? size = _size;
+    final size = _size ??= (await chat.loadMediaMetadata(item.mediaId))
+        .byteSize;
+    _scope.requireAccess();
     final MediaPreview preview = await chat.loadMediaPreview(
       item.mediaId,
-      thumbnail: size != null && mediaNeedsExplicitOriginal(size),
+      thumbnail: mediaNeedsExplicitOriginal(size),
+      conversationId: _scope.conversation?.id,
     );
     return PhotoPreview(
       bytes: preview.bytes,
@@ -97,16 +92,11 @@ class ChatPhotoSource implements PhotoSource {
   });
 
   @override
-  Future<Uint8List> loadOriginal({PhotoProgress? onProgress}) =>
-      _scope.read(() async {
-        final MediaResponse media = await chat.fetchOriginalMedia(
-          item.mediaId,
-          onProgress: onProgress,
-        );
-        _size = media.bytes.length;
-        await _scope.storeOriginal(media.bytes);
-        return media.bytes;
-      });
+  Future<Uint8List> loadOriginal({PhotoProgress? onProgress}) async {
+    final bytes = await _scope.loadOriginal(onProgress: onProgress);
+    _size = bytes.length;
+    return bytes;
+  }
 }
 
 class _SourceNotifier extends ChangeNotifier {

@@ -139,7 +139,6 @@ class _HomeViewState extends State<HomeView>
   String? _selectedAccount;
   String? _selectedConversationId;
   final ValueNotifier<int> _groupsRefresh = ValueNotifier<int>(0);
-  final ValueNotifier<int> _noticesRefresh = ValueNotifier<int>(0);
   static const MethodChannel _desktopBadge = MethodChannel('bb/desktop_badge');
   PendingNoticeCount? _pendingNoticeCount;
   Timer? _groupEventsTimer;
@@ -225,7 +224,6 @@ class _HomeViewState extends State<HomeView>
     _followStore?.dispose();
     _onlineFilter.dispose();
     _groupsRefresh.dispose();
-    _noticesRefresh.dispose();
     _pendingNoticeCount?.dispose();
     unawaited(_setDesktopBadge(0));
     _foldController.dispose();
@@ -246,7 +244,7 @@ class _HomeViewState extends State<HomeView>
     _pendingNoticeCount?.addListener(() {
       unawaited(_setDesktopBadge(_pendingNoticeCount?.value ?? 0));
     });
-    _refreshPendingNoticeCount();
+    unawaited(_pendingNoticeCount?.retry());
   }
 
   Future<void> _setDesktopBadge(int count) async {
@@ -263,9 +261,6 @@ class _HomeViewState extends State<HomeView>
     }
   }
 
-  void _refreshPendingNoticeCount() =>
-      unawaited(_pendingNoticeCount?.refresh());
-
   Future<void> _applySharedEvent(
     SharedConversationService shared,
     AuthIdentity identity,
@@ -281,8 +276,10 @@ class _HomeViewState extends State<HomeView>
     switch (disposition) {
       case ServerEventDisposition.notificationAvailable:
       case ServerEventDisposition.notificationChanged:
-        _noticesRefresh.value += 1;
-        _refreshPendingNoticeCount();
+        // The shared service invalidates the application notice snapshot.
+        if (widget.groups != shared.durableChat?.groups) {
+          widget.groups?.applyNoticeEvent(event);
+        }
       case ServerEventDisposition.groupAccessGranted:
       case ServerEventDisposition.groupAccessRevoked:
       case ServerEventDisposition.groupCurrentMessage:
@@ -338,6 +335,17 @@ class _HomeViewState extends State<HomeView>
               final ServerEvent event = ServerEvent.fromJson(jsonDecode(raw));
               if (event.eventId <= _lastGroupEventId) {
                 return;
+              }
+              if (event.isNoticeEvent ||
+                  event.invalidatesMessageMedia ||
+                  (event.isAccessChanged && event.active == false)) {
+                unawaited(
+                  _applySharedEvent(
+                    shared,
+                    identity,
+                    event,
+                  ).catchError((Object _) {}),
+                );
               }
             } catch (_) {
               // Replay also handles unrecognized hint payloads.
@@ -1112,11 +1120,8 @@ class _HomeViewState extends State<HomeView>
                               chat: widget.chat,
                               profile: widget.profile,
                               active: _section == 2,
-                              refreshTrigger: _noticesRefresh,
                               onOpenDirectChat: _openChat,
                               onGroupsChanged: _bumpGroupsRefresh,
-                              onNoticeActionSucceeded:
-                                  _refreshPendingNoticeCount,
                               onSessionExpired: widget.onSessionExpired,
                             )
                           : const NotificationCenter(available: false)),

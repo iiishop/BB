@@ -107,19 +107,20 @@ class MediaActions {
 
   static Future<void> openAttachment(
     Attachment attachment,
-    Uint8List bytes,
-  ) async {
+    Uint8List bytes, {
+    Directory? directory,
+    void Function()? requireAccess,
+  }) async {
     final Directory cache = await getApplicationCacheDirectory();
     final String separator = Platform.pathSeparator;
-    final Directory root = Directory(
-      '${cache.path}${separator}chat-attachments',
-    );
+    final Directory root =
+        directory ?? Directory('${cache.path}${separator}chat-attachments');
     final FileSystemEntityType rootType = await FileSystemEntity.type(
       root.path,
       followLinks: false,
     );
     if (rootType == FileSystemEntityType.notFound) {
-      await root.create();
+      await root.create(recursive: true);
     } else if (rootType != FileSystemEntityType.directory) {
       throw FileSystemException('Invalid attachment cache', root.path);
     }
@@ -128,6 +129,7 @@ class MediaActions {
       Directory('${cache.path}${separator}chat-pdf'),
       'pdf-',
     );
+    requireAccess?.call();
     final Directory copy = await root.createTemp('open-');
     try {
       String filename = attachment.filename;
@@ -137,6 +139,7 @@ class MediaActions {
       final String stagedName = _stagedAttachmentName(filename);
       final File file = File('${copy.path}$separator$stagedName');
       await file.writeAsBytes(bytes, flush: true);
+      requireAccess?.call();
       if (defaultTargetPlatform == TargetPlatform.android) {
         await _attachmentChannel.invokeMethod<void>('openAttachment', {
           'path': file.path,

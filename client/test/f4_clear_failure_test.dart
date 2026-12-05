@@ -72,7 +72,9 @@ void main() {
   }) async {
     final HttpClient client = HttpClient();
     try {
-      final HttpClientRequest request = await client.postUrl(address.resolve(path));
+      final HttpClientRequest request = await client.postUrl(
+        address.resolve(path),
+      );
       request.headers.contentType = ContentType.json;
       if (ownerKey != null) request.headers.set(v2OwnerHeader, ownerKey);
       request.write(jsonEncode(payload));
@@ -147,25 +149,52 @@ void main() {
     }
   });
 
-  Map<String, dynamic> expected() =>
-      <String, dynamic>{'expected_identity': identity};
+  Map<String, dynamic> expected() => <String, dynamic>{
+    'expected_identity': identity,
+  };
 
-  test('a failed 401 cleanup keeps the concurrently completed new login', () async {
-    final oldRequest = post('/v2/chat/list_users', expected(), ownerKey: owner);
-    await pausedFailingStore.entered.future;
-    backend.issuedToken = 'token-new';
-    final login = await post('/auth/login', {
-      'account': backend.validAccount, 'password': backend.validPassword,
-    });
-    expect(login['status'], 200);
-    expect(session.tokenForRequest, 'token-new');
-    pausedFailingStore.release.complete();
-    final old = await oldRequest;
-    expect(old['status'], 401);
-    final persisted = await pausedFailingStore.read();
-    // ignore: avoid_print
-    print('cleanup callback count=$unauthorizedCalls; new credential on disk=${persisted?.token == "token-new"}; new login in memory=${session.tokenForRequest == "token-new"}');
-    expect(session.tokenForRequest, 'token-new', reason: 'The old 401 must not erase a completed new login');
-    expect(persisted?.token, 'token-new', reason: 'The new credential must remain on disk');
-  });
+  test(
+    'a failed 401 cleanup leaves the waiting login as credential owner',
+    () async {
+      final oldRequest = post(
+        '/v2/chat/list_users',
+        expected(),
+        ownerKey: owner,
+      );
+      addTearDown(() {
+        if (!pausedFailingStore.release.isCompleted) {
+          pausedFailingStore.release.complete();
+        }
+      });
+      await pausedFailingStore.entered.future.timeout(
+        const Duration(seconds: 5),
+      );
+      backend.issuedToken = 'token-new';
+      final replied = Completer<void>();
+      backend.onLogin = (token) {
+        if (token == 'token-new') replied.complete();
+      };
+      final login = post('/auth/login', {
+        'account': backend.validAccount,
+        'password': backend.validPassword,
+      });
+      await replied.future.timeout(const Duration(seconds: 5));
+      expect(session.tokenForRequest, isNot('token-new'));
+      pausedFailingStore.release.complete();
+      expect((await login)['status'], 200);
+      expect((await oldRequest)['status'], 401);
+      expect(unauthorizedCalls, 1);
+      final persisted = await pausedFailingStore.read();
+      expect(
+        session.tokenForRequest,
+        'token-new',
+        reason: 'The old 401 must not erase a completed new login',
+      );
+      expect(
+        persisted?.token,
+        'token-new',
+        reason: 'The new credential must remain on disk',
+      );
+    },
+  );
 }
