@@ -59,7 +59,8 @@ class DirectAppMedia:
         with connection(self.path, write=True) as db:
             if not db.execute(
                 """SELECT 1 FROM federation_direct_messages m JOIN federation_direct_sessions s
-                   ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?""",
+                   ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?
+                   AND json_extract(m.payload,'$.recall') IS NULL""",
                 (item.id, viewer.user.user_id),
             ).fetchone():
                 raise MissingDirectMessage()

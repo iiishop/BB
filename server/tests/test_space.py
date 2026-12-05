@@ -33,6 +33,115 @@ def png(color="red"):
     return buf.getvalue()
 
 
+def test_visibility_revokes_live_reads_media_and_repost_previews(setup):
+    api, _, (author, follower, outsider), _ = setup
+    call(api, follower, "set_follow", target_account=author[0], following=True)
+    draft = call(api, author, "create_draft", text="original visibility test")
+    did = draft["resource_id"]
+    image_id = add(api, author, did, 1)["resource_id"]
+    post_id = call(api, author, "publish_draft", draft_id=did, expected_version=2)[
+        "resource_id"
+    ]
+    repost_id = publish(api, follower, "commentary", reference_id=post_id)
+    pending = call(api, follower, "create_draft", reference_id=post_id)
+    baseline_cursor = call(api, outsider, "overview")["latest_event_id"]
+
+    def set_visibility(visibility, version, status=200):
+        return call(
+            api,
+            author,
+            "update_post_visibility",
+            post_id=post_id,
+            expected_version=version,
+            visibility=visibility,
+            status=status,
+        )
+
+    assert set_visibility("followers", 1)["resource_version"] == 2
+    call(api, outsider, "get_post", post_id=post_id, status=404)
+    call(api, outsider, "get_image", image_id=image_id, status=404)
+    assert (
+        api.get(
+            f"/space/images/{image_id}?variant=thumb", headers=outsider[1]
+        ).status_code
+        == 404
+    )
+    assert [p["post_id"] for p in call(api, outsider, "list_posts")["items"]] == [
+        repost_id
+    ]
+    assert (
+        call(
+            api,
+            outsider,
+            "list_profile_months",
+            target_account=author[0],
+            timezone_offset_minutes=0,
+        )["items"]
+        == []
+    )
+    placeholder = call(api, outsider, "get_post", post_id=repost_id)["reference"]
+    assert placeholder["visibility_restricted"]
+    assert placeholder["text"] is placeholder["image"] is placeholder["author"] is None
+    assert (
+        call(api, follower, "get_post", post_id=repost_id)["reference"]["text"]
+        == "original visibility test"
+    )
+    call(
+        api,
+        follower,
+        "publish_draft",
+        draft_id=pending["resource_id"],
+        expected_version=1,
+        status=409,
+    )
+    call(api, follower, "create_draft", reference_id=post_id, status=409)
+    assert any(
+        item["type"] == "post.access_revoked" and item["post_id"] == post_id
+        for item in call(api, outsider, "read_events", after_event_id=baseline_cursor)[
+            "items"
+        ]
+    )
+
+    follower_cursor = call(api, follower, "overview")["latest_event_id"]
+    call(api, follower, "set_follow", target_account=author[0], following=False)
+    call(api, follower, "get_post", post_id=post_id, status=404)
+    call(api, follower, "get_image", image_id=image_id, status=404)
+    assert call(api, follower, "get_post", post_id=repost_id)["reference"][
+        "visibility_restricted"
+    ]
+    assert any(
+        item["type"] == "post.access_revoked" and item["post_id"] == post_id
+        for item in call(api, follower, "read_events", after_event_id=follower_cursor)[
+            "items"
+        ]
+    )
+    set_visibility("private", 1, status=409)
+    assert set_visibility("private", 2)["resource_version"] == 3
+    assert set_visibility("public", 3)["resource_version"] == 4
+    restored = call(api, outsider, "get_post", post_id=repost_id)["reference"]
+    assert restored["text"] == "original visibility test"
+    assert restored["image"]["image_id"] == image_id
+
+
+def test_private_publish_keeps_content_and_events_on_author_account(setup):
+    api, _, (author, follower, outsider), _ = setup
+    call(api, follower, "set_follow", target_account=author[0], following=True)
+    draft = call(
+        api, author, "create_draft", text="private content", visibility="private"
+    )
+    pid = call(
+        api, author, "publish_draft", draft_id=draft["resource_id"], expected_version=1
+    )["resource_id"]
+    assert call(api, author, "get_post", post_id=pid)["visibility"] == "private"
+    for viewer in (follower, outsider):
+        call(api, viewer, "get_post", post_id=pid, status=404)
+        call(api, viewer, "list_comments", post_id=pid, status=404)
+        assert call(api, viewer, "overview")["unread_posts"] == 0
+        assert all(
+            item["post_id"] != pid for item in call(api, viewer, "read_events")["items"]
+        )
+
+
 def add(api, who, did, version, data=None):
     return call(
         api,

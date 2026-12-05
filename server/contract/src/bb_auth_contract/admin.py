@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from .chat import Account
+from .chat import Account, OpaqueId, RecallInfo
 from .conversation import GroupNumber
 from .group import AvatarBytes, Name
 from .profile import nickname
@@ -42,6 +42,24 @@ class AdminSession(AdminModel):
     must_change_password: bool
     csrf_token: str = Field(repr=False)
     expires_at: float
+
+
+class AdminChatRecallSummary(AdminModel):
+    conversation_id: str
+    message_id: OpaqueId
+    position: int
+    status: Literal["recalled"]
+    recall: RecallInfo
+    has_original: bool
+
+
+class AdminChatRecall(AdminChatRecallSummary):
+    original: dict | None
+
+
+class AdminChatRecallPage(AdminModel):
+    items: list[AdminChatRecallSummary]
+    next_before: int | None
 
 
 class AdminProfilePageQuery(AdminModel):

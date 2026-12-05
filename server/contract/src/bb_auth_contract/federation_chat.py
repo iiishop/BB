@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from .chat import OpaqueId, OperationId
+from .chat import OpaqueId, OperationId, RecallInfo, RecallReceipt
 from .federation import PUBLIC_PREFIX, FederationModel, Hex32
 from .federation_directory import (
     FederatedGroupInvite,
@@ -105,6 +105,24 @@ class FederatedGroupMessage(FederationModel):
     segments: list[FederationGroupSegment] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    recall: RecallInfo | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    announcement_id: OpaqueId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def recalled_content(self):
+        if self.recall and (
+            self.text
+            or self.reply_to
+            or self.mentions
+            or self.body_format
+            or self.segments
+        ):
+            raise ValueError("recalled messages carry metadata only")
+        return self
 
 
 class HistoryBounds(FederationModel):
@@ -183,17 +201,68 @@ class DirectMessage(FederationModel):
     created_at: str
     sender: UserRef
     recipient: UserRef
-    text: ChatText
+    text: Annotated[str, StringConstraints(max_length=1600)]
     reply_to: OpaqueId | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     presentation: GroupPresentation | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    recall: RecallInfo | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def recalled_content(self):
+        if self.recall:
+            if self.text or self.reply_to or self.presentation:
+                raise ValueError("recalled messages carry metadata only")
+        elif not self.text:
+            raise ValueError("text is required")
+        return self
 
 
 class DirectResult(FederationModel):
     message: DirectMessage
+
+
+class PeerGroupRecall(GroupViewer):
+    message_id: OpaqueId
+
+
+class PeerDirectRecall(DirectTarget):
+    actor: UserCard
+    message_id: OpaqueId
+
+
+class GroupRecalls(GroupViewer):
+    after: Position = 0
+
+
+class DirectRecalls(DirectTarget):
+    viewer: UserRef
+    after: Position = 0
+
+
+class RecallChange(FederationModel):
+    message_id: OpaqueId
+    position: Position
+    recall: RecallInfo
+
+
+class RecallChanges(FederationModel):
+    items: list[RecallChange] = Field(max_length=100)
+    next_after: Position
+    has_more: bool
+    group_grant: GroupGrant | None = None
+
+
+class RecallCommit(FederationModel):
+    receipt: RecallReceipt
+    position: Position
+    # Signed response to the initiating server. The application response
+    # projects only the receipt and never includes the audit payload.
+    audit_payload: str | None = None
 
 
 class DirectHistoryQuery(DirectTarget):
@@ -248,9 +317,13 @@ PEER = {
     "group-invite": (PeerGroupInvitations, GroupRequests),
     "group-media": (PeerGroupMedia, FederationMediaChunk),
     "group-media-stage": (GroupMediaStage, GroupMediaStaged),
+    "group-recall": (PeerGroupRecall, RecallCommit),
+    "group-recalls": (GroupRecalls, RecallChanges),
     "direct-send": (PeerDirectSend, DirectResult),
     "direct-replica": (DirectMessage, DirectResult),
     "direct-media": (PeerDirectMedia, FederationMediaChunk),
+    "direct-recall": (PeerDirectRecall, RecallCommit),
+    "direct-recalls": (DirectRecalls, RecallChanges),
 }
 
 CLIENT = {

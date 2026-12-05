@@ -151,6 +151,14 @@ def fixtures():
                         ],
                     },
                     "get_message": {"message_id": "m1"},
+                    "recall_message": {
+                        "conversation": {"type": "direct", "id": "dm:10000001:10000002"},
+                        "message_id": "m1",
+                    },
+                    "read_group_announcements": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "command": {"action": "list"},
+                    },
                     "get_context": {
                         "message_id": "m1",
                         "before_limit": 10,
@@ -436,6 +444,16 @@ def fixtures():
     inputs.update({name: {**body, "expected_identity": IDENTITY}
                    for name, body in group_inputs.items()})
     results.update({
+        "recall_message": {
+            "message_id": "m1",
+            "recall": {
+                "recalled_by": "a" * 64,
+                "recalled_by_name": "Example",
+                "recalled_at": "2026-01-01T00:00:00Z",
+            },
+            "reedit_until": "2026-01-01T00:01:00Z",
+        },
+        "read_group_announcements": {"type": "page", "items": [], "next_cursor": None},
         "create_group": {**profile, "role": "owner", "can_invite": True},
         "find_group": profile,
         "update_group": {**profile, "allow_member_invites": True},

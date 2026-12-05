@@ -15,6 +15,10 @@ from starlette.responses import JSONResponse
 
 _APP_CHAT_UPLOAD = CHAT_APP_PREFIX + "/media"
 _PEER_MEDIA_STAGE = CHAT_PEER_PREFIX + "/group-media-stage"
+_ANNOUNCEMENT_COMMANDS = {
+    CHAT_APP_PREFIX + "/groups/announcements",
+    CHAT_PEER_PREFIX + "/group-announcements",
+}
 _PEER_PRESENTATION = {
     CHAT_PEER_PREFIX + "/" + method
     for method in ("group-send", "group-queued-send", "direct-send", "direct-replica")
@@ -58,6 +62,8 @@ class UploadLimit:
             limit = 32 * 1024 * 1024 + 64 * 1024
         elif scope["path"] == _PEER_MEDIA_STAGE:
             limit = ((CHUNK_BYTES + 2) // 3) * 4 + 16 * 1024
+        elif scope["path"] in _ANNOUNCEMENT_COMMANDS:
+            limit = 128 * 1024
         elif scope["path"] in _PEER_PRESENTATION or scope["path"].startswith(
             CHAT_APP_PREFIX + "/messages"
         ):

@@ -60,6 +60,7 @@ from bb_server import (
     chat_replies,
     federation_chat,
     federation_directory,
+    federation_recall,
     federation_recovery,
     groups,
     space,
@@ -186,7 +187,12 @@ def create_app(
             asyncio.create_task(announce_bindings()),
             asyncio.create_task(
                 recover_federation(
-                    (recovery.deliver_next, recovery.sync_next, app_notices.sync_next),
+                    (
+                        recovery.deliver_next,
+                        recovery.sync_next,
+                        app_notices.sync_next,
+                        lambda: federation_recall.sync_direct_next(cross_chat),
+                    ),
                     "federation_recovery",
                 )
             ),

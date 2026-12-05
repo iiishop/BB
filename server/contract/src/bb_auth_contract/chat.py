@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_serializer, model_validator
 
-from .conversation import ConversationRef, GroupConversationRef
+from .conversation import AppConversationRef, ConversationRef, GroupConversationRef
 from .wire import Wire
 
 Account = Annotated[str, Field(pattern=r"^[1-9][0-9]{7}$")]
@@ -44,14 +44,18 @@ class Image(Wire):
 
 class InlineMention(Wire):
     type: Literal["mention"]
-    account: Account = Field(description="Eight-digit account of a current group member.")
+    account: Account = Field(
+        description="Eight-digit account of a current group member."
+    )
 
 
 class RenderedMention(InlineMention):
     text: str = Field(min_length=1)
 
 
-MessagePart = Annotated[RenderedText | Image | RenderedMention, Field(discriminator="type")]
+MessagePart = Annotated[
+    RenderedText | Image | RenderedMention, Field(discriminator="type")
+]
 
 
 class FormattedBody(Wire):
@@ -61,7 +65,9 @@ class FormattedBody(Wire):
 
 
 class MentionRange(Wire):
-    start: int = Field(ge=0, description="Inclusive UTF-16 offset within the text part.")
+    start: int = Field(
+        ge=0, description="Inclusive UTF-16 offset within the text part."
+    )
     end: int = Field(gt=0, description="Exclusive UTF-16 offset within the text part.")
     account: Account
 
@@ -101,12 +107,17 @@ class ComposerText(Text):
 
 
 class MessageMentionSpan(MentionRange):
-    part_index: int = Field(ge=0, description="Zero-based index of the rendered text part.")
+    part_index: int = Field(
+        ge=0, description="Zero-based index of the rendered text part."
+    )
 
 
 MessageMentionSpans = Annotated[
     list[MessageMentionSpan],
-    Field(min_length=1, description="Ordered, non-overlapping bindings in rendered body text."),
+    Field(
+        min_length=1,
+        description="Ordered, non-overlapping bindings in rendered body text.",
+    ),
 ]
 
 
@@ -131,7 +142,10 @@ class SendMessage(SendTarget, FormattedBody):
             raise ValueError("use either inline mentions or mentioned_accounts")
         if self.body_format and (
             self.mentioned_accounts
-            or any(isinstance(part, ComposerText) and part.mentions for part in self.content)
+            or any(
+                isinstance(part, ComposerText) and part.mentions
+                for part in self.content
+            )
         ):
             raise ValueError("Markdown mentions require inline mention parts")
         if (inline or self.mentioned_accounts) and (
@@ -174,6 +188,21 @@ class ReplyQuote(Wire):
     sender_account: Account | None
     sender_username: str | None
     preview: str
+    recalled: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class RecallInfo(Wire):
+    recalled_by: str
+    recalled_by_name: str
+    recalled_at: str
+
+
+class RecallReceipt(Wire):
+    message_id: OpaqueId
+    recall: RecallInfo
+    reedit_until: str | None = None
 
 
 class UserMessage(MessageEntry, FormattedBody):
@@ -182,6 +211,24 @@ class UserMessage(MessageEntry, FormattedBody):
     content: list[MessagePart] | None = None
     attachment: Media | None = None
     reply_to: ReplyQuote | None = None
+    status: Literal["recalled"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recall: RecallInfo | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def recalled_projection(self):
+        if self.status == "recalled" and (
+            self.recall is None
+            or self.content
+            or self.attachment
+            or self.reply_to
+            or self.body_format
+        ):
+            raise ValueError("recalled messages carry metadata only")
+        return self
 
     @model_serializer(mode="wrap")
     def omit_unused_reply(self, handler):
@@ -215,10 +262,18 @@ class GroupRenamed(Wire):
     new_name: str
 
 
+class GroupAnnouncementPublished(Wire):
+    type: Literal["group.announcement_published"]
+    announcement_id: OpaqueId
+
+
 class SystemMessage(MessageEntry):
     kind: Literal["system"]
     conversation: ConversationRef
-    system: Annotated[MemberJoined | GroupRenamed, Field(discriminator="type")]
+    system: Annotated[
+        MemberJoined | GroupRenamed | GroupAnnouncementPublished,
+        Field(discriminator="type"),
+    ]
     text: str
 
 
@@ -288,6 +343,25 @@ class NotificationChangedEvent(Wire):
     notification_id: OpaqueId
 
 
+class MessageRecalledEvent(Wire):
+    version: Literal[1] = 1
+    event_id: int
+    type: Literal["message.recalled"] = "message.recalled"
+    occurred_at: str
+    message_id: OpaqueId
+    conversation: AppConversationRef
+
+
+class AnnouncementChangedEvent(Wire):
+    version: Literal[1] = 1
+    event_id: int
+    type: Literal["group.announcement_changed"] = "group.announcement_changed"
+    occurred_at: str
+    conversation: GroupConversationRef
+    announcement_id: OpaqueId
+    action: Literal["publish", "update", "delete"]
+
+
 class EventPage(Wire):
     items: list[
         Event
@@ -295,6 +369,8 @@ class EventPage(Wire):
         | ConversationAccessEvent
         | NotificationEvent
         | NotificationChangedEvent
+        | MessageRecalledEvent
+        | AnnouncementChangedEvent
     ]
     next_event_id: int
     has_more: bool

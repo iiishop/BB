@@ -7,6 +7,7 @@ from bb_auth_contract.chat_alerts import LIST_PATH, SEEN_PATH, SUMMARY_PATH
 from bb_auth_contract.mentions import DETAIL_PATH
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_migrations import migrate_through
 
 from bb_server.app import create_app
 from bb_server.chat_alerts import record_reply
@@ -30,7 +31,7 @@ def make_group(path, owner, number, name, *members):
     return group
 
 
-def test_mentions_scope_paging_exact_clear_and_restart(chat):
+def test_mentions_scope_paging_exact_clear_and_restart(chat, tmp_path, monkeypatch):
     api, path, (owner, recipient, other) = chat
     group = make_group(path, owner, "10000001", "Visible", recipient, other)
     second = make_group(path, owner, "10000002", "Also visible", recipient)
@@ -51,58 +52,34 @@ def test_mentions_scope_paging_exact_clear_and_restart(chat):
             mentioned_accounts=list(accounts),
         )
 
-    # Emulate a v11 database with an existing group message and operation digest.
+    # Take the existing message and operation receipt through a real v11 schema.
     legacy_request = {
         "conversation": group_ref(group),
         "client_nonce": "historical",
         "content": [{"type": "text", "text": "@ same nickname"}],
     }
     historical = post("/messages", owner, **legacy_request)
-    with sqlite3.connect(path) as db:
-        db.execute("DROP TABLE chat_replies")
-        db.execute("DROP TABLE chat_unread_alerts")
+    legacy = tmp_path / "mentions-v11.db"
+    migrate_through(legacy, monkeypatch, 11)
+    with sqlite3.connect(legacy) as db:
+        db.execute("ATTACH DATABASE ? AS current", (str(path),))
         for table in (
-            "chat_app_alerts",
-            "chat_app_archive_media",
-            "chat_app_group_archive",
-            "chat_app_dm_media",
-            "chat_app_dm_uploads",
-            "chat_app_peer_uploads",
-            "chat_app_uploads",
-            "chat_app_group_media",
-            "chat_app_group_pending",
-            "chat_app_enrollment",
-            "chat_app_groups",
-            "chat_app_people",
-            "federation_lifecycle_events",
-            "federation_lifecycle_cursors",
-            "federation_retired_users",
-            "federation_dissolved_groups",
+            "users",
+            "sessions",
+            "chat_conversations",
+            "chat_groups",
+            "chat_group_members",
+            "messages",
+            "operations",
+            "events",
         ):
-            db.execute(f"DROP TABLE {table}")
-        db.execute("ALTER TABLE chat_group_join_requests DROP COLUMN application_at")
-        db.execute("ALTER TABLE chat_groups DROP COLUMN federation_owner_instance")
-        db.execute("ALTER TABLE chat_groups DROP COLUMN federation_owner_user_id")
-        db.execute("DROP TABLE federation_direct_messages")
-        db.execute("DROP TABLE federation_direct_sessions")
-        db.execute("DROP TABLE federation_group_cache")
-        db.execute("DROP TABLE federation_outbox")
-        db.execute("DROP TABLE federation_group_cache_grants")
-        db.execute("DROP TABLE federation_group_messages")
-        db.execute("DROP TABLE federation_group_members")
-        db.execute("DROP TABLE federation_group_requests")
-        db.execute("DROP TRIGGER users_create_federation_id")
-        db.execute("DROP TRIGGER users_keep_federation_id")
-        db.execute("DROP INDEX users_federation_id")
-        db.execute("ALTER TABLE users DROP COLUMN federation_id")
-        db.execute("DROP INDEX messages_by_sender_time")
-        db.execute("DROP INDEX messages_by_conversation_user_time")
-        db.execute("DROP INDEX chat_groups_active_owner")
-        db.execute("ALTER TABLE chat_groups DROP COLUMN creator")
-        db.execute("ALTER TABLE users DROP COLUMN deleted_at")
-        db.execute("ALTER TABLE users DROP COLUMN registered_at")
-        db.execute("PRAGMA user_version=11")
-    with TestClient(create_app(path)) as reopened:
+            columns = ",".join(
+                row[1] for row in db.execute(f"PRAGMA main.table_info({table})")
+            )
+            db.execute(
+                f"INSERT INTO main.{table}({columns}) SELECT {columns} FROM current.{table}"
+            )
+    with TestClient(create_app(legacy)) as reopened:
         assert reopened.post(SUMMARY_PATH, headers=recipient[1], json={}).json() == {
             "items": [],
             "next_cursor": None,

@@ -576,6 +576,36 @@
         "binding_revision": 1
       }
     },
+    "recall_message": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "direct",
+        "id": "dm:10000001:10000002"
+      },
+      "message_id": "m1"
+    },
+    "read_group_announcements": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "action": "list",
+        "limit": 20,
+        "before": null
+      }
+    },
     "negotiate": {
       "supported_versions": [
         2
@@ -1517,6 +1547,36 @@
         "reason": "events"
       }
     },
+    "recall_message": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "message_id": "m1",
+        "recall": {
+          "recalled_by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recalled_by_name": "Example",
+          "recalled_at": "2026-01-01T00:00:00Z"
+        },
+        "reedit_until": "2026-01-01T00:01:00Z"
+      }
+    },
+    "read_group_announcements": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "page",
+        "items": [],
+        "next_cursor": null
+      }
+    },
     "create_group": {
       "identity": {
         "account": "10000001",
@@ -2215,6 +2275,30 @@
             "text": " 回一下"
           }
         ]
+      }
+    },
+    {
+      "id": "recall_message-missing-identity",
+      "operation": "recall_message",
+      "input": {
+        "conversation": {
+          "type": "direct",
+          "id": "dm:10000001:10000002"
+        },
+        "message_id": "m1"
+      }
+    },
+    {
+      "id": "read_group_announcements-missing-identity",
+      "operation": "read_group_announcements",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "list"
+        }
       }
     },
     {
@@ -2958,6 +3042,26 @@
       "body": {
         "error": {
           "code": "unsupported_media_type",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "message_already_recalled": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "message_already_recalled",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "recall_window_elapsed": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "recall_window_elapsed",
           "message": "Synthetic contract error",
           "fields": []
         }

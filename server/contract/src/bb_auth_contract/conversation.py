@@ -9,7 +9,9 @@ from .wire import Wire
 DIRECT_PATTERN = r"dm:[1-9][0-9]{7}:[1-9][0-9]{7}"
 GROUP_PATTERN = r"group:[a-f0-9]{32}"
 CONVERSATION_PATTERN = rf"^({DIRECT_PATTERN}|{GROUP_PATTERN})$"
+APP_CONVERSATION_PATTERN = CONVERSATION_PATTERN[:-2] + r"|dm:[a-f0-9]{64})$"
 ConversationId = Annotated[str, Field(pattern=CONVERSATION_PATTERN)]
+AppConversationId = Annotated[str, Field(pattern=APP_CONVERSATION_PATTERN)]
 GroupConversationId = Annotated[str, Field(pattern=rf"^{GROUP_PATTERN}$")]
 GroupNumber = Annotated[str, Field(pattern=r"^[1-9][0-9]{7}$")]
 
@@ -37,6 +39,21 @@ class ConversationRef(Wire):
 class GroupConversationRef(ConversationRef):
     type: Literal["group"]
     id: GroupConversationId
+
+
+class AppConversationRef(ConversationRef):
+    type: Literal["direct", "group"]
+    id: AppConversationId
+
+    @model_validator(mode="after")
+    def canonical(self):
+        if (
+            self.type == "direct"
+            and self.id.count(":") == 1
+            and self.id.startswith("dm:")
+        ):
+            return self
+        return super().canonical()
 
 
 def direct_id(first: str, second: str) -> str:

@@ -254,12 +254,26 @@ def latest_direct_message(db, account, peer):
 
 
 def event_head(db, account, *, include_groups, include_notice_changes=False):
-    return db.execute(
+    original = db.execute(
         "SELECT COALESCE(MAX(event_id),0) FROM events WHERE account=?"
         " AND (notification_changed=0 OR ?)"
         + ("" if include_groups else " AND peer IS NOT NULL"),
         (account, include_notice_changes),
     ).fetchone()[0]
+    recalled = db.execute(
+        "SELECT coalesce(max(event_id),0) FROM chat_recall_events WHERE account=?"
+        + ("" if include_groups else " AND conversation_id LIKE 'dm:%'"),
+        (account,),
+    ).fetchone()[0]
+    announcement = (
+        db.execute(
+            "SELECT coalesce(max(event_id),0) FROM chat_announcement_events WHERE account=?",
+            (account,),
+        ).fetchone()[0]
+        if include_groups
+        else 0
+    )
+    return max(original, recalled, announcement)
 
 
 def event_page(
@@ -284,13 +298,40 @@ def event_page(
         if include_groups
         else ""
     )
+    recall_filter = "" if include_groups else " AND conversation_id LIKE 'dm:%'"
+    announcement_union = (
+        """
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,announcement_id,NULL,NULL,conversation_id,NULL,NULL,0,action
+        FROM chat_announcement_events WHERE account=? AND event_id>?
+    """
+        if include_groups
+        else ""
+    )
     with connection(path) as db:
         rows = db.execute(
-            f"""SELECT e.* FROM events e {joins}
-            WHERE e.account=? AND e.event_id>? AND (e.notification_changed=0 OR ?)
-                AND (e.peer IS NOT NULL {group_filter})
-            ORDER BY e.event_id LIMIT ?""",
-            (account, after, include_notice_changes, limit + 1),
+            f"""SELECT e.event_id,e.occurred_at,e.notification_id,e.notification_changed,
+                       e.message_id,e.position,e.peer,e.conversation_id,e.membership_revision,
+                       e.active,0 AS recalled,NULL AS announcement_action
+                FROM events e {joins}
+                WHERE e.account=? AND e.event_id>? AND (e.notification_changed=0 OR ?)
+                  AND (e.peer IS NOT NULL {group_filter})
+                  AND NOT EXISTS(SELECT 1 FROM chat_recall_audit r
+                                 WHERE r.conversation_id=e.conversation_id AND r.message_id=e.message_id)
+                UNION ALL
+                SELECT event_id,occurred_at,NULL,0,message_id,NULL,NULL,conversation_id,NULL,NULL,1,NULL
+                FROM chat_recall_events WHERE account=? AND event_id>? {recall_filter}
+                {announcement_union}
+                ORDER BY event_id LIMIT ?""",
+            (
+                account,
+                after,
+                include_notice_changes,
+                account,
+                after,
+                *((account, after) if include_groups else ()),
+                limit + 1,
+            ),
         ).fetchall()
         more = len(rows) > limit
         if more:
@@ -312,7 +353,24 @@ def event_page(
             "event_id": row["event_id"],
             "occurred_at": row["occurred_at"],
         }
-        if row["notification_id"] is not None:
+        if row["announcement_action"]:
+            item.update(
+                type="group.announcement_changed",
+                announcement_id=row["message_id"],
+                action=row["announcement_action"],
+                conversation=group_ref(row["conversation_id"]),
+            )
+        elif row["recalled"]:
+            cid = row["conversation_id"]
+            item.update(
+                type="message.recalled",
+                message_id=row["message_id"],
+                conversation={
+                    "id": cid,
+                    "type": "group" if cid.startswith("group:") else "direct",
+                },
+            )
+        elif row["notification_id"] is not None:
             item.update(
                 type=(
                     "notification.changed"

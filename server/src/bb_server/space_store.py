@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from . import space_media
-from .space_queries import fail, follow_state, live_post, own_draft
+from .space_queries import can_view, fail, follow_state, live_post, own_draft
 
 
 def now(clock):
@@ -32,6 +32,12 @@ def set_follow(db, account, body, timestamp):
             db.execute(
                 "DELETE FROM space_follows WHERE account=? AND target_account=?",
                 (account, body.target_account),
+            )
+            db.execute(
+                """INSERT INTO space_events(recipient,type,post_id,occurred_at)
+                   SELECT ?, 'post.access_revoked', id, ? FROM space_posts
+                   WHERE author=? AND deleted=0 AND visibility='followers'""",
+                (account, timestamp, body.target_account),
             )
         db.execute(
             "INSERT INTO space_follow_versions VALUES (?,1) "
@@ -58,6 +64,54 @@ def event(
     )
 
 
+def post_event(db, timestamp, post, kind="post.changed", comment_id=None):
+    visibility = post["visibility"]
+    if visibility == "public":
+        event(db, timestamp, kind, post_id=post["id"], comment_id=comment_id)
+        return
+    event(
+        db,
+        timestamp,
+        kind,
+        recipient=post["author"],
+        post_id=post["id"],
+        comment_id=comment_id,
+    )
+    if visibility == "followers":
+        db.execute(
+            """INSERT INTO space_events(recipient,type,post_id,comment_id,occurred_at)
+               SELECT account, ?, ?, ?, ? FROM space_follows WHERE target_account=?""",
+            (kind, post["id"], comment_id, timestamp, post["author"]),
+        )
+
+
+def visibility_events(db, timestamp, post, new_visibility):
+    order = ("private", "followers", "public")
+    previous = post["visibility"]
+    if order.index(new_visibility) < order.index(previous):
+        db.execute(
+            """INSERT INTO space_events(recipient,type,post_id,occurred_at)
+               SELECT u.account, 'post.access_revoked', ?, ? FROM users u
+               LEFT JOIN space_follows f ON f.account=u.account AND f.target_account=?
+               WHERE u.deleted_at IS NULL AND u.account<>?
+                 AND (?='public' OR f.account IS NOT NULL)
+                 AND (?='private' OR f.account IS NULL)""",
+            (
+                post["id"],
+                timestamp,
+                post["author"],
+                post["author"],
+                previous,
+                new_visibility,
+            ),
+        )
+    post_event(db, timestamp, {**dict(post), "visibility": new_visibility})
+    for repost in db.execute(
+        "SELECT * FROM space_posts WHERE reference_id=? AND deleted=0", (post["id"],)
+    ):
+        post_event(db, timestamp, repost)
+
+
 def notify(
     db,
     timestamp,
@@ -71,6 +125,12 @@ def notify(
 ):
     if actor == recipient:
         return
+    for target_id in {post_id, target_post_id or post_id}:
+        target = db.execute(
+            "SELECT * FROM space_posts WHERE id=?", (target_id,)
+        ).fetchone()
+        if target is not None and not can_view(db, target, recipient):
+            return
     nid = uuid.uuid4().hex
     if kind == "like":
         row = db.execute(
@@ -121,22 +181,30 @@ def editable(db, account, body):
     return draft
 
 
-def source(db, reference_id):
+def source(db, account, reference_id):
     if reference_id is not None:
         row = db.execute(
             "SELECT * FROM space_posts WHERE id=? AND deleted=0", (reference_id,)
         ).fetchone()
-        if row is None:
+        if row is None or not can_view(db, row, account):
             fail(409, "source_deleted")
+        if row["visibility"] != "public" and row["author"] != account:
+            fail(409, "source_unavailable")
         return row
     return None
 
 
 def mutate(db, directory, account, action, body, timestamp, upload=None):
     """No network/filesystem side effect is replayed after a receipt is found."""
+    payload = body.model_dump()
+    # Preserve the fingerprints of existing public draft mutations.
+    if action == "create_draft" and payload["visibility"] == "public":
+        del payload["visibility"]
+    if action == "update_draft" and payload["visibility"] is None:
+        del payload["visibility"]
     digest = hashlib.sha256(
         json.dumps(
-            [action, body.model_dump()],
+            [action, payload],
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -158,10 +226,10 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
         }
     resource_id, version = None, None
     if action == "create_draft":
-        source(db, body.reference_id)
+        source(db, account, body.reference_id)
         resource_id, version = uuid.uuid4().hex, 1
         db.execute(
-            "INSERT INTO space_drafts VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO space_drafts VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 resource_id,
                 account,
@@ -171,6 +239,7 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                 body.text,
                 body.reference_id,
                 None,
+                body.visibility,
             ),
         )
         event(db, timestamp, "draft.changed", recipient=account)
@@ -178,7 +247,7 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
         draft = editable(db, account, body)
         resource_id, version = draft["id"], draft["version"] + 1
         if action == "update_draft":
-            source(db, body.reference_id)
+            source(db, account, body.reference_id)
             owned = {
                 r[0]
                 for r in db.execute(
@@ -193,8 +262,8 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                     "UPDATE space_images SET position=? WHERE id=?", (position, mid)
                 )
             db.execute(
-                "UPDATE space_drafts SET text=?,reference_id=? WHERE id=?",
-                (body.text, body.reference_id, draft["id"]),
+                "UPDATE space_drafts SET text=?,reference_id=?,visibility=coalesce(?,visibility) WHERE id=?",
+                (body.text, body.reference_id, body.visibility, draft["id"]),
             )
         elif action == "add_image":
             data, mime, blob = upload
@@ -226,7 +295,7 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                 ),
             )
         elif action == "publish_draft":
-            ref = source(db, draft["reference_id"])
+            ref = source(db, account, draft["reference_id"])
             rows = db.execute(
                 "SELECT blob FROM space_images WHERE draft_id=?", (draft["id"],)
             ).fetchall()
@@ -236,8 +305,16 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                 fail(422, "validation_error")
             resource_id = uuid.uuid4().hex
             db.execute(
-                "INSERT INTO space_posts VALUES (?,?,?,?,?,0,(SELECT coalesce(max(seq),0)+1 FROM space_posts))",
-                (resource_id, account, timestamp, draft["text"], draft["reference_id"]),
+                """INSERT INTO space_posts(id,author,created_at,text,reference_id,seq,visibility)
+                   VALUES (?,?,?,?,?,(SELECT coalesce(max(seq),0)+1 FROM space_posts),?)""",
+                (
+                    resource_id,
+                    account,
+                    timestamp,
+                    draft["text"],
+                    draft["reference_id"],
+                    draft["visibility"],
+                ),
             )
             db.execute(
                 "UPDATE space_images SET post_id=?,draft_id=NULL WHERE draft_id=?",
@@ -247,7 +324,15 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                 "UPDATE space_drafts SET state='published',text='',reference_id=NULL,post_id=? WHERE id=?",
                 (resource_id, draft["id"]),
             )
-            event(db, timestamp, "post.changed", post_id=resource_id)
+            post_event(
+                db,
+                timestamp,
+                {
+                    "id": resource_id,
+                    "author": account,
+                    "visibility": draft["visibility"],
+                },
+            )
             if ref:
                 notify(
                     db,
@@ -258,7 +343,7 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                     ref["id"],
                     target_post_id=resource_id,
                 )
-                event(db, timestamp, "post.changed", post_id=ref["id"])
+                post_event(db, timestamp, ref)
         else:
             space_media.release(db, "draft_id", draft["id"])
             db.execute(
@@ -269,8 +354,22 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
             "UPDATE space_drafts SET version=? WHERE id=?", (version, draft["id"])
         )
         event(db, timestamp, "draft.changed", recipient=account)
+    elif action == "update_post_visibility":
+        post = live_post(db, body.post_id, account)
+        if post["author"] != account:
+            fail(403, "forbidden")
+        if post["version"] != body.expected_version:
+            fail(409, "version_conflict")
+        resource_id, version = post["id"], post["version"]
+        if post["visibility"] != body.visibility:
+            version += 1
+            db.execute(
+                "UPDATE space_posts SET visibility=?,version=? WHERE id=?",
+                (body.visibility, version, resource_id),
+            )
+            visibility_events(db, timestamp, post, body.visibility)
     elif action == "delete_post":
-        post = live_post(db, body.post_id)
+        post = live_post(db, body.post_id, account)
         if post["author"] != account:
             fail(403, "forbidden")
         resource_id = post["id"]
@@ -284,12 +383,17 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
         ):
             db.execute(f"DELETE FROM {table} WHERE post_id=?", (post["id"],))
         db.execute("UPDATE space_posts SET deleted=1,text='' WHERE id=?", (post["id"],))
-        event(db, timestamp, "post.deleted", post_id=post["id"])
+        post_event(db, timestamp, post, "post.deleted")
         # Source's repost count changed; existing references resolve tombstones.
         if post["reference_id"]:
-            event(db, timestamp, "post.changed", post_id=post["reference_id"])
+            ref = db.execute(
+                "SELECT * FROM space_posts WHERE id=? AND deleted=0",
+                (post["reference_id"],),
+            ).fetchone()
+            if ref:
+                post_event(db, timestamp, ref)
     elif action == "set_like":
-        post = live_post(db, body.post_id)
+        post = live_post(db, body.post_id, account)
         resource_id = post["id"]
         prior = db.execute(
             "SELECT active FROM space_likes WHERE post_id=? AND account=?",
@@ -316,9 +420,9 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
                         post_id=post["id"],
                         notification_id=nid[0],
                     )
-            event(db, timestamp, "post.changed", post_id=post["id"])
+            post_event(db, timestamp, post)
     elif action == "create_comment":
-        post = live_post(db, body.post_id)
+        post = live_post(db, body.post_id, account)
         parent = None
         if body.reply_to_id:
             parent = db.execute(
@@ -349,30 +453,30 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
             post["id"],
             comment_id=resource_id,
         )
-        event(db, timestamp, "post.changed", post_id=post["id"])
+        post_event(db, timestamp, post)
     elif action == "delete_comment":
         comment = db.execute(
             "SELECT * FROM space_comments WHERE id=? AND deleted=0", (body.comment_id,)
         ).fetchone()
         if comment is None:
             fail(404, "not_found")
-        live_post(db, comment["post_id"])
+        post = live_post(db, comment["post_id"], account)
         if comment["author"] != account:
             fail(403, "forbidden")
         resource_id = comment["id"]
         db.execute(
             "UPDATE space_comments SET deleted=1,text=NULL WHERE id=?", (comment["id"],)
         )
-        event(
+        post_event(
             db,
             timestamp,
+            post,
             "comment.deleted",
-            post_id=comment["post_id"],
             comment_id=comment["id"],
         )
     elif action == "mark_read":
         for pid in set(body.post_ids):
-            live_post(db, pid)
+            live_post(db, pid, account)
             if db.execute(
                 "INSERT OR IGNORE INTO space_reads VALUES (?,?)", (pid, account)
             ).rowcount:
@@ -416,7 +520,7 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
 
 
 def visit(db, account, body, timestamp):
-    live_post(db, body.post_id)
+    post = live_post(db, body.post_id, account)
     prior = db.execute(
         "SELECT post_id FROM space_visits WHERE account=? AND visit_id=?",
         (account, body.visit_id),
@@ -433,4 +537,4 @@ def visit(db, account, body, timestamp):
         "INSERT INTO space_visitors VALUES (?,?,1,?) ON CONFLICT(post_id,account) DO UPDATE SET count=count+1,last_visited_at=excluded.last_visited_at",
         (body.post_id, account, timestamp),
     )
-    event(db, timestamp, "post.changed", post_id=body.post_id)
+    post_event(db, timestamp, post)

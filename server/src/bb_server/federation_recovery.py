@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 from bb_auth_contract import ContractError, ErrorResponse
+from bb_auth_contract.chat import RecallInfo
 from bb_auth_contract.federation_chat import (
     DirectResult,
     DirectSend,
@@ -28,7 +29,9 @@ from bb_auth_contract.federation_recovery import (
 )
 from fastapi import Depends, Response
 
+from . import chat_announcements, chat_recall, federation_recall
 from .chat import fail
+from .chat_app_ids import group_address
 from .federation import payload_digest
 from .federation_tombstones import (
     require_local_user,
@@ -230,6 +233,8 @@ class Recovery:
     def _update_queue(self, row, *, state, retry_at=0, error=None, result=None):
         draft = row["draft"] if state in _UNFINISHED else None
         with connection(self.path, write=True) as db:
+            if result is not None:
+                result = self._recall_safe_result(db, row, result)
             return db.execute(
                 """UPDATE federation_outbox SET state=?,draft=?,retry_at=?,error_code=?,result=?
                    WHERE id=? AND state=? AND retry_at=? RETURNING *""",
@@ -244,6 +249,34 @@ class Recovery:
                     row["retry_at"],
                 ),
             ).fetchone()
+
+    def _recall_safe_result(self, db, row, result):
+        if isinstance(result, DirectResult):
+            item = result.message
+            prior = chat_recall.audited(db, "dm:" + item.conversation_id, item.id)
+            if prior:
+                info = RecallInfo.model_validate_json(prior["recall"])
+                return DirectResult(
+                    message=federation_recall.direct_tombstone(item, info)
+                )
+            return result
+        local = self.chat._local()
+        group = GroupRef(instance_id=row["target_instance"], group_id=row["target_id"])
+        cid = group_address(local, group)
+        if group.instance_id == local:
+            prior = chat_recall.audited(db, cid, result.id)
+        else:
+            prior = db.execute(
+                """SELECT a.recall FROM chat_recall_audit a JOIN chat_recall_events e
+                   USING(conversation_id,message_id) JOIN users u ON u.account=e.account
+                   WHERE u.federation_id=? AND a.conversation_id=? AND a.message_id=?""",
+                (row["viewer_id"], cid, result.id),
+            ).fetchone()
+        if prior:
+            return federation_recall.group_tombstone(
+                result, RecallInfo.model_validate_json(prior["recall"])
+            )
+        return result
 
     def deliver_next(self):
         now = self.clock()
@@ -430,6 +463,13 @@ class Recovery:
                     name=data.name,
                 )
                 more, reachable = data.page.has_more, True
+                if data.page.grant.active:
+                    for sync in (federation_recall.sync_group, chat_announcements.sync):
+                        try:
+                            more |= sync(self.chat, viewer, group, generation)
+                        except ContractError:
+                            # Missing support or temporary transport error does not discard history.
+                            pass
         except ContractError:
             # Failed transport leaves the last authenticated range and cursor intact.
             pass
