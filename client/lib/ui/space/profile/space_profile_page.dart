@@ -147,6 +147,8 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       initialIdentity: widget.initialIdentity,
     );
     _controller.addListener(_onChanged);
+    widget.images.addListener(_onAccessChanged);
+    _onAccessChanged();
     widget.followStore.addListener(_onChanged);
     if (!_controller.isSelf) {
       unawaited(widget.followStore.ensureLoaded(widget.userId));
@@ -161,6 +163,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
 
   @override
   void dispose() {
+    widget.images.removeListener(_onAccessChanged);
     _controller.removeListener(_onChanged);
     widget.followStore.removeListener(_onChanged);
     _controller.dispose();
@@ -168,6 +171,9 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     _avatars?.dispose();
     super.dispose();
   }
+
+  void _onAccessChanged() =>
+      _controller.applyAccessState(widget.images.revokedPosts);
 
   void _onChanged() {
     if (mounted) {

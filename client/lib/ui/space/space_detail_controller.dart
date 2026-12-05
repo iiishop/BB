@@ -22,6 +22,7 @@ class SpaceDetailController extends ChangeNotifier {
     this.onSessionExpired,
     this.onPostDeleted,
     this.isTombstoned,
+    this.isAccessRevoked,
     this.isDeletedComment,
     this.onCommentDeleted,
     this.onPostObserved,
@@ -38,6 +39,7 @@ class SpaceDetailController extends ChangeNotifier {
   /// Tells whether the owner controller already observed a deletion. A detail
   /// response captured before that event must not render deleted content.
   final bool Function(String postId)? isTombstoned;
+  final bool Function(String postId)? isAccessRevoked;
 
   /// Same lookup for comments: late root/reply/context pages, and the post's
   /// preview branches, must not revive a deleted comment body.
@@ -95,6 +97,10 @@ class SpaceDetailController extends ChangeNotifier {
 
   /// Returns the post to render, or null when a deletion was already observed.
   SpacePost? _admitPost(SpacePost loaded) {
+    if (isAccessRevoked?.call(loaded.postId) ?? false) {
+      onAccessRevoked();
+      return null;
+    }
     if (isTombstoned?.call(loaded.postId) ?? false) {
       _markDeleted();
       return null;
@@ -103,6 +109,13 @@ class SpaceDetailController extends ChangeNotifier {
     final SpaceReference? reference = result.reference;
     if (reference != null && (isTombstoned?.call(reference.postId) ?? false)) {
       result = spacePostWithScrubbedReference(result, reference.postId);
+    } else if (reference != null &&
+        (isAccessRevoked?.call(reference.postId) ?? false)) {
+      result = spacePostWithScrubbedReference(
+        result,
+        reference.postId,
+        restricted: true,
+      );
     }
     result = spacePostWithScrubbedComments(result, _isCommentDeleted);
     onPostObserved?.call(result);
@@ -413,6 +426,8 @@ class SpaceDetailController extends ChangeNotifier {
   }) {
     return SpacePost(
       postId: target.postId,
+      visibility: target.visibility,
+      version: target.version,
       author: target.author,
       authorFollowing: target.authorFollowing,
       createdAt: target.createdAt,
@@ -578,6 +593,49 @@ class SpaceDetailController extends ChangeNotifier {
     _notify();
   }
 
+  void onAccessRevoked() {
+    _markDeleted();
+    roots.clear();
+    replies.clear();
+    context = null;
+    error = '当前无法查看这条说说';
+    _notify();
+  }
+
+  Future<void> reopenAfterAccessChange() async {
+    deleted = false;
+    await load();
+  }
+
+  void onRestoredAccess(SpacePost value) {
+    deleted = false;
+    post = value;
+    phase = SpacePhase.ready;
+    error = null;
+    _notify();
+  }
+
+  Future<void> updateVisibility(String visibility) async {
+    final current = post;
+    if (current == null ||
+        !current.canDelete ||
+        current.visibility == visibility) {
+      return;
+    }
+    try {
+      await gateway.updatePostVisibility(
+        current,
+        visibility,
+        operationId:
+            'space-visibility-${current.postId}-${current.version}-$visibility',
+      );
+      await refreshFacts();
+    } catch (failure) {
+      actionError = spaceErrorText(failure);
+      _notify();
+    }
+  }
+
   void _markDeleted() {
     deleted = true;
     post = null;
@@ -589,7 +647,7 @@ class SpaceDetailController extends ChangeNotifier {
   /// Drops a cached reference snapshot whose source post was deleted. The
   /// server re-read is still authoritative; this only removes stale text,
   /// author and image from a card already on screen.
-  void onReferenceDeletedEvent(String sourcePostId) {
+  void onReferenceDeletedEvent(String sourcePostId, {bool restricted = false}) {
     final SpacePost? current = post;
     if (current == null) {
       return;
@@ -597,6 +655,7 @@ class SpaceDetailController extends ChangeNotifier {
     final SpacePost scrubbed = spacePostWithScrubbedReference(
       current,
       sourcePostId,
+      restricted: restricted,
     );
     if (identical(scrubbed, current)) {
       return;

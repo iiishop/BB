@@ -108,6 +108,7 @@ abstract interface class SpaceGateway {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   });
 
@@ -133,6 +134,12 @@ abstract interface class SpaceGateway {
 
   Future<SpaceOperation> deletePost(
     String postId, {
+    required String operationId,
+  });
+
+  Future<SpaceOperation> updatePostVisibility(
+    SpacePost post,
+    String visibility, {
     required String operationId,
   });
 
@@ -316,6 +323,7 @@ class SpaceServiceGateway implements SpaceGateway {
     required int expectedVersion,
     required String text,
     String? referenceId,
+    String? visibility,
     required List<String> imageIds,
   }) => service.updateDraft(
     draftId: draftId,
@@ -323,6 +331,7 @@ class SpaceServiceGateway implements SpaceGateway {
     expectedVersion: expectedVersion,
     text: text,
     referenceId: referenceId,
+    visibility: visibility,
     imageIds: imageIds,
   );
 
@@ -368,6 +377,18 @@ class SpaceServiceGateway implements SpaceGateway {
     String postId, {
     required String operationId,
   }) => service.deletePost(postId: postId, operationId: operationId);
+
+  @override
+  Future<SpaceOperation> updatePostVisibility(
+    SpacePost post,
+    String visibility, {
+    required String operationId,
+  }) => service.updatePostVisibility(
+    postId: post.postId,
+    expectedVersion: post.version,
+    visibility: visibility,
+    operationId: operationId,
+  );
 
   @override
   Future<SpaceOperation> setLike(

@@ -151,6 +151,8 @@ class SpaceImage {
 class SpacePost {
   const SpacePost({
     required this.postId,
+    required this.visibility,
+    required this.version,
     required this.author,
     required this.authorFollowing,
     required this.createdAt,
@@ -170,6 +172,8 @@ class SpacePost {
     required this.remainingRoots,
   });
   final String postId;
+  final String visibility;
+  final int version;
   final SpaceAuthor author;
   final bool authorFollowing;
   final String createdAt;
@@ -189,6 +193,8 @@ class SpacePost {
   final int remainingRoots;
   factory SpacePost.fromJson(Map<String, dynamic> json) => SpacePost(
     postId: json['post_id'] as String,
+    visibility: json['visibility'] as String,
+    version: json['version'] as int,
     author: SpaceAuthor.fromJson(json['author'] as Map<String, dynamic>),
     authorFollowing: json['author_following'] as bool,
     createdAt: json['created_at'] as String,
@@ -215,6 +221,8 @@ class SpacePost {
   );
   Map<String, dynamic> toJson() => {
     'post_id': postId,
+    'visibility': visibility,
+    'version': version,
     'author': author.toJson(),
     'author_following': authorFollowing,
     'created_at': createdAt,
@@ -239,18 +247,21 @@ class SpaceReference {
   const SpaceReference({
     required this.postId,
     required this.deleted,
+    required this.visibilityRestricted,
     required this.author,
     required this.text,
     required this.image,
   });
   final String postId;
   final bool deleted;
+  final bool visibilityRestricted;
   final SpaceAuthor? author;
   final String? text;
   final SpaceImage? image;
   factory SpaceReference.fromJson(Map<String, dynamic> json) => SpaceReference(
     postId: json['post_id'] as String,
     deleted: json['deleted'] as bool,
+    visibilityRestricted: json['visibility_restricted'] as bool,
     author: json['author'] == null
         ? null
         : SpaceAuthor.fromJson(json['author'] as Map<String, dynamic>),
@@ -262,6 +273,7 @@ class SpaceReference {
   Map<String, dynamic> toJson() => {
     'post_id': postId,
     'deleted': deleted,
+    'visibility_restricted': visibilityRestricted,
     'author': author?.toJson(),
     'text': text,
     'image': image?.toJson(),
@@ -405,6 +417,7 @@ class SpaceDraft {
   const SpaceDraft({
     required this.draftId,
     required this.version,
+    required this.visibility,
     required this.state,
     required this.text,
     required this.referenceId,
@@ -414,6 +427,7 @@ class SpaceDraft {
   });
   final String draftId;
   final int version;
+  final String visibility;
   final String state;
   final String text;
   final String? referenceId;
@@ -423,6 +437,7 @@ class SpaceDraft {
   factory SpaceDraft.fromJson(Map<String, dynamic> json) => SpaceDraft(
     draftId: json['draft_id'] as String,
     version: json['version'] as int,
+    visibility: json['visibility'] as String,
     state: json['state'] as String,
     text: json['text'] as String,
     referenceId: json['reference_id'] == null
@@ -437,6 +452,7 @@ class SpaceDraft {
   Map<String, dynamic> toJson() => {
     'draft_id': draftId,
     'version': version,
+    'visibility': visibility,
     'state': state,
     'text': text,
     'reference_id': referenceId,

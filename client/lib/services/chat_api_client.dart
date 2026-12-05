@@ -41,8 +41,61 @@ class ChatApiClient {
 
   static const int maxJsonBytes = 8 * 1024 * 1024;
   static const int maxMediaResponseBytes = chatMaxUploadBytes + (1024 * 1024);
+  static const int maxAnnouncementImageBase64 =
+      4 * ((chatMaxUploadBytes + 2) ~/ 3);
 
   // ---------------------------------------------------------------- REST ----
+
+  Future<Map<String, dynamic>> recallMessage({
+    required String token,
+    required ConversationRef conversation,
+    required String messageId,
+  }) => _applicationCommand(
+    '/chat/app/messages/${Uri.encodeComponent(messageId)}/recall',
+    token,
+    {'conversation': conversation.toJson()},
+  );
+
+  Future<Map<String, dynamic>> groupAnnouncementCommand({
+    required String token,
+    required ConversationRef conversation,
+    required Map<String, dynamic> command,
+  }) => _applicationCommand('/chat/app/groups/announcements', token, {
+    'conversation': conversation.toJson(),
+    'command': command,
+  });
+
+  Future<Map<String, dynamic>> groupAnnouncementImage({
+    required String token,
+    required ConversationRef conversation,
+    required bool stage,
+    required Map<String, dynamic> fields,
+  }) => _applicationCommand(
+    '/chat/app/groups/announcements/images/${stage ? 'stage' : 'read'}',
+    token,
+    {'conversation': conversation.toJson(), ...fields},
+    imageTransfer: true,
+  );
+
+  Future<Map<String, dynamic>> _applicationCommand(
+    String path,
+    String token,
+    Map<String, dynamic> body, {
+    bool imageTransfer = false,
+  }) async {
+    final response = await _sendRaw(
+      'POST',
+      _query(path),
+      token: token,
+      body: utf8.encode(jsonEncode(body)),
+      timeout: imageTransfer ? mediaTimeout : timeout,
+      maxBytes: imageTransfer
+          ? maxAnnouncementImageBase64 + 4096
+          : maxJsonBytes,
+    );
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
+  }
 
   Future<int> eventHead({required String token}) async {
     final _RawResponse response = await _send(
@@ -593,6 +646,19 @@ class ChatApiClient {
     required String messageId,
     int beforeLimit = 10,
     int afterLimit = 10,
+  }) => scopedMessageContext(
+    token: token,
+    messageId: messageId,
+    beforeLimit: beforeLimit,
+    afterLimit: afterLimit,
+  );
+
+  Future<MessageContextRecord?> scopedMessageContext({
+    required String token,
+    required String messageId,
+    int beforeLimit = 10,
+    int afterLimit = 10,
+    ConversationRef? conversation,
   }) async {
     final _RawResponse response = await _send(
       'GET',
@@ -601,6 +667,7 @@ class ChatApiClient {
         <String, String>{
           if (beforeLimit != 10) 'before_limit': '$beforeLimit',
           if (afterLimit != 10) 'after_limit': '$afterLimit',
+          if (conversation != null) 'conversation_id': conversation.id,
         },
       ),
       token: token,
@@ -926,13 +993,14 @@ class ChatApiClient {
     List<int>? body,
     ContentType? contentType,
     required Duration timeout,
+    int maxBytes = maxJsonBytes,
   }) async {
     final response = await _http.send(
       method,
       url,
       service: 'chat',
       timeout: timeout,
-      maxBytes: maxJsonBytes,
+      maxBytes: maxBytes,
       headers: {
         HttpHeaders.authorizationHeader: 'Bearer $token',
         'X-BB-Message-Association': '1',
@@ -1132,6 +1200,9 @@ class ServerEvent {
     this.membershipRevision,
     this.historyThrough,
     this.notificationId = '',
+    this.announcementId,
+    this.action,
+    this.errorCode,
   });
 
   final int eventId;
@@ -1145,9 +1216,14 @@ class ServerEvent {
   final int? membershipRevision;
   final int? historyThrough;
   final String notificationId;
+  final String? announcementId;
+  final String? action;
+  final String? errorCode;
 
   bool get invalidatesMessageMedia =>
       type == 'message.deleted' || type == 'message.recalled';
+  bool get isRecallAttempt =>
+      type == 'message.recall_pending' || type == 'message.recall_failed';
 
   bool get isAccessChanged => type == 'conversation.access_changed';
 
@@ -1190,7 +1266,10 @@ class ServerEvent {
       );
     }
 
-    if (type == 'message.deleted' || type == 'message.recalled') {
+    if (type == 'message.deleted' ||
+        type == 'message.recalled' ||
+        type == 'message.recall_pending' ||
+        type == 'message.recall_failed') {
       final messageId = json['message_id'];
       if (messageId is! String || messageId.isEmpty) {
         throw const FormatException(
@@ -1203,6 +1282,28 @@ class ServerEvent {
         occurredAt: timestamp.toUtc(),
         conversation: ConversationRef.fromJson(json['conversation']),
         messageId: messageId,
+        errorCode: json['error_code'] as String?,
+      );
+    }
+
+    if (type == 'group.announcement_changed') {
+      final announcementId = json['announcement_id'];
+      final action = json['action'];
+      if (announcementId is! String ||
+          !isValidMessageId(announcementId) ||
+          !const {'publish', 'update', 'delete'}.contains(action)) {
+        throw const FormatException('invalid announcement event');
+      }
+      return ServerEvent(
+        eventId: eventId,
+        type: type,
+        occurredAt: timestamp.toUtc(),
+        conversation: ConversationRef.fromJson(
+          json['conversation'],
+          requireGroup: true,
+        ),
+        announcementId: announcementId,
+        action: action as String,
       );
     }
 

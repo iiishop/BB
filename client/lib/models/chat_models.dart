@@ -57,6 +57,9 @@ sealed class SystemMessageEvent {
       'member.joined' => _parseMemberJoined(json),
       'text' => const PlainSystemMessageEvent(),
       'group.renamed' => _parseGroupRenamed(json),
+      'group.announcement_published' => GroupAnnouncementPublishedSystemEvent(
+        json['announcement_id'] as String,
+      ),
       _ => throw const FormatException('unsupported system event type'),
     };
   }
@@ -78,6 +81,21 @@ sealed class SystemMessageEvent {
     }
     return GroupRenamedSystemEvent(oldName: oldName, newName: newName);
   }
+}
+
+class GroupAnnouncementPublishedSystemEvent extends SystemMessageEvent {
+  const GroupAnnouncementPublishedSystemEvent(this.announcementId);
+
+  final String announcementId;
+
+  @override
+  String get type => 'group.announcement_published';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'announcement_id': announcementId,
+  };
 }
 
 class PlainSystemMessageEvent extends SystemMessageEvent {
@@ -394,6 +412,7 @@ class ReplyQuote {
     this.senderId,
     required this.senderUsername,
     required this.preview,
+    this.recalled = false,
   });
 
   final String messageId;
@@ -401,10 +420,24 @@ class ReplyQuote {
   final String? senderId;
   final String? senderUsername;
   final String preview;
+  final bool recalled;
 
   factory ReplyQuote.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
       throw const FormatException('reply_to must be an object');
+    }
+    if (json['recalled'] == true) {
+      final id = json['message_id'];
+      if (id is! String || !isValidMessageId(id)) {
+        throw const FormatException('invalid reply id');
+      }
+      return ReplyQuote(
+        messageId: id,
+        senderAccount: null,
+        senderUsername: null,
+        preview: '引用消息已撤回',
+        recalled: true,
+      );
     }
     final Object? messageId = json['message_id'];
     final Object? senderAccount = json['sender_account'];
@@ -435,6 +468,7 @@ class ReplyQuote {
     'sender_id': ?senderId,
     'sender_username': senderUsername,
     'preview': preview,
+    if (recalled) 'recalled': true,
   };
 }
 
@@ -551,6 +585,38 @@ Map<String, dynamic> messageMentionFields(List<MessagePart> parts) {
 }
 
 /// A committed server message (direct, group, or system entry).
+class ChatRecallInfo {
+  const ChatRecallInfo({
+    required this.by,
+    required this.byName,
+    required this.at,
+  });
+
+  final String by;
+  final String byName;
+  final DateTime at;
+
+  factory ChatRecallInfo.fromJson(Object? raw) {
+    if (raw is! Map<String, dynamic> ||
+        raw['recalled_by'] is! String ||
+        raw['recalled_by_name'] is! String ||
+        raw['recalled_at'] is! String) {
+      throw const FormatException('invalid recall metadata');
+    }
+    return ChatRecallInfo(
+      by: raw['recalled_by'] as String,
+      byName: raw['recalled_by_name'] as String,
+      at: DateTime.parse(raw['recalled_at'] as String).toUtc(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'recalled_by': by,
+    'recalled_by_name': byName,
+    'recalled_at': at.toIso8601String(),
+  };
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -570,6 +636,9 @@ class ChatMessage {
     this.conversation,
     this.system,
     this.systemText,
+    this.recall,
+    this.recallState,
+    this.recallError,
   });
 
   final String id;
@@ -597,6 +666,36 @@ class ChatMessage {
 
   /// Directly displayable server text for `kind == ChatMessageKind.system`.
   final String? systemText;
+  final ChatRecallInfo? recall;
+  final String? recallState;
+  final String? recallError;
+
+  bool get isRecalled => recall != null;
+
+  ChatMessage recalledCopy(ChatRecallInfo info, {required bool pending}) =>
+      ChatMessage(
+        id: id,
+        position: position,
+        createdAt: createdAt,
+        kind: kind,
+        senderAccount: senderAccount,
+        targetAccount: targetAccount,
+        senderId: senderId,
+        targetUserId: targetUserId,
+        senderUsername: senderUsername,
+        conversation: conversation,
+        recall: info,
+        recallState: pending ? 'pending' : null,
+      );
+
+  ChatMessage withoutRecalledQuote() {
+    final quote = replyTo;
+    if (quote == null || quote.recalled) return this;
+    return ChatMessage.fromJson({
+      ...messageToJson(this, includeAssociation: true),
+      'reply_to': {'message_id': quote.messageId, 'recalled': true},
+    }, scope: conversation);
+  }
 
   /// Account-private association supplied by the negotiated server protocol
   /// or a verified send/operation response. Null is unknown, never a safe miss.
@@ -677,6 +776,9 @@ class ChatMessage {
       conversation: conversation,
       system: system,
       systemText: systemText,
+      recall: recall,
+      recallState: recallState,
+      recallError: recallError,
     );
   }
 
@@ -715,7 +817,9 @@ class ChatMessage {
     }
     final DateTime timestamp = parsedTime.toUtc();
 
-    final String? bodyFormat = parseBodyFormat(json, kind);
+    final bool recalled =
+        json['status'] == 'recalled' || json['recall_state'] == 'pending';
+    final String? bodyFormat = recalled ? null : parseBodyFormat(json, kind);
     final Object? rawConversation = json['conversation'];
     final ConversationRef? conversation = rawConversation == null
         ? scope
@@ -771,9 +875,10 @@ class ChatMessage {
       throw const FormatException('direct message cannot carry mentions');
     }
 
-    final ({List<MessagePart> parts, Attachment? attachment}) body =
-        parseMessageContentAndAttachment(json, kind);
-    final ReplyQuote? replyTo = json['reply_to'] == null
+    final ({List<MessagePart> parts, Attachment? attachment}) body = recalled
+        ? (parts: const <MessagePart>[], attachment: null)
+        : parseMessageContentAndAttachment(json, kind);
+    final ReplyQuote? replyTo = recalled || json['reply_to'] == null
         ? null
         : ReplyQuote.fromJson(json['reply_to']);
     return ChatMessage(
@@ -792,6 +897,9 @@ class ChatMessage {
       operationId: operationId as String?,
       senderUsername: senderUsername as String?,
       conversation: conversation,
+      recall: recalled ? ChatRecallInfo.fromJson(json['recall']) : null,
+      recallState: json['recall_state'] as String?,
+      recallError: json['recall_error'] as String?,
     );
   }
 
@@ -1103,7 +1211,9 @@ class MessageContextRecord {
     }
     return MessageContextRecord(
       items: List<ChatMessage>.unmodifiable(
-        (json['items'] as List).map(ChatMessage.fromJson),
+        (json['items'] as List).map(
+          (item) => ChatMessage.fromJson(item, scope: conversation),
+        ),
       ),
       anchorMessageId: json['anchor_message_id'] as String,
       peerAccount: rawPeer is String ? rawPeer : '',
@@ -1338,6 +1448,10 @@ class DownloadTask {
 
 enum LocalEventType {
   messageAvailable,
+  messageRecalled,
+  messageRecallPending,
+  messageRecallFailed,
+  announcementChanged,
   conversationAccessChanged,
   notificationAvailable,
   downloadSucceeded,
@@ -1346,6 +1460,10 @@ enum LocalEventType {
   static LocalEventType? tryParse(Object? value) {
     return switch (value) {
       'message.available' => messageAvailable,
+      'message.recalled' => messageRecalled,
+      'message.recall_pending' => messageRecallPending,
+      'message.recall_failed' => messageRecallFailed,
+      'group.announcement_changed' => announcementChanged,
       'conversation.access_changed' => conversationAccessChanged,
       'notification.available' => notificationAvailable,
       'download.succeeded' => downloadSucceeded,
@@ -1356,6 +1474,10 @@ enum LocalEventType {
 
   String get wire => switch (this) {
     messageAvailable => 'message.available',
+    messageRecalled => 'message.recalled',
+    messageRecallPending => 'message.recall_pending',
+    messageRecallFailed => 'message.recall_failed',
+    announcementChanged => 'group.announcement_changed',
     conversationAccessChanged => 'conversation.access_changed',
     notificationAvailable => 'notification.available',
     downloadSucceeded => 'download.succeeded',
@@ -1383,6 +1505,9 @@ class LocalEvent {
     this.actualPath,
     this.errorCode,
     this.originIdentity,
+    this.conversation,
+    this.announcementId,
+    this.action,
   });
 
   final String eventId;
@@ -1404,6 +1529,9 @@ class LocalEvent {
   final String? operationId;
   final String? actualPath;
   final String? errorCode;
+  final ConversationRef? conversation;
+  final String? announcementId;
+  final String? action;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'version': localEventVersion,
@@ -1413,7 +1541,11 @@ class LocalEvent {
     'type': type.wire,
     if (peerAccount != null) 'peer_account': peerAccount,
     if (position != null) 'position': position,
-    if (messageId != null && groupId != null) 'message_id': messageId,
+    if (messageId != null && (groupId != null || conversation != null))
+      'message_id': messageId,
+    if (conversation != null) 'conversation': conversation!.toJson(),
+    'announcement_id': ?announcementId,
+    'action': ?action,
     if (groupId != null) 'group_id': groupId,
     if (membershipRevision != null) 'membership_revision': membershipRevision,
     if (historyThrough != null) 'history_through': historyThrough,
@@ -1445,6 +1577,11 @@ class LocalEvent {
       account: account,
       consumerSession: consumer,
       type: type,
+      conversation: json['conversation'] == null
+          ? null
+          : ConversationRef.fromJson(json['conversation']),
+      announcementId: json['announcement_id'] as String?,
+      action: json['action'] as String?,
       peerAccount: json['peer_account'] is String
           ? json['peer_account'] as String
           : null,
@@ -1710,7 +1847,11 @@ class VisibleMessage {
   final PresentationReceipt? presentation;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'message': _messageToJson(message),
+    'message': _messageToJson(message)
+      ..removeWhere(
+        (key, _) =>
+            key == 'conversation' && !message.isGroup && !message.isSystem,
+      ),
     'blocks': blocks.map((VisibleBlock block) => block.toJson()).toList(),
     if (presentation != null) 'presentation': presentation!.toPresentation(),
   };
@@ -1768,8 +1909,35 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
       'text': message.systemText ?? '',
     };
   }
+  if (message.isRecalled) {
+    return {
+      'id': message.id,
+      'position': message.position,
+      'created_at': message.createdAt.toIso8601String(),
+      'sender_account': message.senderAccount,
+      'sender_id': ?message.senderId,
+      'sender_username': ?message.senderUsername,
+      if (message.isGroup)
+        'conversation': message.conversation!.toJson()
+      else
+        'target_account': message.targetAccount,
+      'target_user_id': ?message.targetUserId,
+      'kind': message.kind.wire,
+      'status': 'recalled',
+      'recall': message.recall!.toJson(),
+      'recall_state': ?message.recallState,
+      'recall_error': ?message.recallError,
+      'content': null,
+      'attachment': null,
+    };
+  }
+  final attempt = <String, dynamic>{
+    'recall_state': ?message.recallState,
+    'recall_error': ?message.recallError,
+  };
   if (message.conversation != null && message.conversation!.isGroup) {
     return <String, dynamic>{
+      ...attempt,
       'id': message.id,
       'position': message.position,
       'created_at': message.createdAt.toIso8601String(),
@@ -1789,6 +1957,7 @@ Map<String, dynamic> _messageToJson(ChatMessage message) {
     };
   }
   return <String, dynamic>{
+    ...attempt,
     'id': message.id,
     'position': message.position,
     'sender_account': message.senderAccount,

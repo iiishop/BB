@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../models/space_models.dart';
 import '../space_gateway.dart';
+import '../space_invalidation.dart';
 import 'space_profile_gateway.dart';
 
 enum SpaceProfilePhase { loading, ready, empty, error }
@@ -69,6 +72,43 @@ class SpaceProfileController extends ChangeNotifier {
   bool _identityLoaded = false;
   bool _identityLoading = false;
   final Set<String> _likePending = <String>{};
+  Set<String> _revokedPosts = const {};
+
+  void applyAccessState(Set<String> revoked) {
+    if (_disposed ||
+        _revokedPosts.length == revoked.length &&
+            _revokedPosts.containsAll(revoked)) {
+      return;
+    }
+    final restored = _revokedPosts.difference(revoked).isNotEmpty;
+    _revokedPosts = revoked;
+    final visible = _admitEntries(entries).toList();
+    entries
+      ..clear()
+      ..addAll(visible);
+    _notify();
+    if (restored) unawaited(refresh());
+  }
+
+  Iterable<SpaceProfileEntry> _admitEntries(
+    Iterable<SpaceProfileEntry> source,
+  ) sync* {
+    for (final entry in source) {
+      final post = entry.post;
+      if (_revokedPosts.contains(post.postId)) continue;
+      final reference = post.reference;
+      yield reference != null && _revokedPosts.contains(reference.postId)
+          ? SpaceProfileEntry(
+              post: spacePostWithScrubbedReference(
+                post,
+                reference.postId,
+                restricted: true,
+              ),
+              timelineAt: entry.timelineAt,
+            )
+          : entry;
+    }
+  }
 
   bool get atLatest => anchoredMonth == null;
 
@@ -173,7 +213,7 @@ class SpaceProfileController extends ChangeNotifier {
       }
       entries
         ..clear()
-        ..addAll(page.items);
+        ..addAll(_admitEntries(page.items));
       _cursor = page.nextCursor;
       hasMore = page.hasMore;
       phase = entries.isEmpty
@@ -224,7 +264,7 @@ class SpaceProfileController extends ChangeNotifier {
       final Set<String> seen = <String>{
         for (final SpaceProfileEntry entry in entries) entry.post.postId,
       };
-      for (final SpaceProfileEntry entry in page.items) {
+      for (final SpaceProfileEntry entry in _admitEntries(page.items)) {
         // A cursor must never duplicate a row; drop an overlap defensively so a
         // server bug cannot render the same post twice.
         if (seen.add(entry.post.postId)) {
@@ -419,6 +459,8 @@ class SpaceProfileController extends ChangeNotifier {
   }) {
     return SpacePost(
       postId: target.postId,
+      visibility: target.visibility,
+      version: target.version,
       author: target.author,
       authorFollowing: target.authorFollowing,
       createdAt: target.createdAt,

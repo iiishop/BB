@@ -712,7 +712,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
           expect(find.byType(PersonProfilePanel), findsNothing);
-          await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
+          await tester.tapAt(const Offset(12, 12));
           await tester.pumpAndSettle();
           await tester.drag(first, const Offset(-88, 0));
           await tester.pumpAndSettle();

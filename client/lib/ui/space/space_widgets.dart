@@ -12,6 +12,7 @@ import '../media/thumbnail_image.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
+import 'space_visibility.dart';
 import 'space_image_viewer.dart';
 
 /// Author avatar from the authorized Profile entry, with deterministic initials
@@ -288,29 +289,34 @@ class SpaceReferenceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     final bool deleted = reference.deleted;
+    final bool unavailable = deleted || reference.visibilityRestricted;
     return Material(
       color: AppColors.paper,
       borderRadius: BorderRadius.circular(AppRadius.brand),
       child: InkWell(
         key: cardKey,
         borderRadius: BorderRadius.circular(AppRadius.brand),
-        onTap: deleted ? null : onOpen,
+        onTap: unavailable ? null : onOpen,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Icon(
-                deleted ? Icons.link_off_rounded : Icons.format_quote_rounded,
+                reference.visibilityRestricted
+                    ? Icons.lock_outline_rounded
+                    : deleted
+                    ? Icons.link_off_rounded
+                    : Icons.format_quote_rounded,
                 size: 18,
-                color: deleted ? AppColors.inkMuted : AppColors.accent,
+                color: unavailable ? AppColors.inkMuted : AppColors.accent,
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    if (reference.author != null && !deleted)
+                    if (reference.author != null && !unavailable)
                       Text(
                         reference.author!.username,
                         style: text.labelLarge?.copyWith(
@@ -330,7 +336,7 @@ class SpaceReferenceCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (reference.image != null && !deleted) ...<Widget>[
+              if (reference.image != null && !unavailable) ...<Widget>[
                 const SizedBox(width: AppSpacing.sm),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(AppRadius.compact),
@@ -366,6 +372,7 @@ class SpacePostCard extends StatelessWidget {
     required this.onRepost,
     required this.onOpenImage,
     this.onDelete,
+    this.onVisibilityChanged,
     this.onOpenVisitors,
     this.onOpenAuthor,
     this.timelineAt,
@@ -387,6 +394,7 @@ class SpacePostCard extends StatelessWidget {
   final void Function() onRepost;
   final void Function(int index) onOpenImage;
   final void Function()? onDelete;
+  final ValueChanged<String>? onVisibilityChanged;
   final void Function()? onOpenVisitors;
 
   /// Opens the author's home page. Null keeps the header inert, so a read-only
@@ -512,14 +520,15 @@ class SpacePostCard extends StatelessWidget {
         label: '评论',
         onTap: actionsEnabled ? onComment : null,
       ),
-      _CountAction(
-        key: repostKey,
-        feedStyle: feedStyle,
-        icon: Icons.repeat_rounded,
-        count: post.repostCount,
-        label: '转发',
-        onTap: actionsEnabled ? onRepost : null,
-      ),
+      if (post.visibility == 'public')
+        _CountAction(
+          key: repostKey,
+          feedStyle: feedStyle,
+          icon: Icons.repeat_rounded,
+          count: post.repostCount,
+          label: '转发',
+          onTap: actionsEnabled ? onRepost : null,
+        ),
     ];
     return Container(
       key: cardKey,
@@ -579,6 +588,14 @@ class SpacePostCard extends StatelessWidget {
                     compact: true,
                     feedStyle: feedStyle,
                     onPressed: onFollow,
+                  ),
+                if (post.visibility != 'public')
+                  SpaceVisibilityBadge(value: post.visibility),
+                if (onVisibilityChanged != null)
+                  SpaceVisibilityMenu(
+                    value: post.visibility,
+                    onChanged: onVisibilityChanged,
+                    iconOnly: true,
                   ),
                 if (post.canDelete && onDelete != null)
                   IconButton(

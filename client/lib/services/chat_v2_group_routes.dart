@@ -2,7 +2,46 @@ part of 'chat_v2.dart';
 
 const _identityField = 'expected_identity';
 const _conversationField = 'conversation';
+const _announcementsPath = '/v2/groups/announcements';
+const _recallPath = '/v2/chat/recall_message';
+const _announcementCommands = <String, Set<String>>{
+  'list': {'action', 'limit', 'before'},
+  'get': {'action', 'announcement_id'},
+  'publish': {'action', 'operation_id', 'markdown', 'image_ids'},
+  'update': {
+    'action',
+    'operation_id',
+    'announcement_id',
+    'markdown',
+    'image_ids',
+  },
+  'delete': {'action', 'operation_id', 'announcement_id'},
+};
+const _announcementMedia = <String>{'image/png', 'image/jpeg', 'image/webp'};
 const _groupFields = <String, Set<String>>{
+  _recallPath: {_identityField, _conversationField, 'message_id'},
+  _announcementsPath: {_identityField, _conversationField, 'command'},
+  '$_announcementsPath/publish': {
+    _identityField,
+    _conversationField,
+    'command',
+  },
+  '$_announcementsPath/update': {_identityField, _conversationField, 'command'},
+  '$_announcementsPath/delete': {_identityField, _conversationField, 'command'},
+  '$_announcementsPath/images/stage': {
+    _identityField,
+    _conversationField,
+    'filename',
+    'mime_type',
+    'base64',
+  },
+  '$_announcementsPath/images/read': {
+    _identityField,
+    _conversationField,
+    'announcement_id',
+    'media_id',
+    'variant',
+  },
   '/v2/groups/create': {
     _identityField,
     'operation_id',
@@ -60,8 +99,21 @@ Map<String, dynamic> _groupRef(_Request request) {
 void _parseGroupRequest(String path, _Request request, _Args args) {
   final fields = _groupFields[path]!;
   final values = args.values;
+  if (path == _recallPath) {
+    final ref = request.object(_conversationField, {'type', 'id'});
+    values[_conversationField] = ConversationRef.fromJson({
+      'type': 'direct',
+      ...ref,
+    });
+    values['message_id'] = request.pattern('message_id', messageIdPattern);
+    return;
+  }
   if (fields.contains(_conversationField)) {
     values[_conversationField] = _groupRef(request);
+  }
+  if (path.startsWith(_announcementsPath)) {
+    _parseAnnouncementRequest(path, request, values);
+    return;
   }
   if (fields.contains('limit')) {
     values['limit'] = request.optionalInteger('limit', 1, 100) ?? 50;
@@ -128,6 +180,79 @@ void _parseGroupRequest(String path, _Request request, _Args args) {
   }
 }
 
+void _parseAnnouncementRequest(
+  String path,
+  _Request request,
+  Map<String, dynamic> values,
+) {
+  if (path == '$_announcementsPath/images/stage') {
+    final filename = request.string('filename')!;
+    final mime = request.string('mime_type')!;
+    final data = request.string(
+      'base64',
+      minLength: 4,
+      maxLength: ChatApiClient.maxAnnouncementImageBase64,
+    )!;
+    if (filename.runes.length > 200) throw request._invalid('filename');
+    if (!_announcementMedia.contains(mime)) throw request._invalid('mime_type');
+    if (!RegExp(r'^[A-Za-z0-9+/]+={0,2}$').hasMatch(data)) {
+      throw request._invalid('base64');
+    }
+    values.addAll({'filename': filename, 'mime_type': mime, 'base64': data});
+    return;
+  }
+  if (path == '$_announcementsPath/images/read') {
+    final variant = request.optionalString('variant') ?? 'original';
+    if (variant != 'original' && variant != 'thumb') {
+      throw request._invalid('variant');
+    }
+    values.addAll({
+      'announcement_id': request.pattern('announcement_id', _noticeIdPattern),
+      'media_id': request.pattern('media_id', _noticeIdPattern),
+      'variant': variant,
+    });
+    return;
+  }
+
+  final Object? raw = request.raw['command'];
+  if (raw is! Map<String, dynamic>) throw request._invalid('command');
+  final Object? action = raw['action'];
+  final Set<String>? allowed = _announcementCommands[action];
+  if (allowed == null ||
+      (path == _announcementsPath
+          ? action != 'list' && action != 'get'
+          : path != '$_announcementsPath/$action')) {
+    throw request._invalid('command');
+  }
+  final command = _Request(request.object('command', allowed), allowed);
+  if (allowed.contains('announcement_id')) {
+    command.pattern('announcement_id', _noticeIdPattern);
+  }
+  if (allowed.contains('operation_id')) command.operationId('operation_id');
+  if (action == 'list') {
+    command.optionalInteger('limit', 1, 100);
+    if (raw['before'] != null) {
+      const keys = {'created_at', 'id'};
+      final cursor = _Request(command.object('before', keys), keys);
+      cursor.string('created_at', minLength: 20, maxLength: 32);
+      cursor.pattern('id', _noticeIdPattern);
+    }
+  }
+  if (action == 'publish' || action == 'update') {
+    final markdown = command.string('markdown', allowEmpty: true)!;
+    final images = command.contains('image_ids')
+        ? command.list('image_ids', 0, 16)
+        : const [];
+    if (markdown.runes.length > 20000 ||
+        (markdown.trim().isEmpty && images.isEmpty) ||
+        images.any((id) => id is! String || !_noticeIdPattern.hasMatch(id)) ||
+        images.toSet().length != images.length) {
+      throw request._invalid('command');
+    }
+  }
+  values['command'] = raw;
+}
+
 String _groupText(_Request request, String field, int min, int max) {
   final value = request.string(field, allowEmpty: true)!.trim();
   final length = value.runes.length;
@@ -169,9 +294,31 @@ Future<Map<String, dynamic>> _dispatchGroup(
   _Args args,
 ) async {
   final values = args.values;
+  if (path == _recallPath) {
+    return chat.recallMessage(
+      captured,
+      values[_conversationField] as ConversationRef,
+      values['message_id'] as String,
+    );
+  }
   final service = chat.groups;
   ConversationRef target() =>
       ConversationRef.fromJson(values[_conversationField], requireGroup: true);
+  if (path.startsWith('$_announcementsPath/images/')) {
+    return chat.api.groupAnnouncementImage(
+      token: captured.token,
+      conversation: target(),
+      stage: path.endsWith('/stage'),
+      fields: Map<String, dynamic>.of(values)..remove(_conversationField),
+    );
+  }
+  if (path.startsWith(_announcementsPath)) {
+    return chat.api.groupAnnouncementCommand(
+      token: captured.token,
+      conversation: target(),
+      command: values['command'] as Map<String, dynamic>,
+    );
+  }
   final result = switch (path) {
     '/v2/groups/create' => (await service.createGroup(
       captured: captured,

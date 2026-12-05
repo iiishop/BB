@@ -21,6 +21,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.avatarSemanticLabel,
     required this.onAvatarTap,
     required this.onRefresh,
+    this.onAnnouncements,
     this.groupNumber,
     this.groupCounts,
     this.groupCountsLoading = false,
@@ -46,6 +47,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final String avatarSemanticLabel;
   final VoidCallback onAvatarTap;
   final VoidCallback? onRefresh;
+  final VoidCallback? onAnnouncements;
   final String? groupNumber;
   final GroupMemberCounts? groupCounts;
   final bool groupCountsLoading;
@@ -162,6 +164,12 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: <Widget>[
+        if (onAnnouncements != null)
+          IconButton(
+            tooltip: '群公告',
+            onPressed: onAnnouncements,
+            icon: const Icon(Icons.campaign_outlined),
+          ),
         _HeaderRefreshButton(
           buttonKey: refreshKey,
           loading: isGroup && groupCountsLoading,
