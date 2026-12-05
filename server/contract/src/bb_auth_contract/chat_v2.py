@@ -423,6 +423,13 @@ class MessageRecalledEvent(EventBase):
     message_id: v1.OpaqueId
 
 
+class MessageRecallAttemptEvent(EventBase):
+    type: Literal["message.recall_pending", "message.recall_failed"]
+    conversation: AppConversationRef
+    message_id: v1.OpaqueId
+    error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class AnnouncementChangedEvent(EventBase):
     type: Literal["group.announcement_changed"]
     conversation: GroupConversationRef
@@ -450,6 +457,7 @@ LocalEvent = (
     | AccessChangedEvent
     | BusinessNoticeEvent
     | MessageRecalledEvent
+    | MessageRecallAttemptEvent
     | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed

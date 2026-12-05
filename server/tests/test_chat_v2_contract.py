@@ -140,6 +140,26 @@ def test_announcement_write_requires_bound_consumer_and_matching_action(action):
         assert document["x-bb-errors"]["forbidden"]["status"] == 403
 
 
+def test_recall_attempt_wire_fields_extend_confirmed_receipts_and_events():
+    receipt = copy.deepcopy(CASES["outputs"]["recall_message"])
+    receipt["result"].update(reedit_until=None, pending=True)
+    assert v2.OPERATIONS["recall_message"][2].model_validate(receipt).result.pending
+    event = copy.deepcopy(
+        CASES["outputs"]["events_read"]["result"]["items"][0]["event"]
+    )
+    for key in ("peer_account", "position"):
+        del event[key]
+    event.update(
+        type="message.recall_failed",
+        message_id="message-1",
+        error_code="recall_window_elapsed",
+    )
+    assert (
+        TypeAdapter(v2.LocalEvent).validate_python(event).error_code
+        == "recall_window_elapsed"
+    )
+
+
 def test_explicit_group_uses_existing_guarded_chat_tools():
     conversation = {"type": "group", "id": "group:" + "a" * 32}
     expected_identity = CASES["inputs"]["send_message"]["expected_identity"]

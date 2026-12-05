@@ -228,6 +228,9 @@ class DirectResult(FederationModel):
 
 class PeerGroupRecall(GroupViewer):
     message_id: OpaqueId
+    expected_revision: Position | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PeerDirectRecall(DirectTarget):

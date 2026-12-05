@@ -19,6 +19,7 @@ from bb_auth_contract.federation_directory import GroupRef, UserCard, UserRef
 from bb_auth_contract.federation_media import GroupPresentation
 
 from . import avatars, chat, chat_queries, chat_recall, chat_store
+from . import chat_recall_attempts as recall_attempts
 from .chat import fail
 from .chat_app_direct_media import MissingDirectMessage
 from .chat_app_directory import AVAILABLE, SendDenied, disabled, retry_send
@@ -125,8 +126,16 @@ class AppMessages:
             "target_account": recipient,
             "target_user_id": user_id(item.recipient),
         }
-        if item.recall:
-            return {**out, "kind": "body", "status": "recalled", "recall": item.recall}
+        info, fields = (
+            recall_attempts.projected(
+                self.path, viewer.account, "dm:" + item.conversation_id, item.id
+            )
+            if not item.recall
+            else (item.recall, {})
+        )
+        out.update(fields)
+        if info:
+            return {**out, "kind": "body", "status": "recalled", "recall": info}
         out.update(
             self._render_parts(
                 presentation.segments if presentation else (),
@@ -181,8 +190,14 @@ class AppMessages:
             sender_username=name,
             sender_id=user_id(item.author) if item.author else None,
         )
-        if item.recall:
-            return {**out, "kind": "body", "status": "recalled", "recall": item.recall}
+        info, fields = (
+            recall_attempts.projected(self.path, viewer.account, key, item.id)
+            if not item.recall
+            else (item.recall, {})
+        )
+        out.update(fields)
+        if info:
+            return {**out, "kind": "body", "status": "recalled", "recall": info}
         out.update(
             self._render_parts(
                 item.segments or (),
@@ -244,16 +259,11 @@ class AppMessages:
             "preview": quote.text[:160] if quote else "消息",
         }
         recalled = quote is not None and quote.recall is not None
-        if quote is None:
-            with connection(self.path) as db:
-                recalled = (
-                    db.execute(
-                        """SELECT 1 FROM chat_recall_events
-                       WHERE account=? AND conversation_id=? AND message_id=?""",
-                        (viewer.account, conversation_id, id),
-                    ).fetchone()
-                    is not None
-                )
+        if not recalled:
+            info, _ = recall_attempts.projected(
+                self.path, viewer.account, conversation_id, id
+            )
+            recalled = info is not None
         if recalled:
             out.update(preview=chat_recall.RECALLED_QUOTE, recalled=True)
         return out

@@ -21,7 +21,8 @@ from fastapi.responses import Response
 
 from .chat import fail, media_view, readable_media, validated_upload
 from .chat_app_direct_media import DirectAppMedia, collect_chunks
-from .chat_app_ids import opaque_id
+from .chat_app_ids import group_address, opaque_id
+from .chat_recall_attempts import hidden
 from .chat_store import active_membership
 from .media_thumbnails import encode_stream
 from .storage import connection
@@ -53,6 +54,10 @@ class AppMedia:
             return result
         scope = (viewer.user.user_id, ref.instance_id, ref.group_id, item.position)
         with connection(self.path, write=True) as db:
+            if hidden(
+                db, viewer.account, group_address(viewer.user.instance_id, ref), item.id
+            ):
+                fail(404, "not_found")
             conditions = """WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)
                               AND json_extract(payload,'$.recall') IS NULL"""
             if db.execute(
@@ -95,9 +100,14 @@ class AppMedia:
                        WHERE m.id=? AND m.viewer_id=? AND g.active=0 ORDER BY m.position DESC LIMIT 1""",
                     (mid, viewer.user.user_id),
                 ).fetchone()
-        if row is None:
-            return None, None
-        ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
+            if row is None:
+                return None, None
+            ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
+            item = FederatedGroupMessage.model_validate_json(row["payload"])
+            if item.recall or hidden(
+                db, viewer.account, group_address(viewer.user.instance_id, ref), item.id
+            ):
+                fail(404, "not_found")
         access = self.directory.group_access(viewer, ref)
         allowed = (
             ("not_member",) if row["archived"] else ("available", "unpaired", "offline")

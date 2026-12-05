@@ -191,6 +191,7 @@ def create_app(
                         recovery.deliver_next,
                         recovery.sync_next,
                         app_notices.sync_next,
+                        lambda: federation_recall.deliver_pending(cross_chat),
                         lambda: federation_recall.sync_direct_next(cross_chat),
                     ),
                     "federation_recovery",

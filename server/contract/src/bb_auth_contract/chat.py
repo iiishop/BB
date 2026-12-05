@@ -203,6 +203,11 @@ class RecallReceipt(Wire):
     message_id: OpaqueId
     recall: RecallInfo
     reedit_until: str | None = None
+    pending: Literal[True] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Hidden for this sender while the authority has yet to confirm. No re-edit deadline.",
+    )
 
 
 class UserMessage(MessageEntry, FormattedBody):
@@ -215,6 +220,14 @@ class UserMessage(MessageEntry, FormattedBody):
         default=None, exclude_if=lambda value: value is None
     )
     recall: RecallInfo | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recall_state: Literal["pending", "failed"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+    )
+    recall_error: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -352,6 +365,16 @@ class MessageRecalledEvent(Wire):
     conversation: AppConversationRef
 
 
+class MessageRecallAttemptEvent(Wire):
+    version: Literal[1] = 1
+    event_id: int
+    type: Literal["message.recall_pending", "message.recall_failed"]
+    occurred_at: str
+    message_id: OpaqueId
+    conversation: AppConversationRef
+    error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class AnnouncementChangedEvent(Wire):
     version: Literal[1] = 1
     event_id: int
@@ -370,6 +393,7 @@ class EventPage(Wire):
         | NotificationEvent
         | NotificationChangedEvent
         | MessageRecalledEvent
+        | MessageRecallAttemptEvent
         | AnnouncementChangedEvent
     ]
     next_event_id: int

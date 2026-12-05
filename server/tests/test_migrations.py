@@ -100,6 +100,36 @@ def test_newer_schema_is_never_downgraded(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION + 1
 
 
+def test_recall_attempt_migration_keeps_confirmed_audit_from_version_23(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "wave-one.db"
+    migrate_through(path, monkeypatch, 23)
+    with connection(path, write=True) as db:
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Owner','$argon2id$fixture')"
+        )
+        db.execute(
+            """INSERT INTO chat_recall_audit(conversation_id,message_id,position,recall,original_payload)
+               VALUES ('dm:existing','message-1',1,'{}','original')"""
+        )
+        db.execute(
+            "INSERT INTO chat_recall_events VALUES (1,'12345678','dm:existing','message-1','time')"
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert (
+            db.execute("SELECT original_payload FROM chat_recall_audit").fetchone()[0]
+            == "original"
+        )
+        assert db.execute("SELECT event_id FROM chat_recall_events").fetchone()[0] == 1
+        assert not db.execute("SELECT 1 FROM chat_recall_attempts").fetchone()
+        assert not db.execute("SELECT 1 FROM chat_recall_attempt_events").fetchone()
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_group_profile_migration_preserves_existing_v10_group(tmp_path, monkeypatch):
     path = tmp_path / "v10-group.db"
     owner = "10000001"

@@ -9757,6 +9757,35 @@
             ],
             "default": null
           },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
+          },
           "conversation": {
             "$ref": "#/components/schemas/GroupConversationRef"
           },
@@ -10051,6 +10080,35 @@
               }
             ],
             "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
           },
           "target_account": {
             "pattern": "^[1-9][0-9]{7}$",
@@ -10979,6 +11037,35 @@
               }
             ],
             "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
           },
           "sender_username": {
             "title": "Sender Username",
@@ -12704,6 +12791,9 @@
                 "$ref": "#/components/schemas/MessageRecalledEvent"
               },
               {
+                "$ref": "#/components/schemas/MessageRecallAttemptEvent"
+              },
+              {
                 "$ref": "#/components/schemas/AnnouncementChangedEvent"
               },
               {
@@ -12851,6 +12941,64 @@
           "position"
         ],
         "title": "MessageEvent",
+        "type": "object"
+      },
+      "MessageRecallAttemptEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "enum": [
+              "message.recall_pending",
+              "message.recall_failed"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "conversation",
+          "message_id"
+        ],
+        "title": "MessageRecallAttemptEvent",
         "type": "object"
       },
       "MessageRecalledEvent": {
@@ -13439,6 +13587,20 @@
             ],
             "default": null,
             "title": "Reedit Until"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hidden for this sender while the authority has yet to confirm. No re-edit deadline.",
+            "title": "Pending"
           }
         },
         "required": [

@@ -202,6 +202,19 @@ class Recovery:
             )
             for row in rows[: body.limit]
         ]
+        for item in items:
+            if isinstance(item.result, DirectResult):
+                message = item.result.message
+                item.result = DirectResult(
+                    message=federation_recall.client_projection(
+                        self.path, account, "dm:" + message.conversation_id, message
+                    )
+                )
+            elif isinstance(item.result, FederatedGroupMessage):
+                cid = group_address(viewer.instance_id, item.target)
+                item.result = federation_recall.client_projection(
+                    self.path, account, cid, item.result
+                )
         return QueuePage(
             items=items,
             next_after_sequence=rows[len(items) - 1]["sequence"]
@@ -506,7 +519,21 @@ def install(app, recovery, current_session, no_query):
     def handler(name, body_type):
         def endpoint(body: body_type, response: Response, identity=auth):
             response.headers["Cache-Control"] = "no-store"
-            return getattr(recovery, name)(identity["account"], body)
+            account = identity["account"]
+            result = getattr(recovery, name)(account, body)
+            if name == "cached_history":
+                cid = group_address(recovery.chat._local(), body.group)
+                return result.model_copy(
+                    update={
+                        "items": [
+                            federation_recall.client_projection(
+                                recovery.path, account, cid, item
+                            )
+                            for item in result.items
+                        ]
+                    }
+                )
+            return result
 
         endpoint.__name__ = "federation_recovery_" + name
         return endpoint

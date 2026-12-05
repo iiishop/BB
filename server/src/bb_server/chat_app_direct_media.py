@@ -11,6 +11,7 @@ from bb_auth_contract.federation_media import MAX_BYTES, PeerDirectMedia
 
 from .chat import fail, validated_upload
 from .chat_app_ids import opaque_id
+from .chat_recall_attempts import hidden
 from .federation_media import check_chunk
 from .storage import connection
 
@@ -57,6 +58,8 @@ class DirectAppMedia:
         result["media_id"] = mid
         result["cover_media_id"] = self._id(item, cover) if cover else None
         with connection(self.path, write=True) as db:
+            if hidden(db, viewer.account, "dm:" + item.conversation_id, item.id):
+                raise MissingDirectMessage()
             if not db.execute(
                 """SELECT 1 FROM federation_direct_messages m JOIN federation_direct_sessions s
                    ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?
@@ -78,13 +81,19 @@ class DirectAppMedia:
 
     def record(self, viewer, mid):
         with connection(self.path) as db:
-            return db.execute(
+            row = db.execute(
                 """SELECT d.*,m.payload FROM chat_app_dm_media d
                    JOIN federation_direct_messages m ON m.id=d.message_id
                    JOIN federation_direct_sessions s ON s.id=d.session_id
-                   WHERE s.local_user_id=? AND m.confirmed=1 AND d.id=?""",
+                   WHERE s.local_user_id=? AND m.confirmed=1 AND d.id=?
+                   AND json_extract(m.payload,'$.recall') IS NULL""",
                 (viewer.user.user_id, mid),
             ).fetchone()
+            if row and hidden(
+                db, viewer.account, "dm:" + row["session_id"], row["message_id"]
+            ):
+                fail(404, "not_found")
+            return row
 
     def fetch(self, viewer, row):
         if row["bytes"] is not None:
@@ -172,4 +181,8 @@ class DirectAppMedia:
     def outgoing(self, viewer, sid, mid):
         with connection(self.path) as db:
             row = self._upload_row(db, viewer, sid, mid)
+            if row["message_id"] and hidden(
+                db, viewer.account, "dm:" + sid, row["message_id"]
+            ):
+                fail(404, "not_found")
             return Media.model_validate_json(row["metadata"])

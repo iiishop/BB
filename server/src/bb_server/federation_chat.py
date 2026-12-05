@@ -13,7 +13,10 @@ from bb_auth_contract.federation_chat import (
     REPLY_LIMIT,
     ChatDenial,
     ChatPeerAnswer,
+    DirectHistoryPage,
     DirectResult,
+    FederatedGroupMessage,
+    GroupHistoryPage,
     GroupViewer,
     PeerDirectSend,
     PeerEnrollmentDecision,
@@ -43,6 +46,8 @@ from fastapi import Depends, Response
 
 from . import chat_announcements, federation_recall
 from .chat import fail
+from .chat_app_ids import group_address
+from .chat_recall_attempts import SignedRecallDenial, hidden
 from .federation_direct_chat import DirectChat, conversation_id
 from .federation_directory_store import DirectoryStore
 from .federation_group_chat import GroupChat
@@ -89,6 +94,10 @@ class FederationChat:
             generation=generation,
         )
         if answer.error:
+            if operation in ("direct-recall", "group-recall"):
+                raise SignedRecallDenial(
+                    answer.error.status, answer.error.code, answer.error.code
+                )
             fail(answer.error.status, answer.error.code)
         return answer.body
 
@@ -209,6 +218,9 @@ class FederationChat:
     def group_media(self, account, body):
         local = self._local()
         viewer = self._viewer(local, account).user
+        with connection(self.federation.database) as db:
+            if hidden(db, account, group_address(local, body.group), body.message_id):
+                fail(404, "not_found")
         request = PeerGroupMedia(**body.model_dump(), viewer=viewer)
         try:
             chunk = self._group_call(local, "group-media", request)
@@ -490,7 +502,34 @@ def install(app, service, current_session, no_query):
     def client_handler(name, body_type):
         def endpoint(body: body_type, response: Response, identity=auth):
             response.headers["Cache-Control"] = "no-store"
-            return getattr(service, name)(identity["account"], body)
+            account = identity["account"]
+            result = getattr(service, name)(account, body)
+            project = federation_recall.client_projection
+            path = service.federation.database
+            if isinstance(result, DirectResult):
+                return DirectResult(
+                    message=project(
+                        path,
+                        account,
+                        "dm:" + result.message.conversation_id,
+                        result.message,
+                    )
+                )
+            if isinstance(result, (GroupHistoryPage, FederatedGroupMessage)):
+                cid = group_address(service._local(), body.group)
+                if isinstance(result, FederatedGroupMessage):
+                    return project(path, account, cid, result)
+            elif isinstance(result, DirectHistoryPage):
+                cid = "dm:" + result.conversation_id
+            else:
+                return result
+            return result.model_copy(
+                update={
+                    "items": [
+                        project(path, account, cid, item) for item in result.items
+                    ]
+                }
+            )
 
         endpoint.__name__ = "federated_" + name
         return endpoint

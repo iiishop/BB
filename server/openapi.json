@@ -20078,6 +20078,33 @@
               }
             ]
           },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -20578,6 +20605,33 @@
                 "type": "null"
               }
             ]
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
           },
           "operation_id": {
             "anyOf": [
@@ -21687,6 +21741,33 @@
               }
             ]
           },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -21848,6 +21929,33 @@
                 "type": "null"
               }
             ]
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
           },
           "operation_id": {
             "anyOf": [
@@ -25737,6 +25845,33 @@
               }
             ]
           },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
+          },
           "conversation": {
             "$ref": "#/components/schemas/GroupConversationRef"
           },
@@ -27272,6 +27407,33 @@
               }
             ]
           },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
+          },
           "target_account": {
             "type": "string",
             "pattern": "^[1-9][0-9]{7}$",
@@ -27460,6 +27622,61 @@
           "has_more"
         ],
         "title": "MessagePage"
+      },
+      "MessageRecallAttemptEvent": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "message.recall_pending",
+              "message.recall_failed"
+            ],
+            "title": "Type"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "type",
+          "occurred_at",
+          "message_id",
+          "conversation"
+        ],
+        "title": "MessageRecallAttemptEvent"
       },
       "MessageRecalledEvent": {
         "properties": {
@@ -30643,6 +30860,19 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,200}$",
             "title": "Message Id"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
           }
         },
         "additionalProperties": false,
@@ -32239,6 +32469,19 @@
               }
             ],
             "title": "Reedit Until"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending",
+            "description": "Hidden for this sender while the authority has yet to confirm. No re-edit deadline."
           }
         },
         "additionalProperties": false,
@@ -32799,6 +33042,33 @@
                 "type": "null"
               }
             ]
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
           },
           "sender_username": {
             "type": "string",
@@ -35322,6 +35592,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/MessageRecalledEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/MessageRecallAttemptEvent"
                 },
                 {
                   "$ref": "#/components/schemas/AnnouncementChangedEvent"

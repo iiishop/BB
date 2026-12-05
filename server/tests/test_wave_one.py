@@ -1,7 +1,12 @@
 import sqlite3
 
+import pytest
 from bb_auth_contract.announcements import AppAnnouncementRequest
-from bb_auth_contract.chat import MessageRecalledEvent, RecallReceipt
+from bb_auth_contract.chat import (
+    MessageRecallAttemptEvent,
+    MessageRecalledEvent,
+    RecallReceipt,
+)
 from bb_auth_contract.chat_app import AppRecallMessage
 from bb_auth_contract.chat_v2 import OPERATIONS, ErrorEnvelope
 from fastapi.testclient import TestClient
@@ -311,6 +316,196 @@ def test_federated_direct_recall_uses_ordering_clock_and_drains_to_receiver(tmp_
             audit(admins[authority], home_node, ref, sent["id"])["original"]["text"]
             == "bilateral-copy"
         )
+
+
+@pytest.mark.parametrize(
+    ("kind", "decision"),
+    [
+        ("direct", "accept"),
+        ("direct", "expired"),
+        ("group", "accept"),
+        ("group", "expired"),
+        ("group", "revision-changed"),
+        ("group", "removed"),
+    ],
+)
+def test_offline_sender_recall_reconciles_at_authority(tmp_path, kind, decision):
+    with app_nodes(tmp_path) as (nodes, apis, _, bindings, routes, _, business):
+        if kind == "direct":
+            home = min(range(2), key=lambda i: bindings[i]["identity"]["instance_id"])
+        else:
+            home = 1
+        away = 1 - home
+        receiver, sender = apis[home], apis[away]
+        rh, sh = _login(receiver, ACCOUNT), _login(sender, ACCOUNT)
+        if kind == "group":
+            _, remote_ref, own_ref = _joined(*nodes, *apis, sh, rh)
+        else:
+            own_ref = remote_ref = next(
+                item["conversation"]
+                for item in _chat(receiver, rh, "/users/search", {"query": ACCOUNT})[
+                    "items"
+                ]
+                if item["conversation"]
+            )
+            _send(receiver, rh, remote_ref, "start-offline-session")
+
+        upload = _upload(sender, sh, own_ref, png(), "pending.png", "image/png")
+        original = _send(
+            sender,
+            sh,
+            own_ref,
+            "offline-recall",
+            content=[
+                {"type": "text", "text": "original text"},
+                {"type": "image", "media_id": upload["media_id"]},
+            ],
+        )
+        mid = original["id"]
+        reply = _send(sender, sh, own_ref, "quoted", reply_to_message_id=mid)
+        original_quote = _chat(sender, sh, f"/messages/{reply['id']}")["reply_to"]
+        other = _send(receiver, rh, remote_ref, "other-sender")
+        other_copy = next(
+            item
+            for item in _history(sender, sh, own_ref)["items"]
+            if item["id"] == other["id"]
+        )
+        assert other_copy["content"] == other["content"]
+        receiver_copy = _chat(receiver, rh, f"/messages/{mid}")
+        source_url = PREFIX + "/media/" + original["content"][1]["media_id"]
+        receiver_url = PREFIX + "/media/" + receiver_copy["content"][1]["media_id"]
+        assert sender.get(source_url, headers=sh).content == png()
+        assert receiver.get(receiver_url, headers=rh).content == png()
+
+        backup = dict(routes)
+        routes.clear()
+        try:
+            assert (
+                recall(sender, sh, own_ref, other["id"], status=403)["error"]["code"]
+                == "forbidden"
+            )
+            queued = recall(sender, sh, own_ref, mid)
+            assert queued["pending"] is True and queued["reedit_until"] is None
+            assert recall(sender, sh, own_ref, mid) == queued
+            if kind == "direct" and decision == "accept":
+                business[away].close()
+                sender = business[away].enter_context(nodes[away].business())
+
+            history = _history(sender, sh, own_ref)["items"]
+            hidden = next(item for item in history if item["id"] == mid)
+            assert (
+                hidden["status"] == "recalled" and hidden["recall_state"] == "pending"
+            )
+            assert hidden["content"] is hidden["attachment"] is None
+            assert _chat(sender, sh, f"/messages/{mid}") == hidden
+            context = _chat(sender, sh, f"/messages/{reply['id']}/context")
+            assert "original text" not in str(context)
+            assert _chat(sender, sh, f"/messages/{reply['id']}")["reply_to"]["recalled"]
+            assert (
+                sender.get(source_url + "?variant=thumb", headers=sh).status_code == 404
+            )
+            assert (
+                _chat(receiver, rh, f"/messages/{mid}")["content"]
+                == receiver_copy["content"]
+            )
+            assert receiver.get(receiver_url, headers=rh).content == png()
+
+            if decision == "expired":
+                table = (
+                    "federation_direct_messages"
+                    if kind == "direct"
+                    else "federation_group_messages"
+                )
+                with connection(nodes[home].database, write=True) as db:
+                    db.execute(
+                        f"UPDATE {table} SET payload=json_set(payload,'$.created_at','2020-01-01T00:00:00Z') WHERE id=?",
+                        (mid,),
+                    )
+            elif decision == "removed":
+                _chat(
+                    receiver,
+                    rh,
+                    "/groups/remove_member",
+                    {
+                        "conversation": remote_ref,
+                        "user_id": _chat(sender, sh, "/me")["user_id"],
+                    },
+                )
+            elif decision == "revision-changed":
+                with connection(nodes[home].database, write=True) as db:
+                    updated = db.execute(
+                        """UPDATE federation_group_members SET revision=revision+1
+                           WHERE group_id=? AND active=1""",
+                        (remote_ref["id"],),
+                    )
+                    assert updated.rowcount == 1
+        finally:
+            routes.update(backup)
+
+        events = _until(
+            lambda: _request(sender, sh, "/events?include_groups=true")["items"],
+            lambda items: any(
+                event.get("message_id") == mid
+                and event["type"]
+                == (
+                    "message.recalled"
+                    if decision == "accept"
+                    else "message.recall_failed"
+                )
+                for event in items
+            ),
+        )
+        message_events = [event for event in events if event.get("message_id") == mid]
+        (pending,) = (
+            event
+            for event in message_events
+            if event["type"] == "message.recall_pending"
+        )
+        assert MessageRecallAttemptEvent.model_validate(pending).error_code is None
+        result = _chat(sender, sh, f"/messages/{mid}")
+        remote_result = _chat(receiver, rh, f"/messages/{mid}")
+        if decision == "accept":
+            assert result["status"] == remote_result["status"] == "recalled"
+            assert result["content"] is remote_result["content"] is None
+            assert "recall_state" not in result
+            assert receiver.get(receiver_url, headers=rh).status_code == 404
+            assert sender.get(source_url, headers=sh).status_code == 404
+            (committed,) = (
+                event for event in message_events if event["type"] == "message.recalled"
+            )
+            assert (
+                MessageRecalledEvent.model_validate(committed).event_id
+                > pending["event_id"]
+            )
+            assert "pending" not in recall(sender, sh, own_ref, mid)
+        else:
+            (failed,) = (
+                event
+                for event in message_events
+                if event["type"] == "message.recall_failed"
+            )
+            assert (
+                MessageRecallAttemptEvent.model_validate(failed).event_id
+                > pending["event_id"]
+            )
+            assert result["recall_state"] == "failed"
+            assert remote_result["content"] == receiver_copy["content"]
+            if decision in ("expired", "revision-changed"):
+                error = (
+                    "recall_window_elapsed"
+                    if decision == "expired"
+                    else "membership_changed"
+                )
+                assert result["recall_error"] == failed["error_code"] == error
+                assert result["content"] == original["content"]
+                assert sender.get(source_url, headers=sh).content == png()
+                assert (
+                    _chat(sender, sh, f"/messages/{reply['id']}")["reply_to"]
+                    == original_quote
+                )
+            else:
+                assert result["content"] is None
+                assert sender.get(source_url, headers=sh).status_code == 404
 
 
 def announcement(api, auth, ref, action, *, status=200, **fields):
