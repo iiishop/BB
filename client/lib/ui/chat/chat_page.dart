@@ -587,13 +587,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _loadRecallRole() async {
     final group = widget.group;
-    if (group == null || widget.groups == null) return;
+    final groups = widget.groups;
+    if (group == null || groups == null || !groups.api.application) return;
     try {
-      final profile = await widget.groups!.groupProfile(
+      await groups.groupProfile(
         group.conversation,
         groupNumber: group.groupNumber,
       );
-      _onGroupProfileUpdated(profile);
     } on AuthFailure {
       // The authority will still validate a sender's request.
     }
