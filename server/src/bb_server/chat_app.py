@@ -180,7 +180,7 @@ def install(app, current_session, no_query, directory, notices, native_media):
         )
 
     @app.post(
-        PREFIX + "/groups/announcements/images/stage",
+        PREFIX + announcements.IMAGE_STAGE_PATH,
         response_model=Media,
         responses={**errors, 413: {"model": ErrorResponse}},
         dependencies=[Depends(no_query)],

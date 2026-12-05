@@ -11,6 +11,9 @@ from .federation_media import MAX_BYTES, FederationMediaChunk
 from .media import MediaVariant
 from .wire import Wire
 
+IMAGE_STAGE_PATH = "/groups/announcements/images/stage"
+MAX_IMAGE_BASE64 = 4 * ((MAX_BYTES + 2) // 3)
+
 
 class Cursor(Wire):
     created_at: str = Field(min_length=20, max_length=32)
@@ -77,7 +80,7 @@ ImageBase64 = Annotated[
     str,
     Field(
         min_length=4,
-        max_length=4 * ((MAX_BYTES + 2) // 3),
+        max_length=MAX_IMAGE_BASE64,
         pattern=r"^[A-Za-z0-9+/]+={0,2}$",
         repr=False,
     ),

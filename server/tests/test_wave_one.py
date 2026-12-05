@@ -2,7 +2,11 @@ import base64
 import sqlite3
 
 import pytest
-from bb_auth_contract.announcements import AppAnnouncementRequest
+from bb_auth_contract.announcements import (
+    IMAGE_STAGE_PATH,
+    MAX_IMAGE_BASE64,
+    AppAnnouncementRequest,
+)
 from bb_auth_contract.chat import (
     MessageRecallAttemptEvent,
     MessageRecalledEvent,
@@ -10,6 +14,7 @@ from bb_auth_contract.chat import (
 )
 from bb_auth_contract.chat_app import AppRecallMessage
 from bb_auth_contract.chat_v2 import OPERATIONS, ErrorEnvelope
+from bb_auth_contract.federation_media import MAX_BYTES
 from fastapi.testclient import TestClient
 from space_support import register
 from test_chat_app import (
@@ -25,6 +30,7 @@ from test_chat_app import (
 from test_federation import DOMAINS
 from test_federation_directory import ACCOUNT, SECOND, _login
 from test_federation_recovery import _until
+from test_media import picture
 from test_space import png
 
 from bb_server.app import create_app
@@ -743,7 +749,9 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
         first = agent_announcement(
             bp, bh, home, "publish", markdown="**first**", operation_id="first"
         )
-        upload_fields = announcement_upload_fields(png())
+        image_bytes = picture((160, 160))
+        assert len(image_bytes) > 64 * 1024
+        upload_fields = announcement_upload_fields(image_bytes)
         agent_announcement_image(ap, ah, remote, "stage", status=403, **upload_fields)
         agent_announcement_image(
             ap, other, remote, "stage", status=404, account=SECOND, **upload_fields
@@ -825,7 +833,7 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
         media = (
             f"{PREFIX}/groups/{remote['id']}/announcements/{latest['id']}/images/{mid}"
         )
-        assert ap.get(media, headers=ah).content == png()
+        assert ap.get(media, headers=ah).content == image_bytes
         image_ref = {"announcement_id": latest["id"], "media_id": mid}
         assert agent_announcement_image(ap, ah, remote, "read", **image_ref) == {
             "mime_type": "image/png",
@@ -905,6 +913,45 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
                 for item in items
             ),
         )
+
+
+def test_announcement_image_stage_keeps_request_and_decoded_size_limits(tmp_path):
+    path = tmp_path / "image-limit.db"
+    with TestClient(create_app(path)) as api:
+        _, auth = register(api, "Group owner")
+        group = _request(
+            api,
+            auth,
+            "/chat/groups/create",
+            {
+                "name": "Announcement media",
+                "operation_id": "image-limit-group",
+            },
+        )["conversation"]
+        route = PREFIX + IMAGE_STAGE_PATH
+        request_budget = MAX_IMAGE_BASE64 + 64 * 1024
+        oversized_request = api.post(
+            route,
+            headers={
+                **auth,
+                "Content-Type": "application/json",
+                "Content-Length": str(request_budget + 1),
+            },
+            content=b"{}",
+        )
+        assert oversized_request.status_code == 413
+        assert oversized_request.json()["error"]["code"] == "payload_too_large"
+
+        oversized_image = announcement_upload_fields(bytes(MAX_BYTES + 1))
+        assert len(oversized_image["base64"]) == MAX_IMAGE_BASE64
+        body = {"conversation": group, **oversized_image}
+        request = api.build_request("POST", route, headers=auth, json=body)
+        assert int(request.headers["content-length"]) < request_budget
+        response = api.send(request)
+        assert response.status_code == 413
+        assert response.json()["error"]["code"] == "payload_too_large"
+    with connection(path) as db:
+        assert db.execute("SELECT count(*) FROM media").fetchone()[0] == 0
 
 
 def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path):

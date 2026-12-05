@@ -939,7 +939,7 @@ BUSINESS.update(
             True,
         ),
         "stage_group_announcement_image": (
-            "/v2/groups/announcements/images/stage",
+            "/v2" + announcements.IMAGE_STAGE_PATH,
             StageGroupAnnouncementImage,
             Reply[v1.Media],
             200,
