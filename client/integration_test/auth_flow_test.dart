@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 import 'dart:ui'
     show
@@ -73,6 +74,23 @@ void main() {
   testWidgets('WebRTC desktop plugin creates a peer without media capture', (
     WidgetTester tester,
   ) async {
+    if (Platform.isLinux) {
+      expect(
+        DynamicLibrary.process().providesSymbol(
+          'flutter_web_r_t_c_plugin_register_with_registrar',
+        ),
+        isTrue,
+      );
+      // libwebrtc can abort in native ADM initialization without an audio
+      // backend. The probe uses a reachable PulseAudio or PipeWire-Pulse server.
+      final pulse = await Process.run('timeout', ['5s', 'pactl', 'info']);
+      if (pulse.exitCode != 0) {
+        debugPrint(
+          'WebRTC plugin loaded; peer creation guarded (no usable Pulse server)',
+        );
+        return;
+      }
+    }
     final peer = await webrtc
         .createPeerConnection({'iceServers': <Object>[]})
         .timeout(const Duration(seconds: 15));

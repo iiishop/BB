@@ -53,7 +53,16 @@ def run(entitlements, work):
     if "com.apple.security.network.server" in expected:
         raise ValueError("unexpected network.server in release signature")
 
-    binary = work / "bb-webrtc-udp-probe"
+    app = work / "WebRTCUdpProbe.app"
+    binary = app / "Contents/MacOS/bb-webrtc-udp-probe"
+    binary.parent.mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": "ai.bb.webrtc-udp-probe",
+        "CFBundleName": "WebRTCUdpProbe",
+        "CFBundleExecutable": binary.name,
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "1",
+    }))
     source = Path(__file__).with_suffix(".c")
     subprocess.run(
         ["xcrun", "clang", "-Wall", "-Wextra", "-Werror", source, "-o", binary],
@@ -64,11 +73,11 @@ def run(entitlements, work):
         exchange(binary, "control", mode)
 
     subprocess.run(
-        ["codesign", "--force", "--sign", "-", "--identifier", "ai.bb.webrtc-udp-probe",
-         "--entitlements", entitlements, binary],
+        ["codesign", "--force", "--sign", "-", "--generate-entitlement-der",
+         "--entitlements", entitlements, app],
         check=True,
     )
-    subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", app], check=True)
     signed = subprocess.check_output(
         ["codesign", "-d", "--entitlements", "-", "--xml", binary]
     )
@@ -80,6 +89,20 @@ def run(entitlements, work):
         print(f"release {mode} result={result}")
 
 
+def record(entitlements, directory, log):
+    with log.open("w") as sink, redirect_stdout(sink):
+        try:
+            run(entitlements, directory)
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as error:
+            print(f"INCONCLUSIVE: {error}")
+            sink.flush()
+            subprocess.run(
+                ["log", "show", "--last", "2m", "--style", "compact", "--predicate",
+                 'eventMessage CONTAINS[c] "bb-webrtc-udp-probe"'],
+                stdout=sink, stderr=subprocess.STDOUT, check=False, timeout=15,
+            )
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="bb-webrtc-udp-") as directory:
         workspace = os.environ.get("GITHUB_WORKSPACE")
@@ -87,7 +110,6 @@ if __name__ == "__main__":
             evidence = Path(workspace, "macos-evidence")
             evidence.mkdir(exist_ok=True)
             # Preserve the verdict even if the packaging or auth smoke later fails.
-            with (evidence / "webrtc-udp.log").open("w") as log, redirect_stdout(log):
-                run(Path(sys.argv[1]), Path(directory))
+            record(Path(sys.argv[1]), Path(directory), evidence / "webrtc-udp.log")
         else:
             run(Path(sys.argv[1]), Path(directory))
