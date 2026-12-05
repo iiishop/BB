@@ -159,6 +159,31 @@ def fixtures():
                         "conversation": {"type": "group", "id": conversation_id},
                         "command": {"action": "list"},
                     },
+                    "publish_group_announcement": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "command": {
+                            "action": "publish",
+                            "operation_id": "example-announcement-publish",
+                            "markdown": "## Weekly update",
+                        },
+                    },
+                    "update_group_announcement": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "command": {
+                            "action": "update",
+                            "announcement_id": "announcement-example",
+                            "operation_id": "example-announcement-update",
+                            "markdown": "## Weekly update (edited)",
+                        },
+                    },
+                    "delete_group_announcement": {
+                        "conversation": {"type": "group", "id": conversation_id},
+                        "command": {
+                            "action": "delete",
+                            "announcement_id": "announcement-example",
+                            "operation_id": "example-announcement-delete",
+                        },
+                    },
                     "get_context": {
                         "message_id": "m1",
                         "before_limit": 10,
@@ -454,6 +479,20 @@ def fixtures():
             "reedit_until": "2026-01-01T00:01:00Z",
         },
         "read_group_announcements": {"type": "page", "items": [], "next_cursor": None},
+        "publish_group_announcement": {
+            "type": "announcement",
+            "announcement": {
+                "id": "announcement-example",
+                "markdown": inputs["publish_group_announcement"]["command"]["markdown"],
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "images": [],
+            },
+        },
+        "delete_group_announcement": {
+            "type": "deleted",
+            "announcement_id": "announcement-example",
+        },
         "create_group": {**profile, "role": "owner", "can_invite": True},
         "find_group": profile,
         "update_group": {**profile, "allow_member_invites": True},
@@ -469,6 +508,14 @@ def fixtures():
         "mark_notice_read": {**notice, "read": True},
         "execute_notice_action": {**notice, "state": "processed", "actions": []},
     })
+    results["update_group_announcement"] = {
+        "type": "announcement",
+        "announcement": {
+            **results["publish_group_announcement"]["announcement"],
+            "markdown": inputs["update_group_announcement"]["command"]["markdown"],
+            "updated_at": "2026-01-01T01:00:00Z",
+        },
+    }
     results["list_unread_mention_groups"] = {
         "items": [
             {"conversation_id": conversation_id, "display_name": profile["name"],

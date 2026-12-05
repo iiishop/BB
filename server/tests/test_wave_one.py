@@ -1,10 +1,21 @@
 import sqlite3
 
+from bb_auth_contract.announcements import AppAnnouncementRequest
 from bb_auth_contract.chat import MessageRecalledEvent, RecallReceipt
 from bb_auth_contract.chat_app import AppRecallMessage
+from bb_auth_contract.chat_v2 import OPERATIONS, ErrorEnvelope
 from fastapi.testclient import TestClient
 from space_support import register
-from test_chat_app import PREFIX, _chat, _history, _joined, _send, _upload, app_nodes
+from test_chat_app import (
+    PREFIX,
+    _chat,
+    _history,
+    _joined,
+    _request,
+    _send,
+    _upload,
+    app_nodes,
+)
 from test_federation import DOMAINS
 from test_federation_directory import ACCOUNT, SECOND, _login
 from test_federation_recovery import _until
@@ -315,13 +326,103 @@ def announcement(api, auth, ref, action, *, status=200, **fields):
     )
 
 
+def agent_announcement(
+    api, auth, ref, action, *, account=ACCOUNT, status=200, **fields
+):
+    _, request_model, response_model, success_status, _ = OPERATIONS[
+        f"{action}_group_announcement"
+    ]
+    identity = {
+        "account": account,
+        "auth_generation": "synthetic-generation",
+        "consumer_id": "synthetic-consumer",
+        "binding_revision": 1,
+    }
+    request = request_model.model_validate(
+        {
+            "expected_identity": identity,
+            "conversation": ref,
+            "command": {"action": action, **fields},
+        }
+    )
+    payload = AppAnnouncementRequest(
+        conversation=request.conversation, command=request.command
+    )
+    result = _chat(
+        api,
+        auth,
+        "/groups/announcements",
+        payload.model_dump(mode="json"),
+        status=status,
+    )
+    if status == success_status:
+        response_model.model_validate({"identity": identity, "result": result})
+    else:
+        assert ErrorEnvelope.model_validate(result).error.code == "forbidden"
+    return result
+
+
 def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path):
     with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, _, _, _):
         ah, bh, other = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
-        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        local, home, remote = _joined(a, b, ap, bp, ah, bh)
+        article = agent_announcement(
+            ap, ah, local, "publish", markdown="local", operation_id="local-publish"
+        )["announcement"]
+        _chat(ap, other, "/groups/apply", {"conversation": local})
+        requests = _request(ap, ah, "/chat/notices/list", {"filter": "pending"})[
+            "items"
+        ]
+        application = next(
+            item for item in requests if item["type"] == "group_application"
+        )
+        _request(
+            ap,
+            ah,
+            "/chat/notices/execute_action",
+            {"notification_id": application["id"], "action_id": "approve"},
+        )
+        assert announcement(ap, other, local, "list")["items"][0]["id"] == article["id"]
+        for action, fields in (
+            ("publish", {"markdown": "forbidden"}),
+            ("update", {"announcement_id": article["id"], "markdown": "forbidden"}),
+            ("delete", {"announcement_id": article["id"]}),
+        ):
+            agent_announcement(
+                ap,
+                other,
+                local,
+                action,
+                account=SECOND,
+                status=403,
+                operation_id=f"local-denied-{action}",
+                **fields,
+            )
+        article = agent_announcement(
+            ap,
+            ah,
+            local,
+            "update",
+            markdown="local edit",
+            operation_id="local-edit",
+            announcement_id=article["id"],
+        )["announcement"]
+        assert article["markdown"] == "local edit"
+        assert (
+            agent_announcement(
+                ap,
+                ah,
+                local,
+                "delete",
+                operation_id="local-delete",
+                announcement_id=article["id"],
+            )["announcement_id"]
+            == article["id"]
+        )
+        assert announcement(ap, ah, local, "list")["items"] == []
         assert announcement(ap, ah, remote, "list")["items"] == []
         announcement(ap, other, remote, "list", status=404)
-        announcement(
+        agent_announcement(
             ap,
             ah,
             remote,
@@ -330,14 +431,36 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
             operation_id="denied",
             status=403,
         )
-        first = announcement(
+        first = agent_announcement(
             bp, bh, home, "publish", markdown="**first**", operation_id="first"
         )
         upload = _upload(bp, bh, home, png(), "announcement.png", "image/png")
         mid = upload["media_id"]
         fields = {"markdown": "## latest", "image_ids": [mid], "operation_id": "latest"}
-        latest = announcement(bp, bh, home, "publish", **fields)["announcement"]
-        assert announcement(bp, bh, home, "publish", **fields)["announcement"] == latest
+        latest = agent_announcement(bp, bh, home, "publish", **fields)["announcement"]
+        assert (
+            agent_announcement(bp, bh, home, "publish", **fields)["announcement"]
+            == latest
+        )
+        agent_announcement(
+            ap,
+            ah,
+            remote,
+            "update",
+            announcement_id=latest["id"],
+            markdown="forbidden",
+            operation_id="denied-edit",
+            status=403,
+        )
+        agent_announcement(
+            ap,
+            ah,
+            remote,
+            "delete",
+            announcement_id=latest["id"],
+            operation_id="denied-delete",
+            status=403,
+        )
         assert (
             announcement(ap, ah, remote, "get", announcement_id=latest["id"])[
                 "announcement"
@@ -345,7 +468,7 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
             == latest
         )
         old_id = first["announcement"]["id"]
-        announcement(
+        agent_announcement(
             bp,
             bh,
             home,
@@ -380,7 +503,7 @@ def test_federated_announcements_sort_by_publish_time_and_revoke_images(tmp_path
             ap.get(media + "?variant=thumb", headers=ah).headers["content-type"]
             == "image/jpeg"
         )
-        announcement(
+        agent_announcement(
             bp, bh, home, "delete", announcement_id=latest["id"], operation_id="delete"
         )
         assert ap.get(media, headers=ah).status_code == 404
@@ -429,15 +552,31 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             "image_ids": [mid],
             "operation_id": "remote-owner",
         }
-        article = announcement(ap, ah, remote, "publish", **fields)["announcement"]
+        article = agent_announcement(ap, ah, remote, "publish", **fields)[
+            "announcement"
+        ]
         assert (
-            announcement(ap, ah, remote, "publish", **fields)["announcement"] == article
+            agent_announcement(ap, ah, remote, "publish", **fields)["announcement"]
+            == article
         )
+        updated = agent_announcement(
+            ap,
+            ah,
+            remote,
+            "update",
+            announcement_id=article["id"],
+            markdown="**Remote owner edited**",
+            image_ids=[mid],
+            operation_id="remote-update",
+        )["announcement"]
+        assert updated["id"] == article["id"]
+        assert updated["created_at"] == article["created_at"]
+        assert updated["markdown"] == "**Remote owner edited**"
         path = (
             f"{PREFIX}/groups/{remote['id']}/announcements/{article['id']}/images/{mid}"
         )
         assert ap.get(path, headers=ah).content == png()
-        announcement(
+        removed = agent_announcement(
             ap,
             ah,
             remote,
@@ -445,6 +584,7 @@ def test_federated_owner_can_publish_images_and_moderate_at_group_home(tmp_path)
             announcement_id=article["id"],
             operation_id="remote-delete",
         )
+        assert removed["announcement_id"] == article["id"]
         assert ap.get(path, headers=ah).status_code == 404
         with connection(b.database) as db:
             assert not db.execute(

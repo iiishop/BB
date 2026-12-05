@@ -502,6 +502,21 @@ class GroupAnnouncementsReply(
     pass
 
 
+class PublishGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.PublishAnnouncement
+
+
+class UpdateGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.UpdateAnnouncement
+
+
+class DeleteGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.DeleteAnnouncement
+
+
 class Error(v1.Wire):
     code: str = Field(pattern=r"^[a-z_]+$", max_length=80)
     message: str = Field(max_length=200)
@@ -844,6 +859,27 @@ BUSINESS.update(
             200,
             True,
         ),
+        "publish_group_announcement": (
+            "/v2/groups/announcements/publish",
+            PublishGroupAnnouncement,
+            Reply[announcements.AnnouncementDetail],
+            200,
+            True,
+        ),
+        "update_group_announcement": (
+            "/v2/groups/announcements/update",
+            UpdateGroupAnnouncement,
+            Reply[announcements.AnnouncementDetail],
+            200,
+            True,
+        ),
+        "delete_group_announcement": (
+            "/v2/groups/announcements/delete",
+            DeleteGroupAnnouncement,
+            Reply[announcements.AnnouncementRemoved],
+            200,
+            True,
+        ),
     }
 )
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
@@ -854,6 +890,7 @@ ERRORS = {
     ),
     "unsupported_version": (426, "No shared version; never fall back to unguarded v1."),
     "unauthenticated": (401, "Use existing login MCP; no token in this protocol."),
+    "forbidden": (403, "Role lacks permission; refresh the resource."),
     "stale_identity": (
         409,
         "Refresh auth state; reconcile old operations under original account.",
@@ -897,7 +934,6 @@ GROUP_ERRORS = {
         404,
         "Group membership for this presentation receipt ended; retire it without ACK.",
     ),
-    "forbidden": (403, "Role lacks permission; refresh the resource."),
     "action_unavailable": (
         409,
         "Resolve current notification state before taking another action.",

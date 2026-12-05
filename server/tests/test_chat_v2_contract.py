@@ -123,6 +123,23 @@ def test_group_operations_share_the_remote_business_contract():
         assert document["paths"][path]["post"]["security"] == [{"consumerOwner": []}]
 
 
+@pytest.mark.parametrize("action", ["publish", "update", "delete"])
+def test_announcement_write_requires_bound_consumer_and_matching_action(action):
+    name = f"{action}_group_announcement"
+    path, request, _, _, _ = v2.OPERATIONS[name]
+    data = copy.deepcopy(CASES["inputs"][name])
+    data["command"]["action"] = "list"
+    with pytest.raises(ValidationError):
+        request.model_validate(data)
+
+    for snapshot in ("chat-v2-openapi.json", "chat-v2-group-openapi.json"):
+        document = json.loads((ROOT / snapshot).read_text())
+        operation = document["paths"][path]["post"]
+        assert operation["security"] == [{"consumerOwner": []}]
+        assert "403" in operation["responses"]
+        assert document["x-bb-errors"]["forbidden"]["status"] == 403
+
+
 def test_explicit_group_uses_existing_guarded_chat_tools():
     conversation = {"type": "group", "id": "group:" + "a" * 32}
     expected_identity = CASES["inputs"]["send_message"]["expected_identity"]

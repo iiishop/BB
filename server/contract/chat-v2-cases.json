@@ -606,6 +606,60 @@
         "before": null
       }
     },
+    "publish_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "operation_id": "example-announcement-publish",
+        "markdown": "## Weekly update",
+        "image_ids": [],
+        "action": "publish"
+      }
+    },
+    "update_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "operation_id": "example-announcement-update",
+        "markdown": "## Weekly update (edited)",
+        "image_ids": [],
+        "action": "update",
+        "announcement_id": "announcement-example"
+      }
+    },
+    "delete_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "action": "delete",
+        "announcement_id": "announcement-example",
+        "operation_id": "example-announcement-delete"
+      }
+    },
     "negotiate": {
       "supported_versions": [
         2
@@ -1577,6 +1631,36 @@
         "next_cursor": null
       }
     },
+    "publish_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "announcement",
+        "announcement": {
+          "id": "announcement-example",
+          "markdown": "## Weekly update",
+          "created_at": "2026-01-01T00:00:00Z",
+          "updated_at": "2026-01-01T00:00:00Z",
+          "images": []
+        }
+      }
+    },
+    "delete_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "deleted",
+        "announcement_id": "announcement-example"
+      }
+    },
     "create_group": {
       "identity": {
         "account": "10000001",
@@ -1847,6 +1931,24 @@
         "link": {
           "type": "group",
           "id": "10000002"
+        }
+      }
+    },
+    "update_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "announcement",
+        "announcement": {
+          "id": "announcement-example",
+          "markdown": "## Weekly update (edited)",
+          "created_at": "2026-01-01T00:00:00Z",
+          "updated_at": "2026-01-01T01:00:00Z",
+          "images": []
         }
       }
     },
@@ -2298,6 +2400,52 @@
         },
         "command": {
           "action": "list"
+        }
+      }
+    },
+    {
+      "id": "publish_group_announcement-missing-identity",
+      "operation": "publish_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "publish",
+          "operation_id": "example-announcement-publish",
+          "markdown": "## Weekly update"
+        }
+      }
+    },
+    {
+      "id": "update_group_announcement-missing-identity",
+      "operation": "update_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "update",
+          "announcement_id": "announcement-example",
+          "operation_id": "example-announcement-update",
+          "markdown": "## Weekly update (edited)"
+        }
+      }
+    },
+    {
+      "id": "delete_group_announcement-missing-identity",
+      "operation": "delete_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "delete",
+          "announcement_id": "announcement-example",
+          "operation_id": "example-announcement-delete"
         }
       }
     },
@@ -2947,6 +3095,16 @@
         }
       }
     },
+    "forbidden": {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "forbidden",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
     "stale_identity": {
       "status": 409,
       "body": {
@@ -3072,16 +3230,6 @@
       "body": {
         "error": {
           "code": "group_receipt_expired",
-          "message": "Synthetic contract error",
-          "fields": []
-        }
-      }
-    },
-    "forbidden": {
-      "status": 403,
-      "body": {
-        "error": {
-          "code": "forbidden",
           "message": "Synthetic contract error",
           "fields": []
         }
