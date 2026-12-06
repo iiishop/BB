@@ -94,7 +94,7 @@ class VoiceCallController extends ChangeNotifier {
   String get name => _active?.name ?? '语音通话';
   bool get incoming => _active?.incoming ?? false;
   bool get inviting => _inviting;
-  bool get answering => _active?.busy ?? false;
+  bool get answering => _active?.accepting ?? false;
   String? get recentMessage => _active?.recentMessage;
   String get deviceSummary {
     final owner = _active;
@@ -280,11 +280,7 @@ class VoiceCallController extends ChangeNotifier {
     if (_disposed || identity == null) return;
     // A slow HTTP response must not extend the local media lease.
     final current = _active;
-    if (current != null && !current.status.validAt(_now())) {
-      _dismissed[current.status.id] = current.status.expiresAt;
-      if (current.networkFailureAt != null) _error = _signalingError;
-      _release();
-    }
+    if (current != null) _expireLocalCall(current);
     if (_polling) return;
     _polling = true;
     // Capture the call before each polling operation so a late failure cannot
@@ -308,14 +304,19 @@ class VoiceCallController extends ChangeNotifier {
       final owner = _active;
       requestOwner = owner;
       if (owner != null && _owns(owner)) {
+        if (_expireLocalCall(owner) || owner.acceptInFlight) return;
         final retry = owner.retrySignalAt;
         if (retry != null && _now().isBefore(retry)) return;
+        if (owner.accepting) {
+          await _attemptAccept(owner, retry: true);
+          return;
+        }
         if (owner.status.state == VoiceCallState.ringing) {
-          if (!owner.busy) _apply(owner, await _read(owner));
-        } else if (!owner.busy) {
+          _apply(owner, await _read(owner));
+        } else {
           await _exchange(owner);
         }
-        if (_owns(owner)) {
+        if (_owns(owner) && !owner.accepting) {
           owner.networkFailureAt = null;
           owner.retrySignalAt = null;
           final second = durationSeconds;
@@ -333,18 +334,7 @@ class VoiceCallController extends ChangeNotifier {
       if (owner != null) {
         if (!_owns(owner)) return;
         if (failure is AuthFailure && failure.code == 'call_stale') return;
-        if (failure is AuthFailure && _uncertain(failure)) {
-          final now = _now();
-          owner.networkFailureAt ??= now;
-          if (owner.status.validAt(now) &&
-              now.difference(owner.networkFailureAt!) < _signalGrace) {
-            owner.retrySignalAt = now.add(const Duration(milliseconds: 650));
-            return;
-          }
-        }
-        _error = _feedback(failure);
-        _dismissed[owner.status.id] = owner.status.expiresAt;
-        _release();
+        if (!_retrySignaling(owner, failure)) _failSignaling(owner, failure);
       } else if (_active == null) {
         _nextEvents = _now().add(const Duration(seconds: 3));
       }
@@ -489,6 +479,38 @@ class VoiceCallController extends ChangeNotifier {
     await _request(owner, 'status', owner.status.lookup(owner.peer)),
   );
 
+  bool _expireLocalCall(_VoiceSession owner) {
+    final now = _now();
+    final failedAt = owner.networkFailureAt;
+    final acceptTimedOut =
+        owner.accepting &&
+        failedAt != null &&
+        now.difference(failedAt) >= _signalGrace;
+    if (owner.status.validAt(now) && !acceptTimedOut) return false;
+    _dismissed[owner.status.id] = owner.status.expiresAt;
+    if (failedAt != null) _error = _signalingError;
+    _release();
+    return true;
+  }
+
+  bool _retrySignaling(_VoiceSession owner, Object failure) {
+    if (failure is! AuthFailure || !_uncertain(failure)) return false;
+    final now = _now();
+    final failedAt = owner.networkFailureAt ??= now;
+    if (!owner.status.validAt(now) ||
+        now.difference(failedAt) >= _signalGrace) {
+      return false;
+    }
+    owner.retrySignalAt = now.add(const Duration(milliseconds: 650));
+    return true;
+  }
+
+  void _failSignaling(_VoiceSession owner, Object failure) {
+    _error = _feedback(failure);
+    _dismissed[owner.status.id] = owner.status.expiresAt;
+    _release();
+  }
+
   void _apply(_VoiceSession owner, VoiceCall next) {
     if (!_owns(owner) ||
         next.id != owner.status.id ||
@@ -497,12 +519,17 @@ class VoiceCallController extends ChangeNotifier {
             next.expiresAt < owner.status.expiresAt)) {
       return;
     }
+    if (owner.accepting && _expireLocalCall(owner)) return;
     owner.status = next;
+    final ringing = next.state == VoiceCallState.ringing;
     if (next.ended ||
         !next.validAt(_now()) ||
-        (!next.selected && next.state != VoiceCallState.ringing)) {
+        (!ringing &&
+            (!next.selected || (owner.accepting && !next.acceptedHere)))) {
       _dismissed[next.id] = next.expiresAt;
       _release();
+    } else if (owner.accepting && !ringing) {
+      _clearAccept(owner);
     }
   }
 
@@ -539,7 +566,9 @@ class VoiceCallController extends ChangeNotifier {
           });
         } on AuthFailure catch (lookup) {
           if (lookup.code != 'call_operation_not_found' ||
-              !session.isCurrent(owner.identity)) {
+              !session.isCurrent(owner.identity) ||
+              (action == 'accept' &&
+                  (!_owns(owner) || _expireLocalCall(owner)))) {
             rethrow;
           }
           final replay = _result(await _request(owner, 'control', payload));
@@ -560,28 +589,56 @@ class VoiceCallController extends ChangeNotifier {
     final owner = _active;
     if (owner == null ||
         !owner.incoming ||
-        owner.busy ||
-        owner.status.state != VoiceCallState.ringing) {
+        owner.accepting ||
+        owner.status.state != VoiceCallState.ringing ||
+        _expireLocalCall(owner)) {
       return;
     }
-    owner.busy = true;
-    notifyListeners();
+    owner.accepting = true;
+    owner.networkFailureAt = null;
+    owner.retrySignalAt = null;
+    await _attemptAccept(owner);
+  }
+
+  Future<void> _attemptAccept(_VoiceSession owner, {bool retry = false}) async {
+    if (!_owns(owner)) return;
+    owner.acceptInFlight = true;
     try {
-      final value = await _control(owner, 'accept');
+      if (!retry) notifyListeners();
+      if (!_owns(owner)) return;
+      // A stale fence can clear the operation before its status read fails.
+      // Reconcile with the authority before permitting another user attempt.
+      final value = retry && !owner.pendingControls.containsKey('accept')
+          ? await _read(owner)
+          : await _control(owner, 'accept');
+      if (value.id != owner.status.id) throw upstreamMalformed;
       _apply(owner, value);
-      if (!_owns(owner) && value.selected && !value.ended) {
+      if (_owns(owner)) {
+        _clearAccept(owner);
+      } else if (value.selected &&
+          value.acceptedHere &&
+          !value.ended &&
+          value.validAt(_now())) {
         owner.status = value;
         await _finishRemote(owner, 'hangup');
       }
     } catch (failure) {
-      if (_owns(owner)) {
-        _error = _feedback(failure);
-        _release();
+      if (!_owns(owner) || _expireLocalCall(owner)) return;
+      if (failure is AuthFailure && _uncertain(failure)) {
+        if (!owner.accepting || _retrySignaling(owner, failure)) return;
       }
+      _failSignaling(owner, failure);
     } finally {
-      owner.busy = false;
+      owner.acceptInFlight = false;
       if (_owns(owner)) notifyListeners();
     }
+  }
+
+  void _clearAccept(_VoiceSession owner) {
+    owner.accepting = false;
+    owner.pendingControls.remove('accept');
+    owner.networkFailureAt = null;
+    owner.retrySignalAt = null;
   }
 
   Future<void> end() async {
@@ -1086,7 +1143,8 @@ class _VoiceSession {
   bool micUnavailable = false;
   int micGeneration = 0;
   bool listenOnly = false;
-  bool busy = false;
+  bool accepting = false;
+  bool acceptInFlight = false;
   final candidates = Queue<Map<String, dynamic>>();
   final remoteCandidates = Queue<Map<String, dynamic>>();
   VoiceNetwork network = (relay: false, weak: false);

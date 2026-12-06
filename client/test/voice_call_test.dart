@@ -52,6 +52,241 @@ void main() {
 
   tearDown(() => calls.dispose());
 
+  test(
+    'accepted call recovers from lost response when receipt lookup succeeds',
+    () async {
+      await calls.tick();
+      api.loseAcceptReceipt = true;
+      api.lookupAvailable = true;
+      await calls.accept();
+      expect(calls.call?.state, VoiceCallState.connecting);
+      expect(api.resolvedOperation, api.acceptOperation);
+    },
+  );
+
+  test(
+    'accepted call survives lost response and transient receipt lookup failure',
+    () async {
+      await calls.tick();
+      expect(calls.incoming, true);
+      api.loseAcceptReceipt = true;
+      await calls.accept();
+      expect(api.phase, 'connecting');
+      expect(api.resolvedOperation, api.acceptOperation);
+      expect(calls.answering, true);
+      expect(audio.captureRequests, 0);
+      time = time.add(const Duration(seconds: 1));
+      api.loseAcceptReceipt = false;
+      await calls.tick();
+      await calls.tick();
+      expect(
+        calls.call?.id,
+        api.callId,
+        reason: 'accepted endpoint must recover within the live lease',
+      );
+      expect(calls.call?.state, VoiceCallState.active);
+      expect(calls.answering, false);
+      expect(api.acceptRequests, hasLength(1));
+      expect(audio.remote, ['offer', 'remote-ice']);
+    },
+  );
+
+  for (final committed in [false, true]) {
+    test(
+      'accept reuses its original fence while events lag (committed: $committed)',
+      () async {
+        await calls.tick();
+        api
+          ..loseAcceptReceipt = true
+          ..blockAccept = !committed
+          ..deferCallChanges = true;
+        await calls.accept();
+        await calls.accept();
+        await calls.tick();
+        expect(calls.answering, true);
+        expect(api.acceptRequests, hasLength(1));
+        expect(
+          api.resolvedOperation,
+          api.acceptRequests.single['operation_id'],
+        );
+        expect(audio.captureRequests, 0);
+
+        time = time.add(const Duration(seconds: 1));
+        api
+          ..blockAccept = false
+          ..lookupAvailable = true;
+        await calls.tick();
+        expect(api.acceptRequests, [
+          api.acceptRequests.first,
+          api.acceptRequests.first,
+        ]);
+        expect(api.resolvedOperation, api.acceptOperation);
+        expect(calls.call?.state, VoiceCallState.connecting);
+        expect(calls.answering, false);
+        await calls.tick();
+        expect(calls.call?.id, api.callId);
+        expect(calls.call?.state, VoiceCallState.active);
+      },
+    );
+  }
+
+  test('late accept receipt cannot extend the recovery budget', () async {
+    await calls.tick();
+    api
+      ..loseAcceptReceipt = true
+      ..deferCallChanges = true;
+    await calls.accept();
+
+    final lookupStarted = Completer<void>();
+    final unblockLookup = Completer<void>();
+    api
+      ..lookupAvailable = true
+      ..beforeAcceptLookup = () {
+        lookupStarted.complete();
+        return unblockLookup.future;
+      };
+    time = time.add(const Duration(seconds: 1));
+    final retry = calls.tick();
+    await lookupStarted.future;
+    time = time.add(const Duration(seconds: 11));
+    unblockLookup.complete();
+    await retry;
+    api.deferCallChanges = false;
+    await calls.tick();
+    expect(calls.call, isNull);
+    expect(calls.answering, false);
+    expect(calls.error, contains('信令连接中断'));
+    expect(audio.captureRequests, 0);
+  });
+
+  test(
+    'cancelling during receipt lookup prevents a late accept replay',
+    () async {
+      await calls.tick();
+      final lookupStarted = Completer<void>();
+      final unblockLookup = Completer<void>();
+      api
+        ..blockAccept = true
+        ..lookupAvailable = true
+        ..beforeAcceptLookup = () {
+          lookupStarted.complete();
+          return unblockLookup.future;
+        };
+      final accepting = calls.accept();
+      await lookupStarted.future;
+      await calls.end();
+      api.blockAccept = false;
+      unblockLookup.complete();
+      await accepting;
+      await calls.tick();
+      expect(api.actions, ['accept', 'reject']);
+      expect(api.phase, 'ended');
+      expect(calls.call, isNull);
+      expect(audio.captureRequests, 0);
+    },
+  );
+
+  test(
+    'accept reconciles with status after a stale fence and failed read',
+    () async {
+      await calls.tick();
+      api
+        ..staleAccept = true
+        ..readStatus = (_) async => throw upstreamUnavailable;
+      await calls.accept();
+      expect(calls.answering, true);
+      expect(api.acceptRequests, hasLength(1));
+
+      time = time.add(const Duration(seconds: 1));
+      api
+        ..phase = 'connecting'
+        ..readStatus = null;
+      await calls.tick();
+      expect(calls.call?.state, VoiceCallState.connecting);
+      expect(calls.answering, false);
+      expect(api.acceptRequests, hasLength(1));
+    },
+  );
+
+  for (final cutoff in [
+    (name: 'recovery budget', lease: 45, elapsed: 12),
+    (name: 'local lease', lease: 3, elapsed: 3),
+  ]) {
+    test(
+      'pending accept ends at the ${cutoff.name} even if a live event arrives',
+      () async {
+        api.leaseSeconds = cutoff.lease;
+        await calls.tick();
+        api
+          ..leaseSeconds = 45
+          ..loseAcceptReceipt = true;
+        await calls.accept();
+        expect(calls.answering, true);
+
+        time = time.add(Duration(seconds: cutoff.elapsed));
+        await calls.tick();
+        expect(calls.call, isNull);
+        expect(calls.answering, false);
+        expect(calls.error, contains('信令连接中断'));
+        expect(api.acceptRequests, hasLength(1));
+        expect(audio.captureRequests, 0);
+      },
+    );
+  }
+
+  for (final invalidation in [
+    'cancelled locally',
+    'identity changed',
+    'ended by peer',
+    'selected elsewhere',
+    'unauthenticated',
+  ]) {
+    test('pending accept stops when $invalidation', () async {
+      await calls.tick();
+      api.loseAcceptReceipt = true;
+      await calls.accept();
+      expect(calls.answering, true);
+      switch (invalidation) {
+        case 'cancelled locally':
+          await calls.end();
+          expect(api.actions, ['accept', 'reject', 'hangup']);
+          expect(api.phase, 'ended');
+        case 'identity changed':
+          session.establish(
+            token: 'replacement',
+            user: const AuthUser(account: '10000002', username: '新用户'),
+          );
+        case 'ended by peer':
+          api.phase = 'ended';
+        case 'selected elsewhere':
+          api.selected = false;
+        case 'unauthenticated':
+          api
+            ..deferCallChanges = true
+            ..beforeAcceptLookup = () async => throw const AuthFailure(
+              status: 401,
+              code: 'unauthenticated',
+              message: 'invalid session',
+            );
+      }
+      time = time.add(const Duration(seconds: 1));
+      await calls.tick();
+      if (invalidation == 'unauthenticated') {
+        expect(calls.error, '登录已失效');
+        api.deferCallChanges = false;
+        time = time.add(const Duration(seconds: 1));
+        await calls.tick();
+      }
+      expect(calls.call, isNull);
+      expect(calls.answering, false);
+      expect(audio.captureRequests, 0);
+      expect(
+        api.acceptRequests,
+        hasLength(invalidation == 'unauthenticated' ? 2 : 1),
+      );
+    });
+  }
+
   test('cold ring negotiates, buffers ICE, and stops on logout', () async {
     await calls.tick();
     expect(calls.incoming, true);
@@ -523,12 +758,21 @@ void main() {
           inInclusiveRange(size.height * .47, size.height * .62),
         );
       }
+      api.loseAcceptReceipt = true;
+      final acceptButton = find.ancestor(
+        of: find.text('接听'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      );
       await tester.tap(find.text('接听'));
       await tester.pumpAndSettle();
-      expect(api.actions, contains('accept'));
-      expect(calls.call?.state, VoiceCallState.connecting);
+      expect(api.actions, ['accept']);
+      expect(calls.call?.state, VoiceCallState.ringing);
+      expect(tester.widget<FilledButton>(acceptButton).onPressed, isNull);
+      time = time.add(const Duration(seconds: 1));
       await calls.tick();
       await tester.pumpAndSettle();
+      expect(api.acceptRequests, hasLength(1));
+      expect(calls.call?.state, VoiceCallState.active);
       expect(
         calls.micUnavailable,
         true,
@@ -608,6 +852,15 @@ class _Api extends ChatApiClient {
   int generation = 0;
   bool restartSignal = false;
   bool oldSignalEndpoint = false;
+  bool lookupAvailable = false;
+  bool loseAcceptReceipt = false;
+  bool blockAccept = false;
+  bool staleAccept = false;
+  bool deferCallChanges = false;
+  int leaseSeconds = 45;
+  String? acceptOperation;
+  Future<void> Function()? beforeAcceptLookup;
+  final acceptRequests = <Map<String, dynamic>>[];
   bool loseRestartReceipt = false;
   String? restartOperation;
   String? resolvedOperation;
@@ -633,7 +886,7 @@ class _Api extends ChatApiClient {
         }) +
         generation * 3,
     'ice_generation': generation,
-    'expires_at': _now.millisecondsSinceEpoch ~/ 1000 + 45,
+    'expires_at': _now.millisecondsSinceEpoch ~/ 1000 + leaseSeconds,
     'selected': (outbound || phase != 'ringing') && selected,
     'accepted_here': !outbound && phase != 'ringing' && selected,
     'connected_at': phase == 'active'
@@ -659,24 +912,27 @@ class _Api extends ChatApiClient {
     bool includeCalls = false,
     bool includeFederation = false,
     bool includeNoticeChanges = false,
-  }) async => ServerEventPage(
-    nextEventId: 1,
-    hasMore: false,
-    items: afterEventId == 0
-        ? [
-            ServerEvent.fromJson({
-              'type': !outbound && phase == 'ringing'
-                  ? 'call.incoming'
-                  : 'call.changed',
-              'event_id': 1,
-              'occurred_at': _now.toIso8601String(),
-              'call': _state(),
-              'conversation': _address.toJson(),
-              'peer_account': null,
-            }),
-          ]
-        : [],
-  );
+  }) async {
+    final eventId = acceptOperation == null || deferCallChanges ? 1 : 2;
+    return ServerEventPage(
+      nextEventId: eventId,
+      hasMore: false,
+      items: afterEventId < eventId
+          ? [
+              ServerEvent.fromJson({
+                'type': !outbound && phase == 'ringing'
+                    ? 'call.incoming'
+                    : 'call.changed',
+                'event_id': eventId,
+                'occurred_at': _now.toIso8601String(),
+                'call': _state(),
+                'conversation': _address.toJson(),
+                'peer_account': null,
+              }),
+            ]
+          : [],
+    );
+  }
 
   @override
   Future<Map<String, dynamic>> voiceRequest(
@@ -754,9 +1010,28 @@ class _Api extends ChatApiClient {
       case 'control':
         final verb = body['action'] as String;
         actions.add(verb);
+        const stale = AuthFailure(
+          status: 409,
+          code: 'call_stale',
+          message: 'stale call version',
+        );
         switch (verb) {
           case 'accept':
-            phase = 'connecting';
+            acceptRequests.add(Map.of(body));
+            if (staleAccept) throw stale;
+            if (blockAccept) throw upstreamUnavailable;
+            if (acceptOperation == null) {
+              phase = 'connecting';
+              acceptOperation = body['operation_id'] as String;
+            }
+            if (loseAcceptReceipt) throw upstreamUnavailable;
+          case 'reject':
+            if (body['state_version'] != _state()['state_version']) {
+              throw stale;
+            }
+            phase = 'ended';
+          case 'hangup':
+            phase = 'ended';
           case 'renew':
             if (body['media_connected'] == true) phase = 'active';
           case 'ice_restart':
@@ -768,6 +1043,13 @@ class _Api extends ChatApiClient {
         return {'call': _state()};
       case 'operation':
         resolvedOperation = body['operation_id'] as String;
+        if (resolvedOperation == acceptRequests.lastOrNull?['operation_id']) {
+          await beforeAcceptLookup?.call();
+          if (!lookupAvailable) throw upstreamUnavailable;
+        }
+        if (resolvedOperation == acceptOperation) {
+          return {'call': _state()};
+        }
         if (resolvedOperation != restartOperation) {
           throw const AuthFailure(
             status: 404,
