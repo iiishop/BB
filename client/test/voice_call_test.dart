@@ -52,6 +52,82 @@ void main() {
 
   tearDown(() => calls.dispose());
 
+  for (final lost in [false, true]) {
+    testWidgets('foreground exit after accepted call, receipt lost: $lost', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VoiceCallLayer(calls: calls, child: const Scaffold()),
+        ),
+      );
+      await calls.tick();
+      await tester.pumpAndSettle();
+      api.loseAcceptReceipt = lost;
+      await tester.tap(find.text('接听'));
+      await tester.pumpAndSettle();
+      expect(api.phase, 'connecting');
+      expect(calls.answering, lost);
+      api.loseAcceptReceipt = false;
+      api.lookupAvailable = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      await tester.pump();
+      expect(calls.call, isNull);
+      expect(
+        api.phase,
+        'ended',
+        reason: 'accepted unencrypted call released on foreground exit must close at the authority',
+      );
+      expect(api.actions, ['accept', if (lost) 'reject', 'hangup']);
+      expect(audio.captureRequests, 0);
+    });
+  }
+
+  testWidgets(
+    'foreground exit leaves an untouched ring available to another device',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VoiceCallLayer(calls: calls, child: const Scaffold()),
+        ),
+      );
+      await calls.tick();
+      await tester.pumpAndSettle();
+      expect(find.text('接听'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pumpAndSettle();
+      expect(calls.call, isNull);
+      expect(api.actions, isEmpty);
+      expect(api.phase, 'ringing');
+
+      time = time.add(const Duration(seconds: 1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(calls.call?.id, api.callId);
+      expect(find.text('接听'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pumpAndSettle();
+      final otherSession = AuthSession()
+        ..establish(token: 'other-device', user: session.user!);
+      final otherCalls = VoiceCallController(
+        session: otherSession,
+        api: api,
+        peerName: (_, _) async => '远程对方',
+        clock: () => time,
+      );
+      addTearDown(otherCalls.dispose);
+      await otherCalls.tick();
+      expect(otherCalls.call?.id, api.callId);
+      await otherCalls.accept();
+      expect(otherCalls.call?.state, VoiceCallState.connecting);
+      expect(api.actions, ['accept']);
+      expect(calls.call, isNull);
+    },
+  );
+
   test(
     'accepted call recovers from lost response when receipt lookup succeeds',
     () async {

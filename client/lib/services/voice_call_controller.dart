@@ -153,7 +153,9 @@ class VoiceCallController extends ChangeNotifier {
         current != null &&
         (current.incoming || current.status.state != VoiceCallState.active) &&
         !encrypted) {
-      if (current.status.state == VoiceCallState.ringing && current.incoming) {
+      if (current.status.state == VoiceCallState.ringing &&
+          current.incoming &&
+          !current.accepting) {
         // Ringing is foreground-only. An unhandled invitation can still reach
         // another device or be shown on return while its lease remains valid.
         _release();
