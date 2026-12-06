@@ -21,9 +21,10 @@ from bb_auth_contract import space_federation as space
 from PIL import Image
 from space_support import call as space_legacy_call
 from space_support import publish
-from test_chat_app import _chat, _history, _joined, _send, _upload, app_nodes
+from test_chat_app import _chat, _history, _joined, _request, _send, _upload, app_nodes
 from test_federation import DOMAINS
 from test_federation_directory import ACCOUNT, PASSWORD, _login
+from test_federation_recovery import _until
 
 
 @contextmanager
@@ -205,6 +206,24 @@ def probe(root):
             post_id=remote_post,
             expected_version=1,
             visibility="followers",
+        )
+        (authorized,) = space_call("get_post", post=post)["items"]
+        assert authorized["access"] == "readable"
+        assert authorized["following"] and authorized["visibility"] == "followers"
+        listed = next(
+            row for row in space_call("list_posts")["items"] if row["post"] == post
+        )
+        assert listed == authorized
+        _until(
+            lambda: _request(ap, local_auth, "/events?include_federation=true"),
+            lambda page: any(
+                event["type"] == "space.access_revoked" and event["resource"] == post
+                for event in page["items"]
+            ),
+        )
+        print(
+            "PASS source visibility event preserves an authorized follower projection",
+            flush=True,
         )
         assert not space_call(
             "set_follow",

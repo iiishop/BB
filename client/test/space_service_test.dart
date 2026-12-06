@@ -19,6 +19,8 @@ import 'package:bb_client/ui/space/space_image_viewer.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/space_fixtures.dart';
+
 class ContractApi extends SpaceApiClient {
   ContractApi(this.handler)
     : super(baseUri: Uri.parse('http://127.0.0.1:8888'));
@@ -151,6 +153,168 @@ void main() {
       expect(next.hasMore, isFalse);
     },
   );
+
+  test('federated visibility uses viewer authorization for feed, open detail and quotes', () async {
+    final origin = 'b' * 64;
+    final sourceRef = {'instance_id': origin, 'post_id': 'source'};
+    final repostRef = {'instance_id': origin, 'post_id': 'repost'};
+    final author = {
+      'user': {'instance_id': origin, 'user_id': 'c' * 32},
+      'username': '林午',
+    };
+    const published = '2026-12-06T04:10:00Z';
+    const sourceImage = {
+      'image_id': 'photo',
+      'filename': 'photo.png',
+      'mime_type': 'image/png',
+      'byte_size': 3,
+    };
+    var visibility = 'public';
+    var version = 1;
+    var canRead = true;
+    var sourceOffline = false;
+    Map<String, dynamic> sourceCard() => {
+      'access': 'readable',
+      'post': sourceRef,
+      'author': author,
+      'published_at': published,
+      'visibility': visibility,
+      'following': canRead && visibility == 'followers',
+      'version': version,
+      'text': '原帖正文',
+      'images': [sourceImage],
+      'liked': false,
+      'like_count': 0,
+      'reference': null,
+    };
+    Map<String, dynamic> repostCard() => {
+      ...sourceCard(),
+      'post': repostRef,
+      'visibility': 'public',
+      'version': 1,
+      'text': '转发正文',
+      'images': [],
+      'reference': sourceRef,
+      'reference_preview': {
+        'access': canRead ? 'readable' : 'restricted',
+        'message': canRead ? null : '原帖收紧了可见范围',
+        'text': canRead ? '服务端引用摘要' : null,
+        'images': canRead ? [sourceImage] : [],
+      },
+    };
+    final locked = {
+      'access': 'followers_only',
+      'post': sourceRef,
+      'author': author,
+      'published_at': published,
+      'visibility': 'followers',
+      'can_follow': true,
+    };
+    final gateway = federatedGateway(
+      ContractApi((action, body, _) async {
+        switch (action) {
+          case 'federation/list_posts':
+            return {
+              'items': [canRead ? sourceCard() : locked, repostCard()],
+              'partial': false,
+              'next_cursor': null,
+            };
+          case 'federation/get_post':
+            final target = (body['post'] as Map)['post_id'];
+            if (target == 'source' && sourceOffline) throw upstreamUnavailable;
+            return {
+              'items': target == 'repost'
+                  ? [repostCard()]
+                  : [if (canRead) sourceCard()],
+            };
+          case 'federation/list_comments':
+            return {'items': [], 'next_cursor': null};
+          case 'overview':
+            return spaceOverview().toJson();
+          default:
+            fail('unexpected request $action');
+        }
+      }),
+    );
+    final controller = SpaceController(
+      gateway: gateway,
+      autoPoll: false,
+      store: SpaceLocalStore(scopeKey: gateway.scopeKey),
+    );
+    addTearDown(controller.dispose);
+    addTearDown(controller.images.dispose);
+    controller.posts.addAll((await gateway.listPosts()).items);
+    final sourceKey = spaceFederatedKey(origin, 'source');
+    final repostKey = spaceFederatedKey(origin, 'repost');
+    final repostDetail = (await controller.openPost(repostKey))!;
+    final sourceDetail = (await controller.openReference(sourceKey))!;
+    final photoId = sourceDetail.post!.images.single.imageId;
+    SpacePost feedPost(String key) =>
+        controller.posts.singleWhere((post) => post.postId == key);
+    Future<void> publishEvent(String type) => controller.applyFederationEvent(
+      gateway,
+      ServerEvent(
+        eventId: version,
+        type: type,
+        occurredAt: DateTime.parse(published),
+        resource: sourceRef,
+        resourceRevision: version,
+      ),
+    );
+
+    visibility = 'followers';
+    version++;
+    await publishEvent('space.access_revoked');
+    expect(feedPost(sourceKey).visibility, 'followers');
+    expect(feedPost(sourceKey).authorFollowing, isTrue);
+    expect(sourceDetail.post?.visibility, 'followers');
+    expect(sourceDetail.deleted, isFalse);
+    expect(repostDetail.post?.reference?.text, '服务端引用摘要');
+    expect(controller.images.imageInvalidated(photoId), isFalse);
+
+    canRead = false;
+    version++;
+    await publishEvent('space.access_revoked');
+    final lockedCard = feedPost(sourceKey);
+    expect(lockedCard, isA<SpaceLockedFeedPost>());
+    expect(lockedCard.text, isEmpty);
+    expect(lockedCard.images, isEmpty);
+    expect(sourceDetail.post, isNull);
+    expect(sourceDetail.deleted, isTrue);
+    expect(controller.images.imageInvalidated(photoId), isTrue);
+    expect(feedPost(repostKey).reference?.visibilityRestricted, isTrue);
+    expect(repostDetail.post?.reference?.text, isNull);
+    expect(repostDetail.post?.reference?.image, isNull);
+
+    canRead = true;
+    visibility = 'public';
+    version++;
+    await publishEvent('space.changed');
+    expect(feedPost(sourceKey).text, '原帖正文');
+    expect(sourceDetail.post?.text, '原帖正文');
+    expect(sourceDetail.deleted, isFalse);
+    expect(feedPost(repostKey).reference?.text, '服务端引用摘要');
+    expect(repostDetail.post?.reference?.text, '服务端引用摘要');
+    expect(repostDetail.post?.reference?.image?.imageId, photoId);
+    expect(controller.images.imageInvalidated(photoId), isFalse);
+
+    visibility = 'followers';
+    sourceOffline = true;
+    version++;
+    await publishEvent('space.access_revoked');
+    expect(
+      controller.posts.map((post) => post.postId),
+      isNot(contains(sourceKey)),
+    );
+    expect(sourceDetail.post, isNull);
+    expect(repostDetail.post?.reference?.visibilityRestricted, isTrue);
+
+    sourceOffline = false;
+    await controller.refresh();
+    expect(feedPost(sourceKey).visibility, 'followers');
+    expect(sourceDetail.post?.text, '原帖正文');
+    expect(repostDetail.post?.reference?.text, '服务端引用摘要');
+  });
 
   test('partial feed retains a readable post during outage, then drops it after access loss', () async {
     final remote = 'b' * 64;
