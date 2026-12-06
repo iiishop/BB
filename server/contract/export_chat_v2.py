@@ -106,6 +106,31 @@ def fixtures():
     old = json.loads((ROOT / "chat-cases.json").read_text())
     conversation_id = "group:" + "a" * 32
     inputs = {}
+    caller = {"instance_id": "1" * 64, "user_id": "a" * 32}
+    callee = {"instance_id": "2" * 64, "user_id": "b" * 32}
+    call_target = {"peer": caller, "call_id": "c" * 32}
+    call_status = {
+        "call_id": call_target["call_id"],
+        "caller": caller,
+        "callee": callee,
+        "state": "ringing",
+        "state_version": 1,
+        "ice_generation": 0,
+        "expires_at": 1767225645.0,
+        "selected": False,
+        "accepted_here": False,
+    }
+    call_operation = {
+        "operation_id": "call-accept-1",
+        "collision": False,
+        "call": {
+            **call_status,
+            "state": "connecting",
+            "state_version": 2,
+            "selected": True,
+            "accepted_here": True,
+        },
+    }
     for name in v2.BUSINESS:
         value = copy.deepcopy(
             (
@@ -149,6 +174,19 @@ def fixtures():
                             {"type": "mention", "account": "10000003"},
                             {"type": "text", "text": " 回一下"},
                         ],
+                    },
+                    "read_voice_call": call_target,
+                    "control_voice_call": {
+                        **call_target,
+                        "operation_id": call_operation["operation_id"],
+                        "action": "accept",
+                        "state_version": 1,
+                        "ice_generation": 0,
+                        "expires_at": call_status["expires_at"],
+                    },
+                    "read_voice_call_operation": {
+                        "peer": caller,
+                        "operation_id": call_operation["operation_id"],
                     },
                     "get_message": {"message_id": "m1"},
                     "recall_message": {
@@ -439,6 +477,9 @@ def fixtures():
             "conversation": {"type": "direct", "id": "dm:10000001:10000002"},
             "discover": False,
         },
+        "read_voice_call": call_status,
+        "control_voice_call": call_operation,
+        "read_voice_call_operation": call_operation,
         "events_read": event_page,
         "events_wait": {**event_page, "reason": "events"},
     }

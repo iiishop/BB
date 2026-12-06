@@ -7,13 +7,20 @@ from pydantic import Field, StringConstraints, model_serializer
 from .chat import Account
 from .conversation import GroupConversationId, GroupNumber
 from .cover import MAX_DISPLAY_BASE64, CoverMime
-from .federation import PUBLIC_PREFIX, Domain, FederationModel, Hex32, PairGeneration
+from .federation import (
+    PUBLIC_PREFIX,
+    Domain,
+    FederationModel,
+    Hex32,
+    LocalUserId,  # noqa: F401 - existing public import
+    PairGeneration,
+    UserRef,
+)
 from .group import Description, Name
 from .media import THUMB_MAX_BYTES
 
 CLIENT_PREFIX = "/chat/federation"
 PEER_PREFIX = PUBLIC_PREFIX + "/directory"
-LocalUserId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 RequestId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 Nickname = Annotated[str, Field(min_length=3, max_length=24)]
 AvatarVersion = Annotated[str, Field(pattern=r"^(identicon-v1|sha256)-[0-9a-f]{64}$")]
@@ -21,11 +28,6 @@ Limit = Annotated[int, Field(ge=1, le=15)]
 AVATAR_BASE64_LIMIT = ((THUMB_MAX_BYTES + 2) // 3) * 4
 AVATAR_REPLY_LIMIT = AVATAR_BASE64_LIMIT + 2048
 COVER_REPLY_LIMIT = MAX_DISPLAY_BASE64 + 2048
-
-
-class UserRef(FederationModel):
-    instance_id: Hex32
-    user_id: LocalUserId
 
 
 class GroupRef(FederationModel):

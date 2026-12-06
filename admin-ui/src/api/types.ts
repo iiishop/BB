@@ -328,3 +328,38 @@ export interface AdminChatRecallPage {
   items: AdminChatRecallSummary[];
   next_before: number | null;
 }
+
+export interface IceSettings {
+  stun_urls: string[];
+  turn_urls: string[];
+  turn_enabled: boolean;
+  turn_ttl_seconds: number;
+  allow_paired_relay: boolean;
+}
+
+export interface IceSettingsView extends IceSettings {
+  revision: number;
+  has_secret: boolean;
+}
+
+export interface SaveIceSettings extends IceSettings {
+  expected_revision: number;
+  shared_secret?: string;
+  clear_secret?: boolean;
+}
+
+export type IceProbeStage = 'dns' | 'transport' | 'certificate' | 'binding' | 'allocate' | 'relay';
+export type IceProbeOutcome =
+  | 'ok' | 'timeout' | 'refused' | 'unreachable' | 'certificate_rejected'
+  | 'protocol_error' | 'credential_expired' | 'authentication_rejected'
+  | 'udp_unavailable_tcp_ok';
+
+export interface IceProbeResult {
+  revision: number;
+  endpoints: {
+    url: string;
+    transport: 'udp' | 'tcp';
+    stages: { stage: IceProbeStage; outcome: IceProbeOutcome }[];
+    outcome: IceProbeOutcome;
+  }[];
+}

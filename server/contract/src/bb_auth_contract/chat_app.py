@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from . import chat, chat_alerts, chat_query, conversation, group
+from .calls import CallRecord
 from .chat_association import AssociatedGroupMessage, AssociatedMessage
 from .conversation import AppConversationId, AppConversationRef
 from .profile import ProfileResponse
@@ -83,7 +84,12 @@ class AppSystemMessage(chat.SystemMessage):
     ]
 
 
-Message = AppDirectMessage | AppGroupMessage | AppSystemMessage
+class AppCallRecordMessage(AppDirectMessage):
+    kind: Literal["call_record"]
+    call_record: CallRecord
+
+
+Message = AppDirectMessage | AppGroupMessage | AppSystemMessage | AppCallRecordMessage
 
 
 class AppHistoryPage(chat.MessagePage):
@@ -103,7 +109,7 @@ class AppGroupConversation(chat_query.GroupConversation):
 
 class AppDirectConversation(chat_query.DirectConversation):
     conversation: AppConversationRef
-    last_message: AppDirectMessage
+    last_message: AppDirectMessage | AppCallRecordMessage
     peer_user_id: UserId
     avatar_url: str
     avatar_version: str

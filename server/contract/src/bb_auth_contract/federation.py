@@ -31,6 +31,14 @@ class FederationModel(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
 
+LocalUserId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class UserRef(FederationModel):
+    instance_id: Hex32
+    user_id: LocalUserId
+
+
 class InstanceIdentity(FederationModel):
     instance_id: Hex32
     public_key: Hex32

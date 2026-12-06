@@ -3063,6 +3063,16 @@
               "default": false,
               "title": "Include Notice Changes"
             }
+          },
+          {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
+            }
           }
         ],
         "responses": {
@@ -3198,6 +3208,16 @@
               "type": "boolean",
               "default": false,
               "title": "Include Notice Changes"
+            }
+          },
+          {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
             }
           }
         ],
@@ -7704,6 +7724,1661 @@
               }
             },
             "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/chat/app/calls/invite-user": {
+      "post": {
+        "summary": "Invite User",
+        "operationId": "invite_user_chat_app_calls_invite_user_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallInviteByUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/invite": {
+      "post": {
+        "summary": "Voice Call Invite",
+        "operationId": "voice_call_invite_chat_app_calls_invite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/control": {
+      "post": {
+        "summary": "Voice Call Control",
+        "operationId": "voice_call_control_chat_app_calls_control_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/status": {
+      "post": {
+        "summary": "Voice Call Status",
+        "operationId": "voice_call_status_chat_app_calls_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/operation": {
+      "post": {
+        "summary": "Voice Call Operation",
+        "operationId": "voice_call_operation_chat_app_calls_operation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallOperationQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/signals": {
+      "post": {
+        "summary": "Voice Call Signals",
+        "operationId": "voice_call_signals_chat_app_calls_signals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallSignalQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSignalPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/calls/ice": {
+      "post": {
+        "summary": "Voice Call Ice",
+        "operationId": "voice_call_ice_chat_app_calls_ice_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallIceServers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/federation/v1/calls/reach": {
+      "post": {
+        "summary": "Peer Voice Reach",
+        "operationId": "peer_voice_reach_federation_v1_calls_reach_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallReach__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallReachability___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/operate": {
+      "post": {
+        "summary": "Peer Voice Operate",
+        "operationId": "peer_voice_operate_federation_v1_calls_operate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallOperation__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallOperation___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/read": {
+      "post": {
+        "summary": "Peer Voice Read",
+        "operationId": "peer_voice_read_federation_v1_calls_read_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallStatus__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallStatus___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/operation": {
+      "post": {
+        "summary": "Peer Voice Operation",
+        "operationId": "peer_voice_operation_federation_v1_calls_operation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallOperationQuery__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallOperation___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/signals": {
+      "post": {
+        "summary": "Peer Voice Signals",
+        "operationId": "peer_voice_signals_federation_v1_calls_signals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallSignals__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallSignalPage___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/push": {
+      "post": {
+        "summary": "Peer Voice Push",
+        "operationId": "peer_voice_push_federation_v1_calls_push_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_CallReplica__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallReplicaReceipt___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/ice": {
+      "post": {
+        "summary": "Peer Voice Ice",
+        "operationId": "peer_voice_ice_federation_v1_calls_ice_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerCallStatus__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallIceServers___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/federation/v1/calls/issue-turn": {
+      "post": {
+        "summary": "Peer Voice Issue-Turn",
+        "operationId": "peer_voice_issue_turn_federation_v1_calls_issue_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_PeerIssueTurn__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_IssuedTurn___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Upgrade Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -15965,6 +17640,16 @@
         ],
         "parameters": [
           {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
+            }
+          },
+          {
             "name": "after_id",
             "in": "query",
             "required": false,
@@ -16106,6 +17791,16 @@
               "type": "string",
               "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
               "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
             }
           },
           {
@@ -16433,6 +18128,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AppSystemMessage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AppCallRecordMessage"
                     }
                   ],
                   "title": "Response Send Chat App Messages Post"
@@ -16573,6 +18271,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AppSystemMessage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AppCallRecordMessage"
                     }
                   ],
                   "title": "Response Attach Chat App Messages Attachments Post"
@@ -16684,6 +18385,16 @@
             }
           },
           {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
+            }
+          },
+          {
             "name": "X-BB-Message-Association",
             "in": "header",
             "required": false,
@@ -16715,6 +18426,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AppSystemMessage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AppCallRecordMessage"
                     }
                   ],
                   "title": "Response Message Chat App Messages  Message Id  Get"
@@ -17434,6 +19148,16 @@
               "maxLength": 200,
               "pattern": "^[A-Za-z0-9_-]+$",
               "title": "Message Id"
+            }
+          },
+          {
+            "name": "include_calls",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Calls"
             }
           },
           {
@@ -20049,6 +21773,212 @@
         ],
         "title": "AppAnnouncementRequest"
       },
+      "AppCallRecordMessage": {
+        "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "markdown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Format"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "sender_account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account"
+          },
+          "kind": {
+            "type": "string",
+            "const": "call_record",
+            "title": "Kind"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RenderedText"
+                    },
+                    {
+                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "type",
+                    "mapping": {
+                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
+                    }
+                  }
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "recalled"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall State",
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it."
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Error"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "target_account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Target Account"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Id"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target User Id"
+          },
+          "call_record": {
+            "$ref": "#/components/schemas/CallRecord"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "sender_account",
+          "kind",
+          "target_account",
+          "call_record"
+        ],
+        "title": "AppCallRecordMessage"
+      },
       "AppContact": {
         "properties": {
           "user_id": {
@@ -20250,7 +22180,15 @@
             "title": "Display Name"
           },
           "last_message": {
-            "$ref": "#/components/schemas/AppDirectMessage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              }
+            ],
+            "title": "Last Message"
           },
           "last_activity_at": {
             "type": "string",
@@ -20619,6 +22557,9 @@
               },
               {
                 "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
               },
               {
                 "type": "null"
@@ -21161,6 +23102,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/AppSystemMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/AppCallRecordMessage"
                 }
               ]
             },
@@ -21368,6 +23312,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/AppSystemMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/AppCallRecordMessage"
                 }
               ]
             },
@@ -22860,6 +24807,898 @@
         ],
         "title": "Branch"
       },
+      "CallCommand": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "call_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id"
+          },
+          "state_version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "State Version"
+          },
+          "ice_generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ice Generation"
+          },
+          "expires_at": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires At"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "reject",
+              "busy",
+              "cancel",
+              "offer",
+              "answer",
+              "candidate",
+              "hangup",
+              "ice_restart",
+              "renew"
+            ],
+            "title": "Action"
+          },
+          "sdp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 65536,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate"
+          },
+          "sdp_mid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp Mid"
+          },
+          "sdp_mline_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65535.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp Mline Index"
+          },
+          "media_connected": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Connected"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "call_id",
+          "state_version",
+          "ice_generation",
+          "expires_at",
+          "operation_id",
+          "action"
+        ],
+        "title": "CallCommand"
+      },
+      "CallEvent": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "call.incoming",
+              "call.changed"
+            ],
+            "title": "Type"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CallStatus"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "type",
+          "occurred_at",
+          "call"
+        ],
+        "title": "CallEvent"
+      },
+      "CallIceServers": {
+        "properties": {
+          "stun_urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Stun Urls"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stun_urls"
+        ],
+        "title": "CallIceServers"
+      },
+      "CallInvite": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "bb-audio-v1",
+            "title": "Protocol"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "protocol",
+          "operation_id"
+        ],
+        "title": "CallInvite"
+      },
+      "CallInviteByUser": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "User Id"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "bb-audio-v1",
+            "title": "Protocol"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_id",
+          "protocol",
+          "operation_id"
+        ],
+        "title": "CallInviteByUser"
+      },
+      "CallLookup": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "call_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "call_id"
+        ],
+        "title": "CallLookup"
+      },
+      "CallOperation": {
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "collision": {
+            "type": "boolean",
+            "title": "Collision",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation_id",
+          "call"
+        ],
+        "title": "CallOperation"
+      },
+      "CallOperationQuery": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "operation_id"
+        ],
+        "title": "CallOperationQuery"
+      },
+      "CallReachability": {
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "const": "bb-audio-v1",
+            "title": "Protocol",
+            "default": "bb-audio-v1"
+          },
+          "online": {
+            "type": "boolean",
+            "title": "Online"
+          },
+          "allow_paired_relay": {
+            "type": "boolean",
+            "title": "Allow Paired Relay"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "online",
+          "allow_paired_relay"
+        ],
+        "title": "CallReachability"
+      },
+      "CallRecord": {
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "callee": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming"
+            ],
+            "title": "Direction"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "missed",
+              "rejected",
+              "cancelled"
+            ],
+            "title": "Reason"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call_id",
+          "caller",
+          "callee",
+          "direction",
+          "reason"
+        ],
+        "title": "CallRecord"
+      },
+      "CallReplica": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id"
+          },
+          "pair_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Pair Id"
+          },
+          "caller_instance": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Caller Instance"
+          },
+          "callee_instance": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Callee Instance"
+          },
+          "pair_generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Pair Generation"
+          },
+          "caller_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Caller Id"
+          },
+          "callee_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Callee Id"
+          },
+          "caller_session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Caller Session"
+          },
+          "callee_session": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Callee Session"
+          },
+          "caller_deadline": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Caller Deadline"
+          },
+          "callee_deadline": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Callee Deadline"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ringing",
+              "connecting",
+              "active",
+              "ended"
+            ],
+            "title": "State"
+          },
+          "version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "ice_generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ice Generation"
+          },
+          "offered": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Offered"
+          },
+          "answered": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Answered"
+          },
+          "caller_connected": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Caller Connected"
+          },
+          "callee_connected": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Callee Connected"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "missed",
+                  "rejected",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "record_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DirectMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "pair_id",
+          "caller_instance",
+          "callee_instance",
+          "pair_generation",
+          "caller_id",
+          "callee_id",
+          "caller_session",
+          "callee_session",
+          "caller_deadline",
+          "callee_deadline",
+          "state",
+          "version",
+          "ice_generation",
+          "offered",
+          "answered",
+          "caller_connected",
+          "callee_connected",
+          "connected_at",
+          "ended_at",
+          "end_reason"
+        ],
+        "title": "CallReplica"
+      },
+      "CallReplicaReceipt": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "CallReplicaReceipt"
+      },
+      "CallSignal": {
+        "properties": {
+          "cursor": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Cursor"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "offer",
+              "answer",
+              "candidate"
+            ],
+            "title": "Kind"
+          },
+          "ice_generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ice Generation"
+          },
+          "sdp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate"
+          },
+          "sdp_mid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp Mid"
+          },
+          "sdp_mline_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdp Mline Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cursor",
+          "kind",
+          "ice_generation"
+        ],
+        "title": "CallSignal"
+      },
+      "CallSignalPage": {
+        "properties": {
+          "call": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallSignal"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Next Cursor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call",
+          "items",
+          "next_cursor"
+        ],
+        "title": "CallSignalPage"
+      },
+      "CallSignalQuery": {
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "call_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id"
+          },
+          "state_version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "State Version"
+          },
+          "ice_generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ice Generation"
+          },
+          "expires_at": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires At"
+          },
+          "after_cursor": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "After Cursor",
+            "description": "Last processed signal cursor. Reset to zero for each new ICE generation.",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "peer",
+          "call_id",
+          "state_version",
+          "ice_generation",
+          "expires_at"
+        ],
+        "title": "CallSignalQuery"
+      },
+      "CallStatus": {
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "callee": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ringing",
+              "connecting",
+              "active",
+              "ended"
+            ],
+            "title": "State"
+          },
+          "state_version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "State Version"
+          },
+          "ice_generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Ice Generation"
+          },
+          "expires_at": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires At"
+          },
+          "accepted_here": {
+            "type": "boolean",
+            "title": "Accepted Here"
+          },
+          "selected": {
+            "type": "boolean",
+            "title": "Selected"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "missed",
+                  "rejected",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call_id",
+          "caller",
+          "callee",
+          "state",
+          "state_version",
+          "ice_generation",
+          "expires_at",
+          "accepted_here",
+          "selected"
+        ],
+        "title": "CallStatus"
+      },
       "ChatDenial": {
         "properties": {
           "status": {
@@ -22958,6 +25797,168 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[AnnouncementChanges]"
+      },
+      "ChatPeerAnswer_CallIceServers_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallIceServers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallIceServers]"
+      },
+      "ChatPeerAnswer_CallOperation_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallOperation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallOperation]"
+      },
+      "ChatPeerAnswer_CallReachability_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallReachability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallReachability]"
+      },
+      "ChatPeerAnswer_CallReplicaReceipt_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallReplicaReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallReplicaReceipt]"
+      },
+      "ChatPeerAnswer_CallSignalPage_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallSignalPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallSignalPage]"
+      },
+      "ChatPeerAnswer_CallStatus_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[CallStatus]"
       },
       "ChatPeerAnswer_DirectResult_": {
         "properties": {
@@ -23255,6 +26256,33 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[GroupRoster]"
+      },
+      "ChatPeerAnswer_IssuedTurn_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuedTurn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[IssuedTurn]"
       },
       "ChatPeerAnswer_LifecyclePage_": {
         "properties": {
@@ -27106,6 +30134,26 @@
         ],
         "title": "InvitationQuery"
       },
+      "IssuedTurn": {
+        "properties": {
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "credential"
+        ],
+        "title": "IssuedTurn"
+      },
       "LifecycleEntry": {
         "properties": {
           "sequence": {
@@ -29114,6 +32162,191 @@
         ],
         "title": "PeerAnnouncementRequest"
       },
+      "PeerCallOperation": {
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Session"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallInvite"
+              },
+              {
+                "$ref": "#/components/schemas/CallCommand"
+              }
+            ],
+            "title": "Request"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actor",
+          "session",
+          "request"
+        ],
+        "title": "PeerCallOperation"
+      },
+      "PeerCallOperationQuery": {
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Session"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CallOperationQuery"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actor",
+          "session",
+          "request"
+        ],
+        "title": "PeerCallOperationQuery"
+      },
+      "PeerCallReach": {
+        "properties": {
+          "visitor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "target": {
+            "$ref": "#/components/schemas/UserRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "visitor",
+          "target"
+        ],
+        "title": "PeerCallReach"
+      },
+      "PeerCallSignals": {
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Session"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CallSignalQuery"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actor",
+          "session",
+          "request"
+        ],
+        "title": "PeerCallSignals"
+      },
+      "PeerCallStatus": {
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Session"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CallLookup"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actor",
+          "session",
+          "request"
+        ],
+        "title": "PeerCallStatus"
+      },
+      "PeerCall_CallReplica_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/CallReplica"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[CallReplica]"
+      },
       "PeerCall_DirectMessage_": {
         "properties": {
           "sender": {
@@ -29954,6 +33187,306 @@
         ],
         "title": "PeerCall[PeerAnnouncementRequest]"
       },
+      "PeerCall_PeerCallOperationQuery_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerCallOperationQuery"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerCallOperationQuery]"
+      },
+      "PeerCall_PeerCallOperation_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerCallOperation"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerCallOperation]"
+      },
+      "PeerCall_PeerCallReach_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerCallReach"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerCallReach]"
+      },
+      "PeerCall_PeerCallSignals_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerCallSignals"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerCallSignals]"
+      },
+      "PeerCall_PeerCallStatus_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerCallStatus"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerCallStatus]"
+      },
       "PeerCall_PeerDirectMedia_": {
         "properties": {
           "sender": {
@@ -30613,6 +34146,66 @@
           "body"
         ],
         "title": "PeerCall[PeerGroupSend]"
+      },
+      "PeerCall_PeerIssueTurn_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/PeerIssueTurn"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[PeerIssueTurn]"
       },
       "PeerCall_QueuedGroupSend_": {
         "properties": {
@@ -31276,6 +34869,31 @@
         ],
         "title": "PeerGroupSend"
       },
+      "PeerIssueTurn": {
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "session": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Session"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CallReplica"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actor",
+          "session",
+          "call"
+        ],
+        "title": "PeerIssueTurn"
+      },
       "PeerResult_ChatPeerAnswer_Annotated_Union_AnnouncementsPage__AnnouncementDetail__AnnouncementRemoved___FieldInfo_annotation_NoneType__required_True__discriminator__type_____": {
         "properties": {
           "request_digest": {
@@ -31317,6 +34935,132 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[AnnouncementChanges]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallIceServers__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallIceServers_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallIceServers]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallOperation__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallOperation_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallOperation]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallReachability__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallReachability_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallReachability]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallReplicaReceipt__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallReplicaReceipt_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallReplicaReceipt]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallSignalPage__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallSignalPage_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallSignalPage]]"
+      },
+      "PeerResult_ChatPeerAnswer_CallStatus__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_CallStatus_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[CallStatus]]"
       },
       "PeerResult_ChatPeerAnswer_DirectResult__": {
         "properties": {
@@ -31548,6 +35292,27 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[GroupRoster]]"
+      },
+      "PeerResult_ChatPeerAnswer_IssuedTurn__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_IssuedTurn_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[IssuedTurn]]"
       },
       "PeerResult_ChatPeerAnswer_LifecyclePage__": {
         "properties": {
@@ -33908,6 +37673,27 @@
         ],
         "title": "Signed[PairRevocation]"
       },
+      "Signed_PeerCall_CallReplica__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_CallReplica_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[CallReplica]]"
+      },
       "Signed_PeerCall_DirectMessage__": {
         "properties": {
           "payload": {
@@ -34202,6 +37988,111 @@
         ],
         "title": "Signed[PeerCall[PeerAnnouncementRequest]]"
       },
+      "Signed_PeerCall_PeerCallOperationQuery__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerCallOperationQuery_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerCallOperationQuery]]"
+      },
+      "Signed_PeerCall_PeerCallOperation__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerCallOperation_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerCallOperation]]"
+      },
+      "Signed_PeerCall_PeerCallReach__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerCallReach_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerCallReach]]"
+      },
+      "Signed_PeerCall_PeerCallSignals__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerCallSignals_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerCallSignals]]"
+      },
+      "Signed_PeerCall_PeerCallStatus__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerCallStatus_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerCallStatus]]"
+      },
       "Signed_PeerCall_PeerDirectMedia__": {
         "properties": {
           "payload": {
@@ -34433,6 +38324,27 @@
         ],
         "title": "Signed[PeerCall[PeerGroupSend]]"
       },
+      "Signed_PeerCall_PeerIssueTurn__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_PeerIssueTurn_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[PeerIssueTurn]]"
+      },
       "Signed_PeerCall_QueuedGroupSend__": {
         "properties": {
           "payload": {
@@ -34558,6 +38470,132 @@
           "signature"
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[AnnouncementChanges]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallIceServers___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallIceServers__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallIceServers]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallOperation___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallOperation__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallOperation]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallReachability___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallReachability__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallReachability]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallReplicaReceipt___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallReplicaReceipt__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallReplicaReceipt]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallSignalPage___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallSignalPage__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallSignalPage]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_CallStatus___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallStatus__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[CallStatus]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_DirectResult___": {
         "properties": {
@@ -34789,6 +38827,27 @@
           "signature"
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[GroupRoster]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_IssuedTurn___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_IssuedTurn__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[IssuedTurn]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_LifecyclePage___": {
         "properties": {
@@ -35149,6 +39208,45 @@
           "text"
         ],
         "title": "SystemMessage"
+      },
+      "TurnCredential": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Urls"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "credential": {
+            "type": "string",
+            "title": "Credential"
+          },
+          "expires_at": {
+            "type": "integer",
+            "title": "Expires At"
+          },
+          "refresh_at": {
+            "type": "integer",
+            "title": "Refresh At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "urls",
+          "username",
+          "credential",
+          "expires_at",
+          "refresh_at"
+        ],
+        "title": "TurnCredential"
       },
       "UnreadAlert": {
         "properties": {
@@ -35930,6 +40028,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/AnnouncementChangedEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/CallEvent"
                 }
               ]
             },

@@ -6534,6 +6534,432 @@
         }
       }
     },
+    "/v2/calls/status": {
+      "post": {
+        "operationId": "read_voice_call",
+        "security": [
+          {
+            "consumerOwner": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadVoiceCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply_CallStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/calls/control": {
+      "post": {
+        "operationId": "control_voice_call",
+        "security": [
+          {
+            "consumerOwner": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlVoiceCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply_CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/calls/operation": {
+      "post": {
+        "operationId": "read_voice_call_operation",
+        "security": [
+          {
+            "consumerOwner": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadVoiceCallOperation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply_CallOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "See x-bb-errors; no input or capability echo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v2/groups/create": {
       "post": {
         "operationId": "create_group",
@@ -10932,6 +11358,224 @@
         "title": "GetMessage",
         "type": "object"
       },
+      "AppCallRecordMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "sender_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account",
+            "type": "string"
+          },
+          "kind": {
+            "const": "call_record",
+            "title": "Kind",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "image": "#/components/schemas/Image",
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RenderedText"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Image"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operation Id"
+          },
+          "target_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Target Account",
+            "type": "string"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Username"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target User Id"
+          },
+          "call_record": {
+            "$ref": "#/components/schemas/CallRecord"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "sender_account",
+          "kind",
+          "target_account",
+          "call_record"
+        ],
+        "title": "AppCallRecordMessage",
+        "type": "object"
+      },
       "AppGroupMessage": {
         "additionalProperties": false,
         "properties": {
@@ -11210,6 +11854,63 @@
         "title": "AppSystemMessage",
         "type": "object"
       },
+      "CallRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "callee": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "direction": {
+            "enum": [
+              "outgoing",
+              "incoming"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "completed",
+              "missed",
+              "rejected",
+              "cancelled"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Seconds"
+          }
+        },
+        "required": [
+          "call_id",
+          "caller",
+          "callee",
+          "direction",
+          "reason"
+        ],
+        "title": "CallRecord",
+        "type": "object"
+      },
       "LocalVisibleMessage": {
         "additionalProperties": false,
         "properties": {
@@ -11223,6 +11924,9 @@
               },
               {
                 "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
               }
             ],
             "title": "Message"
@@ -11321,6 +12025,29 @@
           "content_digest"
         ],
         "title": "Presentation",
+        "type": "object"
+      },
+      "UserRef": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "user_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "user_id"
+        ],
+        "title": "UserRef",
         "type": "object"
       },
       "VisibleImage": {
@@ -13316,6 +14043,11 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "include_calls": {
+            "default": false,
+            "title": "Include Calls",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13472,6 +14204,114 @@
         "title": "BusinessNoticeEvent",
         "type": "object"
       },
+      "CallStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "callee": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "state": {
+            "enum": [
+              "ringing",
+              "connecting",
+              "active",
+              "ended"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "state_version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "State Version",
+            "type": "integer"
+          },
+          "ice_generation": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Ice Generation",
+            "type": "integer"
+          },
+          "expires_at": {
+            "exclusiveMinimum": 0,
+            "title": "Expires At",
+            "type": "number"
+          },
+          "accepted_here": {
+            "title": "Accepted Here",
+            "type": "boolean"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Connected At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ended At"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "missed",
+                  "rejected",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Reason"
+          }
+        },
+        "required": [
+          "call_id",
+          "caller",
+          "callee",
+          "state",
+          "state_version",
+          "ice_generation",
+          "expires_at",
+          "accepted_here",
+          "selected"
+        ],
+        "title": "CallStatus",
+        "type": "object"
+      },
       "DownloadFailed": {
         "additionalProperties": false,
         "properties": {
@@ -13617,6 +14457,9 @@
               },
               {
                 "$ref": "#/components/schemas/DownloadFailed"
+              },
+              {
+                "$ref": "#/components/schemas/VoiceCallEvent"
               }
             ],
             "title": "Event"
@@ -13860,6 +14703,46 @@
         "title": "MessageRecalledEvent",
         "type": "object"
       },
+      "VoiceCallEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "enum": [
+              "call.incoming",
+              "call.changed"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CallStatus"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "call"
+        ],
+        "title": "VoiceCallEvent",
+        "type": "object"
+      },
       "Reply_EventPage": {
         "additionalProperties": false,
         "properties": {
@@ -13896,6 +14779,11 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "include_calls": {
+            "default": false,
+            "title": "Include Calls",
+            "type": "boolean"
           },
           "timeout": {
             "default": 60,
@@ -15035,6 +15923,171 @@
         "title": "Reply[AnnouncementRemoved]",
         "type": "object"
       },
+      "ReadVoiceCall": {
+        "additionalProperties": false,
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "call_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "peer",
+          "call_id",
+          "expected_identity"
+        ],
+        "title": "ReadVoiceCall",
+        "type": "object"
+      },
+      "Reply_CallStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CallStatus"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[CallStatus]",
+        "type": "object"
+      },
+      "ControlVoiceCall": {
+        "additionalProperties": false,
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "call_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "state_version": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "State Version",
+            "type": "integer"
+          },
+          "ice_generation": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Ice Generation",
+            "type": "integer"
+          },
+          "expires_at": {
+            "exclusiveMinimum": 0,
+            "title": "Expires At",
+            "type": "number"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "accept",
+              "reject",
+              "busy",
+              "cancel",
+              "hangup"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "peer",
+          "call_id",
+          "state_version",
+          "ice_generation",
+          "expires_at",
+          "operation_id",
+          "action",
+          "expected_identity"
+        ],
+        "title": "ControlVoiceCall",
+        "type": "object"
+      },
+      "CallOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "call": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "collision": {
+            "default": false,
+            "title": "Collision",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation_id",
+          "call"
+        ],
+        "title": "CallOperation",
+        "type": "object"
+      },
+      "Reply_CallOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CallOperation"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[CallOperation]",
+        "type": "object"
+      },
+      "ReadVoiceCallOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "peer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "peer",
+          "operation_id",
+          "expected_identity"
+        ],
+        "title": "ReadVoiceCallOperation",
+        "type": "object"
+      },
       "CreateGroup": {
         "additionalProperties": false,
         "properties": {
@@ -15913,6 +16966,46 @@
     }
   },
   "x-bb-errors": {
+    "call_protocol_unsupported": {
+      "status": 426,
+      "recovery": "Voice calls are unavailable on the peer instance."
+    },
+    "call_not_found": {
+      "status": 404,
+      "recovery": "The call is absent or outside this identity's scope."
+    },
+    "call_operation_not_found": {
+      "status": 404,
+      "recovery": "No operation is visible under this session and peer."
+    },
+    "call_stale": {
+      "status": 409,
+      "recovery": "Read current state and ICE generation before attempting a new operation."
+    },
+    "call_ended": {
+      "status": 409,
+      "recovery": "The call has reached a terminal state."
+    },
+    "call_expired": {
+      "status": 409,
+      "recovery": "The signaling lease expired."
+    },
+    "call_action_conflict": {
+      "status": 409,
+      "recovery": "The current role or state does not allow this action."
+    },
+    "call_device_not_selected": {
+      "status": 403,
+      "recovery": "The call belongs to another device session."
+    },
+    "call_idempotency_conflict": {
+      "status": 409,
+      "recovery": "Reuse only the original intent with this operation ID."
+    },
+    "pairing_changed": {
+      "status": 409,
+      "recovery": "The direct pair generation changed."
+    },
     "validation_error": {
       "status": 422,
       "recovery": "Fix the request; never echo input values or unknown field names."

@@ -34,7 +34,7 @@ from bb_auth_contract.group import PROFILE_REVISION_HEADER, PROFILE_REVISION_PAT
 from bb_auth_contract.media import MediaVariant
 from fastapi import Depends, File, Form, Header, Query, Request, Response, UploadFile
 
-from . import chat_announcements, chat_recall, federation_recall
+from . import call_records, chat_announcements, chat_recall, federation_recall
 from .chat_app_alerts import AppAlerts
 from .chat_app_directory import SendDenied
 from .chat_app_ids import user_id
@@ -75,6 +75,7 @@ def install(app, current_session, no_query, directory, notices, native_media):
         PREFIX + "/conversations", response_model=AppConversationPage, responses=errors
     )
     def conversations(
+        include_calls: bool = False,
         after_id: str = Query("", pattern=APP_CONVERSATION_PATTERN[:-1] + "?$"),
         limit: int = Query(50, ge=1, le=100),
         identity=auth,
@@ -82,7 +83,19 @@ def install(app, current_session, no_query, directory, notices, native_media):
     ):
         account = identity["account"]
         notices.refresh_pending(account)
-        return messages.conversations(account, after_id, limit, associated)
+        page = messages.conversations(account, after_id, limit, associated)
+        if include_calls:
+            items = [
+                item["last_message"] for item in page["items"] if item["last_message"]
+            ]
+            projected = call_records.project(
+                directory.path, items, directory.viewer(account).user
+            )
+            by_id = {item["id"]: item for item in projected}
+            for item in page["items"]:
+                if item["last_message"]:
+                    item["last_message"] = by_id[item["last_message"]["id"]]
+        return page
 
     @app.get(
         PREFIX + "/conversations/{conversation_id}/messages",
@@ -91,13 +104,14 @@ def install(app, current_session, no_query, directory, notices, native_media):
     )
     def history(
         conversation_id: AppConversationId,
+        include_calls: bool = False,
         after_position: int | None = Query(None, ge=0, le=9007199254740991),
         before_position: int | None = Query(None, ge=1, le=9007199254740991),
         limit: int = Query(50, ge=1, le=100),
         identity=auth,
         associated=association,
     ):
-        return messages.history(
+        page = messages.history(
             identity["account"],
             conversation_id,
             after_position,
@@ -105,6 +119,10 @@ def install(app, current_session, no_query, directory, notices, native_media):
             limit,
             associated,
         )
+        if include_calls:
+            actor = directory.viewer(identity["account"]).user
+            page["items"] = call_records.project(directory.path, page["items"], actor)
+        return page
 
     @app.get(PREFIX + "/users", response_model=AppUserPage, responses=errors)
     def contacts(
@@ -127,8 +145,17 @@ def install(app, current_session, no_query, directory, notices, native_media):
     @app.get(
         PREFIX + "/messages/{message_id}", response_model=Message, responses=errors
     )
-    def message(message_id: MessageId, identity=auth, associated=association):
-        return messages.message(identity["account"], message_id, associated)
+    def message(
+        message_id: MessageId,
+        include_calls: bool = False,
+        identity=auth,
+        associated=association,
+    ):
+        item = messages.message(identity["account"], message_id, associated)
+        if include_calls:
+            actor = directory.viewer(identity["account"]).user
+            return call_records.project(directory.path, [item], actor)[0]
+        return item
 
     @app.post(
         PREFIX + "/messages/{message_id}/recall",
@@ -255,13 +282,14 @@ def install(app, current_session, no_query, directory, notices, native_media):
     )
     def context(
         message_id: MessageId,
+        include_calls: bool = False,
         before_limit: int = Query(10, ge=0, le=49),
         after_limit: int = Query(10, ge=0, le=49),
         conversation_id: AppConversationId | None = None,
         identity=auth,
         associated=association,
     ):
-        return messages.context(
+        page = messages.context(
             identity["account"],
             message_id,
             before_limit,
@@ -269,6 +297,10 @@ def install(app, current_session, no_query, directory, notices, native_media):
             associated,
             expected_conversation=conversation_id,
         )
+        if include_calls:
+            actor = directory.viewer(identity["account"]).user
+            page["items"] = call_records.project(directory.path, page["items"], actor)
+        return page
 
     @app.post(
         PREFIX + "/media",

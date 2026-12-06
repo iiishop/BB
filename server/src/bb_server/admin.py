@@ -19,6 +19,7 @@ from bb_auth_contract.admin import (
     HomeMetrics,
     PasswordChange,
 )
+from bb_auth_contract.call_ice import IceProbeResult, IceSettingsView, SaveIceSettings
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
@@ -26,7 +27,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
-from bb_server import admin_chat_audit
+from bb_server import admin_chat_audit, call_ice_probe, call_ice_store
 from bb_server.admin_metrics import SAMPLE_INTERVAL_SECONDS, HomeMetricsSampler
 from bb_server.admin_profiles import (
     GROUPS,
@@ -369,6 +370,25 @@ def create_admin_app(
     async def home_metrics():
         return app.state.home_metrics
 
+    @app.get(PREFIX + "/call-ice", response_model=IceSettingsView)
+    def call_ice_settings():
+        return call_ice_store.load(store.path).view()
+
+    @app.put(PREFIX + "/call-ice", response_model=IceSettingsView)
+    def save_call_ice_settings(body: SaveIceSettings, request: Request):
+        def authorize(db):
+            store.authorize_write(
+                db, request.state.admin_token, request.headers.get("x-csrf-token", "")
+            )
+
+        return call_ice_store.save(store.path, body, authorize=authorize)
+
+    @app.post(PREFIX + "/call-ice/probe", response_model=IceProbeResult)
+    def probe_call_ice(request: Request):
+        if request.query_params:
+            raise ContractError(422, "invalid_ice_settings", "自检使用已保存的配置")
+        return call_ice_probe.probe(call_ice_store.load(store.path), clock)
+
     @app.post(PREFIX + "/password", status_code=204)
     def password(body: PasswordChange, request: Request, response: Response):
         store.change_password(
@@ -422,14 +442,12 @@ def create_admin_app(
             "AdminCookie": {"type": "apiKey", "in": "cookie", "name": COOKIE}
         }
         for path, methods in schema["paths"].items():
-            for operation in methods.values():
+            for method, operation in methods.items():
                 operation["security"] = (
                     [] if path == PREFIX + "/login" else [{"AdminCookie": []}]
                 )
                 operation.setdefault("x-implementation-stage", "A")
-                if any(key in operation for key in ("requestBody",)) or path.endswith(
-                    "/logout"
-                ):
+                if method in ("post", "put", "patch", "delete"):
                     operation["parameters"] = operation.get("parameters", []) + [
                         {
                             "name": "Origin",

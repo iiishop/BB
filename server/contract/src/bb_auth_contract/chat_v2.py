@@ -9,6 +9,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from . import (
     announcements,
+    calls,
     chat_alerts,
     chat_app,
     cover,
@@ -421,6 +422,7 @@ class NotificationPage(v1.Wire):
 class EventsRead(Protected):
     after_cursor: Position = 0
     limit: int = Field(default=50, ge=1, le=100)
+    include_calls: bool = False
 
 
 class EventsWait(EventsRead):
@@ -494,6 +496,23 @@ class DownloadFailed(EventBase):
     error_code: Opaque
 
 
+class VoiceCallEvent(EventBase):
+    type: Literal["call.incoming", "call.changed"]
+    call: calls.CallStatus
+
+
+class ReadVoiceCall(Protected, calls.CallLookup):
+    pass
+
+
+class ControlVoiceCall(Protected, calls.CallControl):
+    pass
+
+
+class ReadVoiceCallOperation(Protected, calls.CallOperationQuery):
+    pass
+
+
 LocalEvent = (
     MessageEvent
     | GroupMessageEvent
@@ -504,6 +523,7 @@ LocalEvent = (
     | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed
+    | VoiceCallEvent
 )
 
 
@@ -961,8 +981,58 @@ BUSINESS.update(
         ),
     }
 )
+BUSINESS.update(
+    {
+        "read_voice_call": (
+            "/v2/calls/status",
+            ReadVoiceCall,
+            Reply[calls.CallStatus],
+            200,
+            True,
+        ),
+        "control_voice_call": (
+            "/v2/calls/control",
+            ControlVoiceCall,
+            Reply[calls.CallOperation],
+            200,
+            True,
+        ),
+        "read_voice_call_operation": (
+            "/v2/calls/operation",
+            ReadVoiceCallOperation,
+            Reply[calls.CallOperation],
+            200,
+            True,
+        ),
+    }
+)
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
 ERRORS = {
+    "call_protocol_unsupported": (
+        426,
+        "Voice calls are unavailable on the peer instance.",
+    ),
+    "call_not_found": (404, "The call is absent or outside this identity's scope."),
+    "call_operation_not_found": (
+        404,
+        "No operation is visible under this session and peer.",
+    ),
+    "call_stale": (
+        409,
+        "Read current state and ICE generation before attempting a new operation.",
+    ),
+    "call_ended": (409, "The call has reached a terminal state."),
+    "call_expired": (409, "The signaling lease expired."),
+    "call_action_conflict": (
+        409,
+        "The current role or state does not allow this action.",
+    ),
+    "call_device_not_selected": (403, "The call belongs to another device session."),
+    "call_idempotency_conflict": (
+        409,
+        "Reuse only the original intent with this operation ID.",
+    ),
+    "pairing_changed": (409, "The direct pair generation changed."),
     "validation_error": (
         422,
         "Fix the request; never echo input values or unknown field names.",

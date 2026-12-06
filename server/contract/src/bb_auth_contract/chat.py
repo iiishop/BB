@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .calls import CallEvent
 from .conversation import AppConversationRef, ConversationRef, GroupConversationRef
 from .wire import Wire
 
@@ -395,6 +396,7 @@ class EventPage(Wire):
         | MessageRecalledEvent
         | MessageRecallAttemptEvent
         | AnnouncementChangedEvent
+        | CallEvent
     ]
     next_event_id: int
     has_more: bool

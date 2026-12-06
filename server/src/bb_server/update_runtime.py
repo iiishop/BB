@@ -45,7 +45,10 @@ class UpdateRuntime:
 
     def __init__(self, admin_db, root, settings, initial_sha, *, source=None):
         self.root = root.resolve()
-        self.settings = dict(settings)
+        self.settings = {
+            **settings,
+            "BB_VOICE_ADMIN_DATABASE_PATH": str(admin_db.resolve()),
+        }
         database, avatars, media = (Path(settings[name]).resolve() for name in PATHS)
         self.data = BusinessData(database, avatars, media)
         locations = (

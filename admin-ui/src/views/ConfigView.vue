@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import type { Action, Classification } from '../api/types';
+import CallIceCard from '../components/CallIceCard.vue';
 import ConfirmPlanDialog from '../components/ConfirmPlanDialog.vue';
 import ServerUpdateCard from '../components/ServerUpdateCard.vue';
 import StatusCapsule from '../components/StatusCapsule.vue';
@@ -163,6 +164,8 @@ async function onAuthorize(managementToken: string) {
         </span>
       </span>
     </p>
+
+    <CallIceCard />
 
     <section class="card" aria-labelledby="domain-card-title">
       <header class="card__header">

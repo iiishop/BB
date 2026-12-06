@@ -508,7 +508,8 @@
         "binding_revision": 1
       },
       "after_cursor": 0,
-      "limit": 50
+      "limit": 50,
+      "include_calls": false
     },
     "events_wait": {
       "expected_identity": {
@@ -519,6 +520,7 @@
       },
       "after_cursor": 0,
       "limit": 50,
+      "include_calls": false,
       "timeout": 120
     },
     "list_unread_mention_groups": {
@@ -689,6 +691,50 @@
         "action": "delete",
         "announcement_id": "announcement-example",
         "operation_id": "example-announcement-delete"
+      }
+    },
+    "read_voice_call": {
+      "peer": {
+        "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "call_id": "cccccccccccccccccccccccccccccccc",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      }
+    },
+    "control_voice_call": {
+      "peer": {
+        "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "call_id": "cccccccccccccccccccccccccccccccc",
+      "state_version": 1,
+      "ice_generation": 0,
+      "expires_at": 1767225645.0,
+      "operation_id": "call-accept-1",
+      "action": "accept",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      }
+    },
+    "read_voice_call_operation": {
+      "peer": {
+        "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "operation_id": "call-accept-1",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
       }
     },
     "negotiate": {
@@ -1576,6 +1622,98 @@
           "id": "dm:10000001:10000002"
         },
         "discover": false
+      }
+    },
+    "read_voice_call": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "call_id": "cccccccccccccccccccccccccccccccc",
+        "caller": {
+          "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "callee": {
+          "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "state": "ringing",
+        "state_version": 1,
+        "ice_generation": 0,
+        "expires_at": 1767225645.0,
+        "accepted_here": false,
+        "selected": false,
+        "connected_at": null,
+        "ended_at": null,
+        "end_reason": null
+      }
+    },
+    "control_voice_call": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "operation_id": "call-accept-1",
+        "call": {
+          "call_id": "cccccccccccccccccccccccccccccccc",
+          "caller": {
+            "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+            "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "callee": {
+            "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+            "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "state": "connecting",
+          "state_version": 2,
+          "ice_generation": 0,
+          "expires_at": 1767225645.0,
+          "accepted_here": true,
+          "selected": true,
+          "connected_at": null,
+          "ended_at": null,
+          "end_reason": null
+        },
+        "collision": false
+      }
+    },
+    "read_voice_call_operation": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "operation_id": "call-accept-1",
+        "call": {
+          "call_id": "cccccccccccccccccccccccccccccccc",
+          "caller": {
+            "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+            "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "callee": {
+            "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+            "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "state": "connecting",
+          "state_version": 2,
+          "ice_generation": 0,
+          "expires_at": 1767225645.0,
+          "accepted_here": true,
+          "selected": true,
+          "connected_at": null,
+          "ended_at": null,
+          "end_reason": null
+        },
+        "collision": false
       }
     },
     "events_read": {
@@ -2550,6 +2688,44 @@
       }
     },
     {
+      "id": "read_voice_call-missing-identity",
+      "operation": "read_voice_call",
+      "input": {
+        "peer": {
+          "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "call_id": "cccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "id": "control_voice_call-missing-identity",
+      "operation": "control_voice_call",
+      "input": {
+        "peer": {
+          "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "call_id": "cccccccccccccccccccccccccccccccc",
+        "operation_id": "call-accept-1",
+        "action": "accept",
+        "state_version": 1,
+        "ice_generation": 0,
+        "expires_at": 1767225645.0
+      }
+    },
+    {
+      "id": "read_voice_call_operation-missing-identity",
+      "operation": "read_voice_call_operation",
+      "input": {
+        "peer": {
+          "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "operation_id": "call-accept-1"
+      }
+    },
+    {
       "id": "create_group-missing-identity",
       "operation": "create_group",
       "input": {
@@ -3165,6 +3341,106 @@
     }
   ],
   "errors": {
+    "call_protocol_unsupported": {
+      "status": 426,
+      "body": {
+        "error": {
+          "code": "call_protocol_unsupported",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_not_found": {
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "call_not_found",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_operation_not_found": {
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "call_operation_not_found",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_stale": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "call_stale",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_ended": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "call_ended",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_expired": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "call_expired",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_action_conflict": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "call_action_conflict",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_device_not_selected": {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "call_device_not_selected",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "call_idempotency_conflict": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "call_idempotency_conflict",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "pairing_changed": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "pairing_changed",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
     "validation_error": {
       "status": 422,
       "body": {
