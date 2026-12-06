@@ -62,42 +62,26 @@ String spaceExactTime(String iso, {int? offsetMinutes}) {
 
 String _two(int value) => value.toString().padLeft(2, '0');
 
-/// `甲、乙等 3 人赞了你的说说`.
-String likeNotificationLabel(SpaceNotification notification) {
-  final List<SpaceAuthor> actors = notification.actors;
-  final String names = actors
-      .take(2)
-      .map((SpaceAuthor a) => a.username)
-      .join('、');
-  final int count = notification.actorCount;
-  if (count <= 2 || names.isEmpty) {
-    return count <= 1 ? '$names 赞了你的说说' : '$names 赞了你的说说';
+({List<SpaceAuthor> actors, String suffix}) notificationHeading(
+  SpaceNotification notification,
+) {
+  final actors = notification.actors;
+  if (notification.kind == 'like') {
+    final count = notification.actorCount;
+    return (
+      actors: actors.take(2).toList(),
+      suffix: count > 2 && actors.isNotEmpty ? ' 等 $count 人赞了你的说说' : ' 赞了你的说说',
+    );
   }
-  return '$names 等 $count 人赞了你的说说';
-}
-
-String notificationTitle(SpaceNotification notification) {
-  switch (notification.kind) {
-    case 'like':
-      return likeNotificationLabel(notification);
-    case 'comment':
-      final String who = notification.actors.isEmpty
-          ? '有人'
-          : notification.actors.first.username;
-      return '$who 评论了你的说说';
-    case 'reply':
-      final String who = notification.actors.isEmpty
-          ? '有人'
-          : notification.actors.first.username;
-      return '$who 回复了你的评论';
-    case 'repost':
-      final String who = notification.actors.isEmpty
-          ? '有人'
-          : notification.actors.first.username;
-      return '$who 转发了你的说说';
-    default:
-      return '新的互动';
-  }
+  final action = switch (notification.kind) {
+    'comment' => ' 评论了你的说说',
+    'reply' => ' 回复了你的评论',
+    'repost' => ' 转发了你的说说',
+    _ => null,
+  };
+  if (action == null) return (actors: const [], suffix: '新的互动');
+  if (actors.isEmpty) return (actors: const [], suffix: '有人$action');
+  return (actors: [actors.first], suffix: action);
 }
 
 /// Live target fragments are resolved by the server; a deleted target never

@@ -15,10 +15,12 @@ class SpaceVisitorsSheet extends StatefulWidget {
     super.key,
     required this.load,
     required this.postId,
+    this.gateway,
   });
 
   final Future<SpacePageVisitor> Function({String? cursor}) load;
   final String postId;
+  final SpaceGateway? gateway;
 
   @override
   State<SpaceVisitorsSheet> createState() => _SpaceVisitorsSheetState();
@@ -129,7 +131,12 @@ class _SpaceVisitorsSheetState extends State<SpaceVisitorsSheet> {
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: SpaceAvatar(author: visitor.author),
-                          title: Text(visitor.author.username),
+                          title: SpaceAuthorName(
+                            author: visitor.author,
+                            gateway: widget.gateway,
+                            style: null,
+                            maxLines: 1,
+                          ),
                           subtitle: Text(
                             '${visitor.count} 次 · 最近 '
                             '${spaceRelativeTime(visitor.lastVisitedAt)}',
@@ -146,7 +153,9 @@ class _SpaceVisitorsSheetState extends State<SpaceVisitorsSheet> {
 }
 
 class SpaceLikesSheet extends StatefulWidget {
-  const SpaceLikesSheet({super.key, required this.load});
+  const SpaceLikesSheet({super.key, required this.load, this.gateway});
+
+  final SpaceGateway? gateway;
 
   final Future<SpacePageAuthor> Function({String? cursor}) load;
 
@@ -255,7 +264,12 @@ class _SpaceLikesSheetState extends State<SpaceLikesSheet> {
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: SpaceAvatar(author: author),
-                          title: Text(author.username),
+                          title: SpaceAuthorName(
+                            author: author,
+                            gateway: widget.gateway,
+                            style: null,
+                            maxLines: 1,
+                          ),
                         );
                       },
                     ),

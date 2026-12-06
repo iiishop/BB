@@ -536,6 +536,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       ),
       signature: identity?.signature ?? '',
       identityKey: SpaceProfilePage.identityKey,
+      gateway: identity == null ? null : widget.space,
       back: IconButton.filled(
         key: SpaceProfilePage.backKey,
         onPressed: () => Navigator.of(context).maybePop(),

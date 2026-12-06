@@ -7,6 +7,7 @@ import '../../../app.dart';
 import '../../../models/profile_models.dart';
 import '../../../models/space_models.dart';
 import '../../profile/profile_artwork.dart';
+import '../space_gateway.dart';
 import '../space_widgets.dart';
 
 /// The cover spans the page. The identity stays aligned to the timeline column.
@@ -23,6 +24,7 @@ class SpaceProfileHeader extends StatelessWidget {
     required this.back,
     required this.identityKey,
     this.follow,
+    this.gateway,
   });
 
   final Future<CoverImage>? cover;
@@ -35,6 +37,7 @@ class SpaceProfileHeader extends StatelessWidget {
   final Widget back;
   final Key identityKey;
   final Widget? follow;
+  final SpaceGateway? gateway;
 
   @override
   Widget build(BuildContext context) {
@@ -196,15 +199,15 @@ class SpaceProfileHeader extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      author.username,
-                      key: identityKey,
+                    SpaceAuthorName(
+                      author: author,
+                      gateway: gateway,
+                      nameKey: identityKey,
                       style: text.titleMedium?.copyWith(
                         fontSize: nameSize,
                         height: 1.25,
                       ),
                       maxLines: details ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     if (details) ...<Widget>[
                       Text(
