@@ -188,7 +188,7 @@ class VoiceCalls:
                     self._credential(config, group, call_id, actor, session)
                     for group in config.managed()
                 ],
-                result.turn,
+                result.turn if config.settings.allow_paired_relay else None,
                 [
                     self._credential(config, group, call_id, actor, session)
                     for group in config.public()

@@ -1,5 +1,6 @@
 """Voice signaling against the real app, storage and paired HTTPS listeners."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
@@ -607,8 +608,8 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
         ]
         with connection(authority.database, write=True) as db:
             db.execute(
-                "UPDATE audio_calls SET caller_deadline=0 WHERE id=?",
-                (missed["call_id"],),
+                "UPDATE audio_calls SET caller_deadline=? WHERE id=?",
+                (time.time() - 1, missed["call_id"]),
             )
         assert (
             request(

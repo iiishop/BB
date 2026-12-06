@@ -1489,22 +1489,28 @@ class AppMessages:
                 continue
             data.append((ref, display, item, "dm:" + entry["id"]))
         keyed = {}
-        for ref, display, item, id in data:
+        for ref, display, item, address in data:
             opaque = user_id(ref)
             key = display["account"] + "_" + opaque
             if not cursor or key > cursor:
-                try:
-                    summary = self._direct_summary(viewer, id, item) if item else {}
-                except ContractError as error:
-                    if error.status != 404:
-                        raise
-                    continue
-                preview = _contact_preview(summary.get("preview_message"))
-                keyed[key] = {
+                keyed[key] = (ref, display, item, address, opaque)
+        keys = sorted(keyed)
+        items = []
+        for key in keys[:limit]:
+            ref, display, item, address, opaque = keyed[key]
+            try:
+                summary = self._direct_summary(viewer, address, item) if item else {}
+            except ContractError as error:
+                if error.status != 404:
+                    raise
+                continue
+            preview = _contact_preview(summary.get("preview_message"))
+            items.append(
+                {
                     **display,
                     "user_id": opaque,
                     **({"user_ref": ref} if include_refs else {}),
-                    "conversation": {"type": "direct", "id": id},
+                    "conversation": {"type": "direct", "id": address},
                     "last_contact_at": summary.get("last_activity_at"),
                     "last_message": preview,
                     "preview_message": preview,
@@ -1514,8 +1520,8 @@ class AppMessages:
                         else {}
                     ),
                 }
-        keys = sorted(keyed)
+            )
         return {
-            "items": [keyed[key] for key in keys[:limit]],
+            "items": items,
             "next_cursor": keys[limit - 1] if len(keys) > limit else None,
         }

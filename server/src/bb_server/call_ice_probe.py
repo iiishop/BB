@@ -333,11 +333,13 @@ def probe(config, clock):
             work.append((url, ice_endpoint(url, ("turn", "turns")), group, clock))
     with ThreadPoolExecutor(max_workers=8) as workers:
         results = list(workers.map(lambda entry: _probe(*entry), work))
-        tcp = {
-            (groups[item.url], ice_endpoint(item.url, ("turn", "turns")).host): item
-            for item in results
-            if item.url in groups and item.transport == "tcp"
-        }
+        tcp = {}
+        for item in results:
+            if item.url in groups and item.transport == "tcp":
+                endpoint = ice_endpoint(item.url, ("turn", "turns"))
+                key = groups[item.url], endpoint.host
+                if item.outcome == "ok" or key not in tcp:
+                    tcp[key] = item
         fallback = {}
         for item in results:
             if (

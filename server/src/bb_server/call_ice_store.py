@@ -150,11 +150,15 @@ def _configuration(row):
     )
 
 
+def _require_private(path):
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise RuntimeError("Management database must have mode 0600")
+
+
 def load(path: Path | None):
     if path is None or not path.is_file():
         return IceConfiguration(IceSettings())
-    if os.name == "posix" and path.stat().st_mode & 0o077:
-        raise RuntimeError("Management database must have mode 0600")
+    _require_private(path)
     with connection(path, existing=True) as db:
         if not db.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='call_ice_settings'"
@@ -197,6 +201,7 @@ def _groups(current, body, ttl):
 
 
 def save(path, body, *, authorize):
+    _require_private(path)
     with connection(path, write=True, existing=True) as db:
         authorize(db)
         current = _configuration(
