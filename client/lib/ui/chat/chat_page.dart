@@ -607,11 +607,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _alertConversation == null) {
       return false;
     }
-    return _liveGroupProfile?.role == GroupRole.owner ||
-        (_isMine(message) &&
-            DateTime.now().difference(message.createdAt) <=
-                const Duration(minutes: 2));
+    final deadline = _recallDeadline(message);
+    return deadline == null ||
+        (_isMine(message) && DateTime.now().isBefore(deadline));
   }
+
+  DateTime? _recallDeadline(ChatMessage message) =>
+      _liveGroupProfile?.role == GroupRole.owner
+      ? null
+      : message.createdAt.add(const Duration(minutes: 2));
 
   void _scheduleReeditExpiry() {
     _reeditExpiry?.cancel();
@@ -3931,6 +3935,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             onReply: committed && _canSend ? () => _enterReply(message) : null,
             onRecall: committed ? () => unawaited(_recall(message)) : null,
             canRecall: committed ? () => _canRecall(message) : null,
+            recallDeadline: _recallDeadline(message),
             onTapQuote: committed ? _jumpToQuotedOriginal : null,
             highlightKind: committed && highlighted ? _highlightedKind : null,
             composingReplyTarget:

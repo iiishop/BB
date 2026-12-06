@@ -177,6 +177,80 @@ void main() {
     }
   });
 
+  test('history and context keep recall tombstones free of MCP blocks', () async {
+    await start(loggedIn: true);
+    final auth = (await post('/v2/status', {})).body['auth'];
+    final consumer = await post('/v2/consumers/create', {
+      'expected_auth': auth,
+      'session_id': 'recall-projection',
+    });
+    expect(consumer.status, 200);
+    final identity = consumer.body['identity'];
+    final recalled = await backend.seedMessage(
+      sender: _peer, target: _account, text: 'recalled original',
+    );
+    final media = await backend.addMedia(
+      owner: _peer, peer: _account, bytes: utf8.encode('pending original file'),
+      mime: 'application/octet-stream', kind: 'other', filename: 'private.bin',
+    );
+    final pending = await backend.seedAttachment(
+      sender: _peer, target: _account, mediaId: media,
+    );
+    final failed = await backend.seedMessage(
+      sender: _peer, target: _account, text: 'restored original',
+    );
+    final reply = await backend.seedMessage(
+      sender: _account, target: _peer, text: 'still visible',
+    );
+    final recall = {
+      'recalled_by': _peer,
+      'recalled_by_name': 'bob',
+      'recalled_at': '2026-12-06T00:00:00Z',
+    };
+    backend.messageProjectionOverrides.addAll({
+      recalled: {'status': 'recalled', 'recall': recall, 'content': null},
+      pending: {'recall_state': 'pending', 'recall': recall, 'attachment': null},
+      failed: {'recall_state': 'failed', 'recall_error': 'forbidden'},
+      reply: {
+        'reply_to': {
+          'recalled': true, 'message_id': recalled, 'sender_account': _peer,
+          'sender_id': 'opaque-author', 'sender_username': 'bob',
+          'preview': 'recalled original',
+        },
+      },
+    });
+
+    for (final response in [
+      await post('/v2/chat/read_messages', {
+        'expected_identity': identity, 'account': _peer,
+      }),
+      await post('/v2/chat/get_context', {
+        'expected_identity': identity, 'message_id': reply,
+      }),
+    ]) {
+      expect(response.status, 200, reason: response.body.toString());
+      final items = {
+        for (final item in response.body['result']['items'])
+          item['message']['id']: item,
+      };
+      expect(items.keys, containsAll([recalled, pending, failed, reply]));
+      expect(items[recalled]['message']['status'], 'recalled');
+      expect(items[recalled]['blocks'], isEmpty);
+      expect(items[pending]['message']['recall_state'], 'pending');
+      expect(items[pending]['message']['attachment'], isNull);
+      expect(items[pending]['blocks'], isEmpty);
+      expect(items[failed]['message']['recall_state'], 'failed');
+      expect(items[failed]['blocks'].single['text'], 'restored original');
+      expect(items[reply]['blocks'].single['text'], 'still visible');
+      final quote = items[reply]['message']['reply_to'];
+      expect(quote, {
+        'recalled': true, 'message_id': recalled, 'sender_account': null,
+        'sender_username': null, 'preview': '引用消息已撤回',
+      });
+    }
+    expect(backend.mediaRequests, isEmpty);
+  });
+
   test('declared error statuses and the result shapes match the fixtures',
       () async {
     final Map<String, dynamic> errors =

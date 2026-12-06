@@ -127,6 +127,7 @@ class MessageBubble extends StatelessWidget {
     this.onReply,
     this.onRecall,
     this.canRecall,
+    this.recallDeadline,
     this.onTapQuote,
     this.highlightKind,
     this.composingReplyTarget = false,
@@ -166,6 +167,7 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onReply;
   final VoidCallback? onRecall;
   final bool Function()? canRecall;
+  final DateTime? recallDeadline;
 
   /// Invoked when the user taps the quoted original block (`replyTo`) inside
   /// this bubble. Receives the original message id.
@@ -419,6 +421,7 @@ class MessageBubble extends StatelessWidget {
       onReply: interactive ? onReply : null,
       onRecall: interactive ? onRecall : null,
       canRecall: canRecall,
+      recallDeadline: recallDeadline,
       onDownload: interactive ? onDownload : null,
       onPlay:
           interactive &&
@@ -592,6 +595,7 @@ class MessageBubble extends StatelessWidget {
           onReply: interactive ? onReply : null,
           onRecall: interactive ? onRecall : null,
           canRecall: canRecall,
+          recallDeadline: recallDeadline,
           child: Stack(
             children: [
               Column(
@@ -1085,6 +1089,7 @@ class _BubbleActionSurface extends StatefulWidget {
     this.onReply,
     this.onRecall,
     this.canRecall,
+    this.recallDeadline,
     this.onDownload,
     this.onPlay,
     this.onSaveAs,
@@ -1098,6 +1103,7 @@ class _BubbleActionSurface extends StatefulWidget {
   final VoidCallback? onReply;
   final VoidCallback? onRecall;
   final bool Function()? canRecall;
+  final DateTime? recallDeadline;
   final VoidCallback? onDownload;
   final VoidCallback? onPlay;
   final VoidCallback? onSaveAs;
@@ -1238,7 +1244,10 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     }
   }
 
-  Future<void> _showMessageMenu(BuildContext context) async {
+  Future<void> _showMessageMenu(
+    BuildContext context, {
+    Offset? globalAnchor,
+  }) async {
     if (!_hasAnyMenuAction || _desktopMenuOpen) return;
     final navigator = Navigator.of(context);
     final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
@@ -1248,11 +1257,21 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       box.getTransformTo(overlay),
       Offset.zero & box.size,
     );
+    final overlayBounds = Offset.zero & overlay.size;
     final view = viewport is RenderBox
-        ? bounds(viewport)
-        : Offset.zero & overlay.size;
+        ? bounds(viewport).intersect(overlayBounds)
+        : overlayBounds;
     final target = bounds(bubble).intersect(view);
-    if (target.isEmpty) return;
+    final safeView = view.deflate(8);
+    const arrowHeight = 14.0;
+    if (target.isEmpty ||
+        safeView.width <= 0 ||
+        safeView.height <= arrowHeight) {
+      return;
+    }
+    final anchor = globalAnchor == null
+        ? target.center
+        : overlay.globalToLocal(globalAnchor);
 
     final actions = <({String value, String label, IconData icon, Key? key})>[
       if (widget.onReply != null)
@@ -1281,41 +1300,38 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       if (widget.onSaveAs != null)
         (value: 'save', label: '另存为', icon: Icons.save_alt_rounded, key: null),
     ];
-    final recall = widget.onRecall != null && widget.canRecall?.call() == true;
+    final recallRemaining = widget.recallDeadline?.difference(DateTime.now());
+    final recall = ValueNotifier(
+      widget.onRecall != null &&
+          widget.canRecall?.call() == true &&
+          (recallRemaining == null || recallRemaining > Duration.zero),
+    );
+    if (actions.isEmpty && !recall.value) {
+      recall.dispose();
+      return;
+    }
+
     final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final columns = math.min(3, actions.length);
     final rowHeight = 56.0 + math.max(0, textScale - 1) * 22;
     final gridHeight = actions.isEmpty
         ? 0.0
         : (actions.length / columns).ceil() * rowHeight;
-    final recallHeight = recall ? 48.0 + math.max(0, textScale - 1) * 14 : 0.0;
-    final height =
-        gridHeight + recallHeight + (recall && actions.isNotEmpty ? 1 : 0);
-    final width = math
-        .min(
-          view.width - 16,
-          math.max(112.0, 76 * columns * math.min(textScale, 1.25)),
-        )
-        .toDouble();
-    if (width <= 0) return;
-    final aboveSpace = target.top - view.top;
-    final belowSpace = view.bottom - target.bottom;
-    final above = aboveSpace >= height + 12 || aboveSpace >= belowSpace;
-    final left = (target.center.dx - width / 2)
-        .clamp(view.left + 8, view.right - width - 8)
-        .toDouble();
-    final maxHeight = math.max(0.0, (above ? aboveSpace : belowSpace) - 12);
-    if (maxHeight < 28) return;
-    final top = above
-        ? target.top - math.min(maxHeight, height) - 8
-        : target.bottom + 8;
+    final recallHeight = 48.0 + math.max(0, textScale - 1) * 14;
+    final width = math.min(
+      safeView.width,
+      math.max(112.0, 76.0 * columns * math.min(textScale, 1.25)),
+    );
+    final maxHeight = safeView.height - arrowHeight;
     final reduced = AppMotion.isReduced(context);
-    final arrow = ((target.center.dx - left) / width * 2 - 1).clamp(-0.9, 0.9);
     _desktopMenuOpen = true;
     try {
       final action = await navigator.push(
         _BubbleMenuRoute(
           reduced: reduced,
+          recall: recall,
+          recallRemaining: recallRemaining,
+          dismissWhenRecallExpires: actions.isEmpty,
           barrierDismissible: true,
           barrierColor: Colors.transparent,
           barrierLabel: MaterialLocalizations.of(context)
@@ -1324,108 +1340,141 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             final progress = animation.drive(CurveTween(curve: AppMotion.out));
             return FadeTransition(opacity: progress, child: child);
           },
-          pageBuilder: (routeContext, _, _) => Stack(
-            children: [
-              Positioned(
-                left: left,
-                top: above ? top : top - 7,
-                width: width,
-                child: Column(
-                  children: [
-                    if (!above)
-                      Align(
-                        alignment: Alignment(arrow, 0),
-                        child: const Icon(
-                          Icons.arrow_drop_up,
-                          size: 14,
+          pageBuilder: (routeContext, _, _) => ValueListenableBuilder<bool>(
+            valueListenable: recall,
+            builder: (context, showRecall, _) {
+              if (!showRecall && actions.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              final actionHeight =
+                  gridHeight +
+                  (showRecall ? recallHeight + (actions.isEmpty ? 0 : 1) : 0);
+              final height = math.min(maxHeight, actionHeight) + arrowHeight;
+              final aboveFits = target.top - safeView.top >= height;
+              final belowFits = safeView.bottom - target.bottom >= height;
+              final usePointer = !aboveFits && !belowFits;
+              final origin = usePointer ? anchor : target.center;
+              final above =
+                  aboveFits || (usePointer && origin.dy >= safeView.center.dy);
+              final left = (origin.dx - width / 2)
+                  .clamp(safeView.left, safeView.right - width)
+                  .toDouble();
+              final top =
+                  (above
+                          ? (usePointer ? origin.dy : target.top) - height
+                          : (usePointer ? origin.dy : target.bottom))
+                      .clamp(safeView.top, safeView.bottom - height)
+                      .toDouble();
+              final arrow = ((origin.dx - left) / width * 2 - 1).clamp(
+                -0.9,
+                0.9,
+              );
+              return Stack(
+                children: [
+                  Positioned(
+                    left: left,
+                    top: top,
+                    width: width,
+                    child: Column(
+                      children: [
+                        if (!above)
+                          Align(
+                            alignment: Alignment(arrow, 0),
+                            child: const Icon(
+                              Icons.arrow_drop_up,
+                              size: arrowHeight,
+                              color: AppColors.surface,
+                            ),
+                          ),
+                        Material(
                           color: AppColors.surface,
-                        ),
-                      ),
-                    Material(
-                      color: AppColors.surface,
-                      elevation: 2,
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        side: const BorderSide(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(AppRadius.media),
-                      ),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: maxHeight),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (actions.isNotEmpty)
-                                Wrap(
-                                  children: [
-                                    for (final item in actions)
-                                      SizedBox(
-                                        width: width / columns - 1,
-                                        height: rowHeight,
-                                        child: InkWell(
-                                          key: item.key,
-                                          onTap: () =>
-                                              Navigator.of(routeContext)
-                                                  .pop(item.value),
-                                          child: Column(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Icon(item.icon, size: 18),
-                                              const SizedBox(
-                                                height: AppSpacing.xs,
+                          elevation: 2,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            side: const BorderSide(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.media,
+                            ),
+                          ),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: maxHeight),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (actions.isNotEmpty)
+                                    Wrap(
+                                      children: [
+                                        for (final item in actions)
+                                          SizedBox(
+                                            width: width / columns - 1,
+                                            height: rowHeight,
+                                            child: InkWell(
+                                              key: item.key,
+                                              onTap: () =>
+                                                  Navigator.of(routeContext)
+                                                      .pop(item.value),
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(item.icon, size: 18),
+                                                  const SizedBox(
+                                                    height: AppSpacing.xs,
+                                                  ),
+                                                  Text(
+                                                    item.label,
+                                                    textAlign: TextAlign.center,
+                                                    style: Theme.of(
+                                                      routeContext,
+                                                    ).textTheme.labelMedium,
+                                                  ),
+                                                ],
                                               ),
-                                              Text(
-                                                item.label,
-                                                textAlign: TextAlign.center,
-                                                style: Theme.of(routeContext)
-                                                    .textTheme
-                                                    .labelMedium,
-                                              ),
-                                            ],
+                                            ),
                                           ),
+                                      ],
+                                    ),
+                                  if (showRecall && actions.isNotEmpty)
+                                    const Divider(height: 1),
+                                  if (showRecall)
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: recallHeight,
+                                      child: TextButton.icon(
+                                        onPressed: () =>
+                                            Navigator.of(routeContext)
+                                                .pop('recall'),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: AppColors.danger,
                                         ),
+                                        icon: const Icon(
+                                          Icons.undo_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('撤回'),
                                       ),
-                                  ],
-                                ),
-                              if (recall && actions.isNotEmpty)
-                                const Divider(height: 1),
-                              if (recall)
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: recallHeight,
-                                  child: TextButton.icon(
-                                    onPressed: () =>
-                                        Navigator.of(routeContext)
-                                            .pop('recall'),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: AppColors.danger,
                                     ),
-                                    icon: const Icon(
-                                      Icons.undo_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text('撤回'),
-                                  ),
-                                ),
-                            ],
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        if (above)
+                          Align(
+                            alignment: Alignment(arrow, 0),
+                            child: const Icon(
+                              Icons.arrow_drop_down,
+                              size: arrowHeight,
+                              color: AppColors.surface,
+                            ),
+                          ),
+                      ],
                     ),
-                    if (above)
-                      Align(
-                        alignment: Alignment(arrow, 0),
-                        child: const Icon(
-                          Icons.arrow_drop_down,
-                          size: 14,
-                          color: AppColors.surface,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                ],
+              );
+            },
           ),
         ),
       );
@@ -1472,7 +1521,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             _secondaryDownPosition = null;
             if (downPos != null &&
                 (event.position - downPos).distance <= 18.0) {
-              unawaited(_showMessageMenu(context));
+              unawaited(
+                _showMessageMenu(context, globalAnchor: event.position),
+              );
             }
           }
         },
@@ -1486,8 +1537,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          onLongPressStart: (LongPressStartDetails details) =>
-              unawaited(_showMessageMenu(context)),
+          onLongPressStart: (LongPressStartDetails details) => unawaited(
+            _showMessageMenu(context, globalAnchor: details.globalPosition),
+          ),
           onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
@@ -1581,22 +1633,43 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
 class _BubbleMenuRoute extends RawDialogRoute<String> {
   _BubbleMenuRoute({
     required bool reduced,
+    required ValueNotifier<bool> recall,
+    required Duration? recallRemaining,
+    required bool dismissWhenRecallExpires,
     required super.pageBuilder,
     required super.barrierColor,
     required super.barrierLabel,
     required super.barrierDismissible,
     required super.transitionBuilder,
-  }) : reverseTransitionDuration = reduced
+  }) : _recall = recall,
+       reverseTransitionDuration = reduced
            ? AppMotion.instant
            : AppMotion.popoverExit,
        super(
          transitionDuration: reduced
              ? AppMotion.instant
              : AppMotion.popoverEnter,
-       );
+       ) {
+    if (recall.value && recallRemaining != null) {
+      _recallTimer = Timer(recallRemaining, () {
+        recall.value = false;
+        if (dismissWhenRecallExpires && isCurrent) navigator?.pop();
+      });
+    }
+  }
+
+  final ValueNotifier<bool> _recall;
+  Timer? _recallTimer;
 
   @override
   final Duration reverseTransitionDuration;
+
+  @override
+  void dispose() {
+    _recallTimer?.cancel();
+    _recall.dispose();
+    super.dispose();
+  }
 }
 
 /// Time or local send feedback in one fixed-height slot.
