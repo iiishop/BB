@@ -7,6 +7,7 @@ import '../../models/space_models.dart';
 import 'space_controller.dart';
 import 'space_detail_controller.dart';
 import 'space_format.dart';
+import 'space_gateway.dart';
 import 'space_widgets.dart';
 
 /// Interaction notifications. Opening the list never acknowledges anything;
@@ -101,6 +102,7 @@ class SpaceNotificationsView extends StatelessWidget {
                     final SpaceNotification item = items[index];
                     return _NotificationTile(
                       notification: item,
+                      gateway: space.gateway,
                       onTap: () => space.openNotification(item),
                     );
                   },
@@ -129,14 +131,20 @@ class SpaceNotificationsView extends StatelessWidget {
 }
 
 class _NotificationTile extends StatelessWidget {
-  const _NotificationTile({required this.notification, required this.onTap});
+  const _NotificationTile({
+    required this.notification,
+    required this.onTap,
+    required this.gateway,
+  });
 
   final SpaceNotification notification;
+  final SpaceGateway gateway;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
+    final (:actors, :suffix) = notificationHeading(notification);
     final bool unavailable = notification.deleted || !notification.accessible;
     final IconData icon = switch (notification.kind) {
       'like' => Icons.favorite_rounded,
@@ -181,8 +189,20 @@ class _NotificationTile extends StatelessWidget {
             ),
         ],
       ),
-      title: Text(
-        notificationTitle(notification),
+      title: Text.rich(
+        TextSpan(
+          children: [
+            for (int index = 0; index < actors.length; index++) ...[
+              if (index != 0) const TextSpan(text: '、'),
+              SpaceAuthorName.span(
+                actors[index],
+                gateway: gateway,
+                widthFraction: actors.length == 1 ? 0.65 : 0.44,
+              ),
+            ],
+            TextSpan(text: suffix),
+          ],
+        ),
         style: text.bodyMedium?.copyWith(
           fontWeight: notification.unread ? FontWeight.w700 : FontWeight.w500,
         ),

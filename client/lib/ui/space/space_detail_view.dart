@@ -14,6 +14,7 @@ import 'space_detail_controller.dart';
 import 'space_follow_button.dart';
 import 'space_follow_store.dart';
 import 'space_format.dart';
+import 'space_gateway.dart';
 import 'space_image_viewer.dart';
 import 'space_layout.dart';
 import 'space_local_store.dart';
@@ -243,31 +244,31 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     _remember();
   }
 
-  String _replyName(String id) {
+  SpaceAuthor? _replyAuthor(String id) {
     for (final SpaceComment comment in _detail.roots) {
       if (comment.commentId == id) {
-        return comment.author.username;
+        return comment.author;
       }
     }
     for (final List<SpaceComment> items in _detail.replies.values) {
       for (final SpaceComment comment in items) {
         if (comment.commentId == id) {
-          return comment.author.username;
+          return comment.author;
         }
       }
     }
     final SpaceCommentContext? context = _detail.context;
     if (context != null) {
       if (context.target.commentId == id) {
-        return context.target.author.username;
+        return context.target.author;
       }
       for (final SpaceComment comment in context.nearby) {
         if (comment.commentId == id) {
-          return comment.author.username;
+          return comment.author;
         }
       }
     }
-    return '评论';
+    return null;
   }
 
   Future<void> _deletePost() async {
@@ -339,7 +340,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (BuildContext context) => _withAvatars(
-        SpaceVisitorsSheet(load: _detail.loadVisitors, postId: post.postId),
+        SpaceVisitorsSheet(
+          load: _detail.loadVisitors,
+          postId: post.postId,
+          gateway: widget.images.gateway,
+        ),
       ),
     );
   }
@@ -349,8 +354,12 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (BuildContext context) =>
-          _withAvatars(SpaceLikesSheet(load: _detail.loadLikes)),
+      builder: (BuildContext context) => _withAvatars(
+        SpaceLikesSheet(
+          load: _detail.loadLikes,
+          gateway: widget.images.gateway,
+        ),
+      ),
     );
   }
 
@@ -581,7 +590,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(post.author.username, style: text.titleMedium),
+                  SpaceAuthorName(
+                    author: post.author,
+                    gateway: widget.images.gateway,
+                    style: text.titleMedium,
+                  ),
                   Text(spaceExactTime(post.createdAt), style: text.labelMedium),
                 ],
               ),
@@ -620,6 +633,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
           SpaceReferenceCard(
             reference: post.reference!,
             onOpen: () => widget.onOpenReference(post.reference!.postId),
+            gateway: widget.images.gateway,
           ),
         ],
         const SizedBox(height: AppSpacing.md),
@@ -728,6 +742,8 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   }
 
   Widget _composer(TextTheme text, {required Color background}) {
+    final replyAuthor = _replyToId == null ? null : _replyAuthor(_replyToId!);
+    final gateway = widget.images.gateway;
     return Container(
       key: SpaceDetailView.composerKey,
       padding: EdgeInsets.fromLTRB(
@@ -753,7 +769,23 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                   padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                   child: InputChip(
                     key: SpaceDetailView.replyChipKey,
-                    label: Text('回复 ${_replyName(_replyToId!)}'),
+                    label: replyAuthor != null && gateway is SpaceServiceGateway
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('回复 '),
+                              Flexible(
+                                child: SpaceAuthorName(
+                                  author: replyAuthor,
+                                  gateway: gateway,
+                                  style: null,
+                                  maxLines: 1,
+                                  inline: true,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text('回复 ${replyAuthor?.username ?? '评论'}'),
                     onDeleted: () {
                       setState(() => _replyToId = null);
                       _remember();
@@ -786,7 +818,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                         ),
                         hintText: _replyToId == null
                             ? '写下评论'
-                            : '回复 ${_replyName(_replyToId!)}',
+                            : '回复 ${replyAuthor?.username ?? '评论'}',
                         isDense: true,
                       ),
                     ),
@@ -905,6 +937,17 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   Widget _commentTile(SpaceComment comment, {required bool isRoot}) {
     final TextTheme text = Theme.of(context).textTheme;
     final bool focus = _detail.highlightedCommentId == comment.commentId;
+    final gateway = widget.images.gateway;
+    final authorStyle = text.bodySmall?.copyWith(
+      color: AppColors.accentDeep,
+      fontWeight: FontWeight.w700,
+    );
+    final target = isRoot
+        ? null
+        : comment.replyToAuthor ??
+              (comment.replyToId == null
+                  ? null
+                  : _replyAuthor(comment.replyToId!));
     final Widget tile = Padding(
       key: focus ? _focusKey : Key('space-comment-${comment.commentId}'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
@@ -919,12 +962,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                 child: Text.rich(
                   TextSpan(
                     children: <InlineSpan>[
-                      TextSpan(
-                        text: comment.author.username,
-                        style: text.bodySmall?.copyWith(
-                          color: AppColors.accentDeep,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      SpaceAuthorName.span(
+                        comment.author,
+                        gateway: gateway,
+                        style: authorStyle,
+                        widthFraction: target == null ? 1 : 0.34,
                       ),
                       if (comment.author.account ==
                           _detail.post?.author.account)
@@ -951,13 +993,17 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                             ),
                           ),
                         ),
-                      if (!isRoot && comment.replyToAuthor != null)
-                        TextSpan(
-                          text: ' 回复 ${comment.replyToAuthor!.username}',
+                      if (target != null) ...[
+                        const TextSpan(text: ' 回复 '),
+                        SpaceAuthorName.span(
+                          target,
+                          gateway: gateway,
                           style: text.bodySmall?.copyWith(
                             color: AppColors.inkMuted,
                           ),
+                          widthFraction: 0.34,
                         ),
+                      ],
                     ],
                   ),
                 ),

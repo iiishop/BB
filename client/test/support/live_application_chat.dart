@@ -25,8 +25,9 @@ class LiveApplicationChat {
   static Future<LiveApplicationChat> connect(
     String url,
     String account,
-    String password,
-  ) async {
+    String password, {
+    DateTime Function()? clock,
+  }) async {
     final Directory root = await Directory.systemTemp.createTemp(
       'bb-app-chat-',
     );
@@ -49,6 +50,7 @@ class LiveApplicationChat {
         session: session,
         ledger: ChatLedger.atPath('${root.path}/ledger.json'),
         cacheRoot: root,
+        clock: clock,
       );
       final GroupService groups = GroupService(
         api: GroupApiClient(baseUri: base, application: true),

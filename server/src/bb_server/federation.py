@@ -305,6 +305,14 @@ class Federation:
                    WHERE target_instance=? AND generation=? AND state IN ('pending','sending','uncertain')""",
                 (instance_id, revoked),
             )
+            db.execute(
+                "DELETE FROM chat_app_uploads WHERE group_instance=? AND generation=?",
+                (instance_id, revoked),
+            )
+            db.execute(
+                "DELETE FROM chat_app_peer_uploads WHERE user_instance=? AND generation=? AND message_id IS NULL",
+                (instance_id, revoked),
+            )
             if current:
                 db.execute(
                     """DELETE FROM federation_direct_messages WHERE confirmed=0 AND generation=? AND session_id IN (

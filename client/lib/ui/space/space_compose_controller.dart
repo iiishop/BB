@@ -128,6 +128,14 @@ class SpaceComposeController extends ChangeNotifier {
   bool get busy =>
       phase == DraftSavePhase.creating || phase == DraftSavePhase.saving;
   bool get hasReference => referenceId != null;
+  bool get federatedReference {
+    final target = gateway;
+    final id = referenceId;
+    return target is SpaceServiceGateway &&
+        id != null &&
+        target.isFederatedPost(id);
+  }
+
   bool get _hasEditableBaseline =>
       phase != DraftSavePhase.conflict &&
       _version != null &&
@@ -142,7 +150,7 @@ class SpaceComposeController extends ChangeNotifier {
   /// a conflict (another writer owns the draft) and a failed image upload.
   bool get canPublish =>
       !_publishing &&
-      _version != null &&
+      (_version != null || federatedReference) &&
       !_reconciling &&
       !referenceRevoked &&
       phase != DraftSavePhase.conflict &&
@@ -153,7 +161,10 @@ class SpaceComposeController extends ChangeNotifier {
           hasReference);
 
   bool get canDiscard =>
-      _id != null && _version != null && !busy && !_reconciling && !_publishing;
+      (federatedReference || (_id != null && _version != null)) &&
+      !busy &&
+      !_reconciling &&
+      !_publishing;
 
   /// True while a publish request is running, so the page can label the button.
   bool get publishing => _publishing;
@@ -213,6 +224,10 @@ class SpaceComposeController extends ChangeNotifier {
     }
     _notify();
     try {
+      if (federatedReference) {
+        phase = DraftSavePhase.dirty;
+        return;
+      }
       SpaceDraft draft;
       int? creationVersion;
       if (draftId != null) {
@@ -812,6 +827,24 @@ class SpaceComposeController extends ChangeNotifier {
     publishError = null;
     _notify();
     try {
+      if (federatedReference) {
+        final intent = jsonEncode([
+          referenceId,
+          snapshotText,
+          snapshotVisibility,
+        ]);
+        final operation = store.draftCreation(intent, () => _opId);
+        publishedPostId = await (gateway as SpaceServiceGateway)
+            .publishFederatedRepost(
+              original: referenceId!,
+              text: snapshotText,
+              visibility: snapshotVisibility,
+              operationId: operation,
+            );
+        store.finishDraftCreation(intent);
+        store.deleteDraft(_localKey!);
+        return true;
+      }
       if (_id == null || _disposed || _discarded) {
         return false;
       }
@@ -888,6 +921,11 @@ class SpaceComposeController extends ChangeNotifier {
   }
 
   Future<bool> discard() async {
+    if (federatedReference && canDiscard && !_disposed) {
+      _discarded = true;
+      store.deleteDraft(_localKey!);
+      return true;
+    }
     final String? id = _id;
     final int? version = _version;
     if (!canDiscard || id == null || version == null || _disposed) {
@@ -921,6 +959,7 @@ class SpaceComposeController extends ChangeNotifier {
   }
 
   String get statusLabel {
+    if (federatedReference) return '草稿保存在本机';
     switch (phase) {
       case DraftSavePhase.creating:
         return draftId == null ? '正在创建草稿…' : '正在核对草稿…';

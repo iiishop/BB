@@ -2724,7 +2724,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_UserPage"
+                  "$ref": "#/components/schemas/Reply_Union_UserPage_AppUserPage_DirectoryResolution"
                 }
               }
             }
@@ -3292,7 +3292,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_Union_Message_GroupMessage_SystemMessage"
+                  "$ref": "#/components/schemas/Reply_Union_Message_GroupMessage_SystemMessage_AppDirectMessage_AppGroupMessage_AppSystemMessage"
                 }
               }
             }
@@ -3434,7 +3434,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_Union_Message_GroupMessage_SystemMessage"
+                  "$ref": "#/components/schemas/Reply_Union_Message_GroupMessage_SystemMessage_AppDirectMessage_AppGroupMessage_AppSystemMessage"
                 }
               }
             }
@@ -3860,7 +3860,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_AckResult"
+                  "$ref": "#/components/schemas/Reply_Union_AckResult_ScopedConsumption"
                 }
               }
             }
@@ -4002,7 +4002,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_Consumption"
+                  "$ref": "#/components/schemas/Reply_Union_ScopedConsumption_Consumption"
                 }
               }
             }
@@ -6700,7 +6700,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_GroupProfile"
+                  "$ref": "#/components/schemas/Reply_Union_GroupProfile_DirectoryResolution"
                 }
               }
             }
@@ -7126,7 +7126,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Reply_GroupMemberPage"
+                  "$ref": "#/components/schemas/Reply_Union_GroupMemberPage_AppGroupMemberPage"
                 }
               }
             }
@@ -8438,6 +8438,25 @@
             "minItems": 1,
             "title": "Supported Versions",
             "type": "array"
+          },
+          "want_features": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Want Features"
           }
         },
         "required": [
@@ -8463,6 +8482,25 @@
             "const": "X-BB-Consumer-Key",
             "title": "Owner Header",
             "type": "string"
+          },
+          "features": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Features"
           }
         },
         "required": [
@@ -8670,6 +8708,29 @@
         "title": "BindConsumer",
         "type": "object"
       },
+      "UserRef": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "user_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "user_id"
+        ],
+        "title": "UserRef",
+        "type": "object"
+      },
       "ProfileView": {
         "additionalProperties": false,
         "properties": {
@@ -8688,6 +8749,17 @@
             ],
             "default": null,
             "title": "Account"
+          },
+          "user_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9219,6 +9291,19 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           }
         },
         "required": [
@@ -9319,6 +9404,17 @@
             ],
             "title": "Error Code",
             "type": "string"
+          },
+          "group_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9353,6 +9449,17 @@
             ],
             "title": "Error Code",
             "type": "string"
+          },
+          "peer_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9413,6 +9520,17 @@
           },
           "last_message": {
             "$ref": "#/components/schemas/MessagePreview"
+          },
+          "group_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9424,6 +9542,29 @@
           "last_message"
         ],
         "title": "GroupNotificationSummary",
+        "type": "object"
+      },
+      "GroupRef": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "group_id": {
+            "pattern": "^group:[a-f0-9]{32}$",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "group_id"
+        ],
+        "title": "GroupRef",
         "type": "object"
       },
       "LocalConversationRef": {
@@ -9597,6 +9738,17 @@
           },
           "last_message": {
             "$ref": "#/components/schemas/MessagePreview"
+          },
+          "peer_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9674,6 +9826,19 @@
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           }
         },
         "required": [
@@ -9729,7 +9894,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -9740,7 +9905,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -9770,7 +9935,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -9899,116 +10064,6 @@
         "title": "AppDirectMessage",
         "type": "object"
       },
-      "ConsumerGroupConversation": {
-        "additionalProperties": false,
-        "properties": {
-          "latest_position": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Latest Position",
-            "type": "integer"
-          },
-          "incoming_unread": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Incoming Unread",
-            "type": "integer"
-          },
-          "latest_unread": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MessagePreview"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "consumed_through": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Consumed Through",
-            "type": "integer"
-          },
-          "unconsumed_positions": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Unconsumed Positions",
-            "type": "integer"
-          },
-          "history_through": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "History Through",
-            "type": "integer"
-          },
-          "membership_revision": {
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "title": "Membership Revision",
-            "type": "integer"
-          },
-          "conversation": {
-            "$ref": "#/components/schemas/GroupConversationRef"
-          },
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "last_message": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Message"
-              },
-              {
-                "$ref": "#/components/schemas/GroupMessage"
-              },
-              {
-                "$ref": "#/components/schemas/SystemMessage"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Message"
-          },
-          "last_activity_at": {
-            "title": "Last Activity At",
-            "type": "string"
-          },
-          "group_number": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Group Number",
-            "type": "string"
-          },
-          "avatar_url": {
-            "title": "Avatar Url",
-            "type": "string"
-          },
-          "avatar_version": {
-            "title": "Avatar Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "latest_position",
-          "incoming_unread",
-          "latest_unread",
-          "consumed_through",
-          "unconsumed_positions",
-          "history_through",
-          "membership_revision",
-          "conversation",
-          "display_name",
-          "last_message",
-          "last_activity_at",
-          "group_number",
-          "avatar_url",
-          "avatar_version"
-        ],
-        "title": "ConsumerGroupConversation",
-        "type": "object"
-      },
       "ConversationDiscoveryPage": {
         "additionalProperties": false,
         "properties": {
@@ -10019,7 +10074,7 @@
                   "$ref": "#/components/schemas/DirectConversationDiscovery"
                 },
                 {
-                  "$ref": "#/components/schemas/ConsumerGroupConversation"
+                  "$ref": "#/components/schemas/GroupConversationDiscovery"
                 }
               ]
             },
@@ -10137,6 +10192,17 @@
             ],
             "default": null,
             "title": "Peer User Id"
+          },
+          "peer_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -10173,6 +10239,127 @@
           "announcement_id"
         ],
         "title": "GroupAnnouncementPublished",
+        "type": "object"
+      },
+      "GroupConversationDiscovery": {
+        "additionalProperties": false,
+        "properties": {
+          "latest_position": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Latest Position",
+            "type": "integer"
+          },
+          "incoming_unread": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Incoming Unread",
+            "type": "integer"
+          },
+          "latest_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consumed_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Consumed Through",
+            "type": "integer"
+          },
+          "unconsumed_positions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Unconsumed Positions",
+            "type": "integer"
+          },
+          "history_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "History Through",
+            "type": "integer"
+          },
+          "membership_revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Membership Revision",
+            "type": "integer"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_activity_at": {
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "group_number": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Group Number",
+            "type": "string"
+          },
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          },
+          "avatar_version": {
+            "title": "Avatar Version",
+            "type": "string"
+          },
+          "group_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "latest_position",
+          "incoming_unread",
+          "latest_unread",
+          "consumed_through",
+          "unconsumed_positions",
+          "history_through",
+          "membership_revision",
+          "conversation",
+          "display_name",
+          "last_message",
+          "last_activity_at",
+          "group_number",
+          "avatar_url",
+          "avatar_version"
+        ],
+        "title": "GroupConversationDiscovery",
         "type": "object"
       },
       "GroupMessage": {
@@ -10222,7 +10409,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -10233,7 +10420,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -10386,40 +10573,6 @@
         "title": "GroupRenamed",
         "type": "object"
       },
-      "Image": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "image",
-            "title": "Type",
-            "type": "string"
-          },
-          "media_id": {
-            "title": "Media Id",
-            "type": "string"
-          },
-          "markdown_source": {
-            "anyOf": [
-              {
-                "maxLength": 20000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Markdown Source"
-          }
-        },
-        "required": [
-          "type",
-          "media_id"
-        ],
-        "title": "Image",
-        "type": "object"
-      },
       "Media": {
         "additionalProperties": false,
         "properties": {
@@ -10461,6 +10614,32 @@
             ],
             "default": null,
             "title": "Cover Media Id"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
           }
         },
         "required": [
@@ -10546,7 +10725,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -10557,7 +10736,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -10723,6 +10902,91 @@
           "recalled_at"
         ],
         "title": "RecallInfo",
+        "type": "object"
+      },
+      "RenderedImage": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "image",
+            "title": "Type",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markdown Source"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Filename"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Byte Size"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          }
+        },
+        "required": [
+          "type",
+          "media_id"
+        ],
+        "title": "RenderedImage",
         "type": "object"
       },
       "RenderedMention": {
@@ -10979,7 +11243,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -10990,7 +11254,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -11020,7 +11284,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -11572,12 +11836,353 @@
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Number"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           }
         },
         "required": [
           "expected_identity"
         ],
         "title": "Users",
+        "type": "object"
+      },
+      "AppContact": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "User Id",
+            "type": "string"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          },
+          "avatar_version": {
+            "title": "Avatar Version",
+            "type": "string"
+          },
+          "presence": {
+            "enum": [
+              "online",
+              "offline"
+            ],
+            "title": "Presence",
+            "type": "string"
+          },
+          "last_contact_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Contact At"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppConversationRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "user_id",
+          "account",
+          "username",
+          "avatar_url",
+          "avatar_version",
+          "presence",
+          "last_contact_at",
+          "last_message",
+          "conversation"
+        ],
+        "title": "AppContact",
+        "type": "object"
+      },
+      "AppContactPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sender_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account",
+            "type": "string"
+          },
+          "sender_username": {
+            "title": "Sender Username",
+            "type": "string"
+          },
+          "preview_body": {
+            "title": "Preview Body",
+            "type": "string"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          }
+        },
+        "required": [
+          "id",
+          "sender_account",
+          "sender_username",
+          "preview_body"
+        ],
+        "title": "AppContactPreview",
+        "type": "object"
+      },
+      "AppConversationRef": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "direct",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "AppConversationRef",
+        "type": "object"
+      },
+      "AppUserPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppContact"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AppUserPage",
+        "type": "object"
+      },
+      "DirectoryCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              }
+            ],
+            "title": "Ref"
+          },
+          "number": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Number",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppConversationRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "source_label": {
+            "title": "Source Label",
+            "type": "string"
+          },
+          "short_instance_id": {
+            "title": "Short Instance Id",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ref",
+          "number",
+          "name",
+          "conversation",
+          "origin",
+          "source_label",
+          "short_instance_id",
+          "stale"
+        ],
+        "title": "DirectoryCandidate",
+        "type": "object"
+      },
+      "DirectoryResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "multiple": {
+            "title": "Multiple",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/Origin"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidates",
+          "multiple",
+          "incomplete",
+          "unavailable"
+        ],
+        "title": "DirectoryResolution",
+        "type": "object"
+      },
+      "Origin": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          }
+        },
+        "required": [
+          "instance_id",
+          "domain"
+        ],
+        "title": "Origin",
         "type": "object"
       },
       "Preview": {
@@ -11701,21 +12306,32 @@
         "title": "UserPage",
         "type": "object"
       },
-      "Reply_UserPage": {
+      "Reply_Union_UserPage_AppUserPage_DirectoryResolution": {
         "additionalProperties": false,
         "properties": {
           "identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           },
           "result": {
-            "$ref": "#/components/schemas/UserPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserPage"
+              },
+              {
+                "$ref": "#/components/schemas/AppUserPage"
+              },
+              {
+                "$ref": "#/components/schemas/DirectoryResolution"
+              }
+            ],
+            "title": "Result"
           }
         },
         "required": [
           "identity",
           "result"
         ],
-        "title": "Reply[UserPage]",
+        "title": "Reply[Union[UserPage, AppUserPage, DirectoryResolution]]",
         "type": "object"
       },
       "ListUnreadReplies": {
@@ -11805,7 +12421,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -11816,7 +12432,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -12426,6 +13042,21 @@
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -12434,6 +13065,43 @@
           "expected_identity"
         ],
         "title": "Send",
+        "type": "object"
+      },
+      "Reply_Union_Message_GroupMessage_SystemMessage_AppDirectMessage_AppGroupMessage_AppSystemMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              },
+              {
+                "$ref": "#/components/schemas/GroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/SystemMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[Union[Message, GroupMessage, SystemMessage, AppDirectMessage, AppGroupMessage, AppSystemMessage]]",
         "type": "object"
       },
       "Attachment": {
@@ -12484,6 +13152,21 @@
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -12558,6 +13241,21 @@
               }
             ],
             "default": null
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           },
           "unread_only": {
             "default": false,
@@ -12644,6 +13342,21 @@
               }
             ],
             "default": null
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           },
           "seen_position": {
             "maximum": 9007199254740991,
@@ -12754,6 +13467,21 @@
             ],
             "default": null
           },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
+          },
           "through_position": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -12782,21 +13510,100 @@
         "title": "AckResult",
         "type": "object"
       },
-      "Reply_AckResult": {
+      "ConsumptionKey": {
+        "additionalProperties": false,
+        "properties": {
+          "home_instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Home Instance Id",
+            "type": "string"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/LocalConversationRef"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "membership_revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Revision"
+          }
+        },
+        "required": [
+          "home_instance_id",
+          "identity",
+          "conversation",
+          "target_ref",
+          "membership_revision"
+        ],
+        "title": "ConsumptionKey",
+        "type": "object"
+      },
+      "ScopedConsumption": {
+        "additionalProperties": false,
+        "properties": {
+          "consumed_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Consumed Through",
+            "type": "integer"
+          },
+          "consumption_key": {
+            "$ref": "#/components/schemas/ConsumptionKey"
+          }
+        },
+        "required": [
+          "consumed_through",
+          "consumption_key"
+        ],
+        "title": "ScopedConsumption",
+        "type": "object"
+      },
+      "Reply_Union_AckResult_ScopedConsumption": {
         "additionalProperties": false,
         "properties": {
           "identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           },
           "result": {
-            "$ref": "#/components/schemas/AckResult"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AckResult"
+              },
+              {
+                "$ref": "#/components/schemas/ScopedConsumption"
+              }
+            ],
+            "title": "Result"
           }
         },
         "required": [
           "identity",
           "result"
         ],
-        "title": "Reply[AckResult]",
+        "title": "Reply[Union[AckResult, ScopedConsumption]]",
         "type": "object"
       },
       "Peer": {
@@ -12828,6 +13635,21 @@
               }
             ],
             "default": null
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -12852,21 +13674,29 @@
         "title": "Consumption",
         "type": "object"
       },
-      "Reply_Consumption": {
+      "Reply_Union_ScopedConsumption_Consumption": {
         "additionalProperties": false,
         "properties": {
           "identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           },
           "result": {
-            "$ref": "#/components/schemas/Consumption"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopedConsumption"
+              },
+              {
+                "$ref": "#/components/schemas/Consumption"
+              }
+            ],
+            "title": "Result"
           }
         },
         "required": [
           "identity",
           "result"
         ],
-        "title": "Reply[Consumption]",
+        "title": "Reply[Union[ScopedConsumption, Consumption]]",
         "type": "object"
       },
       "Confirm": {
@@ -12943,6 +13773,39 @@
         "title": "Reply[ConfirmedPresentation]",
         "type": "object"
       },
+      "MediaRef": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "media_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Media Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "conversation",
+          "message_id",
+          "media_id"
+        ],
+        "title": "MediaRef",
+        "type": "object"
+      },
       "DownloadStart": {
         "additionalProperties": false,
         "properties": {
@@ -12971,6 +13834,17 @@
             ],
             "default": null,
             "title": "Directory"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -13037,6 +13911,17 @@
             ],
             "default": null,
             "title": "Error Code"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -13144,6 +14029,15 @@
                 "$ref": "#/components/schemas/SystemMessage"
               },
               {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -13173,6 +14067,21 @@
             ],
             "default": null,
             "title": "Error Code"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -13234,6 +14143,21 @@
             "default": false,
             "title": "Discover",
             "type": "boolean"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -13270,6 +14194,21 @@
           "discover": {
             "title": "Discover",
             "type": "boolean"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Ref"
           }
         },
         "required": [
@@ -13316,6 +14255,19 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           }
         },
         "required": [
@@ -13598,6 +14550,9 @@
                 "$ref": "#/components/schemas/GroupMessageEvent"
               },
               {
+                "$ref": "#/components/schemas/FederatedMessageEvent"
+              },
+              {
                 "$ref": "#/components/schemas/AccessChangedEvent"
               },
               {
@@ -13617,6 +14572,9 @@
               },
               {
                 "$ref": "#/components/schemas/DownloadFailed"
+              },
+              {
+                "$ref": "#/components/schemas/ResourceChangedEvent"
               }
             ],
             "title": "Event"
@@ -13656,6 +14614,82 @@
           "has_more"
         ],
         "title": "EventPage",
+        "type": "object"
+      },
+      "FederatedMessageEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "const": "federation.message_available",
+            "title": "Type",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/LocalConversationRef"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "position": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Position",
+            "type": "integer"
+          },
+          "membership_revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Revision"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "conversation",
+          "target_ref",
+          "message_id",
+          "position",
+          "membership_revision"
+        ],
+        "title": "FederatedMessageEvent",
         "type": "object"
       },
       "GroupMessageEvent": {
@@ -13860,6 +14894,91 @@
         "title": "MessageRecalledEvent",
         "type": "object"
       },
+      "ResourceChangedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          },
+          "event_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "origin_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "type": {
+            "enum": [
+              "profile.changed",
+              "profile.access_revoked",
+              "space.changed",
+              "space.access_revoked",
+              "space.follow_changed",
+              "media.revoked"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "$ref": "#/components/schemas/MediaRef"
+              },
+              {
+                "$ref": "#/components/schemas/SpacePostRef"
+              }
+            ],
+            "title": "Resource"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "event_id",
+          "origin_identity",
+          "type",
+          "resource",
+          "revision"
+        ],
+        "title": "ResourceChangedEvent",
+        "type": "object"
+      },
+      "SpacePostRef": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "post_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Post Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "post_id"
+        ],
+        "title": "SpacePostRef",
+        "type": "object"
+      },
       "Reply_EventPage": {
         "additionalProperties": false,
         "properties": {
@@ -13896,6 +15015,19 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           },
           "timeout": {
             "default": 60,
@@ -14171,7 +15303,7 @@
             "items": {
               "discriminator": {
                 "mapping": {
-                  "image": "#/components/schemas/Image",
+                  "image": "#/components/schemas/RenderedImage",
                   "mention": "#/components/schemas/RenderedMention",
                   "text": "#/components/schemas/RenderedText"
                 },
@@ -14182,7 +15314,7 @@
                   "$ref": "#/components/schemas/RenderedText"
                 },
                 {
-                  "$ref": "#/components/schemas/Image"
+                  "$ref": "#/components/schemas/RenderedImage"
                 },
                 {
                   "$ref": "#/components/schemas/RenderedMention"
@@ -15198,6 +16330,19 @@
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           }
         },
         "required": [
@@ -15205,6 +16350,31 @@
           "expected_identity"
         ],
         "title": "FindGroup",
+        "type": "object"
+      },
+      "Reply_Union_GroupProfile_DirectoryResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupProfile"
+              },
+              {
+                "$ref": "#/components/schemas/DirectoryResolution"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[Union[GroupProfile, DirectoryResolution]]",
         "type": "object"
       },
       "UpdateGroup": {
@@ -15408,17 +16578,156 @@
             "type": "integer"
           },
           "conversation": {
-            "$ref": "#/components/schemas/GroupConversationRef"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupConversationRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "group_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
           }
         },
         "required": [
-          "conversation",
           "expected_identity"
         ],
         "title": "ListMembers",
+        "type": "object"
+      },
+      "AppGroupMember": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "User Id",
+            "type": "string"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          },
+          "avatar_version": {
+            "title": "Avatar Version",
+            "type": "string"
+          },
+          "presence": {
+            "enum": [
+              "online",
+              "offline"
+            ],
+            "title": "Presence",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "user_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "user_id",
+          "account",
+          "username",
+          "avatar_url",
+          "avatar_version",
+          "presence",
+          "role"
+        ],
+        "title": "AppGroupMember",
+        "type": "object"
+      },
+      "AppGroupMemberPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppGroupMember"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupMemberCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AppGroupMemberPage",
         "type": "object"
       },
       "GroupMember": {
@@ -15469,6 +16778,29 @@
         "title": "GroupMember",
         "type": "object"
       },
+      "GroupMemberCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "online": {
+            "description": "Active members with an online session.",
+            "minimum": 0,
+            "title": "Online",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of active members in the group.",
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "online",
+          "total"
+        ],
+        "title": "GroupMemberCounts",
+        "type": "object"
+      },
       "GroupMemberPage": {
         "additionalProperties": false,
         "properties": {
@@ -15499,21 +16831,29 @@
         "title": "GroupMemberPage",
         "type": "object"
       },
-      "Reply_GroupMemberPage": {
+      "Reply_Union_GroupMemberPage_AppGroupMemberPage": {
         "additionalProperties": false,
         "properties": {
           "identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
           },
           "result": {
-            "$ref": "#/components/schemas/GroupMemberPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupMemberPage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMemberPage"
+              }
+            ],
+            "title": "Result"
           }
         },
         "required": [
           "identity",
           "result"
         ],
-        "title": "Reply[GroupMemberPage]",
+        "title": "Reply[Union[GroupMemberPage, AppGroupMemberPage]]",
         "type": "object"
       },
       "GroupInvite": {
@@ -15898,29 +17238,6 @@
         "title": "ExecuteNoticeAction",
         "type": "object"
       },
-      "UserRef": {
-        "additionalProperties": false,
-        "properties": {
-          "instance_id": {
-            "maxLength": 64,
-            "minLength": 64,
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Instance Id",
-            "type": "string"
-          },
-          "user_id": {
-            "pattern": "^[0-9a-f]{32}$",
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "instance_id",
-          "user_id"
-        ],
-        "title": "UserRef",
-        "type": "object"
-      },
       "ReadVoiceCall": {
         "additionalProperties": false,
         "properties": {
@@ -16062,37 +17379,6 @@
           "selected"
         ],
         "title": "CallStatus",
-        "type": "object"
-      },
-      "Origin": {
-        "additionalProperties": false,
-        "properties": {
-          "instance_id": {
-            "maxLength": 64,
-            "minLength": 64,
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Instance Id",
-            "type": "string"
-          },
-          "domain": {
-            "anyOf": [
-              {
-                "maxLength": 253,
-                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Domain"
-          }
-        },
-        "required": [
-          "instance_id",
-          "domain"
-        ],
-        "title": "Origin",
         "type": "object"
       },
       "Reply_CallStatus": {
@@ -16258,6 +17544,19 @@
             "title": "Limit",
             "type": "integer"
           },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
+          },
           "include_calls": {
             "const": true,
             "title": "Include Calls",
@@ -16373,6 +17672,9 @@
                 "$ref": "#/components/schemas/GroupMessageEvent"
               },
               {
+                "$ref": "#/components/schemas/FederatedMessageEvent"
+              },
+              {
                 "$ref": "#/components/schemas/AccessChangedEvent"
               },
               {
@@ -16392,6 +17694,9 @@
               },
               {
                 "$ref": "#/components/schemas/DownloadFailed"
+              },
+              {
+                "$ref": "#/components/schemas/ResourceChangedEvent"
               },
               {
                 "$ref": "#/components/schemas/VoiceCallEvent"
@@ -16473,6 +17778,19 @@
             "minimum": 1,
             "title": "Limit",
             "type": "integer"
+          },
+          "federation": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Federation"
           },
           "timeout": {
             "default": 60,
@@ -16579,6 +17897,77 @@
         ],
         "title": "Reply[VoiceEventWait]",
         "type": "object"
+      },
+      "AppReplyQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recalled"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          }
+        },
+        "required": [
+          "message_id",
+          "sender_account",
+          "sender_username",
+          "preview"
+        ],
+        "title": "AppReplyQuote",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -16642,6 +18031,10 @@
     "upstream_timeout": {
       "status": 504,
       "recovery": "Outcome may be uncertain; query original operation ID."
+    },
+    "sender_server_offline": {
+      "status": 503,
+      "recovery": "If no authorized copy exists, retry when the sender's server is reachable."
     },
     "payload_too_large": {
       "status": 413,

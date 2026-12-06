@@ -174,9 +174,16 @@ class ProfileService implements ProfileGateway {
   Future<Profile> loadDirectoryProfile(ChatUser user) async {
     final AuthIdentity? identity = auth.session.identity;
     if (identity == null) throw unauthenticated;
+    return loadProjectedProfile(user.userId!, identity);
+  }
+
+  Future<Profile> loadProjectedProfile(
+    String userId,
+    AuthIdentity identity,
+  ) async {
     final Profile profile = await api.fetchDirectoryProfile(
       token: identity.token,
-      userId: user.userId!,
+      userId: userId,
     );
     _ensureCurrent(identity);
     return profile;
@@ -270,6 +277,30 @@ class ProfileService implements ProfileGateway {
     );
   }
 
+  Future<AvatarImage> loadProjectedAvatar(
+    String userId,
+    String account,
+    AuthIdentity identity,
+  ) async {
+    final image = await _avatarReads.load(
+      key: 'directory-${base64Url.encode(utf8.encode(userId))}',
+      thumb: false,
+      identity: identity,
+      fetch: _avatarFetch(
+        identity,
+        account,
+        false,
+        avatarUrl: '/chat/app/users/${Uri.encodeComponent(userId)}/avatar',
+      ),
+    );
+    _ensureCurrent(identity);
+    return AvatarImage(
+      account: account,
+      bytes: image.bytes,
+      version: image.version,
+    );
+  }
+
   @override
   Future<CoverImage> loadCover({String? account, AuthIdentity? captured}) =>
       _loadCover(account: account, captured: captured);
@@ -278,12 +309,14 @@ class ProfileService implements ProfileGateway {
   Future<CoverImage> loadDirectoryCover(ChatUser user) {
     final AuthIdentity? identity = auth.session.identity;
     if (identity == null) throw unauthenticated;
-    return _loadCover(
-      account: user.account,
-      captured: identity,
-      userId: user.userId!,
-    );
+    return loadProjectedCover(user.userId!, user.account, identity);
   }
+
+  Future<CoverImage> loadProjectedCover(
+    String userId,
+    String account,
+    AuthIdentity identity,
+  ) => _loadCover(account: account, captured: identity, userId: userId);
 
   Future<CoverImage> _loadCover({
     String? account,

@@ -263,6 +263,7 @@ class _UserDirectoryPickerState extends State<UserDirectoryPicker> {
           key: ValueKey<String>(id),
           user: user,
           profile: widget.profile,
+          chat: widget.chat,
           onOpenChat: widget.findUser
               ? () => Navigator.of(context).pop(user)
               : null,

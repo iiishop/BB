@@ -112,21 +112,53 @@ def draft(db, row):
     }
 
 
-def comment(db, row, account):
+def interaction_account(db, row, instance):
+    if row["account"] is not None:
+        return row["account"]
+    if row["instance_id"] == instance:
+        user = db.execute(
+            "SELECT account FROM users WHERE federation_id=?", (row["user_id"],)
+        ).fetchone()
+        return user["account"] if user else None
+    return None
+
+
+def remote_author(username, instance_id, user_id):
+    # Keep the legacy display fields while exposing the stored identity.
+    result = {
+        "account": "10000000",
+        "username": username or "跨服用户",
+        "avatar_url": "",
+    }
+    if instance_id is not None and user_id is not None:
+        result["user_ref"] = {"instance_id": instance_id, "user_id": user_id}
+    return result
+
+
+def interaction_author(db, row, instance):
+    account = interaction_account(db, row, instance)
+    if account is not None:
+        return author(db, account)
+    return remote_author(row["username"], row["instance_id"], row["user_id"])
+
+
+def comment(db, row, account, instance):
     parent = db.execute(
-        "SELECT author FROM space_comments WHERE id=?", (row["reply_to_id"],)
+        "SELECT * FROM space_comment_rows WHERE post_id=? AND id=?",
+        (row["post_id"], row["reply_to_id"]),
     ).fetchone()
     return {
         "comment_id": row["id"],
         "post_id": row["post_id"],
         "root_id": row["root_id"],
         "reply_to_id": row["reply_to_id"],
-        "reply_to_author": author(db, parent[0]) if parent else None,
-        "author": author(db, row["author"]),
+        "reply_to_author": interaction_author(db, parent, instance) if parent else None,
+        "author": interaction_author(db, row, instance),
         "created_at": row["created_at"],
         "text": None if row["deleted"] else row["text"],
         "deleted": bool(row["deleted"]),
-        "can_delete": row["author"] == account and not row["deleted"],
+        "can_delete": interaction_account(db, row, instance) == account
+        and not row["deleted"],
     }
 
 
@@ -168,30 +200,30 @@ def views(db, post_id):
     ).fetchone()[0]
 
 
-def post(db, row, account):
+def post(db, row, account, instance):
     pid = row["id"]
     roots = db.execute(
-        "SELECT * FROM space_comments WHERE post_id=? AND reply_to_id IS NULL ORDER BY created_at,id LIMIT 5",
+        "SELECT * FROM space_comment_rows WHERE post_id=? AND reply_to_id IS NULL ORDER BY created_at,id LIMIT 5",
         (pid,),
     ).fetchall()
     branches = []
     for root in roots:
         replies = db.execute(
-            "SELECT * FROM space_comments WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL ORDER BY created_at,id LIMIT 3",
+            "SELECT * FROM space_comment_rows WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL ORDER BY created_at,id LIMIT 3",
             (pid, root["id"]),
         ).fetchall()
         total = db.execute(
-            "SELECT count(*) FROM space_comments WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL",
+            "SELECT count(*) FROM space_comment_rows WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL",
             (pid, root["id"]),
         ).fetchone()[0]
         branches.append(
             {
-                "root": comment(db, root, account),
-                "replies": [comment(db, r, account) for r in replies],
+                "root": comment(db, root, account, instance),
+                "replies": [comment(db, r, account, instance) for r in replies],
                 "remaining_replies": max(0, total - 3),
             }
         )
-    root_count = count(db, "space_comments", pid, "AND reply_to_id IS NULL")
+    root_count = count(db, "space_comment_rows", pid, "AND reply_to_id IS NULL")
     return {
         "post_id": pid,
         "visibility": row["visibility"],
@@ -204,7 +236,7 @@ def post(db, row, account):
         "reference": reference(db, row["reference_id"], account),
         "liked": bool(
             db.execute(
-                "SELECT 1 FROM space_likes WHERE post_id=? AND account=? AND active=1",
+                "SELECT 1 FROM space_like_rows WHERE post_id=? AND account=?",
                 (pid, account),
             ).fetchone()
         ),
@@ -214,13 +246,19 @@ def post(db, row, account):
                 (pid, account),
             ).fetchone()
         ),
-        "like_count": count(db, "space_likes", pid, "AND active=1"),
-        "comment_count": count(db, "space_comments", pid, "AND deleted=0"),
+        "like_count": count(db, "space_like_rows", pid),
+        "comment_count": count(db, "space_comment_rows", pid, "AND deleted=0"),
         "root_count": root_count,
         "repost_count": db.execute(
-            "SELECT count(*) FROM space_posts WHERE reference_id=? AND deleted=0 "
-            "AND " + visible("space_posts"),
-            (pid, account, account),
+            """SELECT count(*) FROM space_posts p
+               WHERE p.deleted=0 AND p.id IN (
+                 SELECT id FROM space_posts WHERE reference_id=? AND deleted=0
+                 UNION ALL
+                 SELECT post_id FROM space_federation_references
+                 WHERE source_instance=? AND source_post_id=?
+               ) AND """
+            + visible("p"),
+            (pid, instance, pid, account, account),
         ).fetchone()[0],
         "view_count": views(db, pid),
         "can_delete": row["author"] == account,
@@ -292,7 +330,7 @@ def page(db, query, params, body, scope, fields, project, *, descending=False):
     }
 
 
-def notification(db, row):
+def notification(db, row, instance):
     target = db.execute(
         "SELECT * FROM space_posts WHERE id=? AND deleted=0", (row["target_post_id"],)
     ).fetchone()
@@ -307,23 +345,30 @@ def notification(db, row):
     )
     accessible = target is not None and not restricted
     snippet = None
-    actors = [author(db, row["actor"])]
+    actors = [
+        author(db, row["actor"])
+        if row["actor"]
+        else remote_author(
+            row["actor_name"], row["actor_instance"], row["actor_user_id"]
+        )
+    ]
     total = 1
     if row["kind"] == "like":
         total = db.execute(
-            "SELECT count(*) FROM space_likes WHERE post_id=? AND active=1 AND account!=?",
+            "SELECT count(*) FROM space_like_rows WHERE post_id=? AND account IS NOT ?",
             (row["post_id"], row["recipient"]),
         ).fetchone()[0]
         actors = [
-            author(db, r[0])
+            interaction_author(db, r, instance)
             for r in db.execute(
-                "SELECT account FROM space_likes WHERE post_id=? AND active=1 AND account!=? ORDER BY account LIMIT 3",
+                "SELECT * FROM space_like_rows WHERE post_id=? AND account IS NOT ? ORDER BY sort_key LIMIT 3",
                 (row["post_id"], row["recipient"]),
             )
         ]
     elif row["comment_id"]:
         c = db.execute(
-            "SELECT text,deleted FROM space_comments WHERE id=?", (row["comment_id"],)
+            "SELECT text,deleted FROM space_comment_rows WHERE id=?",
+            (row["comment_id"],),
         ).fetchone()
         accessible = accessible and c is not None and not c["deleted"]
         if accessible:
@@ -350,7 +395,7 @@ def notification(db, row):
 
 VISIBLE_NOTIFICATIONS = """SELECT * FROM space_notifications WHERE recipient=? AND
  (kind!='like' OR EXISTS(SELECT 1 FROM space_posts p WHERE p.id=space_notifications.post_id AND p.deleted=1)
- OR EXISTS(SELECT 1 FROM space_likes l WHERE l.post_id=space_notifications.post_id AND l.active=1 AND l.account!=space_notifications.recipient))"""
+ OR EXISTS(SELECT 1 FROM space_like_rows l WHERE l.post_id=space_notifications.post_id AND l.account IS NOT space_notifications.recipient))"""
 
 
 def event_page(db, account, after, limit):
@@ -382,21 +427,23 @@ def event_page(db, account, after, limit):
     }
 
 
-def comment_context(db, account, body):
+def comment_context(db, account, body, instance):
     target = db.execute(
-        "SELECT * FROM space_comments WHERE id=?", (body.comment_id,)
+        "SELECT * FROM space_comment_rows WHERE id=?", (body.comment_id,)
     ).fetchone()
     if target is None:
         fail(404, "not_found")
     live_post(db, target["post_id"], account)
     root = db.execute(
-        "SELECT * FROM space_comments WHERE id=?", (target["root_id"],)
+        "SELECT * FROM space_comment_rows WHERE post_id=? AND id=?",
+        (target["post_id"], target["root_id"]),
     ).fetchone()
     parent = db.execute(
-        "SELECT * FROM space_comments WHERE id=?", (target["reply_to_id"],)
+        "SELECT * FROM space_comment_rows WHERE post_id=? AND id=?",
+        (target["post_id"], target["reply_to_id"]),
     ).fetchone()
     scope = ["comments", account, target["post_id"], target["root_id"]]
-    query = "SELECT * FROM space_comments WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL"
+    query = "SELECT * FROM space_comment_rows WHERE post_id=? AND root_id=? AND reply_to_id IS NOT NULL"
     values = (target["post_id"], target["root_id"], target["created_at"], target["id"])
     before = db.execute(
         query + " AND (created_at,id)<(?,?) ORDER BY created_at DESC,id DESC LIMIT ?",
@@ -413,10 +460,10 @@ def comment_context(db, account, body):
     )
     return {
         "post_id": target["post_id"],
-        "root": comment(db, root, account),
-        "target": comment(db, target, account),
-        "parent": comment(db, parent, account) if parent else None,
-        "nearby": [comment(db, r, account) for r in window],
+        "root": comment(db, root, account, instance),
+        "target": comment(db, target, account, instance),
+        "parent": comment(db, parent, account, instance) if parent else None,
+        "nearby": [comment(db, r, account, instance) for r in window],
         "before_cursor": encode_cursor(
             scope, [before[-1]["created_at"], before[-1]["id"]]
         )
@@ -430,7 +477,7 @@ def comment_context(db, account, body):
     }
 
 
-def post_page(db, account, action, body):
+def post_page(db, account, action, body, instance):
     profile = action == "list_profile_posts"
     if profile:
         require_account(db, body.target_account)
@@ -487,7 +534,7 @@ def post_page(db, account, action, body):
         anchored,
         scope,
         ["created_at", "id"],
-        lambda r: post(db, r, account),
+        lambda r: post(db, r, account, instance),
         descending=True,
     )
     if result["next_cursor"]:
@@ -496,7 +543,7 @@ def post_page(db, account, action, body):
     return result
 
 
-def read(db, account, action, body):
+def read(db, account, action, body, instance):
     if action == "overview":
         return {
             "contract": "dea481-space-v1",
@@ -518,9 +565,9 @@ def read(db, account, action, body):
             ).fetchone()[0],
         }
     if action == "get_post":
-        return post(db, live_post(db, body.post_id, account), account)
+        return post(db, live_post(db, body.post_id, account), account, instance)
     if action in ("list_posts", "list_profile_posts"):
-        return post_page(db, account, action, body)
+        return post_page(db, account, action, body, instance)
     if action == "list_profile_months":
         require_account(db, body.target_account)
         rows = db.execute(
@@ -554,7 +601,7 @@ def read(db, account, action, body):
             descending=True,
         )
     if action == "get_comment_context":
-        return comment_context(db, account, body)
+        return comment_context(db, account, body, instance)
     if action == "list_notifications":
         return page(
             db,
@@ -564,7 +611,7 @@ def read(db, account, action, body):
             body,
             [action, account, body.unread_only],
             ["created_at", "id"],
-            lambda r: notification(db, r),
+            lambda r: notification(db, r, instance),
             descending=True,
         )
     if action == "get_operation":
@@ -599,21 +646,21 @@ def read(db, account, action, body):
     if action == "list_likes":
         return page(
             db,
-            "SELECT account FROM space_likes WHERE post_id=? AND active=1",
+            "SELECT * FROM space_like_rows WHERE post_id=?",
             [body.post_id],
             body,
             [action, account, body.post_id],
-            ["account"],
-            lambda r: author(db, r["account"]),
+            ["sort_key"],
+            lambda r: interaction_author(db, r, instance),
         )
     if action == "list_comments":
-        query = "SELECT * FROM space_comments WHERE post_id=?"
+        query = "SELECT * FROM space_comment_rows WHERE post_id=?"
         params = [body.post_id]
         if body.root_id is None:
             query += " AND reply_to_id IS NULL"
         else:
             root = db.execute(
-                "SELECT 1 FROM space_comments WHERE id=? AND post_id=? AND reply_to_id IS NULL",
+                "SELECT 1 FROM space_comment_rows WHERE id=? AND post_id=? AND reply_to_id IS NULL",
                 (body.root_id, body.post_id),
             ).fetchone()
             if root is None:
@@ -627,6 +674,6 @@ def read(db, account, action, body):
             body,
             ["comments", account, body.post_id, body.root_id],
             ["created_at", "id"],
-            lambda r: comment(db, r, account),
+            lambda r: comment(db, r, account, instance),
         )
     raise AssertionError("unhandled space read")

@@ -120,6 +120,7 @@ class ChatService {
        _coverExtractor = coverExtractor ?? FfmpegVideoCoverExtractor(),
        _clock = clock ?? (() => DateTime.now().toUtc()) {
     session.addIdentityListener(_clearMediaMemory);
+    session.addIdentityListener(_clearDirectorySources);
     _groupAccess.registerPurger(_purgeConversationMedia);
     eventFeed = EventFeed(
       api: api,
@@ -137,6 +138,14 @@ class ChatService {
       ledger: ledger,
       cacheRoot: cacheRoot,
       onEvent: (LocalEvent event) => eventFeed.deliverPendingFor(event.account),
+      fetchScoped: (captured, source) async {
+        await requireMediaResource(captured, source);
+        return (await (applicationApi ?? api).fetchMedia(
+          token: captured.token,
+          mediaId: source.mediaId,
+          variant: 'original',
+        )).bytes;
+      },
     );
     mediaStreams = MediaStreamProxy(api: api, session: session);
   }
@@ -249,7 +258,10 @@ class ChatService {
 
   Future<void> dispose({bool waitForDownloads = true}) async {
     session.removeIdentityListener(_clearMediaMemory);
+    session.removeIdentityListener(_clearDirectorySources);
+    _directoryClosed = true;
     _clearMediaMemory();
+    _clearDirectorySources();
     groups.dispose();
     sharedConversations.dispose();
     await eventFeed.dispose();
@@ -360,6 +372,7 @@ class ChatService {
   Future<int> consumptionFor({
     required ExpectedIdentity expectedIdentity,
     required String peerAccount,
+    int? membershipRevision,
   }) async {
     final ({AuthIdentity identity, ConsumerBinding binding}) context =
         await requireIdentity(expectedIdentity);
@@ -372,7 +385,12 @@ class ChatService {
         context.identity.account, peerAccount, consumerId: context.binding.consumerId);
     }
     final member = await requireGroup(context.identity, peerAccount);
-    final stored = await ledger.consumedThrough(context.identity.account,
+    if (membershipRevision != null &&
+        member.membershipRevision != membershipRevision) {
+      throw staleBinding('群成员身份已变化');
+    }
+    final stored = await ledger.consumedThrough(
+      context.identity.account,
       groupConsumptionKey(peerAccount, member.membershipRevision),
       consumerId: context.binding.consumerId);
     await requireIdentity(expectedIdentity);
@@ -422,6 +440,7 @@ class ChatService {
     int? throughCursor,
     List<int> retryCursors = const [],
     int limit = 100,
+    bool includeFederation = false,
   }) async {
     final context = await requireIdentity(expectedIdentity);
     final account = context.identity.account;
@@ -432,16 +451,29 @@ class ChatService {
       throw const AuthFailure(status: 422, code: 'validation_error', message: 'Invalid notification cursor range.');
     }
     final displayed = await ledger.displayedMessageIds(account);
-    final page = await ledger.readLocalEvents(account: account,
-      consumerSession: expectedIdentity.consumerId, afterCursor: afterCursor, limit: limit);
+    final page = await ledger.readLocalEvents(
+      account: account,
+      consumerSession: expectedIdentity.consumerId,
+      afterCursor: afterCursor,
+      limit: limit,
+      includeFederation: includeFederation,
+    );
     final fresh = page.items.where((e) => e.cursor <= head).toList();
     final entries = [...fresh];
     if (retryCursors.length > 100 || retryCursors.any((c) => c < 1 || c > afterCursor)) {
       throw const AuthFailure(status: 422, code: 'validation_error', message: 'Invalid retry cursor.');
     }
     for (final cursor in retryCursors.toSet()) {
-      final retry = await ledger.readLocalEvents(account: account, consumerSession: expectedIdentity.consumerId, afterCursor: cursor - 1, limit: 1);
-      if (retry.items.isNotEmpty && retry.items.first.cursor == cursor) entries.add(retry.items.first);
+      final retry = await ledger.readLocalEvents(
+        account: account,
+        consumerSession: expectedIdentity.consumerId,
+        afterCursor: cursor - 1,
+        limit: 1,
+        includeFederation: includeFederation,
+      );
+      if (retry.items.isNotEmpty && retry.items.first.cursor == cursor) {
+        entries.add(retry.items.first);
+      }
     }
     final List<Map<String, dynamic>> deferred = [];
     bool localFailure(AuthFailure f) => const {'not_found', 'upstream_unavailable', 'upstream_timeout', 'network_error'}.contains(f.code);
@@ -507,6 +539,17 @@ class ChatService {
         ? await _businessNoticeChanges(context.identity, entries, settings['skip_source_through'] as int)
         : null;
     if (settings['enabled'] == true) {
+      if (includeFederation) {
+        await _projectedDirectNotifications(
+          context.identity,
+          expectedIdentity.consumerId,
+          entries,
+          settings['skip_source_through'] as int,
+          displayed,
+          changes,
+          deferred,
+        );
+      }
       await _groupNotificationChanges(
         context.identity,
         expectedIdentity.consumerId,
@@ -532,7 +575,110 @@ class ChatService {
     final int next = settings['enabled'] == false ? head : fresh.isEmpty ? head : fresh.last.cursor;
     return <String, dynamic>{'settings': settings, 'items': changes.values.toList(), 'deferred': deferred,
       'business_notices': ?businessNotices,
-      'next_cursor': next, 'through_cursor': head, 'has_more': next < head};
+      'next_cursor': next,
+      'through_cursor': head,
+      'has_more': next < head,
+    };
+  }
+
+  Future<void> _projectedDirectNotifications(
+    AuthIdentity captured,
+    String consumer,
+    List<LocalEventEntry> entries,
+    int skipThrough,
+    Set<String> displayed,
+    Map<String, Map<String, dynamic>> changes,
+    List<Map<String, dynamic>> deferred,
+  ) async {
+    final projection = applicationApi;
+    if (projection == null) return;
+    final discover = await ledger.discoversConversations(
+      captured.account,
+      consumer,
+    );
+    final selected = discover
+        ? null
+        : (await ledger.subscriptions(captured.account))[consumer];
+    final candidates = <ConversationRef, List<LocalEventEntry>>{};
+    for (final entry in entries) {
+      final event = entry.event;
+      final conversation = event.conversation;
+      if (event.type == LocalEventType.federatedMessageAvailable &&
+          conversation != null &&
+          conversation.isDirect &&
+          (discover || (selected?.contains(conversation.id) ?? false)) &&
+          _sourcePosition(event) > skipThrough) {
+        (candidates[conversation] ??= []).add(entry);
+      }
+    }
+    if (candidates.isEmpty) return;
+    final self = await projection.applicationUserId(token: captured.token);
+    for (final MapEntry(key: conversation, value: relevant)
+        in candidates.entries) {
+      DirectConversationItem? target;
+      try {
+        final row = target = await _projectedDirectConversation(
+          captured,
+          projection,
+          conversation,
+        );
+        final incoming = <ChatMessage>[];
+        for (final entry in relevant) {
+          final event = entry.event;
+          final position = event.position!;
+          final page = await projectedHistory(
+            captured,
+            conversation.id,
+            afterPosition: position - 1,
+            limit: 1,
+          );
+          final message = page.items.singleOrNull;
+          if (message?.id == event.messageId &&
+              message?.position == position &&
+              !displayed.contains(message!.id) &&
+              !message.isRecalled &&
+              !message.isMine(captured.account, selfUserId: self)) {
+            incoming.add(message);
+          }
+        }
+        if (incoming.isEmpty) continue;
+        incoming.sort((a, b) => a.position.compareTo(b.position));
+        final summary = await _summarizeProjectedDirect(
+          captured,
+          consumer,
+          displayed,
+          self,
+          row,
+        );
+        changes[conversation.id] = {
+          'conversation': conversation.toJson(),
+          'peer_account': row.peerAccount,
+          if (row.peerRef != null) 'peer_ref': row.peerRef!.toJson(),
+          'display_name': row.displayName,
+          'new_count': incoming.length,
+          'incoming_unread': summary['incoming_unread'],
+          'last_message': messagePreview(incoming.last),
+        };
+      } on AuthFailure catch (failure) {
+        if (failure.code == 'not_found') continue;
+        if (target == null ||
+            !const {
+              'upstream_unavailable',
+              'upstream_timeout',
+              'network_error',
+            }.contains(failure.code)) {
+          rethrow;
+        }
+        for (final entry in relevant) {
+          deferred.add({
+            'cursor': entry.cursor,
+            'peer_account': target.peerAccount,
+            if (target.peerRef != null) 'peer_ref': target.peerRef!.toJson(),
+            'error_code': failure.code,
+          });
+        }
+      }
+    }
   }
 
   int _sourcePosition(LocalEvent event) {
@@ -606,6 +752,7 @@ class ChatService {
     required String order,
     required bool unreadOnly,
     String? cursor,
+    bool includeFederation = false,
   }) async {
     Future<ConversationPage> direct({String? next, int? pageSize}) =>
         query.listConversations(
@@ -614,8 +761,11 @@ class ChatService {
         );
     final snapshot = cursor == null ? null : _sharedConversationSnapshots[cursor];
     if (snapshot != null) {
-      if (!expected.matches(snapshot.identity) || snapshot.order != order ||
-          snapshot.unreadOnly != unreadOnly || !DateTime.now().isBefore(snapshot.expires)) {
+      if (!expected.matches(snapshot.identity) ||
+          snapshot.order != order ||
+          snapshot.includeFederation != includeFederation ||
+          snapshot.unreadOnly != unreadOnly ||
+          !DateTime.now().isBefore(snapshot.expires)) {
         throw _validation('cursor 无效');
       }
       return _sharedConversationPage(captured, snapshot, limit);
@@ -632,6 +782,7 @@ class ChatService {
       members = {};
     }
     final projected = <DirectConversationItem>[];
+    final references = <String, FederationRef>{};
     final application = applicationApi;
     if (application != null) {
       var afterId = '';
@@ -639,16 +790,30 @@ class ChatService {
         final page = await application.sharedConversations(
           token: captured.token, afterId: afterId, limit: 100,
         );
-        projected.addAll(page.items.whereType<DirectConversationItem>().where(
-          (row) => opaqueDirectConversationIdPattern.hasMatch(row.conversation.id),
-        ));
+        projected.addAll(
+          page.items.whereType<DirectConversationItem>().where(
+            (row) =>
+                opaqueDirectConversationIdPattern.hasMatch(row.conversation.id),
+          ),
+        );
+        if (includeFederation) {
+          for (final row in page.items) {
+            final ref = switch (row) {
+              DirectConversationItem() => row.peerRef,
+              GroupConversationItem() => row.groupRef,
+            };
+            if (ref != null) references[row.conversation.id] = ref;
+          }
+        }
         final next = page.nextCursor;
         if (next == null) break;
         if (next.compareTo(afterId) <= 0) throw upstreamMalformed;
         afterId = next;
       }
     }
-    if (members.isEmpty && projected.isEmpty) return (await direct()).toJson();
+    if (members.isEmpty && projected.isEmpty && references.isEmpty) {
+      return (await direct()).toJson();
+    }
     final rows = <Map<String, dynamic>>[];
     String? next;
     var after = '';
@@ -685,7 +850,17 @@ class ChatService {
         }
       }
     }
-    String key(Map<String, dynamic> row) => (row['conversation'] as Map)['id'] as String;
+    String key(Map<String, dynamic> row) =>
+        (row['conversation'] as Map)['id'] as String;
+    for (final row in rows) {
+      final reference = references[key(row)];
+      if (reference != null) {
+        row[reference.type == ConversationType.group
+            ? 'group_ref'
+            : 'peer_ref'] = reference
+            .toJson();
+      }
+    }
     rows.sort((first, second) {
       if (order == 'recent') {
         final time = DateTime.parse(second['last_activity_at'] as String)
@@ -694,10 +869,18 @@ class ChatService {
       }
       return key(first).compareTo(key(second));
     });
-    return _sharedConversationPage(captured, _SharedConversationSnapshot(
-      identity: expected, order: order, unreadOnly: unreadOnly, rows: rows,
-      expires: DateTime.now().add(const Duration(minutes: 5)),
-    ), limit);
+    return _sharedConversationPage(
+      captured,
+      _SharedConversationSnapshot(
+        identity: expected,
+        order: order,
+        unreadOnly: unreadOnly,
+        rows: rows,
+        includeFederation: includeFederation,
+        expires: DateTime.now().add(const Duration(minutes: 5)),
+      ),
+      limit,
+    );
   }
 
   Future<Map<String, dynamic>> _summarizeProjectedDirect(
@@ -762,8 +945,12 @@ class ChatService {
       }
       next = newConsumerId();
       _sharedConversationSnapshots[next] = _SharedConversationSnapshot(
-        identity: snapshot.identity, order: snapshot.order,
-        unreadOnly: snapshot.unreadOnly, expires: snapshot.expires, rows: rows.sublist(limit),
+        identity: snapshot.identity,
+        order: snapshot.order,
+        unreadOnly: snapshot.unreadOnly,
+        expires: snapshot.expires,
+        rows: rows.sublist(limit),
+        includeFederation: snapshot.includeFederation,
       );
     }
     return {'items': rows.take(limit).toList(), 'next_cursor': next};
@@ -836,9 +1023,14 @@ class ChatService {
     final boundary = membership.historyThrough;
     final revision = membership.membershipRevision;
     final latest = membership.latestPosition;
+    final projection = applicationApi;
+    final viewer = await projection?.applicationUserId(token: captured.token);
     if (latest < boundary) throw upstreamMalformed;
-    final stored = await ledger.consumedThrough(captured.account,
-      groupConsumptionKey(group, revision), consumerId: consumer);
+    final stored = await ledger.consumedThrough(
+      captured.account,
+      groupConsumptionKey(group, revision),
+      consumerId: consumer,
+    );
     final consumed = max(boundary, stored);
     var unread = 0;
     var position = boundary;
@@ -847,8 +1039,11 @@ class ChatService {
       final page = await projectedHistory(captured, group, afterPosition: position, limit: 100);
       for (final message in page.items) {
         if (message.position > latest) break;
-        if (message.position <= boundary || message.isSystem || message.isRecalled ||
-            message.senderAccount == captured.account || displayed.contains(message.id)) {
+        if (message.position <= boundary ||
+            message.isSystem ||
+            message.isRecalled ||
+            message.isMine(captured.account, selfUserId: viewer) ||
+            displayed.contains(message.id)) {
           continue;
         }
         unread++;
@@ -894,14 +1089,27 @@ class ChatService {
     if (membershipRevision != null && revision != membershipRevision) {
       throw staleBinding('群成员身份已变化');
     }
-    final page = await projectedHistory(context.identity, group,
-      afterPosition: after, beforePosition: before, limit: limit);
-    final displayed = unreadOnly ? await ledger.displayedMessageIds(expected.account) : null;
+    final page = await projectedHistory(
+      context.identity,
+      group,
+      afterPosition: after,
+      beforePosition: before,
+      limit: limit,
+    );
+    final displayed = unreadOnly
+        ? await ledger.displayedMessageIds(expected.account)
+        : null;
+    final viewer = unreadOnly
+        ? await applicationApi?.applicationUserId(token: context.identity.token)
+        : null;
     final items = <Map<String, dynamic>>[];
     for (final message in page.items) {
-      if (displayed != null && (message.position <= historyThrough ||
-          message.isSystem || message.isRecalled || message.senderAccount == expected.account ||
-          displayed.contains(message.id))) {
+      if (displayed != null &&
+          (message.position <= historyThrough ||
+              message.isSystem ||
+              message.isRecalled ||
+              message.isMine(expected.account, selfUserId: viewer) ||
+              displayed.contains(message.id))) {
         continue;
       }
       final visible = await visibleMessageForQuery(
@@ -961,8 +1169,12 @@ class ChatService {
     final selected = discover ? null : (await ledger.subscriptions(account))[consumer]?.toSet();
     for (final entry in entries) {
       final event = entry.event;
-      final group = event.groupId;
-      if (event.type == LocalEventType.messageAvailable && group != null &&
+      final group =
+          event.groupId ??
+          (event.conversation?.isGroup == true ? event.conversation!.id : null);
+      if ((event.type == LocalEventType.messageAvailable ||
+              event.type == LocalEventType.federatedMessageAvailable) &&
+          group != null &&
           (discover || (selected?.contains(group) ?? false)) &&
           _sourcePosition(event) > skipThrough) {
         (relevant[group] ??= []).add(entry);
@@ -982,13 +1194,23 @@ class ChatService {
         final summary = await summarizeGroup(captured, membership, consumer, displayed,
           onUnread: (message) {
             if (!targetIds.contains(message.id)) return;
-            final row = changes.putIfAbsent(group, () => {
-              'conversation': groupRef(group),
-              'display_name': membership.displayName,
-              'membership_revision': revision,
-              'new_count': 0,
-              'last_message': messagePreview(message),
-            });
+            final row = changes.putIfAbsent(
+              group,
+              () => {
+                'conversation': groupRef(group),
+                'display_name': membership.displayName,
+                'membership_revision': revision,
+                if (membership.groupRef != null &&
+                    relevant[group]!.any(
+                      (entry) =>
+                          entry.event.type ==
+                          LocalEventType.federatedMessageAvailable,
+                    ))
+                  'group_ref': membership.groupRef!.toJson(),
+                'new_count': 0,
+                'last_message': messagePreview(message),
+              },
+            );
             row['new_count'] = (row['new_count'] as int) + 1;
             row['last_message'] = messagePreview(message);
           },
@@ -1047,6 +1269,7 @@ class ChatService {
     int limit = 50,
     bool includeCalls = false,
     VoiceEventSelector? callSelector,
+    bool includeFederation = false,
   }) async {
     final captured = (await requireIdentity(expectedIdentity)).identity;
     final page = await eventFeed.read(
@@ -1056,6 +1279,7 @@ class ChatService {
       limit: limit,
       includeCalls: includeCalls,
       callSelector: callSelector,
+      includeFederation: includeFederation,
     );
     return _scopeSharedEvents(expectedIdentity, captured, page);
   }
@@ -1067,6 +1291,7 @@ class ChatService {
     bool includeCalls = false,
     VoiceEventSelector? callSelector,
     int timeoutSeconds = 60,
+    bool includeFederation = false,
   }) async {
     if (!const <int>{30, 60, 120}.contains(timeoutSeconds)) {
       throw _validation('timeout 只能是 30、60 或 120 秒');
@@ -1080,6 +1305,7 @@ class ChatService {
       includeCalls: includeCalls,
       callSelector: callSelector,
       timeout: Duration(seconds: timeoutSeconds),
+      includeFederation: includeFederation,
     );
     return _scopeSharedEvents(expectedIdentity, captured, page);
   }
@@ -1103,7 +1329,13 @@ class ChatService {
         final event = entry.event;
         final group = event.groupId;
         final conversation = event.conversation;
-        if (conversation?.isGroup == true) return current.containsKey(conversation!.id);
+        if (conversation?.isGroup == true) {
+          final membership = current[conversation!.id];
+          return membership != null &&
+              (event.type != LocalEventType.federatedMessageAvailable ||
+                  (event.membershipRevision == membership.membershipRevision &&
+                      event.position! > membership.historyThrough));
+        }
         if (conversation?.isDirect == true) {
           final direct = conversation!;
           return discover || (peers?.contains(direct.id) ?? false) ||
@@ -1225,6 +1457,7 @@ class ChatService {
     if (!session.isCurrent(captured)) {
       throw expectedIdentity == null ? unauthenticated : staleIdentity;
     }
+    _rememberDirectoryUsers(captured, page);
     return page;
   }
 
@@ -1257,14 +1490,185 @@ class ChatService {
   }) async {
     final AuthIdentity? identity = session.identity;
     if (identity == null) throw unauthenticated;
-    final UserPage page = await api.searchUsers(
+    Future<UserPage> search({required bool includeRefs}) => api.searchUsers(
       token: identity.token,
       query: query,
       cursor: cursor,
       limit: limit,
+      includeRefs: includeRefs,
     );
+    final UserPage page;
+    try {
+      page = await search(includeRefs: true);
+    } on AuthFailure catch (failure) {
+      // Older application servers reject the additional request field.
+      if (failure.status != 422 || !session.isCurrent(identity)) rethrow;
+      final legacy = await search(includeRefs: false);
+      if (!session.isCurrent(identity)) throw staleIdentity;
+      _rememberDirectoryUsers(identity, legacy);
+      return legacy;
+    }
     if (!session.isCurrent(identity)) throw staleIdentity;
+    _rememberDirectoryUsers(identity, page);
     return page;
+  }
+
+  final _directoryResolution =
+      <
+        (ConversationType, String),
+        ({
+          DateTime expires,
+          Future<DirectoryResolution> future,
+          DirectoryResolution? result,
+        })
+      >{};
+  final _directoryNumbers = <FederationRef, String>{};
+  AuthIdentity? _directoryIdentity;
+  bool _directoryClosed = false;
+
+  void _useDirectoryIdentity(AuthIdentity identity) {
+    if (identity.sameAs(_directoryIdentity)) return;
+    _clearDirectorySources();
+    _directoryIdentity = identity;
+  }
+
+  void rememberDirectoryNumber(
+    AuthIdentity identity,
+    FederationRef ref,
+    String number,
+  ) {
+    if (_directoryClosed ||
+        !session.isCurrent(identity) ||
+        ref.type != ConversationType.direct ||
+        !isValidAccount(number)) {
+      return;
+    }
+    _useDirectoryIdentity(identity);
+    _directoryNumbers.remove(ref);
+    if (_directoryNumbers.length >= 512) {
+      _directoryNumbers.remove(_directoryNumbers.keys.first);
+    }
+    _directoryNumbers[ref] = number;
+  }
+
+  void _rememberDirectoryUsers(AuthIdentity identity, UserPage page) {
+    for (final user in page.items) {
+      // A contact can retain its Ref while its account is still a placeholder.
+      if (user.account == '10000000' &&
+          user.username == '未知用户' &&
+          user.avatarUrl.isEmpty) {
+        continue;
+      }
+      if (user.userRef case final ref?) {
+        rememberDirectoryNumber(identity, ref, user.account);
+      }
+    }
+  }
+
+  /// Reads numbers already observed under the current login, without IO.
+  String? knownDirectoryNumber(FederationRef ref) {
+    if (ref.type != ConversationType.direct ||
+        !session.isCurrent(_directoryIdentity)) {
+      return null;
+    }
+    final known = _directoryNumbers[ref];
+    if (known != null) return known;
+    for (final entry in _directoryResolution.entries) {
+      if (entry.value.result?.candidateRefs.contains(ref) == true) {
+        return entry.key.$2;
+      }
+    }
+    return null;
+  }
+
+  /// Consults the home server's contact projection when a peer is unreachable.
+  Future<String?> directoryNumberFromContacts(
+    AuthIdentity captured,
+    FederationRef ref,
+  ) async {
+    final projection = api.application ? api : applicationApi;
+    if (projection == null) return null;
+    String? cursor = '';
+    final seen = <String>{};
+    while (cursor != null) {
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      final page = await projection.listUsers(
+        token: captured.token,
+        afterAccount: cursor,
+        limit: 100,
+      );
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      _rememberDirectoryUsers(captured, page);
+      if (knownDirectoryNumber(ref) case final number?) return number;
+      cursor = page.nextCursor;
+      if (cursor != null && !seen.add(cursor)) throw upstreamMalformed;
+    }
+    return null;
+  }
+
+  Future<DirectoryResolution> directorySources(
+    String number,
+    ConversationType type,
+  ) {
+    final captured = session.identity;
+    if (_directoryClosed || captured == null) {
+      return Future.error(unauthenticated);
+    }
+    _useDirectoryIdentity(captured);
+    final key = (type, number);
+    final now = _clock();
+    final cached = _directoryResolution[key];
+    if (cached != null && now.isBefore(cached.expires)) return cached.future;
+    final projection = api.application ? api : applicationApi;
+    if (projection == null) {
+      return Future.value(const DirectoryResolution({}, incomplete: false));
+    }
+    late final Future<DirectoryResolution> read;
+    read = projection
+        .resolveDirectoryNumber(
+          token: captured.token,
+          number: number,
+          type: type,
+        )
+        .then((result) {
+          if (_directoryClosed || !session.isCurrent(captured)) {
+            throw staleIdentity;
+          }
+          final resolution = DirectoryResolution.fromJson(result);
+          final current = _directoryResolution[key];
+          if (current != null && identical(current.future, read)) {
+            _directoryResolution[key] = (
+              expires: current.expires,
+              future: read,
+              result: resolution,
+            );
+            for (final ref in resolution.candidateRefs) {
+              rememberDirectoryNumber(captured, ref, number);
+            }
+          }
+          return resolution;
+        })
+        .catchError((Object error, StackTrace stack) {
+          if (identical(_directoryResolution[key]?.future, read)) {
+            _directoryResolution.remove(key);
+          }
+          Error.throwWithStackTrace(error, stack);
+        });
+    if (_directoryResolution.length >= 256) {
+      _directoryResolution.remove(_directoryResolution.keys.first);
+    }
+    _directoryResolution[key] = (
+      expires: now.add(const Duration(seconds: 30)),
+      future: read,
+      result: null,
+    );
+    return read;
+  }
+
+  void _clearDirectorySources() {
+    _directoryIdentity = null;
+    _directoryResolution.clear();
+    _directoryNumbers.clear();
   }
 
   Future<ChatUser?> resolveDirectoryContact(ChatUser user) async {
@@ -2165,8 +2569,17 @@ class ChatService {
     return wireParts;
   }
 
+  ChatApiClient _sendApiFor(String target) {
+    if (isGroupId(target) ||
+        opaqueDirectConversationIdPattern.hasMatch(target)) {
+      return applicationApi ?? api;
+    }
+    return api;
+  }
+
   bool _usesConversationTarget(String target) =>
-      isGroupId(target) || (api.application && target.startsWith('dm:'));
+      isGroupId(target) ||
+      (_sendApiFor(target).application && target.startsWith('dm:'));
 
   Future<Attachment> _uploadChatMedia({
     required String token,
@@ -2177,7 +2590,7 @@ class ChatService {
     String? coverMediaId,
   }) {
     if (_usesConversationTarget(targetAccount)) {
-      return api.uploadConversationMedia(
+      return _sendApiFor(targetAccount).uploadConversationMedia(
         token: token,
         conversation: ConversationRef.parseId(targetAccount),
         bytes: bytes,
@@ -2233,8 +2646,9 @@ class ChatService {
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
+        final transport = _sendApiFor(targetAccount);
         final message = markdown
-            ? await api.sendMarkdownMessage(
+            ? await transport.sendMarkdownMessage(
                 token: captured.token,
                 targetAccount: targetAccount,
                 clientNonce: clientNonce,
@@ -2243,7 +2657,7 @@ class ChatService {
                 replyToMessageId: replyToMessageId,
               )
             : _usesConversationTarget(targetAccount)
-            ? await api.sendConversationMessage(
+            ? await transport.sendConversationMessage(
                 token: captured.token,
                 conversation: ConversationRef.parseId(targetAccount),
                 clientNonce: clientNonce,
@@ -2251,7 +2665,7 @@ class ChatService {
                 mentionedAccounts: mentionedAccounts,
                 replyToMessageId: replyToMessageId,
               )
-            : await api.sendMessage(
+            : await transport.sendMessage(
                 token: captured.token,
                 targetAccount: targetAccount,
                 clientNonce: clientNonce,
@@ -2296,15 +2710,16 @@ class ChatService {
   }) async {
     for (int attempt = 0; ; attempt++) {
       try {
+        final transport = _sendApiFor(targetAccount);
         final message = _usesConversationTarget(targetAccount)
-            ? await api.sendConversationAttachment(
+            ? await transport.sendConversationAttachment(
                 token: captured.token,
                 conversation: ConversationRef.parseId(targetAccount),
                 clientNonce: clientNonce,
                 mediaId: mediaId,
                 replyToMessageId: replyToMessageId,
               )
-            : await api.sendAttachment(
+            : await transport.sendAttachment(
                 token: captured.token,
                 targetAccount: targetAccount,
                 clientNonce: clientNonce,
@@ -3434,6 +3849,7 @@ class ChatService {
     required String consumerSession,
     required int throughPosition,
     ExpectedIdentity? expectedIdentity,
+    int? membershipRevision,
   }) async {
     _validateConsumer(consumerSession);
     if (throughPosition < 0) {
@@ -3446,9 +3862,16 @@ class ChatService {
     if (opaqueDirectConversationIdPattern.hasMatch(peerAccount)) {
       await projectedHistory(captured, peerAccount, limit: 1);
     }
-    final member = isGroupId(peerAccount) ? await requireGroup(captured, peerAccount) : null;
-    final key = member == null ? peerAccount :
-        groupConsumptionKey(peerAccount, member.membershipRevision);
+    final member = isGroupId(peerAccount)
+        ? await requireGroup(captured, peerAccount)
+        : null;
+    if (membershipRevision != null &&
+        member?.membershipRevision != membershipRevision) {
+      throw staleBinding('群成员身份已变化');
+    }
+    final key = member == null
+        ? peerAccount
+        : groupConsumptionKey(peerAccount, member.membershipRevision);
     if (member != null && throughPosition > member.latestPosition) {
       throw consumptionGap('请求位置超出群会话范围');
     }
@@ -3475,6 +3898,91 @@ class ChatService {
   }
 
   // ----------------------------------------------------------------- media --
+
+  Future<Attachment> requireMediaResource(
+    AuthIdentity captured,
+    MediaResourceRef source,
+  ) async {
+    final projection = applicationApi ?? api;
+    final context = await projection.scopedMessageContext(
+      token: captured.token,
+      messageId: source.messageId,
+      conversation: source.conversation,
+      beforeLimit: 0,
+      afterLimit: 0,
+    );
+    final message = context?.items.singleOrNull;
+    if (message == null ||
+        message.id != source.messageId ||
+        message.isRecalled ||
+        message.recallState == 'pending' ||
+        (message.attachment?.mediaId != source.mediaId &&
+            message.attachment?.coverMediaId != source.mediaId &&
+            !message.parts.whereType<ImagePart>().any(
+              (image) => image.mediaId == source.mediaId,
+            ))) {
+      throw _mediaResourceNotFound;
+    }
+    final String origin;
+    if (source.conversation.isGroup) {
+      final group = await requireGroup(captured, source.conversation.id);
+      origin = group.groupRef?.instanceId ?? '';
+    } else {
+      final viewer = await projection.applicationUserId(token: captured.token);
+      if (!opaqueDirectConversationIdPattern.hasMatch(source.conversation.id) ||
+          message.isMine(captured.account, selfUserId: viewer)) {
+        origin = (await projection.directorySelf(
+          token: captured.token,
+          account: captured.account,
+        )).instanceId;
+      } else {
+        origin =
+            (await _projectedDirectConversation(
+              captured,
+              projection,
+              source.conversation,
+            )).peerRef?.instanceId ??
+            '';
+      }
+    }
+    if (origin != source.instanceId) throw _mediaResourceNotFound;
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    final attached = message.attachment;
+    if (attached?.mediaId == source.mediaId) return attached!;
+    return projection.fetchMediaMetadata(
+      token: captured.token,
+      mediaId: source.mediaId,
+    );
+  }
+
+  Future<DirectConversationItem> _projectedDirectConversation(
+    AuthIdentity captured,
+    ChatApiClient projection,
+    ConversationRef scope,
+  ) async {
+    var after = '';
+    do {
+      final page = await projection.sharedConversations(
+        token: captured.token,
+        afterId: after,
+        limit: 100,
+      );
+      for (final row in page.items.whereType<DirectConversationItem>()) {
+        if (row.conversation == scope) return row;
+      }
+      final next = page.nextCursor;
+      if (next == null) throw _mediaResourceNotFound;
+      if (next.compareTo(after) <= 0) throw upstreamMalformed;
+      after = next;
+    } while (session.isCurrent(captured));
+    throw staleIdentity;
+  }
+
+  static const _mediaResourceNotFound = AuthFailure(
+    status: 404,
+    code: 'not_found',
+    message: '附件不存在或无权访问',
+  );
 
   final _mediaDenials = <(String?, int, String)>{};
   final _mediaDenialVersions = <String, int>{};
@@ -4113,6 +4621,7 @@ class _SharedConversationSnapshot {
     required this.unreadOnly,
     required this.expires,
     required this.rows,
+    required this.includeFederation,
   });
 
   final ExpectedIdentity identity;
@@ -4120,4 +4629,5 @@ class _SharedConversationSnapshot {
   final bool unreadOnly;
   final DateTime expires;
   final List<Map<String, dynamic>> rows;
+  final bool includeFederation;
 }

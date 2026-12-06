@@ -106,6 +106,8 @@ void main() {
       await tester.tap(find.byKey(const Key('find-group-submit')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey(appLocalGroup)), findsOneWidget);
+      expect(find.text('local.example'), findsOneWidget);
+      expect(find.text('peer.example'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey(appOtherGroup)));
       await tester.pumpAndSettle();
       expect(

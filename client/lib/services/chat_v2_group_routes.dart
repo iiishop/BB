@@ -50,7 +50,7 @@ const _groupFields = <String, Set<String>>{
     'invitees',
     'avatar',
   },
-  '/v2/groups/find': {_identityField, 'group_number'},
+  '/v2/groups/find': {_identityField, 'group_number', 'federation'},
   '/v2/groups/update': {
     _identityField,
     _conversationField,
@@ -64,6 +64,8 @@ const _groupFields = <String, Set<String>>{
   '/v2/groups/members': {
     _identityField,
     _conversationField,
+    'group_ref',
+    'cursor',
     'after_account',
     'limit',
   },
@@ -108,7 +110,16 @@ void _parseGroupRequest(String path, _Request request, _Args args) {
     values['message_id'] = request.pattern('message_id', messageIdPattern);
     return;
   }
-  if (fields.contains(_conversationField)) {
+  if (path == '/v2/groups/members' && request.contains('group_ref')) {
+    if (request.contains(_conversationField)) {
+      throw request._invalid('group_ref');
+    }
+    final reference = _federationRef(request, 'group_ref');
+    if (reference.type != ConversationType.group) {
+      throw request._invalid('group_ref');
+    }
+    values['group_ref'] = reference;
+  } else if (fields.contains(_conversationField)) {
     values[_conversationField] = _groupRef(request);
   }
   if (path.startsWith(_announcementsPath)) {
@@ -145,6 +156,7 @@ void _parseGroupRequest(String path, _Request request, _Args args) {
         'group_number',
         _groupAccountPattern,
       );
+      values['federation'] = _federationFlag(request);
     case '/v2/groups/update':
       for (final (field, min, max) in [
         ('name', 1, 80),
@@ -168,6 +180,13 @@ void _parseGroupRequest(String path, _Request request, _Args args) {
       values['accounts'] = _groupAccounts(request, 'accounts', 1);
     case '/v2/groups/remove_member':
       values['account'] = request.account('account');
+    case '/v2/groups/members':
+      if (request.contains('cursor')) {
+        if ((values['after_account'] as String).isNotEmpty) {
+          throw request._invalid('cursor');
+        }
+        values['cursor'] = request.opaque('cursor');
+      }
     case '/v2/notices/list':
       values['filter'] = request.contains('filter')
           ? request.pattern('filter', RegExp(r'^(all|pending)$'))
@@ -294,6 +313,8 @@ Future<Map<String, dynamic>> _dispatchGroup(
   _Args args,
 ) async {
   final values = args.values;
+  ConversationRef target() =>
+      ConversationRef.fromJson(values[_conversationField], requireGroup: true);
   if (path == _recallPath) {
     return chat.recallMessage(
       captured,
@@ -301,9 +322,44 @@ Future<Map<String, dynamic>> _dispatchGroup(
       values['message_id'] as String,
     );
   }
+  if (path == '/v2/groups/find' && values['federation'] == true) {
+    final api = chat.applicationApi;
+    if (api == null) throw upstreamMalformed;
+    return api.resolveDirectoryNumber(
+      token: captured.token,
+      number: values['group_number'] as String,
+      type: ConversationType.group,
+    );
+  }
+  if (path == '/v2/groups/members' &&
+      (values['group_ref'] != null || values['cursor'] != null)) {
+    final api = chat.applicationApi;
+    if (api == null) throw upstreamMalformed;
+    final reference = values['group_ref'] as FederationRef?;
+    final afterAccount = values['after_account'] as String;
+    final limit = values['limit'] as int;
+    final items = <Map<String, dynamic>>[];
+    var cursor = values['cursor'] as String?;
+    final visited = <String>{?cursor};
+    do {
+      final page = await api.directoryGroupMembers(
+        token: captured.token,
+        reference: reference,
+        conversation: reference == null ? target() : null,
+        cursor: cursor,
+        limit: limit - items.length,
+      );
+      items.addAll(
+        ChatDeliveryRemote.jsonItems(page).where(
+          (member) => (member['account'] as String).compareTo(afterAccount) > 0,
+        ),
+      );
+      cursor = page['next_cursor'] as String?;
+      if (cursor != null && !visited.add(cursor)) throw upstreamMalformed;
+    } while (cursor != null && items.length < limit);
+    return {'items': items, 'next_cursor': cursor};
+  }
   final service = chat.groups;
-  ConversationRef target() =>
-      ConversationRef.fromJson(values[_conversationField], requireGroup: true);
   if (path.startsWith('$_announcementsPath/images/')) {
     return chat.api.groupAnnouncementImage(
       token: captured.token,
@@ -394,4 +450,10 @@ Future<Map<String, dynamic>> _dispatchGroup(
     _ => throw StateError('Unregistered group route'),
   };
   return result;
+}
+
+bool _federationFlag(_Request request) {
+  if (!request.contains('federation')) return false;
+  if (request.raw['federation'] != true) throw request._invalid('federation');
+  return true;
 }

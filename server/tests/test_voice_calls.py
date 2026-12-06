@@ -590,23 +590,15 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
             assert b"one-sided-synthetic-secret" not in node.database.read_bytes()
 
 
-def test_existing_databases_upgrade_in_place(tmp_path):
+def test_existing_databases_upgrade_in_place(tmp_path, monkeypatch):
+    from test_migrations import migrate_through
+
     from bb_server.admin_storage import AdminStore
-    from bb_server.storage import migrate
+    from bb_server.storage import SCHEMA_VERSION, migrate
 
     path, admin_db = tmp_path / "bb.sqlite", tmp_path / "admin.db"
-    migrate(path)
+    migrate_through(path, monkeypatch, 24)
     with connection(path, write=True) as db:
-        # Recreate the unchanged v24 structure by removing only the additive
-        # migration's four tables from this isolated fixture.
-        for table in (
-            "audio_call_records",
-            "audio_call_events",
-            "audio_call_operations",
-            "audio_calls",
-        ):
-            db.execute(f"DROP TABLE {table}")
-        db.execute("PRAGMA user_version=24")
         db.execute(
             "INSERT INTO users(account,username,password) VALUES ('10000009','Before',?)",
             ("$argon2id$synthetic",),
@@ -614,7 +606,7 @@ def test_existing_databases_upgrade_in_place(tmp_path):
     for _ in range(2):
         migrate(path)
     with connection(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 25
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert (
             db.execute(
                 "SELECT username FROM users WHERE account='10000009'"

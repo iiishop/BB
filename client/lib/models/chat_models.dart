@@ -7,10 +7,12 @@
 library;
 
 import 'conversation_models.dart';
+import 'federation_refs.dart';
 import 'send_capability.dart';
 import 'voice_call.dart';
 
 export 'conversation_models.dart';
+export 'federation_refs.dart';
 
 /// Who may read a message pair. Accounts are the eight-digit social identity.
 const int chatMaxMessageBytes = 64 * 1024;
@@ -253,6 +255,12 @@ sealed class MessagePart extends BodySendPart {
             ? ImagePart(
                 json['media_id'] as String,
                 markdownSource: json['markdown_source'] as String?,
+                filename: json['filename'] is String
+                    ? json['filename'] as String
+                    : null,
+                byteSize: _positiveImageInt(json['byte_size']),
+                width: _positiveImageInt(json['width']),
+                height: _positiveImageInt(json['height']),
               )
             : null,
       'mention' => switch ((json['account'], json['text'])) {
@@ -322,13 +330,38 @@ class MentionPart extends TextPart {
 }
 
 class ImagePart extends MessagePart {
-  const ImagePart(this.mediaId, {this.markdownSource});
+  const ImagePart(
+    this.mediaId, {
+    this.markdownSource,
+    this.filename,
+    this.byteSize,
+    this.width,
+    this.height,
+  });
 
   final String mediaId;
   final String? markdownSource;
+  final String? filename;
+  final int? byteSize;
+  final int? width;
+  final int? height;
+
+  double? get aspectRatio {
+    final w = width;
+    final h = height;
+    return w != null && h != null && w > 0 && h > 0 ? w / h : null;
+  }
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
+    ...toSendJson(),
+    'filename': ?filename,
+    'byte_size': ?byteSize,
+    'width': ?width,
+    'height': ?height,
+  };
+
+  Map<String, dynamic> toSendJson() => <String, dynamic>{
     'type': 'image',
     'media_id': mediaId,
     'markdown_source': ?markdownSource,
@@ -340,6 +373,9 @@ class ImagePart extends MessagePart {
       : 'image:$mediaId:$markdownSource';
 }
 
+int? _positiveImageInt(Object? value) =>
+    value is int && value > 0 ? value : null;
+
 /// Metadata for an independent attachment message.
 class Attachment {
   const Attachment({
@@ -349,6 +385,8 @@ class Attachment {
     required this.mimeType,
     required this.byteSize,
     this.coverMediaId,
+    this.width,
+    this.height,
   });
 
   final String mediaId;
@@ -357,6 +395,8 @@ class Attachment {
   final String mimeType;
   final int byteSize;
   final String? coverMediaId;
+  final int? width;
+  final int? height;
 
   bool get opensExternally =>
       kind == AttachmentKind.document || kind == AttachmentKind.other;
@@ -392,6 +432,8 @@ class Attachment {
       mimeType: mime,
       byteSize: size,
       coverMediaId: cover is String ? cover : null,
+      width: _positiveImageInt(json['width']),
+      height: _positiveImageInt(json['height']),
     );
   }
 
@@ -402,6 +444,8 @@ class Attachment {
     'mime_type': mimeType,
     'byte_size': byteSize,
     'cover_media_id': coverMediaId,
+    'width': ?width,
+    'height': ?height,
   };
 }
 
@@ -974,6 +1018,7 @@ class ChatUser {
     required this.avatarVersion,
     required this.presence,
     this.userId,
+    this.userRef,
     this.conversation,
     this.lastContactAt,
     this.lastMessage,
@@ -981,6 +1026,7 @@ class ChatUser {
 
   final String account;
   final String? userId;
+  final FederationRef? userRef;
   final ConversationRef? conversation;
   String get identityKey => userId ?? account;
   final String username;
@@ -1011,6 +1057,9 @@ class ChatUser {
     return ChatUser(
       account: account,
       userId: json['user_id'] as String?,
+      userRef: json['user_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['user_ref']),
       conversation: json['conversation'] == null
           ? null
           : ConversationRef.fromJson(json['conversation']),
@@ -1028,6 +1077,7 @@ class ChatUser {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'account': account,
     'user_id': ?userId,
+    if (userRef != null) 'user_ref': userRef!.toJson(),
     if (conversation != null) 'conversation': conversation!.toJson(),
     'username': username,
     'avatar_url': avatarUrl,
@@ -1349,6 +1399,7 @@ class DownloadTask {
     this.filename,
     this.originIdentity,
     this.privateCache,
+    this.sourceRef,
   });
 
   final String taskId;
@@ -1361,6 +1412,7 @@ class DownloadTask {
   final String? mediaId;
   final AttachmentKind? kind;
   final String? filename;
+  final MediaResourceRef? sourceRef;
 
   /// Null marks records written before the private cache partition.
   final bool? privateCache;
@@ -1388,6 +1440,7 @@ class DownloadTask {
       filename: filename,
       originIdentity: originIdentity,
       privateCache: privateCache,
+      sourceRef: sourceRef,
     );
   }
 
@@ -1404,6 +1457,7 @@ class DownloadTask {
     'filename': filename,
     'origin_identity': originIdentity,
     if (privateCache != null) 'private_cache': privateCache,
+    if (sourceRef != null) 'source_ref': sourceRef!.toJson(),
   };
 
   factory DownloadTask.fromJson(Object? json) {
@@ -1438,6 +1492,9 @@ class DownloadTask {
             )
           : null,
       privateCache: json['private_cache'] as bool?,
+      sourceRef: json['source_ref'] == null
+          ? null
+          : MediaResourceRef.fromJson(json['source_ref']),
       mediaId: json['media_id'] is String ? json['media_id'] as String : null,
       kind: AttachmentKind.tryParse(json['media_type']),
       filename: json['filename'] is String ? json['filename'] as String : null,
@@ -1467,9 +1524,27 @@ enum LocalEventType {
   downloadSucceeded,
   downloadFailed,
   callIncoming,
-  callChanged;
+  callChanged,
+  federatedMessageAvailable,
+  profileChanged,
+  profileAccessRevoked,
+  spaceChanged,
+  spaceAccessRevoked,
+  spaceFollowChanged,
+  mediaRevoked;
 
   bool get isVoice => this == callIncoming || this == callChanged;
+
+  bool get federated => switch (this) {
+    federatedMessageAvailable ||
+    profileChanged ||
+    profileAccessRevoked ||
+    spaceChanged ||
+    spaceAccessRevoked ||
+    spaceFollowChanged ||
+    mediaRevoked => true,
+    _ => false,
+  };
 
   static LocalEventType? tryParse(Object? value) {
     return switch (value) {
@@ -1484,6 +1559,13 @@ enum LocalEventType {
       'download.failed' => downloadFailed,
       'call.incoming' => callIncoming,
       'call.changed' => callChanged,
+      'federation.message_available' => federatedMessageAvailable,
+      'profile.changed' => profileChanged,
+      'profile.access_revoked' => profileAccessRevoked,
+      'space.changed' => spaceChanged,
+      'space.access_revoked' => spaceAccessRevoked,
+      'space.follow_changed' => spaceFollowChanged,
+      'media.revoked' => mediaRevoked,
       _ => null,
     };
   }
@@ -1500,6 +1582,13 @@ enum LocalEventType {
     downloadFailed => 'download.failed',
     callIncoming => 'call.incoming',
     callChanged => 'call.changed',
+    federatedMessageAvailable => 'federation.message_available',
+    profileChanged => 'profile.changed',
+    profileAccessRevoked => 'profile.access_revoked',
+    spaceChanged => 'space.changed',
+    spaceAccessRevoked => 'space.access_revoked',
+    spaceFollowChanged => 'space.follow_changed',
+    mediaRevoked => 'media.revoked',
   };
 }
 
@@ -1528,6 +1617,9 @@ class LocalEvent {
     this.action,
     this.call,
     this.voiceAddress,
+    this.targetRef,
+    this.resource,
+    this.resourceRevision,
   });
 
   final String eventId;
@@ -1554,6 +1646,9 @@ class LocalEvent {
   final String? action;
   final VoiceCall? call;
   final VoiceEventAddress? voiceAddress;
+  final FederationRef? targetRef;
+  final Map<String, dynamic>? resource;
+  final int? resourceRevision;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'version': localEventVersion,
@@ -1580,6 +1675,9 @@ class LocalEvent {
     if (actualPath != null) 'actual_path': actualPath,
     if (errorCode != null) 'error_code': errorCode,
     if (originIdentity != null) 'origin_identity': originIdentity,
+    if (targetRef != null) 'target_ref': targetRef!.toJson(),
+    'resource': ?resource,
+    'resource_revision': ?resourceRevision,
   };
 
   factory LocalEvent.fromJson(Object? json) {
@@ -1639,6 +1737,11 @@ class LocalEvent {
               json['origin_identity'] as Map<String, dynamic>,
             )
           : null,
+      targetRef: json['target_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['target_ref']),
+      resource: json['resource'] as Map<String, dynamic>?,
+      resourceRevision: json['resource_revision'] as int?,
     );
   }
 }

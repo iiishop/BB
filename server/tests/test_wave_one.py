@@ -13,7 +13,11 @@ from bb_auth_contract.chat import (
     RecallReceipt,
 )
 from bb_auth_contract.chat_app import AppRecallMessage
-from bb_auth_contract.chat_v2 import OPERATIONS, ErrorEnvelope
+from bb_auth_contract.chat_v2 import (
+    OPERATIONS,
+    ErrorEnvelope,
+    GroupConversationDiscovery,
+)
 from bb_auth_contract.federation_media import MAX_BYTES
 from fastapi.testclient import TestClient
 from space_support import register
@@ -56,6 +60,11 @@ def test_native_recall_window_reply_projection_media_and_replay(tmp_path):
         item = _send(api, source, ref, "original-body")
         reply = _send(api, target, ref, "reply-body", reply_to_message_id=item["id"])
         assert reply["reply_to"]["preview"] == "original-body"
+        page = _history(api, target, ref, after_position=item["position"], limit=1)
+        (entry,) = page["items"]
+        assert entry["id"] == reply["id"]
+        assert entry["reply_to"]["preview"] == "original-body"
+        assert entry["reply_to"]["sender_id"] == item["sender_id"]
         recall(api, target, ref, item["id"], status=403)
         clock[0] += 120
         applied = recall(api, source, ref, item["id"])
@@ -65,6 +74,12 @@ def test_native_recall_window_reply_projection_media_and_replay(tmp_path):
         assert projection["status"] == "recalled"
         assert projection["content"] is projection["attachment"] is None
         assert _chat(api, target, f"/messages/{reply['id']}")["reply_to"]["recalled"]
+        (entry,) = _history(api, target, ref, after_position=item["position"], limit=1)[
+            "items"
+        ]
+        assert entry["id"] == reply["id"]
+        assert entry["reply_to"]["recalled"]
+        assert "sender_id" not in entry["reply_to"]
         assert "original-body" not in str(
             _chat(api, target, f"/messages/{item['id']}/context")
         )
@@ -179,9 +194,26 @@ def test_group_recall_syncs_old_positions_and_erases_recipient_media(tmp_path):
         reply = _send(
             ap, ah, remote, "cross-site-reply", reply_to_message_id=item["id"]
         )
-        assert _history(ap, ah, remote)["items"][-1]["reply_to"]["preview"].startswith(
-            "group secret"
+        (entry,) = _history(
+            ap, ah, remote, after_position=visible["position"], limit=1
+        )["items"]
+        assert entry["id"] == reply["id"]
+        assert entry["reply_to"]["preview"].startswith("group secret")
+        assert entry["reply_to"]["sender_id"] == visible["sender_id"]
+        group = next(
+            row
+            for row in _chat(ap, ah, "/conversations")["items"]
+            if row["conversation"] == remote
         )
+        group.pop("send_capability")
+        group.update(
+            consumed_through=entry["position"],
+            unconsumed_positions=0,
+            incoming_unread=0,
+            latest_unread=None,
+        )
+        discovery = GroupConversationDiscovery.model_validate(group)
+        assert discovery.last_message.reply_to.sender_id == visible["sender_id"]
         assert (
             recall(ap, ah, remote, item["id"], status=403)["error"]["code"]
             == "forbidden"
@@ -225,6 +257,13 @@ def test_group_recall_syncs_old_positions_and_erases_recipient_media(tmp_path):
             _chat(ap, ah, f"/messages/{reply['id']}")["reply_to"]["preview"]
             == "引用消息已撤回"
         )
+        (entry,) = _history(
+            ap, ah, remote, after_position=visible["position"], limit=1
+        )["items"]
+        assert entry["id"] == reply["id"]
+        assert entry["reply_to"]["preview"] == "引用消息已撤回"
+        assert entry["reply_to"]["recalled"]
+        assert "sender_id" not in entry["reply_to"]
         record = audit(aa, a, remote, item["id"])
         assert record["original"] is None and record["status"] == "recalled"
         assert record["recall"] == receipt["recall"]

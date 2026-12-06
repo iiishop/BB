@@ -17,6 +17,8 @@ from .federation_directory import (
 from .federation_media import (
     FederationGroupSegment,
     FederationMediaChunk,
+    GroupMediaManifest,
+    GroupMediaProgress,
     GroupMediaQuery,
     GroupMediaStage,
     GroupMediaStaged,
@@ -320,6 +322,8 @@ PEER = {
     "group-invite": (PeerGroupInvitations, GroupRequests),
     "group-media": (PeerGroupMedia, FederationMediaChunk),
     "group-media-stage": (GroupMediaStage, GroupMediaStaged),
+    "group-media-status": (GroupMediaManifest, GroupMediaProgress),
+    "group-media-complete": (GroupMediaManifest, GroupMediaProgress),
     "group-recall": (PeerGroupRecall, RecallCommit),
     "group-recalls": (GroupRecalls, RecallChanges),
     "direct-send": (PeerDirectSend, DirectResult),

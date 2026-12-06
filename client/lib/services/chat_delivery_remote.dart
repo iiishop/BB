@@ -52,7 +52,7 @@ class ChatDeliveryRemote {
     final result = await request(
       token,
       '/events/head',
-      query: {'include_groups': 'true'},
+      query: {'include_groups': 'true', 'include_federation': 'true'},
     );
     final head = result['event_id'];
     if (head is! int || head < 0) throw upstreamMalformed;

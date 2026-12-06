@@ -24,6 +24,18 @@ class SpaceProfileAdapter implements SpaceProfileGateway {
     if (gateway == null) {
       throw const SpaceProfileUnsupported('identity');
     }
+    final production = space;
+    if (gateway is ProfileService && production is SpaceServiceGateway) {
+      final target = await production.readFederatedAuthor(userId, gateway);
+      if (target != null) {
+        return SpaceProfileIdentity(
+          account: target.profile.account,
+          username: target.profile.username,
+          signature: target.profile.signature,
+          avatarUrl: target.profile.avatarUrl,
+        );
+      }
+    }
     final loaded = await gateway.loadProfile(account: userId);
     return SpaceProfileIdentity(
       account: loaded.account,

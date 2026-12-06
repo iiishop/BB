@@ -440,6 +440,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -803,6 +814,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -955,6 +989,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -1389,6 +1434,29 @@
               "deleted"
             ],
             "title": "Reference",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -2124,6 +2192,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -2487,6 +2566,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -2640,6 +2742,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -3075,6 +3188,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -3147,6 +3283,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -3380,6 +3527,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -3604,6 +3774,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -4004,6 +4185,29 @@
               "deleted"
             ],
             "title": "Reference",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8046,6 +8250,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8144,6 +8359,29 @@
               "can_delete"
             ],
             "title": "Comment",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8294,6 +8532,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8465,6 +8714,29 @@
             ],
             "title": "Page[Comment]",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -8529,6 +8801,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8627,6 +8910,29 @@
               "can_delete"
             ],
             "title": "Comment",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8782,6 +9088,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8987,6 +9304,29 @@
             ],
             "title": "ExpectedIdentity",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -9065,6 +9405,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9073,6 +9424,29 @@
               "avatar_url"
             ],
             "title": "Author",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9208,6 +9582,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9288,6 +9673,29 @@
               "has_more"
             ],
             "title": "Page[Author]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9642,6 +10050,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9768,6 +10187,29 @@
               "created_at"
             ],
             "title": "Notification",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9900,6 +10342,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10098,6 +10551,29 @@
               "has_more"
             ],
             "title": "Page[Notification]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -10685,6 +11161,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10693,6 +11180,29 @@
               "avatar_url"
             ],
             "title": "Author",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           },
           "Visitor": {
@@ -10851,6 +11361,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10931,6 +11452,29 @@
               "has_more"
             ],
             "title": "Page[Visitor]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           },
           "Visitor": {
@@ -11609,6 +12153,4384 @@
           "result"
         ],
         "title": "LocalResult[EventPage]",
+        "type": "object"
+      }
+    }
+  },
+  "federation_actions": {
+    "list_posts": {
+      "method": "POST",
+      "server_path": "/space/federation/list_posts",
+      "local_path": "/v2/space/federation/list_posts",
+      "request": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          }
+        },
+        "title": "SpaceFeedQuery",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceImageRef": {
+            "additionalProperties": false,
+            "properties": {
+              "image_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Image Id",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "mime_type": {
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "byte_size": {
+                "minimum": 1,
+                "title": "Byte Size",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_id",
+              "filename",
+              "mime_type",
+              "byte_size"
+            ],
+            "title": "SpaceImageRef",
+            "type": "object"
+          },
+          "SpaceLockedCard": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "const": "followers_only",
+                "default": "followers_only",
+                "title": "Access",
+                "type": "string"
+              },
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "const": "followers",
+                "default": "followers",
+                "title": "Visibility",
+                "type": "string"
+              },
+              "can_follow": {
+                "title": "Can Follow",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "can_follow"
+            ],
+            "title": "SpaceLockedCard",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "SpaceReadableCard": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "version": {
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
+              "access": {
+                "const": "readable",
+                "default": "readable",
+                "title": "Access",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              },
+              "liked": {
+                "title": "Liked",
+                "type": "boolean"
+              },
+              "like_count": {
+                "minimum": 0,
+                "title": "Like Count",
+                "type": "integer"
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpacePostRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reference_preview": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceReferenceView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "visibility",
+              "following",
+              "version",
+              "text",
+              "images",
+              "liked",
+              "like_count",
+              "reference"
+            ],
+            "title": "SpaceReadableCard",
+            "type": "object"
+          },
+          "SpaceReferenceView": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "enum": [
+                  "readable",
+                  "restricted",
+                  "unavailable"
+                ],
+                "title": "Access",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Message"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              }
+            },
+            "required": [
+              "access",
+              "message",
+              "text",
+              "images"
+            ],
+            "title": "SpaceReferenceView",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "followers_only": "#/$defs/SpaceLockedCard",
+                  "readable": "#/$defs/SpaceReadableCard"
+                },
+                "propertyName": "access"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/SpaceReadableCard"
+                },
+                {
+                  "$ref": "#/$defs/SpaceLockedCard"
+                }
+              ]
+            },
+            "maxItems": 50,
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "partial"
+        ],
+        "title": "SpaceFeedPage",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "expected_identity"
+        ],
+        "title": "LocalSpaceFeedQuery",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceFeedPage": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "followers_only": "#/$defs/SpaceLockedCard",
+                      "readable": "#/$defs/SpaceReadableCard"
+                    },
+                    "propertyName": "access"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/SpaceReadableCard"
+                    },
+                    {
+                      "$ref": "#/$defs/SpaceLockedCard"
+                    }
+                  ]
+                },
+                "maxItems": 50,
+                "title": "Items",
+                "type": "array"
+              },
+              "next_cursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Next Cursor"
+              },
+              "partial": {
+                "title": "Partial",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "items",
+              "next_cursor",
+              "partial"
+            ],
+            "title": "SpaceFeedPage",
+            "type": "object"
+          },
+          "SpaceImageRef": {
+            "additionalProperties": false,
+            "properties": {
+              "image_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Image Id",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "mime_type": {
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "byte_size": {
+                "minimum": 1,
+                "title": "Byte Size",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_id",
+              "filename",
+              "mime_type",
+              "byte_size"
+            ],
+            "title": "SpaceImageRef",
+            "type": "object"
+          },
+          "SpaceLockedCard": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "const": "followers_only",
+                "default": "followers_only",
+                "title": "Access",
+                "type": "string"
+              },
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "const": "followers",
+                "default": "followers",
+                "title": "Visibility",
+                "type": "string"
+              },
+              "can_follow": {
+                "title": "Can Follow",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "can_follow"
+            ],
+            "title": "SpaceLockedCard",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "SpaceReadableCard": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "version": {
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
+              "access": {
+                "const": "readable",
+                "default": "readable",
+                "title": "Access",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              },
+              "liked": {
+                "title": "Liked",
+                "type": "boolean"
+              },
+              "like_count": {
+                "minimum": 0,
+                "title": "Like Count",
+                "type": "integer"
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpacePostRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reference_preview": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceReferenceView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "visibility",
+              "following",
+              "version",
+              "text",
+              "images",
+              "liked",
+              "like_count",
+              "reference"
+            ],
+            "title": "SpaceReadableCard",
+            "type": "object"
+          },
+          "SpaceReferenceView": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "enum": [
+                  "readable",
+                  "restricted",
+                  "unavailable"
+                ],
+                "title": "Access",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Message"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              }
+            },
+            "required": [
+              "access",
+              "message",
+              "text",
+              "images"
+            ],
+            "title": "SpaceReferenceView",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceFeedPage"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceFeedPage]",
+        "type": "object"
+      }
+    },
+    "get_post": {
+      "method": "POST",
+      "server_path": "/space/federation/get_post",
+      "local_path": "/v2/space/federation/get_post",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "title": "SpacePostLookup",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceImageRef": {
+            "additionalProperties": false,
+            "properties": {
+              "image_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Image Id",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "mime_type": {
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "byte_size": {
+                "minimum": 1,
+                "title": "Byte Size",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_id",
+              "filename",
+              "mime_type",
+              "byte_size"
+            ],
+            "title": "SpaceImageRef",
+            "type": "object"
+          },
+          "SpaceLockedCard": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "const": "followers_only",
+                "default": "followers_only",
+                "title": "Access",
+                "type": "string"
+              },
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "const": "followers",
+                "default": "followers",
+                "title": "Visibility",
+                "type": "string"
+              },
+              "can_follow": {
+                "title": "Can Follow",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "can_follow"
+            ],
+            "title": "SpaceLockedCard",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "SpaceReadableCard": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "version": {
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
+              "access": {
+                "const": "readable",
+                "default": "readable",
+                "title": "Access",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              },
+              "liked": {
+                "title": "Liked",
+                "type": "boolean"
+              },
+              "like_count": {
+                "minimum": 0,
+                "title": "Like Count",
+                "type": "integer"
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpacePostRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reference_preview": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceReferenceView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "visibility",
+              "following",
+              "version",
+              "text",
+              "images",
+              "liked",
+              "like_count",
+              "reference"
+            ],
+            "title": "SpaceReadableCard",
+            "type": "object"
+          },
+          "SpaceReferenceView": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "enum": [
+                  "readable",
+                  "restricted",
+                  "unavailable"
+                ],
+                "title": "Access",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Message"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              }
+            },
+            "required": [
+              "access",
+              "message",
+              "text",
+              "images"
+            ],
+            "title": "SpaceReferenceView",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "followers_only": "#/$defs/SpaceLockedCard",
+                  "readable": "#/$defs/SpaceReadableCard"
+                },
+                "propertyName": "access"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/SpaceReadableCard"
+                },
+                {
+                  "$ref": "#/$defs/SpaceLockedCard"
+                }
+              ]
+            },
+            "maxItems": 50,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SpacePostCards",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post",
+          "expected_identity"
+        ],
+        "title": "LocalSpacePostLookup",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceImageRef": {
+            "additionalProperties": false,
+            "properties": {
+              "image_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Image Id",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "mime_type": {
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "byte_size": {
+                "minimum": 1,
+                "title": "Byte Size",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "image_id",
+              "filename",
+              "mime_type",
+              "byte_size"
+            ],
+            "title": "SpaceImageRef",
+            "type": "object"
+          },
+          "SpaceLockedCard": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "const": "followers_only",
+                "default": "followers_only",
+                "title": "Access",
+                "type": "string"
+              },
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "const": "followers",
+                "default": "followers",
+                "title": "Visibility",
+                "type": "string"
+              },
+              "can_follow": {
+                "title": "Can Follow",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "can_follow"
+            ],
+            "title": "SpaceLockedCard",
+            "type": "object"
+          },
+          "SpacePostCards": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "followers_only": "#/$defs/SpaceLockedCard",
+                      "readable": "#/$defs/SpaceReadableCard"
+                    },
+                    "propertyName": "access"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/SpaceReadableCard"
+                    },
+                    {
+                      "$ref": "#/$defs/SpaceLockedCard"
+                    }
+                  ]
+                },
+                "maxItems": 50,
+                "title": "Items",
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "title": "SpacePostCards",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "SpaceReadableCard": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "published_at": {
+                "title": "Published At",
+                "type": "string"
+              },
+              "visibility": {
+                "enum": [
+                  "public",
+                  "followers",
+                  "private"
+                ],
+                "title": "Visibility",
+                "type": "string"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "version": {
+                "minimum": 1,
+                "title": "Version",
+                "type": "integer"
+              },
+              "access": {
+                "const": "readable",
+                "default": "readable",
+                "title": "Access",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              },
+              "liked": {
+                "title": "Liked",
+                "type": "boolean"
+              },
+              "like_count": {
+                "minimum": 0,
+                "title": "Like Count",
+                "type": "integer"
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpacePostRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reference_preview": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceReferenceView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "post",
+              "author",
+              "published_at",
+              "visibility",
+              "following",
+              "version",
+              "text",
+              "images",
+              "liked",
+              "like_count",
+              "reference"
+            ],
+            "title": "SpaceReadableCard",
+            "type": "object"
+          },
+          "SpaceReferenceView": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "enum": [
+                  "readable",
+                  "restricted",
+                  "unavailable"
+                ],
+                "title": "Access",
+                "type": "string"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Message"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              },
+              "images": {
+                "items": {
+                  "$ref": "#/$defs/SpaceImageRef"
+                },
+                "title": "Images",
+                "type": "array"
+              }
+            },
+            "required": [
+              "access",
+              "message",
+              "text",
+              "images"
+            ],
+            "title": "SpaceReferenceView",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpacePostCards"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpacePostCards]",
+        "type": "object"
+      }
+    },
+    "get_follow": {
+      "method": "POST",
+      "server_path": "/space/federation/get_follow",
+      "local_path": "/v2/space/federation/get_follow",
+      "request": {
+        "$defs": {
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          }
+        },
+        "required": [
+          "author"
+        ],
+        "title": "SpaceFollowLookup",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          },
+          "following": {
+            "title": "Following",
+            "type": "boolean"
+          },
+          "revision": {
+            "minimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "author",
+          "following",
+          "revision"
+        ],
+        "title": "SpaceFollowReceipt",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "author",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceFollowLookup",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceFollowReceipt": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "revision": {
+                "minimum": 0,
+                "title": "Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "author",
+              "following",
+              "revision"
+            ],
+            "title": "SpaceFollowReceipt",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceFollowReceipt"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceFollowReceipt]",
+        "type": "object"
+      }
+    },
+    "set_follow": {
+      "method": "POST",
+      "server_path": "/space/federation/set_follow",
+      "local_path": "/v2/space/federation/set_follow",
+      "request": {
+        "$defs": {
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "following": {
+            "title": "Following",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "author",
+          "operation_id",
+          "following"
+        ],
+        "title": "SpaceFollowChange",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          },
+          "following": {
+            "title": "Following",
+            "type": "boolean"
+          },
+          "revision": {
+            "minimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "author",
+          "following",
+          "revision"
+        ],
+        "title": "SpaceFollowReceipt",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/UserRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "following": {
+            "title": "Following",
+            "type": "boolean"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "author",
+          "operation_id",
+          "following",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceFollowChange",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceFollowReceipt": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "following": {
+                "title": "Following",
+                "type": "boolean"
+              },
+              "revision": {
+                "minimum": 0,
+                "title": "Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "author",
+              "following",
+              "revision"
+            ],
+            "title": "SpaceFollowReceipt",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceFollowReceipt"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceFollowReceipt]",
+        "type": "object"
+      }
+    },
+    "set_like": {
+      "method": "POST",
+      "server_path": "/space/federation/set_like",
+      "local_path": "/v2/space/federation/set_like",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "liked": {
+            "title": "Liked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "post",
+          "operation_id",
+          "liked"
+        ],
+        "title": "SpaceLikeChange",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "liked": {
+            "title": "Liked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "post",
+          "liked"
+        ],
+        "title": "SpaceLikeReceipt",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "liked": {
+            "title": "Liked",
+            "type": "boolean"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post",
+          "operation_id",
+          "liked",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceLikeChange",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceLikeReceipt": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "liked": {
+                "title": "Liked",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post",
+              "liked"
+            ],
+            "title": "SpaceLikeReceipt",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceLikeReceipt"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceLikeReceipt]",
+        "type": "object"
+      }
+    },
+    "create_comment": {
+      "method": "POST",
+      "server_path": "/space/federation/create_comment",
+      "local_path": "/v2/space/federation/create_comment",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reply To"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post",
+          "operation_id",
+          "text"
+        ],
+        "title": "SpaceCommentCreate",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceCommentRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              },
+              "comment_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Comment Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id",
+              "comment_id"
+            ],
+            "title": "SpaceCommentRef",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "comment": {
+            "$ref": "#/$defs/SpaceCommentRef"
+          },
+          "author": {
+            "$ref": "#/$defs/SpaceAuthor"
+          },
+          "root_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Root Id",
+            "type": "string"
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply To"
+          },
+          "reply_to_author": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "post",
+          "comment",
+          "author",
+          "root_id",
+          "reply_to",
+          "created_at",
+          "text"
+        ],
+        "title": "SpaceComment",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reply To"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post",
+          "operation_id",
+          "text",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceCommentCreate",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceComment": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "comment": {
+                "$ref": "#/$defs/SpaceCommentRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "root_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Root Id",
+                "type": "string"
+              },
+              "reply_to": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "created_at": {
+                "title": "Created At",
+                "type": "string"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              }
+            },
+            "required": [
+              "post",
+              "comment",
+              "author",
+              "root_id",
+              "reply_to",
+              "created_at",
+              "text"
+            ],
+            "title": "SpaceComment",
+            "type": "object"
+          },
+          "SpaceCommentRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              },
+              "comment_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Comment Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id",
+              "comment_id"
+            ],
+            "title": "SpaceCommentRef",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceComment"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceComment]",
+        "type": "object"
+      }
+    },
+    "list_comments": {
+      "method": "POST",
+      "server_path": "/space/federation/list_comments",
+      "local_path": "/v2/space/federation/list_comments",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "root_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Root Id"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "title": "SpaceCommentList",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceComment": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "comment": {
+                "$ref": "#/$defs/SpaceCommentRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "root_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Root Id",
+                "type": "string"
+              },
+              "reply_to": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "created_at": {
+                "title": "Created At",
+                "type": "string"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              }
+            },
+            "required": [
+              "post",
+              "comment",
+              "author",
+              "root_id",
+              "reply_to",
+              "created_at",
+              "text"
+            ],
+            "title": "SpaceComment",
+            "type": "object"
+          },
+          "SpaceCommentRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              },
+              "comment_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Comment Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id",
+              "comment_id"
+            ],
+            "title": "SpaceCommentRef",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/SpaceComment"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SpaceCommentPage",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "root_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Root Id"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceCommentList",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceAuthor": {
+            "additionalProperties": false,
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserRef"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "username"
+            ],
+            "title": "SpaceAuthor",
+            "type": "object"
+          },
+          "SpaceComment": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "comment": {
+                "$ref": "#/$defs/SpaceCommentRef"
+              },
+              "author": {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              "root_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Root Id",
+                "type": "string"
+              },
+              "reply_to": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "created_at": {
+                "title": "Created At",
+                "type": "string"
+              },
+              "text": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Text"
+              }
+            },
+            "required": [
+              "post",
+              "comment",
+              "author",
+              "root_id",
+              "reply_to",
+              "created_at",
+              "text"
+            ],
+            "title": "SpaceComment",
+            "type": "object"
+          },
+          "SpaceCommentPage": {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/SpaceComment"
+                },
+                "title": "Items",
+                "type": "array"
+              },
+              "next_cursor": {
+                "anyOf": [
+                  {
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                        "type": "string"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Next Cursor"
+              }
+            },
+            "required": [
+              "items",
+              "next_cursor"
+            ],
+            "title": "SpaceCommentPage",
+            "type": "object"
+          },
+          "SpaceCommentRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              },
+              "comment_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Comment Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id",
+              "comment_id"
+            ],
+            "title": "SpaceCommentRef",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceCommentPage"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceCommentPage]",
+        "type": "object"
+      }
+    },
+    "repost": {
+      "method": "POST",
+      "server_path": "/space/federation/repost",
+      "local_path": "/v2/space/federation/repost",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "original": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Text",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "original",
+          "operation_id"
+        ],
+        "title": "SpaceRepost",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "original": {
+            "$ref": "#/$defs/SpacePostRef"
+          }
+        },
+        "required": [
+          "post",
+          "original"
+        ],
+        "title": "SpaceRepostReceipt",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "original": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "operation_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Text",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "followers",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "original",
+          "operation_id",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceRepost",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          },
+          "SpaceRepostReceipt": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "original": {
+                "$ref": "#/$defs/SpacePostRef"
+              }
+            },
+            "required": [
+              "post",
+              "original"
+            ],
+            "title": "SpaceRepostReceipt",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceRepostReceipt"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceRepostReceipt]",
+        "type": "object"
+      }
+    },
+    "get_image": {
+      "method": "POST",
+      "server_path": "/space/federation/get_image",
+      "local_path": "/v2/space/federation/get_image",
+      "request": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "image_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "variant": {
+            "default": "original",
+            "enum": [
+              "original",
+              "thumb"
+            ],
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post",
+          "image_id"
+        ],
+        "title": "SpaceImageRequest",
+        "type": "object"
+      },
+      "response": {
+        "$defs": {
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "image_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "variant": {
+            "default": "original",
+            "enum": [
+              "original",
+              "thumb"
+            ],
+            "title": "Variant",
+            "type": "string"
+          },
+          "mime_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "base64": {
+            "title": "Base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post",
+          "image_id",
+          "mime_type",
+          "digest",
+          "base64"
+        ],
+        "title": "SpaceImageBytes",
+        "type": "object"
+      },
+      "local_request": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "post": {
+            "$ref": "#/$defs/SpacePostRef"
+          },
+          "image_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "variant": {
+            "default": "original",
+            "enum": [
+              "original",
+              "thumb"
+            ],
+            "title": "Variant",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "post",
+          "image_id",
+          "expected_identity"
+        ],
+        "title": "LocalSpaceImageRequest",
+        "type": "object"
+      },
+      "local_response": {
+        "$defs": {
+          "ExpectedIdentity": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "pattern": "^[1-9][0-9]{7}$",
+                "title": "Account",
+                "type": "string"
+              },
+              "auth_generation": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Auth Generation",
+                "type": "string"
+              },
+              "consumer_id": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "title": "Consumer Id",
+                "type": "string"
+              },
+              "binding_revision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "title": "Binding Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "account",
+              "auth_generation",
+              "consumer_id",
+              "binding_revision"
+            ],
+            "title": "ExpectedIdentity",
+            "type": "object"
+          },
+          "SpaceImageBytes": {
+            "additionalProperties": false,
+            "properties": {
+              "post": {
+                "$ref": "#/$defs/SpacePostRef"
+              },
+              "image_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Image Id",
+                "type": "string"
+              },
+              "variant": {
+                "default": "original",
+                "enum": [
+                  "original",
+                  "thumb"
+                ],
+                "title": "Variant",
+                "type": "string"
+              },
+              "mime_type": {
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/webp"
+                ],
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "digest": {
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Digest",
+                "type": "string"
+              },
+              "base64": {
+                "title": "Base64",
+                "type": "string"
+              }
+            },
+            "required": [
+              "post",
+              "image_id",
+              "mime_type",
+              "digest",
+              "base64"
+            ],
+            "title": "SpaceImageBytes",
+            "type": "object"
+          },
+          "SpacePostRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "post_id": {
+                "pattern": "^[A-Za-z0-9_-]{1,200}$",
+                "title": "Post Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "post_id"
+            ],
+            "title": "SpacePostRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/$defs/SpaceImageBytes"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "LocalResult[SpaceImageBytes]",
         "type": "object"
       }
     }

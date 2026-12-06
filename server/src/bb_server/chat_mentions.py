@@ -5,6 +5,7 @@ import json
 from bb_auth_contract import ContractError
 from bb_auth_contract import mentions as wire
 
+from .chat_media_metadata import project_native_images
 from .chat_store import active_membership
 from .storage import connection
 
@@ -50,9 +51,7 @@ def expand_selections(content):
         for selection in part["mentions"]:
             start, end = selection["start"] * 2, selection["end"] * 2
             if start > offset:
-                yield {
-                    "type": "text", "text": text[offset:start].decode("utf-16-le")
-                }
+                yield {"type": "text", "text": text[offset:start].decode("utf-16-le")}
             yield {"type": "mention", "account": selection["account"]}
             offset = end
         if offset < len(text):
@@ -108,10 +107,12 @@ def details(path, account, body):
                 body.limit + 1,
             ),
         ).fetchall()
+        messages = [json.loads(row["payload"]) for row in rows[: body.limit]]
+        project_native_images(db, messages)
     items = []
-    for row in rows[: body.limit]:
+    for row, message in zip(rows, messages):
         fields = dict(row)
-        message = json.loads(fields.pop("payload"))
+        fields.pop("payload")
         if "body_format" in message:
             fields["body_format"] = message["body_format"]
         items.append(

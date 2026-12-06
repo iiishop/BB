@@ -6,6 +6,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Notifications } from '../../bundle/notifications.js';
 
+test("federated notification batch keeps same-number refs distinct and drops only revoked scope", async t => {
+  const f = await fixture(t);
+  const conversation = {type: "group", id: "group:" + "e".repeat(32)};
+  const base = {conversation, membership_revision: 1, new_count: 1, incoming_unread: 1,
+    last_message: {position: 1, message_id: "same", preview: "untrusted"}};
+  const a = {...base, group_ref: {instance_id: "a".repeat(32), group_id: conversation.id}};
+  const b = {...base, group_ref: {instance_id: "b".repeat(32), group_id: conversation.id}};
+  let available = [a, b];
+  f.bridge.federated = true;
+  f.bridge.client.features = ["federation_events", "directory_refs"];
+  f.bridge.client.call = async (path, args) => {
+    if (path === "notifications/get") return f.settings;
+    assert.equal(args.federation, true);
+    if (path === "chat/list_conversations") return {items: available, next_cursor: null};
+    assert.equal(path, "notifications/changes");
+    return {settings: f.settings, items: args.after_cursor ? [] : [a, b], deferred: [],
+      next_cursor: 2, through_cursor: 2, has_more: false};
+  };
+  await f.n.tick();
+  assert.equal(Object.keys(f.n.state.batch.items).length, 2);
+  await f.open();
+  available = [{...a, membership_revision: 2}, b];
+  f.now = 1000;
+  await f.n.tick();
+  assert.deepEqual(JSON.parse(f.sent[0].content[0].text).conversations, [b]);
+  await f.open();
+  await f.n.tick();
+  assert.equal(f.sent.length, 1);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'bb-notices-'));
   t.after(() => rm(root, { recursive: true, force: true }));

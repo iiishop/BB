@@ -130,11 +130,102 @@ class ChatApiClient {
     return value;
   }
 
+  Future<Map<String, dynamic>> resolveDirectoryNumber({
+    required String token,
+    required String number,
+    required ConversationType type,
+  }) => _applicationCommand('/chat/app/directory/resolve-number', token, {
+    'kind': type == ConversationType.group ? 'group' : 'user',
+    'number': number,
+  });
+
+  Future<bool> supportsSpaceFederation(String token) async {
+    final response = await _send(
+      'GET',
+      _query('/chat/app/capabilities'),
+      token: token,
+    );
+    if (response.status == 404) return false;
+    _requireSuccess(response, const {200});
+    final features = _decode(response.body)['capabilities'] as List;
+    return features.contains('space_federation');
+  }
+
+  Future<Map<String, dynamic>> directoryContacts({
+    required String token,
+    required String cursor,
+    required int limit,
+  }) async {
+    final response = await _send(
+      'GET',
+      _query('/chat/app/users', {
+        'include_refs': 'true',
+        if (cursor.isNotEmpty) 'cursor': cursor,
+        'limit': '$limit',
+      }),
+      token: token,
+    );
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
+  }
+
+  Future<({ConversationRef conversation, String? userId})> resolveDirectoryRef({
+    required String token,
+    required FederationRef target,
+  }) async {
+    final result = await _applicationCommand(
+      '/chat/app/directory/resolve-ref',
+      token,
+      {'target_ref': target.toJson()},
+    );
+    final conversation = ConversationRef.fromJson(result['conversation']);
+    if (conversation.type != target.type) throw upstreamMalformed;
+    final user = result['user_id'];
+    if (target.type == ConversationType.direct &&
+        (user is! String || !federationInstancePattern.hasMatch(user))) {
+      throw upstreamMalformed;
+    }
+    return (conversation: conversation, userId: user as String?);
+  }
+
+  Future<FederationRef> directorySelf({
+    required String token,
+    required String account,
+  }) async {
+    final resolution = await resolveDirectoryNumber(
+      token: token,
+      number: account,
+      type: ConversationType.direct,
+    );
+    final candidates = (resolution['candidates'] as List)
+        .cast<Map<String, dynamic>>();
+    final self = candidates.where(
+      (row) => row['stale'] == false && row['conversation'] == null,
+    );
+    if (self.length != 1) throw upstreamMalformed;
+    return FederationRef.fromJson(self.single['ref']);
+  }
+
+  Future<Map<String, dynamic>> directoryGroupMembers({
+    required String token,
+    FederationRef? reference,
+    ConversationRef? conversation,
+    required int limit,
+    String? cursor,
+  }) => _applicationCommand('/chat/app/groups/members', token, {
+    if (reference != null) 'group_ref': reference.toJson(),
+    if (conversation != null) 'conversation': conversation.toJson(),
+    'cursor': ?cursor,
+    'limit': limit,
+    'include_refs': true,
+  });
+
   Future<UserPage> searchUsers({
     required String token,
     required String query,
     String? cursor,
     int limit = 100,
+    bool includeRefs = false,
   }) async {
     final _RawResponse response = await _send(
       'POST',
@@ -144,6 +235,7 @@ class ChatApiClient {
         'query': query,
         'cursor': ?cursor,
         'limit': limit,
+        if (includeRefs) 'include_refs': true,
       },
     );
     _requireSuccess(response, const <int>{200});
@@ -155,16 +247,19 @@ class ChatApiClient {
     String afterAccount = '',
     int limit = 50,
   }) async {
-    final Uri url = _query(
-      application ? '/chat/app/users' : '/users',
-      <String, String>{
-        if (application) ...<String, String>{
-          if (afterAccount.isNotEmpty) 'cursor': afterAccount,
-        } else
-          'after_account': afterAccount,
-        if (limit != 50) 'limit': '$limit',
-      },
-    );
+    if (application) {
+      return UserPage.fromJson(
+        await directoryContacts(
+          token: token,
+          cursor: afterAccount,
+          limit: limit,
+        ),
+      );
+    }
+    final Uri url = _query('/users', <String, String>{
+      'after_account': afterAccount,
+      if (limit != 50) 'limit': '$limit',
+    });
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
     return UserPage.fromJson(_decode(response.body));
@@ -264,7 +359,10 @@ class ChatApiClient {
         'client_nonce': clientNonce,
         'reply_to_message_id': ?replyToMessageId,
         'body_format': ?bodyFormat,
-        'content': content.map((part) => part.toJson()).toList(),
+        'content': [
+          for (final part in content)
+            part is ImagePart ? part.toSendJson() : part.toJson(),
+        ],
         if (mentionedAccounts.isNotEmpty)
           'mentioned_accounts': mentionedAccounts,
       },
@@ -429,7 +527,8 @@ class ChatApiClient {
     final Uri url = _query(
       '${application ? '/chat/app' : '/chat'}/conversations',
       <String, String>{
-          if (application && voiceHistory) 'include_calls': 'true',
+        if (application && voiceHistory) 'include_calls': 'true',
+        if (application) 'include_refs': 'true',
         if (afterId.isNotEmpty) 'after_id': afterId,
         if (limit != 50) 'limit': '$limit',
       },
@@ -893,7 +992,7 @@ class ChatApiClient {
           message: '附件不存在或无权访问',
         );
       }
-      throw _decodeFailure(response.status, '');
+      throw _decodeFailure(response.status, utf8.decode(response.bytes));
     }
     return MediaProbe(
       mimeType: HttpTransport.parseContentType(
@@ -916,6 +1015,7 @@ class ChatApiClient {
     bool includeGroups = false,
     bool includeCalls = false,
     bool includeNoticeChanges = false,
+    bool includeFederation = false,
   }) async {
     final Uri url = _query('/events', <String, String>{
       if (afterEventId > 0) 'after_event_id': '$afterEventId',
@@ -923,6 +1023,7 @@ class ChatApiClient {
       if (includeGroups) 'include_groups': 'true',
       if (includeCalls) 'include_calls': 'true',
       if (includeNoticeChanges) 'include_notice_changes': 'true',
+      if (includeFederation) 'include_federation': 'true',
     });
     final _RawResponse response = await _send('GET', url, token: token);
     _requireSuccess(response, const <int>{200});
@@ -938,6 +1039,7 @@ class ChatApiClient {
     String token, {
     bool includeGroups = true,
     bool includeNoticeChanges = false,
+    bool includeFederation = false,
   }) async {
     final Uri ws = baseUri.replace(
       scheme: baseUri.scheme == 'https' ? 'wss' : 'ws',
@@ -945,6 +1047,7 @@ class ChatApiClient {
       queryParameters: <String, String>{
         if (includeGroups) 'include_groups': 'true',
         if (includeNoticeChanges) 'include_notice_changes': 'true',
+        if (includeFederation) 'include_federation': 'true',
       },
     );
     // Dedicated handshake client: unlike Future.timeout alone this closes a
@@ -1220,6 +1323,9 @@ class ServerEvent {
     this.errorCode,
     this.call,
     this.voiceAddress,
+    this.targetRef,
+    this.resource,
+    this.resourceRevision,
   });
 
   final int eventId;
@@ -1238,6 +1344,9 @@ class ServerEvent {
   final String? errorCode;
   final VoiceCall? call;
   final VoiceEventAddress? voiceAddress;
+  final FederationRef? targetRef;
+  final Map<String, dynamic>? resource;
+  final int? resourceRevision;
 
   bool get invalidatesMessageMedia =>
       type == 'message.deleted' || type == 'message.recalled';
@@ -1252,10 +1361,13 @@ class ServerEvent {
       isNotificationAvailable || type == 'notification.changed';
 
   bool get isGroupMessage =>
-      type == 'message.available' && (conversation?.isGroup ?? false);
+      _isMessageAvailable && (conversation?.isGroup ?? false);
 
   bool get isDirectMessage =>
-      type == 'message.available' && !(conversation?.isGroup ?? false);
+      _isMessageAvailable && !(conversation?.isGroup ?? false);
+
+  bool get _isMessageAvailable =>
+      type == 'message.available' || type == 'federation.message_available';
 
   factory ServerEvent.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -1281,6 +1393,72 @@ class ServerEvent {
         call: VoiceCall.fromJson(json['call'] as Map<String, dynamic>),
         conversation: address.conversation,
         voiceAddress: address,
+      );
+    }
+
+    final kind = LocalEventType.tryParse(type);
+    if (kind == LocalEventType.federatedMessageAvailable) {
+      final scope = ConversationRef.fromJson(json['conversation']);
+      final ref = FederationRef.fromJson(json['target_ref']);
+      final message = json['message_id'];
+      final position = json['position'];
+      final revision = json['membership_revision'];
+      if (scope.type != ref.type ||
+          message is! String ||
+          !isValidMessageId(message) ||
+          position is! int ||
+          position < 1 ||
+          (scope.isGroup
+              ? revision is! int || revision < 1
+              : revision != null)) {
+        throw const FormatException('Invalid federated message event');
+      }
+      return ServerEvent(
+        eventId: eventId,
+        type: type,
+        occurredAt: timestamp.toUtc(),
+        conversation: scope,
+        targetRef: ref,
+        messageId: message,
+        position: position,
+        membershipRevision: revision as int?,
+      );
+    }
+    if (kind?.federated == true) {
+      final raw = json['resource'];
+      final revision = json['revision'];
+      if (revision is! int || revision < 0 || raw is! Map<String, dynamic>) {
+        throw const FormatException('Invalid federated resource event');
+      }
+      final Map<String, dynamic> resource;
+      if (kind == LocalEventType.mediaRevoked) {
+        resource = MediaResourceRef.fromJson(raw).toJson();
+      } else if (kind == LocalEventType.spaceChanged ||
+          kind == LocalEventType.spaceAccessRevoked) {
+        final instance = raw['instance_id'];
+        final post = raw['post_id'];
+        if (raw.length != 2 ||
+            instance is! String ||
+            !federationInstancePattern.hasMatch(instance) ||
+            post is! String ||
+            !isValidMessageId(post) ||
+            revision == 0) {
+          throw const FormatException('Invalid Space resource event');
+        }
+        resource = Map.unmodifiable(raw);
+      } else {
+        final ref = FederationRef.fromJson(raw);
+        if (ref.type != ConversationType.direct) {
+          throw const FormatException('Invalid profile resource event');
+        }
+        resource = ref.toJson();
+      }
+      return ServerEvent(
+        eventId: eventId,
+        type: type,
+        occurredAt: timestamp.toUtc(),
+        resource: resource,
+        resourceRevision: revision,
       );
     }
 

@@ -132,10 +132,18 @@ def test_media_order_range_pair_acl_and_attachments(chat):
             {"type": "text", "text": "b"},
         ],
     }
-    assert (
-        api.post("/messages", headers=a[1], json=body).json()["content"]
-        == body["content"]
-    )
+    expected = [
+        body["content"][0],
+        {
+            **body["content"][1],
+            "filename": "secret.png",
+            "byte_size": len(png.getvalue()),
+            "width": 3,
+            "height": 3,
+        },
+        body["content"][2],
+    ]
+    assert api.post("/messages", headers=a[1], json=body).json()["content"] == expected
     assert (
         api.post(
             "/messages",
@@ -294,5 +302,8 @@ def test_event_head_is_authenticated_and_account_scoped(chat):
     assert send(api, a, b).status_code == 200
     for who in (a, b):
         events = api.get("/events", headers=who[1]).json()["items"]
-        assert api.get("/events/head", headers=who[1]).json()["event_id"] == events[-1]["event_id"]
+        assert (
+            api.get("/events/head", headers=who[1]).json()["event_id"]
+            == events[-1]["event_id"]
+        )
     assert api.get("/events/head", headers=c[1]).json() == {"event_id": 0}

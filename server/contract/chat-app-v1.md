@@ -18,6 +18,8 @@ The application uses its existing BB Bearer token. Chat locality is private to t
 
 The app uploads through `POST /chat/app/media`. The original upload endpoint remains available to existing callers. For user-authored messages, `sender_id` identifies the sender, `sender_username` is available where resolved, and direct messages may additionally include `target_user_id`. Existing body, attachment, reply and system message DTOs remain valid. A system message imported as plain text uses `system.type = "text"` with the usual top-level `text`. The existing message association header applies to local operation IDs. Use the same client nonce when retrying an ambiguous send. The server owns peer transport and background catch-up. Refresh the normal conversation/history view to observe changes that arrive between app events.
 
+Rendered inline image blocks can include `filename`, `byte_size`, `width` and `height`. Image media metadata exposes the same display dimensions in pixels after applying EXIF orientation. The fields are optional for older media, and the image block sent in `SendMessage` still takes only its media reference and optional Markdown source. An authorized receiver can read the image and video-cover metadata recorded with the message through `/chat/app/media/{media_id}/metadata` while the media source is offline. The original download can still return `503 sender_server_offline` for an uncached federated direct attachment. The client can retain the original filename, byte size and aspect ratio in its placeholder and retry the download. Metadata follows the same message authorization and recall rules as the media.
+
 `send_capability` is always an object with these fields:
 
 ```json

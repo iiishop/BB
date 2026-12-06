@@ -26,6 +26,7 @@ async def run():
             state["owner_key"],
             state["identity"],
             timeout=client.timeout,
+            features=state.get("features"),
         )
     server = create_server(client, guarded)
     async with stdio_server() as (read_stream, write_stream):

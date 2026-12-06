@@ -33,6 +33,69 @@ def migrate_through(path, monkeypatch, version):
         db.execute(f"PRAGMA user_version={version}")
 
 
+def test_media_dimensions_upgrade_preserves_images_without_dimensions(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "v30-chat.db"
+    migrate_through(path, monkeypatch, 30)
+    with connection(path, write=True) as db:
+        db.executemany(
+            "INSERT INTO users(account,username,password) VALUES (?,?,'$argon2id$fixture')",
+            [("12345678", "Sender"), ("12345679", "Recipient")],
+        )
+        db.execute(
+            """INSERT INTO media(id,owner,peer,mime,kind,filename,size)
+               VALUES ('old','12345678','12345679','image/png','image','old.png',7)"""
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path, write=True) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert tuple(
+            db.execute(
+                "SELECT filename,size,width,height FROM media WHERE id='old'"
+            ).fetchone()
+        ) == ("old.png", 7, None, None)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("UPDATE media SET width=8 WHERE id='old'")
+        db.execute("UPDATE media SET width=8,height=6 WHERE id='old'")
+        assert tuple(
+            db.execute("SELECT width,height FROM media WHERE id='old'").fetchone()
+        ) == (8, 6)
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_wave_two_upgrade_replays_only_existing_public_posts(tmp_path, monkeypatch):
+    path = tmp_path / "wave-one.db"
+    migrate_through(path, monkeypatch, 24)
+    with connection(path, write=True) as db:
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Author','$argon2id$fixture')"
+        )
+        db.executemany(
+            """INSERT INTO space_posts (id,author,created_at,text,seq,visibility)
+               VALUES (?,'12345678','2026-01-01T00:00:00Z',?,?,?)""",
+            (
+                ("public", "public body", 1, "public"),
+                ("private", "private body", 2, "private"),
+            ),
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert [
+            tuple(row)
+            for row in db.execute(
+                "SELECT post_id,revision,public FROM space_federation_stream"
+            )
+        ] == [("public", 1, 1)]
+        assert (
+            db.execute("SELECT text FROM space_posts WHERE id='private'").fetchone()[0]
+            == "private body"
+        )
+
+
 def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeypatch):
     path = tmp_path / "v15-federation.db"
     migrate_through(path, monkeypatch, 15)
@@ -514,3 +577,49 @@ def test_upgrade_standalone_dea538_layout_preserves_deletions(
         )
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_space_interaction_upgrade_keeps_v29_likes_comments_and_ack(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "v29-space.db"
+    migrate_through(path, monkeypatch, 29)
+    with connection(path, write=True) as db:
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Author','$argon2id$fixture')"
+        )
+        db.execute(
+            """INSERT INTO space_posts(id,author,created_at,text,seq,visibility)
+               VALUES ('post','12345678','time','body',1,'public')"""
+        )
+        db.execute("INSERT INTO space_likes VALUES ('post','12345678',1)")
+        db.execute("INSERT INTO space_federation_likes VALUES ('post','peer','reader')")
+        db.execute(
+            """INSERT INTO space_federation_comments VALUES
+               ('comment','post','peer','reader','Remote reader','comment',NULL,'time','root')"""
+        )
+        db.execute(
+            """INSERT INTO space_notifications VALUES
+               ('notice','12345678','like','post',NULL,'post','12345678',3,2,'time')"""
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert [
+            tuple(row)
+            for row in db.execute(
+                "SELECT account,instance_id FROM space_like_rows WHERE post_id='post' ORDER BY sort_key"
+            )
+        ] == [("12345678", None), (None, "peer")]
+        assert tuple(
+            db.execute(
+                "SELECT instance_id,username,text,deleted FROM space_comment_rows WHERE id='comment'"
+            ).fetchone()
+        ) == ("peer", "Remote reader", "root", 0)
+        assert tuple(
+            db.execute(
+                "SELECT actor,version,ack_version FROM space_notifications WHERE id='notice'"
+            ).fetchone()
+        ) == ("12345678", 3, 2)

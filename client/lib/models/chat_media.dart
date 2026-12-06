@@ -45,8 +45,7 @@ class ChatMediaItem {
   /// Cover image of a video attachment, never the video original.
   final String? coverMediaId;
 
-  /// Known original size for attachment messages; body images omit it until
-  /// the shared message contract exposes per-image metadata.
+  /// Size of the original when supplied by the message projection.
   final int? byteSize;
 
   final String? filename;
@@ -142,6 +141,8 @@ List<ChatMediaItem> buildConversationMedia({
           mediaId: part.mediaId,
           senderLabel: sender,
           partIndex: index,
+          byteSize: part.byteSize,
+          filename: part.filename,
           conversation: conversation,
         ),
       );

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_WAIT_SECONDS = 3.0
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 31
 logger = logging.getLogger(__name__)
 
 
@@ -112,6 +112,12 @@ def migrate(path: Path):
             (23, "023_wave_one.sql"),
             (24, "024_recall_attempts.sql"),
             (25, "025_wave3_calls.sql"),
+            (26, "026_wave2_directory_media.sql"),
+            (27, "027_wave2_space.sql"),
+            (28, "028_wave2_profile_stream.sql"),
+            (29, "029_wave2_chat_events.sql"),
+            (30, "030_space_interactions.sql"),
+            (31, "031_wave2_media_dimensions.sql"),
         ]:
             if version >= number or imported.get(number):
                 continue

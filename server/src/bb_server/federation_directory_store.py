@@ -4,12 +4,14 @@ import base64
 from uuid import uuid4
 
 from bb_auth_contract.federation_directory import (
+    DirectoryChanges,
     FederatedGroupProfile,
     FederatedUserPage,
     GroupAvatar,
     GroupRef,
     GroupRequest,
     RequestPage,
+    UserAvatarData,
     UserCard,
     UserCoverData,
     UserProfileData,
@@ -140,6 +142,15 @@ class DirectoryStore:
             ).fetchone()
         return user_card(instance_id, row) if row else None
 
+    def user_number(self, instance_id, body):
+        with connection(self.path) as db:
+            row = db.execute(
+                """SELECT account,username,federation_id FROM users
+                   WHERE account=? AND deleted_at IS NULL""",
+                (body.account,),
+            ).fetchone()
+        return user_card(instance_id, row) if row else None
+
     def _profile_target(self, instance_id, body):
         with connection(self.path) as db:
             require_remote_user(db, body.viewer)
@@ -169,6 +180,32 @@ class DirectoryStore:
             version=display.version,
             is_default=display.is_default,
             data=base64.b64encode(display.data).decode("ascii"),
+        )
+
+    def user_avatar(self, instance_id, body):
+        card = self._profile_target(instance_id, body)
+        data, _, mime = avatars.read_avatar(
+            self.path,
+            self.group_avatars.parent,
+            card.account,
+            body.variant,
+        )
+        return UserAvatarData(
+            user=card.user,
+            variant=body.variant,
+            mime_type=mime,
+            data=base64.b64encode(data).decode("ascii"),
+        )
+
+    def profile_changes(self, instance_id, body):
+        with connection(self.path) as db:
+            rows = db.execute(
+                "SELECT seq,user_id,kind FROM profile_federation_stream WHERE seq>? ORDER BY seq LIMIT 100",
+                (body.after,),
+            ).fetchall()
+        return DirectoryChanges(
+            items=[dict(row) for row in rows],
+            scanned_through=rows[-1]["seq"] if rows else body.after,
         )
 
     def group_number(self, instance_id, body):

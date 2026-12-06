@@ -66,7 +66,7 @@ async def test_six_profile_tools_via_stdio_without_credentials(tmp_path):
     worker.start()
     try:
         binding = tmp_path / "binding.json"
-        binding.write_text(json.dumps({"owner_key": OWNER, "identity": IDENTITY}))
+        binding.write_text(json.dumps({"owner_key": OWNER, "identity": IDENTITY, "features": []}))
         binding.chmod(0o600)
         parameters = StdioServerParameters(
             command=sys.executable,
@@ -143,6 +143,7 @@ async def test_six_profile_tools_via_stdio_without_credentials(tmp_path):
         assert json.loads(binding.read_text()) == {
             "owner_key": OWNER,
             "identity": IDENTITY,
+            "features": [],
         }
     finally:
         http.shutdown()

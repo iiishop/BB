@@ -72,4 +72,50 @@ void main() {
   test('image bytes use the same base64 transport as the service', () {
     expect(spaceBase64(spaceTinyPng), base64Encode(spaceTinyPng));
   });
+
+  test('federated locked cards admit only the approved public metadata', () {
+    final instance = 'a' * 64;
+    final locked = <String, dynamic>{
+      'access': 'followers_only',
+      'post': {'instance_id': instance, 'post_id': 'post-1'},
+      'author': {
+        'user': {'instance_id': instance, 'user_id': 'b' * 32},
+        'username': '林午',
+      },
+      'published_at': '2026-12-06T00:00:00Z',
+      'visibility': 'followers',
+      'can_follow': true,
+    };
+    void check(Map<String, dynamic> item) =>
+        validateSpace('federation/list_posts', {
+          'items': [item],
+          'partial': false,
+          'next_cursor': null,
+        }, kind: 'response');
+    expect(() => check(locked), returnsNormally);
+    for (final leaked in ['text', 'images', 'summary']) {
+      expect(
+        () => check({...locked, leaked: 'private'}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('federated comment pagination validates the position tuple', () {
+    final request = {
+      'post': {'instance_id': 'a' * 64, 'post_id': 'post-1'},
+      'after': ['2026-12-06T00:00:00Z', 'comment-1'],
+    };
+    expect(
+      () => validateSpace('federation/list_comments', request),
+      returnsNormally,
+    );
+    expect(
+      () => validateSpace('federation/list_comments', {
+        ...request,
+        'after': ['2026-12-06T00:00:00Z', 1],
+      }),
+      throwsFormatException,
+    );
+  });
 }

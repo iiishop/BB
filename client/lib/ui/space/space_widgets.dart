@@ -5,15 +5,110 @@ import 'package:flutter/material.dart';
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
+import '../../models/chat_models.dart';
 import '../../models/space_models.dart';
+import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
+import '../chat/directory_name.dart';
 import '../widgets/profile_avatar.dart';
 import '../media/thumbnail_image.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
+import 'space_gateway.dart';
 import 'space_visibility.dart';
 import 'space_image_viewer.dart';
+
+class SpaceAuthorName extends StatefulWidget {
+  const SpaceAuthorName({
+    super.key,
+    required this.author,
+    required this.gateway,
+    required this.style,
+    this.maxLines,
+    this.nameKey,
+    this.inline = false,
+  });
+
+  final SpaceAuthor author;
+  final SpaceGateway? gateway;
+  final TextStyle? style;
+  final int? maxLines;
+  final Key? nameKey;
+  final bool inline;
+
+  static InlineSpan span(
+    SpaceAuthor author, {
+    required SpaceGateway? gateway,
+    TextStyle? style,
+    double widthFraction = 1,
+  }) {
+    if (gateway is! SpaceServiceGateway) {
+      return TextSpan(text: author.username, style: style);
+    }
+    final name = SpaceAuthorName(
+      author: author,
+      gateway: gateway,
+      style: style,
+      maxLines: 1,
+      inline: true,
+    );
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: LayoutBuilder(
+        builder: (context, constraints) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: constraints.maxWidth * widthFraction,
+          ),
+          // The enclosing paragraph scales inline widgets.
+          child: MediaQuery.withNoTextScaling(child: name),
+        ),
+      ),
+    );
+  }
+
+  @override
+  State<SpaceAuthorName> createState() => _SpaceAuthorNameState();
+}
+
+class _SpaceAuthorNameState extends State<SpaceAuthorName> {
+  (SpaceGateway?, String, FederationRef?, bool, ProfileGateway?)? _scope;
+  Future<({String number, FederationRef reference})?>? _reference;
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = SpaceAvatarScope.maybeOf(context)?.profile;
+    final gateway = widget.gateway;
+    final author = widget.author;
+    final key = (
+      gateway,
+      author.account,
+      author.userRef,
+      author.avatarUrl.isEmpty,
+      profile,
+    );
+    if (_scope != key) {
+      _scope = key;
+      _reference = gateway is SpaceServiceGateway && profile is ProfileService
+          ? gateway.directoryAuthor(author, profile)
+          : null;
+    }
+    return FutureBuilder<({String number, FederationRef reference})?>(
+      key: ValueKey(key),
+      future: _reference,
+      builder: (context, snapshot) => DirectoryName(
+        name: widget.author.username,
+        number: snapshot.data?.number ?? widget.author.account,
+        reference: snapshot.data?.reference,
+        chat: gateway is SpaceServiceGateway ? gateway.service.chat : null,
+        style: widget.style,
+        maxLines: widget.maxLines,
+        nameKey: widget.nameKey,
+        intrinsic: widget.inline,
+      ),
+    );
+  }
+}
 
 /// Author avatar from the authorized Profile entry, with deterministic initials
 /// only as the loading/failure placeholder.
@@ -278,10 +373,12 @@ class SpaceReferenceCard extends StatelessWidget {
     super.key,
     required this.reference,
     required this.onOpen,
+    this.gateway,
   });
 
   final SpaceReference reference;
   final void Function() onOpen;
+  final SpaceGateway? gateway;
 
   static const Key cardKey = Key('space-reference-card');
 
@@ -317,8 +414,10 @@ class SpaceReferenceCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     if (reference.author != null && !unavailable)
-                      Text(
-                        reference.author!.username,
+                      SpaceAuthorName(
+                        author: reference.author!,
+                        gateway: gateway,
+                        maxLines: 1,
                         style: text.labelLarge?.copyWith(
                           color: AppColors.accentDeep,
                         ),
@@ -442,6 +541,21 @@ class SpacePostCard extends StatelessWidget {
             child: child,
           )
         : child;
+    final locked = post is SpaceLockedFeedPost;
+    final followButton =
+        following != null &&
+            onFollow != null &&
+            (!locked || (post as SpaceLockedFeedPost).canFollow)
+        ? SpaceFollowButton(
+            key: followKey,
+            following: following!,
+            busy: followBusy,
+            compact: true,
+            feedStyle: feedStyle,
+            onPressed: onFollow,
+          )
+        : null;
+    final remote = post.postId.length > 65 && post.postId[64] == '_';
     final Widget visitors = feedStyle
         ? Tooltip(
             message: '浏览 ${post.viewCount}，查看详情',
@@ -467,7 +581,7 @@ class SpacePostCard extends StatelessWidget {
       timelineAt ?? post.createdAt,
       offsetMinutes: timezoneOffsetMinutes,
     );
-    final Widget authorTime = feedStyle
+    final Widget authorTime = feedStyle && !locked && !remote
         ? Row(
             children: <Widget>[
               Flexible(
@@ -564,13 +678,11 @@ class SpacePostCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Text(
-                                post.author.username,
+                              SpaceAuthorName(
+                                author: post.author,
+                                gateway: loader.gateway,
                                 style: text.titleMedium,
                                 maxLines: feedStyle ? 1 : null,
-                                overflow: feedStyle
-                                    ? TextOverflow.ellipsis
-                                    : null,
                               ),
                               authorTime,
                             ],
@@ -580,16 +692,8 @@ class SpacePostCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (following != null && onFollow != null)
-                  SpaceFollowButton(
-                    key: followKey,
-                    following: following!,
-                    busy: followBusy,
-                    compact: true,
-                    feedStyle: feedStyle,
-                    onPressed: onFollow,
-                  ),
-                if (post.visibility != 'public')
+                if (!locked && followButton != null) followButton,
+                if (!locked && post.visibility != 'public')
                   SpaceVisibilityBadge(value: post.visibility),
                 if (onVisibilityChanged != null)
                   SpaceVisibilityMenu(
@@ -607,74 +711,119 @@ class SpacePostCard extends StatelessWidget {
               ],
             ),
           ),
-          if (!feedStyle || post.text.isNotEmpty) ...<Widget>[
-            SizedBox(height: AppSpacing.smPlus),
+          if (locked) ...<Widget>[
+            const SizedBox(height: AppSpacing.smPlus),
             inset(
-              InkWell(
-                key: bodyKey,
-                onTap: onOpen,
-                borderRadius: BorderRadius.circular(AppRadius.brand),
-                child: _ClampedBody(
-                  text: post.text,
-                  onOpen: onOpen,
-                  expandKey: expandKey,
-                  feedStyle: feedStyle,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadius.field),
+                  border: Border.all(color: AppColors.border),
                 ),
-              ),
-            ),
-          ],
-          if (post.images.isNotEmpty) ...<Widget>[
-            SizedBox(height: feedStyle ? AppSpacing.md : AppSpacing.smPlus),
-            if (feedStyle)
-              media
-            else
-              Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: media,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.smPlus),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.lock_outline_rounded, size: 18),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('仅粉丝可见', style: text.titleSmall),
+                            if (followButton != null)
+                              Text('关注后可查看这条说说。', style: text.bodySmall),
+                            ?followButton,
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
-          if (post.reference != null) ...<Widget>[
-            const SizedBox(height: AppSpacing.smPlus),
-            inset(
-              SpaceReferenceCard(
-                reference: post.reference!,
-                onOpen: onOpenReference,
-              ),
-            ),
-          ],
-          if (feedStyle && post.commentCount > 0)
-            inset(_FeedCommentPreview(post: post, onOpen: onComment))
-          else if (!feedStyle &&
-              (post.previewComments.isNotEmpty ||
-                  post.remainingRoots > 0)) ...<Widget>[
-            const SizedBox(height: AppSpacing.smPlus),
-            _CommentPreview(post: post, onOpen: onComment),
-          ],
-          if (feedStyle) ...<Widget>[
-            const SizedBox(height: AppSpacing.smPlus),
-            inset(const Divider(height: 1)),
-            inset(
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.xs),
-                child: Wrap(spacing: AppSpacing.micro, children: actions),
               ),
             ),
           ] else ...<Widget>[
-            const SizedBox(height: AppSpacing.smPlus),
-            Row(
-              children: <Widget>[
-                Expanded(child: Wrap(children: actions)),
-                Flexible(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: visitors,
+            if (!feedStyle || post.text.isNotEmpty) ...<Widget>[
+              SizedBox(height: AppSpacing.smPlus),
+              inset(
+                InkWell(
+                  key: bodyKey,
+                  onTap: onOpen,
+                  borderRadius: BorderRadius.circular(AppRadius.brand),
+                  child: _ClampedBody(
+                    text: post.text,
+                    onOpen: onOpen,
+                    expandKey: expandKey,
+                    feedStyle: feedStyle,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
+            if (post.images.isNotEmpty) ...<Widget>[
+              SizedBox(height: feedStyle ? AppSpacing.md : AppSpacing.smPlus),
+              if (feedStyle)
+                media
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: media,
+                  ),
+                ),
+            ],
+            if (post.reference != null) ...<Widget>[
+              const SizedBox(height: AppSpacing.smPlus),
+              inset(
+                SpaceReferenceCard(
+                  reference: post.reference!,
+                  onOpen: onOpenReference,
+                  gateway: loader.gateway,
+                ),
+              ),
+            ],
+            if (feedStyle && post.commentCount > 0)
+              inset(
+                _FeedCommentPreview(
+                  post: post,
+                  onOpen: onComment,
+                  gateway: loader.gateway,
+                ),
+              )
+            else if (!feedStyle &&
+                (post.previewComments.isNotEmpty ||
+                    post.remainingRoots > 0)) ...<Widget>[
+              const SizedBox(height: AppSpacing.smPlus),
+              _CommentPreview(
+                post: post,
+                onOpen: onComment,
+                gateway: loader.gateway,
+              ),
+            ],
+            if (feedStyle) ...<Widget>[
+              const SizedBox(height: AppSpacing.smPlus),
+              inset(const Divider(height: 1)),
+              inset(
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: Wrap(spacing: AppSpacing.micro, children: actions),
+                ),
+              ),
+            ] else ...<Widget>[
+              const SizedBox(height: AppSpacing.smPlus),
+              Row(
+                children: <Widget>[
+                  Expanded(child: Wrap(children: actions)),
+                  if (!remote)
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: visitors,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ],
       ),
@@ -1142,8 +1291,13 @@ class SpaceInlineBanner extends StatelessWidget {
 }
 
 class _FeedCommentPreview extends StatelessWidget {
-  const _FeedCommentPreview({required this.post, required this.onOpen});
+  const _FeedCommentPreview({
+    required this.post,
+    required this.onOpen,
+    required this.gateway,
+  });
 
+  final SpaceGateway? gateway;
   final SpacePost post;
   final VoidCallback onOpen;
 
@@ -1172,6 +1326,9 @@ class _FeedCommentPreview extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final TextStyle? style = Theme.of(context).textTheme.bodySmall;
+    final bool largeText =
+        MediaQuery.textScalerOf(context).scale(AppFontSize.secondary) >
+        AppFontSize.secondary * 1.3;
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.smPlus),
       child: InkWell(
@@ -1199,27 +1356,26 @@ class _FeedCommentPreview extends StatelessWidget {
                       child: Text.rich(
                         TextSpan(
                           children: <InlineSpan>[
-                            TextSpan(
-                              text: comment.author.username,
-                              style: const TextStyle(
+                            ..._commentPreviewSpans(
+                              comment,
+                              gateway: gateway,
+                              authorStyle: style?.copyWith(
                                 color: AppColors.ink,
                                 fontWeight: FontWeight.w600,
                               ),
+                              replyStyle: Theme.of(context)
+                                  .textTheme
+                                  .labelMedium,
                             ),
-                            if (comment.replyToId != null)
-                              TextSpan(
-                                text:
-                                    ' 回复 ${comment.replyToAuthor?.username ?? '楼主'}',
-                                style: Theme.of(context).textTheme.labelMedium,
-                              ),
-                            TextSpan(text: '：${comment.text ?? ''}'),
                           ],
                         ),
                         key: Key(
                           'space-feed-preview-comment-${comment.commentId}',
                         ),
                         style: style,
-                        maxLines: 1,
+                        maxLines: largeText && comment.replyToAuthor != null
+                            ? 2
+                            : 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1246,10 +1402,52 @@ class _FeedCommentPreview extends StatelessWidget {
   }
 }
 
+List<InlineSpan> _commentPreviewSpans(
+  SpaceComment comment, {
+  required SpaceGateway? gateway,
+  required TextStyle? authorStyle,
+  TextStyle? replyStyle,
+  TextStyle? bodyStyle,
+  bool isReply = false,
+}) {
+  final showReply = !comment.deleted && (isReply || comment.replyToId != null);
+  final target = showReply ? comment.replyToAuthor : null;
+  final nameWidth = target == null ? 0.60 : 0.36;
+  return [
+    SpaceAuthorName.span(
+      comment.author,
+      gateway: gateway,
+      style: authorStyle,
+      widthFraction: nameWidth,
+    ),
+    if (showReply) ...[
+      TextSpan(text: ' 回复 ', style: replyStyle ?? authorStyle),
+      if (target == null)
+        TextSpan(text: '楼主', style: replyStyle ?? authorStyle)
+      else
+        SpaceAuthorName.span(
+          target,
+          gateway: gateway,
+          style: replyStyle ?? authorStyle,
+          widthFraction: nameWidth,
+        ),
+    ],
+    TextSpan(
+      text: comment.deleted ? '：该评论已删除' : '：${comment.text ?? ''}',
+      style: bodyStyle,
+    ),
+  ];
+}
+
 /// Profile cards keep their existing branch preview and separate counts.
 class _CommentPreview extends StatelessWidget {
-  const _CommentPreview({required this.post, required this.onOpen});
+  const _CommentPreview({
+    required this.post,
+    required this.onOpen,
+    required this.gateway,
+  });
 
+  final SpaceGateway? gateway;
   final SpacePost post;
   final VoidCallback onOpen;
 
@@ -1273,22 +1471,26 @@ class _CommentPreview extends StatelessWidget {
               child: Text.rich(
                 TextSpan(
                   children: <InlineSpan>[
-                    TextSpan(
-                      text: branch.root.deleted
-                          ? '该评论已删除'
-                          : '${branch.root.author.username}：',
-                      style: text.bodySmall?.copyWith(
-                        color: AppColors.accentDeep,
-                        fontWeight: FontWeight.w600,
-                        fontStyle: branch.root.deleted
-                            ? FontStyle.italic
-                            : null,
-                      ),
-                    ),
-                    if (!branch.root.deleted)
+                    if (branch.root.deleted)
                       TextSpan(
-                        text: branch.root.text ?? '',
-                        style: text.bodySmall?.copyWith(color: AppColors.ink),
+                        text: '该评论已删除',
+                        style: text.bodySmall?.copyWith(
+                          color: AppColors.accentDeep,
+                          fontWeight: FontWeight.w600,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      )
+                    else
+                      ..._commentPreviewSpans(
+                        branch.root,
+                        gateway: gateway,
+                        authorStyle: text.bodySmall?.copyWith(
+                          color: AppColors.accentDeep,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        bodyStyle: text.bodySmall?.copyWith(
+                          color: AppColors.ink,
+                        ),
                       ),
                   ],
                 ),
@@ -1302,23 +1504,21 @@ class _CommentPreview extends StatelessWidget {
                 child: Text.rich(
                   TextSpan(
                     children: <InlineSpan>[
-                      TextSpan(
-                        text: reply.deleted
-                            ? '${reply.author.username}：该评论已删除'
-                            : '${reply.author.username} 回复 '
-                                  '${reply.replyToAuthor?.username ?? '楼主'}：',
-                        style: text.bodySmall?.copyWith(
+                      ..._commentPreviewSpans(
+                        reply,
+                        gateway: gateway,
+                        authorStyle: text.bodySmall?.copyWith(
                           color: AppColors.inkMuted,
                           fontWeight: FontWeight.w600,
                         ),
-                      ),
-                      if (!reply.deleted)
-                        TextSpan(
-                          text: reply.text ?? '',
-                          style: text.bodySmall?.copyWith(color: AppColors.ink),
+                        bodyStyle: text.bodySmall?.copyWith(
+                          color: AppColors.ink,
                         ),
+                        isReply: true,
+                      ),
                     ],
                   ),
+                  key: Key('space-preview-reply-${reply.commentId}'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),

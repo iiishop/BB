@@ -382,6 +382,14 @@ def test_markdown_ordered_snapshots_mentions_and_source_survive_reopen(chat):
     sent = submitted.json()
     expected = list(parts)
     expected[1] = {**mention, "text": "@Bob"}
+    for index, data in ((2, ordinary_bytes), (3, external_bytes), (5, diagram_bytes)):
+        expected[index] = {
+            **expected[index],
+            "filename": "snapshot.png",
+            "byte_size": len(data),
+            "width": 4,
+            "height": 3,
+        }
     assert sent["content"] == expected
     assert sent["body_format"] == "markdown"
     assert (

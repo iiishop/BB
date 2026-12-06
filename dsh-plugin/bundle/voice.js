@@ -17,8 +17,8 @@ export class VoiceEvents {
     this.bridge = bridge;
   }
 
-  async read(after_cursor, peer) {
-    const base = { after_cursor, limit: 100 };
+  async read(after_cursor, peer, extra = {}) {
+    const base = { after_cursor, limit: 100, ...extra };
     const {client} = this.bridge;
     try {
       return await client.call("events/read", {

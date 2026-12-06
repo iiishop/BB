@@ -190,10 +190,14 @@ def _confirmed(db, account, cid, mid):
 
 def projected(path, account, cid, mid, generation=None):
     with connection(path) as db:
-        final = _confirmed(db, account, cid, mid)
-        if final:
-            return RecallInfo.model_validate_json(final["recall"]), {}
-        row = _visible_attempt(db, account, cid, mid, generation)
+        return projected_in_snapshot(db, account, cid, mid, generation)
+
+
+def projected_in_snapshot(db, account, cid, mid, generation=None):
+    final = _confirmed(db, account, cid, mid)
+    if final:
+        return RecallInfo.model_validate_json(final["recall"]), {}
+    row = _visible_attempt(db, account, cid, mid, generation)
     if row is None:
         return None, {}
     info = RecallInfo.model_validate_json(row["recall"]) if row["hidden"] else None

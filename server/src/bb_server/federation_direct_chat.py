@@ -237,6 +237,11 @@ class DirectChat:
                     != "image"
                 ):
                     fail(404, "not_found")
+                if (
+                    part.cover
+                    and Media.model_validate_json(cover["metadata"]) != part.cover
+                ):
+                    fail(422, "invalid_upload")
 
     @staticmethod
     def _link_uploads(db, viewer_id, message):

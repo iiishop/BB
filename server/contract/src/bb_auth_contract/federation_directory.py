@@ -17,7 +17,8 @@ from .federation import (
     UserRef,
 )
 from .group import Description, Name
-from .media import THUMB_MAX_BYTES
+from .media import THUMB_MAX_BYTES, MediaVariant
+from .profile import MAX_AVATAR_BYTES
 
 CLIENT_PREFIX = "/chat/federation"
 PEER_PREFIX = PUBLIC_PREFIX + "/directory"
@@ -28,6 +29,7 @@ Limit = Annotated[int, Field(ge=1, le=15)]
 AVATAR_BASE64_LIMIT = ((THUMB_MAX_BYTES + 2) // 3) * 4
 AVATAR_REPLY_LIMIT = AVATAR_BASE64_LIMIT + 2048
 COVER_REPLY_LIMIT = MAX_DISPLAY_BASE64 + 2048
+USER_AVATAR_BASE64_LIMIT = ((MAX_AVATAR_BYTES + 2) // 3) * 4
 
 
 class GroupRef(FederationModel):
@@ -56,6 +58,32 @@ class UserCoverData(FederationModel):
     version: str = Field(pattern=r"^sha256-[0-9a-f]{64}$")
     is_default: bool
     data: str = Field(min_length=1, max_length=MAX_DISPLAY_BASE64, repr=False)
+
+
+class UserAvatarRead(UserProfileRead):
+    variant: MediaVariant = "original"
+
+
+class UserAvatarData(FederationModel):
+    user: UserRef
+    variant: MediaVariant
+    mime_type: Literal["image/png", "image/jpeg"]
+    data: str = Field(min_length=1, max_length=USER_AVATAR_BASE64_LIMIT, repr=False)
+
+
+class DirectoryChangeScan(FederationModel):
+    after: int = Field(default=0, ge=0)
+
+
+class DirectoryChange(FederationModel):
+    seq: int = Field(ge=1)
+    user_id: LocalUserId
+    kind: Literal["profile.changed", "profile.access_revoked"]
+
+
+class DirectoryChanges(FederationModel):
+    items: list[DirectoryChange] = Field(max_length=100)
+    scanned_through: int = Field(ge=0)
 
 
 class UserPageQuery(FederationModel):
@@ -87,6 +115,10 @@ class UserSearchResult(FederationModel):
 
 class GroupLookup(FederationModel):
     group_number: GroupNumber
+
+
+class UserNumber(FederationModel):
+    account: Account
 
 
 class FederatedGroupTarget(FederationModel):
@@ -189,8 +221,11 @@ class PeerResult[Body](FederationModel):
 PEER = {
     "users": (UserPageQuery, FederatedUserPage),
     "user": (UserRef, UserCard | None),
+    "user-number": (UserNumber, UserCard | None),
     "user-profile": (UserProfileRead, UserProfileData | None),
     "user-cover": (UserProfileRead, UserCoverData | None),
+    "user-avatar": (UserAvatarRead, UserAvatarData | None),
+    "profile-changes": (DirectoryChangeScan, DirectoryChanges),
     "group-number": (GroupLookup, FederatedGroupProfile | None),
     "group-profile": (FederatedGroupTarget, FederatedGroupProfile | None),
     "group-avatar": (FederatedGroupTarget, GroupAvatar | None),

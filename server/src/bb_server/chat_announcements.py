@@ -97,6 +97,7 @@ def attach(db, group, body, grant, generation, announcement_id, media_id, positi
     if (
         media.media_type != "image"
         or stage["received"] != media.byte_size
+        or stage["verified_sha256"] != stage["content_sha256"]
         or stage["message_id"] is not None
     ):
         fail(422, "invalid_announcement_image")

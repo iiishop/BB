@@ -497,6 +497,7 @@ class _Api extends ChatApiClient {
     int limit = 100,
     bool includeGroups = false,
     bool includeCalls = false,
+    bool includeFederation = false,
     bool includeNoticeChanges = false,
   }) async => ServerEventPage(
     nextEventId: 1,

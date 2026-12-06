@@ -102,7 +102,7 @@ void validateSpace(
         throw const FormatException('duplicate images');
       }
     }
-    if (action == 'create_comment' &&
+    if ((action == 'create_comment' || action == 'federation/create_comment') &&
         (value['text'] as String).trim().isEmpty) {
       throw const FormatException('blank comment');
     }
@@ -130,6 +130,18 @@ void _validate(Map<String, dynamic> s, Object? v, Map<String, dynamic> root) {
       }
     }
     bad();
+  }
+  if (s['oneOf'] is List) {
+    final matches = (s['oneOf'] as List).where((branch) {
+      try {
+        _validate(branch as Map<String, dynamic>, v, root);
+        return true;
+      } on FormatException {
+        return false;
+      }
+    });
+    if (matches.length != 1) bad();
+    return;
   }
   if (s.containsKey('const') && v != s['const']) bad();
   if (s['enum'] is List && !(s['enum'] as List).contains(v)) bad();
@@ -176,8 +188,15 @@ void _validate(Map<String, dynamic> s, Object? v, Map<String, dynamic> root) {
           v.length > (s['maxItems'] as int? ?? 0x7fffffffffffffff)) {
         bad();
       }
-      for (final item in v) {
-        _validate(s['items'] as Map<String, dynamic>, item, root);
+      if (s['prefixItems'] case final List prefix) {
+        if (v.length != prefix.length) bad();
+        for (var i = 0; i < prefix.length; i++) {
+          _validate(prefix[i] as Map<String, dynamic>, v[i], root);
+        }
+      } else {
+        for (final item in v) {
+          _validate(s['items'] as Map<String, dynamic>, item, root);
+        }
       }
     default:
       bad();

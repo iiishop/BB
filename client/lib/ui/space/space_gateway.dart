@@ -1,8 +1,17 @@
 import 'dart:convert';
 
 import '../../models/auth_models.dart';
+import '../../models/chat_models.dart';
+import '../../models/profile_models.dart';
+import '../../services/auth_session.dart';
+import '../../services/chat_service.dart' show newOperationId;
+import '../../services/client_identity.dart' show staleIdentity;
 import '../../services/media_disk_cache.dart';
+import '../../services/profile_service.dart';
+import '../../services/space_api_client.dart' show spaceFailure;
 import '../../services/space_service.dart';
+
+part 'space_federation_gateway.dart';
 
 /// UI-facing port for the one shared Space contract.
 ///
@@ -168,6 +177,117 @@ class SpaceServiceGateway implements SpaceGateway {
 
   final SpaceService service;
   final MediaDiskCache? mediaDisk;
+  AuthIdentity? _federationLogin;
+  Future<FederationRef?>? _federationHome;
+  final _federationFirstPage = <String, SpacePost>{};
+
+  void discardFederatedPost(String postId) =>
+      _federationFirstPage.remove(postId);
+
+  bool isFederatedPost(String id) => _spaceRef(id, 'post_id') != null;
+
+  Future<String> publishFederatedRepost({
+    required String original,
+    required String text,
+    required String visibility,
+    required String operationId,
+  }) async {
+    final post = _spaceRef(original, 'post_id');
+    if (post == null) throw spaceFailure(422, 'validation_error');
+    final receipt = await _federation('repost', {
+      'original': post,
+      'text': text,
+      'visibility': visibility,
+      'operation_id': operationId,
+    });
+    return _spaceObject(receipt['post'])['post_id'] as String;
+  }
+
+  Future<({Profile profile, String userId, AuthIdentity identity})?>
+  readFederatedAuthor(String authorKey, ProfileService profile) async {
+    final author = _spaceRef(authorKey, 'user_id');
+    if (author == null) return null;
+    final identity = service.session.identity;
+    if (identity == null) throw unauthenticated;
+    return _readFederatedAuthor(
+      FederationRef.fromJson(author),
+      profile,
+      identity,
+    );
+  }
+
+  Future<({Profile profile, String userId, AuthIdentity identity})>
+  _readFederatedAuthor(
+    FederationRef ref,
+    ProfileService profile,
+    AuthIdentity identity,
+  ) async {
+    if (!service.session.isCurrent(identity)) throw staleIdentity;
+    final address = await service.chat.api.resolveDirectoryRef(
+      token: identity.token,
+      target: ref,
+    );
+    final userId = address.userId!;
+    final result = await profile.loadProjectedProfile(userId, identity);
+    service.chat.rememberDirectoryNumber(identity, ref, result.account);
+    return (profile: result, userId: userId, identity: identity);
+  }
+
+  Future<({String number, FederationRef reference})?> directoryAuthor(
+    SpaceAuthor author,
+    ProfileService profile,
+  ) async {
+    final authorKey = author.account;
+    final embedded = _spaceRef(authorKey, 'user_id');
+    final ref =
+        author.userRef ??
+        (embedded == null ? null : FederationRef.fromJson(embedded));
+    if (ref != null) {
+      final identity = service.session.identity;
+      if (identity == null) throw unauthenticated;
+      final chat = service.chat;
+      if (chat.knownDirectoryNumber(ref) case final number?) {
+        return (number: number, reference: ref);
+      }
+      try {
+        // The directory cannot open a conversation with the signed-in author.
+        final home = await _homeReference();
+        if (!service.session.isCurrent(identity)) throw staleIdentity;
+        if (ref == home) {
+          chat.rememberDirectoryNumber(identity, ref, identity.account);
+          return (number: identity.account, reference: ref);
+        }
+        final target = await _readFederatedAuthor(ref, profile, identity);
+        return (number: target.profile.account, reference: ref);
+      } on AuthFailure catch (failure) {
+        if (!isSpaceOffline(failure) || !service.session.isCurrent(identity)) {
+          rethrow;
+        }
+        // A collision with the viewer can be found in the home server's exact
+        // lookup even if this client has never loaded the remote author.
+        if (chat.knownDirectoryNumber(ref) case final number?) {
+          return (number: number, reference: ref);
+        }
+        await chat.directorySources(identity.account, ConversationType.direct);
+        final number =
+            chat.knownDirectoryNumber(ref) ??
+            await chat.directoryNumberFromContacts(identity, ref);
+        return number == null ? null : (number: number, reference: ref);
+      }
+    }
+    // Legacy Space uses this shape for a remote author without an identity.
+    if (authorKey == '10000000' && author.avatarUrl.isEmpty) return null;
+    final home = await _homeInstance();
+    if (home == null || !isValidAccount(authorKey)) return null;
+    final result = await service.chat.directorySources(
+      authorKey,
+      ConversationType.direct,
+    );
+    for (final ref in result.labels.keys) {
+      if (ref.instanceId == home) return (number: authorKey, reference: ref);
+    }
+    return null;
+  }
 
   @override
   String get account =>
@@ -189,13 +309,18 @@ class SpaceServiceGateway implements SpaceGateway {
     bool unreadOnly = false,
     String? author,
     String scope = 'all',
-  }) => service.listPosts(
-    cursor: cursor,
-    limit: limit,
-    unreadOnly: unreadOnly,
-    author: author,
-    scope: scope,
-  );
+  }) async {
+    final home = author == null && !unreadOnly ? await _homeInstance() : null;
+    return home == null
+        ? service.listPosts(
+            cursor: cursor,
+            limit: limit,
+            unreadOnly: unreadOnly,
+            author: author,
+            scope: scope,
+          )
+        : _mixedFeed(home, cursor: cursor, limit: limit, scope: scope);
+  }
 
   @override
   Future<SpacePagePost> listProfilePosts({
@@ -204,36 +329,101 @@ class SpaceServiceGateway implements SpaceGateway {
     String? month,
     String? cursor,
     int limit = 20,
-  }) => service.listProfilePosts(
-    targetAccount: targetAccount,
-    timezoneOffsetMinutes: timezoneOffsetMinutes,
-    month: month,
-    cursor: cursor,
-    limit: limit,
-  );
+  }) async {
+    if (_spaceRef(targetAccount, 'user_id') != null) {
+      final home = await _homeInstance();
+      if (home == null) throw spaceFailure(404, 'not_found');
+      final current = month == null ? null : DateTime.parse('$month-01');
+      final before = current == null
+          ? null
+          : DateTime.utc(
+              current.year,
+              current.month + 1,
+            ).subtract(Duration(minutes: timezoneOffsetMinutes));
+      return _mixedFeed(
+        home,
+        cursor: cursor,
+        limit: limit,
+        scope: 'all',
+        author: targetAccount,
+        before: before,
+      );
+    }
+    return service.listProfilePosts(
+      targetAccount: targetAccount,
+      timezoneOffsetMinutes: timezoneOffsetMinutes,
+      month: month,
+      cursor: cursor,
+      limit: limit,
+    );
+  }
 
   @override
   Future<SpaceProfileMonthDirectory> listProfileMonths({
     required String targetAccount,
     required int timezoneOffsetMinutes,
-  }) => service.listProfileMonths(
-    targetAccount: targetAccount,
-    timezoneOffsetMinutes: timezoneOffsetMinutes,
-  );
+  }) => _spaceRef(targetAccount, 'user_id') != null
+      ? Future.value(const SpaceProfileMonthDirectory(items: []))
+      : service.listProfileMonths(
+          targetAccount: targetAccount,
+          timezoneOffsetMinutes: timezoneOffsetMinutes,
+        );
 
   @override
-  Future<SpaceFollowState> getFollow(String targetAccount) =>
-      service.getFollow(targetAccount: targetAccount);
+  Future<SpaceFollowState> getFollow(String targetAccount) async {
+    final author = _spaceRef(targetAccount, 'user_id');
+    if (author == null) return service.getFollow(targetAccount: targetAccount);
+    final result = await _federation('get_follow', {'author': author});
+    return SpaceFollowState(
+      targetAccount: targetAccount,
+      following: result['following'] as bool,
+    );
+  }
 
   @override
   Future<SpaceFollowState> setFollow(
     String targetAccount, {
     required bool following,
-  }) => service.setFollow(targetAccount: targetAccount, following: following);
+  }) async {
+    final author = _spaceRef(targetAccount, 'user_id');
+    if (author == null) {
+      return service.setFollow(
+        targetAccount: targetAccount,
+        following: following,
+      );
+    }
+    final result = await _federation('set_follow', {
+      'author': author,
+      'following': following,
+      'operation_id': newOperationId('follow'),
+    });
+    return SpaceFollowState(
+      targetAccount: targetAccount,
+      following: result['following'] as bool,
+    );
+  }
 
   @override
-  Future<SpacePost> getPost(String postId, {String? visitId}) =>
-      service.getPost(postId: postId, visitId: visitId);
+  Future<SpacePost> getPost(String postId, {String? visitId}) async {
+    final post = _spaceRef(postId, 'post_id');
+    if (post == null) {
+      final native = await service.getPost(postId: postId, visitId: visitId);
+      if (native.reference != null) return native;
+      final home = await _homeInstance();
+      if (home == null) return native;
+      final result = await _federation('get_post', {
+        'post': {'instance_id': home, 'post_id': postId},
+      });
+      final card =
+          (result['items'] as List).singleOrNull as Map<String, dynamic>?;
+      if (card?['reference'] == null) return native;
+      return _displayCard(home, card!, existing: native);
+    }
+    final result = await _federation('get_post', {'post': post});
+    final row = (result['items'] as List).singleOrNull;
+    if (row == null) throw spaceFailure(404, 'not_found');
+    return _displayCard(null, _spaceObject(row));
+  }
 
   @override
   Future<SpacePageComment> listComments(
@@ -241,12 +431,31 @@ class SpaceServiceGateway implements SpaceGateway {
     String? rootId,
     String? cursor,
     int limit = 20,
-  }) => service.listComments(
-    postId: postId,
-    rootId: rootId,
-    cursor: cursor,
-    limit: limit,
-  );
+  }) async {
+    final post = _spaceRef(postId, 'post_id');
+    if (post == null) {
+      return service.listComments(
+        postId: postId,
+        rootId: rootId,
+        cursor: cursor,
+        limit: limit,
+      );
+    }
+    final result = await _federation('list_comments', {
+      'post': post,
+      'root_id': ?rootId,
+      if (cursor != null) 'after': jsonDecode(cursor),
+      'limit': limit,
+    });
+    final next = result['next_cursor'];
+    return SpacePageComment(
+      items: (result['items'] as List)
+          .map((row) => _federationComment(postId, _spaceObject(row)))
+          .toList(),
+      nextCursor: next == null ? null : jsonEncode(next),
+      hasMore: next != null,
+    );
+  }
 
   @override
   Future<SpaceCommentContext> commentContext(
@@ -259,8 +468,27 @@ class SpaceServiceGateway implements SpaceGateway {
       service.listLikes(postId: postId, cursor: cursor);
 
   @override
-  Future<SpaceImageContent> image(String imageId, {String variant = 'thumb'}) =>
-      service.getImage(imageId: imageId, variant: variant);
+  Future<SpaceImageContent> image(
+    String imageId, {
+    String variant = 'thumb',
+  }) async {
+    final separator = imageId.indexOf('~');
+    if (separator < 0) {
+      return service.getImage(imageId: imageId, variant: variant);
+    }
+    final post = _spaceRef(imageId.substring(0, separator), 'post_id');
+    if (post == null) throw spaceFailure(404, 'not_found');
+    final result = await _federation('get_image', {
+      'post': post,
+      'image_id': imageId.substring(separator + 1),
+      'variant': variant,
+    });
+    return SpaceImageContent(
+      imageId: imageId,
+      mimeType: result['mime_type'] as String,
+      base64: result['base64'] as String,
+    );
+  }
 
   @override
   Future<SpacePageNotification> listNotifications({
@@ -293,7 +521,15 @@ class SpaceServiceGateway implements SpaceGateway {
   Future<SpaceOperation> markRead(
     List<String> postIds, {
     required String operationId,
-  }) => service.markRead(operationId: operationId, postIds: postIds);
+  }) async {
+    final local = postIds
+        .where((id) => _spaceRef(id, 'post_id') == null)
+        .toList();
+    if (local.isNotEmpty) {
+      return service.markRead(operationId: operationId, postIds: local);
+    }
+    return _mutation(operationId, 'mark_read', null);
+  }
 
   @override
   Future<SpaceOperation> ackNotifications(
@@ -395,7 +631,22 @@ class SpaceServiceGateway implements SpaceGateway {
     String postId, {
     required bool liked,
     required String operationId,
-  }) => service.setLike(postId: postId, operationId: operationId, liked: liked);
+  }) async {
+    final post = _spaceRef(postId, 'post_id');
+    if (post == null) {
+      return service.setLike(
+        postId: postId,
+        operationId: operationId,
+        liked: liked,
+      );
+    }
+    await _federation('set_like', {
+      'post': post,
+      'operation_id': operationId,
+      'liked': liked,
+    });
+    return _mutation(operationId, 'set_like', postId);
+  }
 
   @override
   Future<SpaceOperation> createComment(
@@ -403,11 +654,39 @@ class SpaceServiceGateway implements SpaceGateway {
     required String text,
     required String operationId,
     String? replyToId,
-  }) => service.createComment(
-    postId: postId,
+  }) async {
+    final post = _spaceRef(postId, 'post_id');
+    if (post == null) {
+      return service.createComment(
+        postId: postId,
+        operationId: operationId,
+        text: text,
+        replyToId: replyToId,
+      );
+    }
+    final comment = await _federation('create_comment', {
+      'post': post,
+      'operation_id': operationId,
+      'text': text,
+      'reply_to': ?replyToId,
+    });
+    return _mutation(
+      operationId,
+      'create_comment',
+      _spaceObject(comment['comment'])['comment_id'] as String,
+    );
+  }
+
+  SpaceOperation _mutation(
+    String operationId,
+    String action,
+    String? resource,
+  ) => SpaceOperation(
     operationId: operationId,
-    text: text,
-    replyToId: replyToId,
+    status: 'succeeded',
+    action: action,
+    resourceId: resource,
+    resourceVersion: null,
   );
 
   @override

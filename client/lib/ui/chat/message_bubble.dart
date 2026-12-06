@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
+import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
@@ -23,6 +24,7 @@ import 'chat_format.dart';
 import 'chat_markdown.dart';
 import 'chat_reply_helpers.dart';
 import 'pending_send.dart';
+import 'directory_name.dart';
 
 /// Plays the entrance for a genuinely new message.
 ///
@@ -138,9 +140,12 @@ class MessageBubble extends StatelessWidget {
     this.sendState,
     this.onRetry,
     this.statusUnconfirmed = false,
+    this.waitingForNetwork = false,
+    this.senderOffline = false,
     this.showAvatar = true,
     this.isRunEnd = true,
     this.showSenderName = false,
+    this.loadedQuoteSenderId,
     this.originKeyFor,
     this.mediaMaxWidth,
     this.bubbleMaxWidth,
@@ -148,6 +153,8 @@ class MessageBubble extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final bool waitingForNetwork;
+  final bool senderOffline;
   final String selfAccount;
   final String? selfUserId;
   final String? senderAvatarKey;
@@ -211,6 +218,7 @@ class MessageBubble extends StatelessWidget {
 
   /// Group chats display the sender's username above incoming runs.
   final bool showSenderName;
+  final String? loadedQuoteSenderId;
 
   /// Page-owned key for one painted thumbnail occurrence of this message.
   ///
@@ -332,6 +340,8 @@ class MessageBubble extends StatelessWidget {
               _BubbleReplyQuote(
                 quoteKey: MessageBubble.quoteKeyFor(message.identity),
                 quote: message.replyTo!,
+                chat: chat,
+                senderId: message.replyTo!.senderId ?? loadedQuoteSenderId,
                 mine: mine,
                 selfAccount: selfAccount,
                 selfUserId: selfUserId,
@@ -348,6 +358,7 @@ class MessageBubble extends StatelessWidget {
                 mine: mine,
                 busy: busy,
                 interactive: interactive,
+                senderOffline: senderOffline,
                 textColor: textColor,
                 mutedColor: mutedColor,
                 localMediaPreview: localMediaPreview,
@@ -369,6 +380,8 @@ class MessageBubble extends StatelessWidget {
                   sending: sending,
                   failed: failed,
                   unconfirmed: unconfirmed,
+                  onRetry: waitingForNetwork ? onRetry : null,
+                  waitingForNetwork: waitingForNetwork,
                   mutedColor: mutedColor,
                 ),
               ),
@@ -468,15 +481,7 @@ class MessageBubble extends StatelessWidget {
                   runSpacing: 2,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    if (!mine && showAvatar && showSenderName)
-                      Text(
-                        _resolvedSenderLabel(),
-                        style: const TextStyle(
-                          fontSize: AppFontSize.meta,
-                          color: AppColors.inkMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                    if (!mine && showAvatar && showSenderName) _senderName(),
                     ...headerTags,
                   ],
                 ),
@@ -500,6 +505,18 @@ class MessageBubble extends StatelessWidget {
       ],
     );
   }
+
+  Widget _senderName() => DirectoryName(
+    name: _resolvedSenderLabel(),
+    number: message.senderAccount,
+    senderId: isValidAccount(message.senderAccount) ? message.senderId : null,
+    chat: chat,
+    style: const TextStyle(
+      fontSize: AppFontSize.meta,
+      color: AppColors.inkMuted,
+      fontWeight: FontWeight.w600,
+    ),
+  );
 
   String _resolvedSenderLabel() {
     if (message.senderUsername != null && message.senderUsername!.isNotEmpty) {
@@ -528,6 +545,8 @@ class MessageBubble extends StatelessWidget {
           child: _BubbleReplyQuote(
             quoteKey: MessageBubble.quoteKeyFor(message.identity),
             quote: message.replyTo!,
+            chat: chat,
+            senderId: message.replyTo!.senderId ?? loadedQuoteSenderId,
             mine: mine,
             selfAccount: selfAccount,
             selfUserId: selfUserId,
@@ -562,7 +581,7 @@ class MessageBubble extends StatelessWidget {
                 conversation: mediaConversation ?? message.conversation,
                 access: mediaAccess,
                 messageId: message.id,
-                mediaId: part.mediaId,
+                part: part,
                 localBytes: localMediaPreview?.call(part.mediaId),
                 maxWidth: maxWidth,
                 animateResize: true,
@@ -581,14 +600,7 @@ class MessageBubble extends StatelessWidget {
         if (!mine && showAvatar && showSenderName)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              _resolvedSenderLabel(),
-              style: const TextStyle(
-                fontSize: AppFontSize.meta,
-                color: AppColors.inkMuted,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            child: _senderName(),
           ),
         _BubbleActionSurface(
           message: message,
@@ -754,7 +766,7 @@ class MessageBubble extends StatelessWidget {
           conversation: mediaConversation ?? message.conversation,
           access: mediaAccess,
           messageId: message.id,
-          mediaId: part.mediaId,
+          part: part,
           localBytes: localMediaPreview?.call(part.mediaId),
           maxWidth: 220,
         ),
@@ -961,6 +973,8 @@ class _BubbleReplyQuote extends StatelessWidget {
   const _BubbleReplyQuote({
     required this.quoteKey,
     required this.quote,
+    required this.chat,
+    required this.senderId,
     required this.mine,
     required this.selfAccount,
     this.selfUserId,
@@ -969,6 +983,8 @@ class _BubbleReplyQuote extends StatelessWidget {
 
   final Key quoteKey;
   final ReplyQuote quote;
+  final ChatService chat;
+  final String? senderId;
   final bool mine;
   final String selfAccount;
   final String? selfUserId;
@@ -1001,6 +1017,7 @@ class _BubbleReplyQuote extends StatelessWidget {
       quote,
       selfAccount,
       selfUserId: selfUserId,
+      senderId: senderId,
     );
     final String preview = quote.preview.isEmpty ? '[消息]' : quote.preview;
     return Padding(
@@ -1035,10 +1052,15 @@ class _BubbleReplyQuote extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           Flexible(
-                            child: Text(
-                              author,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: DirectoryName(
+                              name: author,
+                              number: quote.senderAccount ?? '',
+                              senderId:
+                                  isValidAccount(quote.senderAccount ?? '')
+                                  ? senderId
+                                  : null,
+                              chat: chat,
+                              intrinsic: true,
                               style: Theme.of(context).textTheme.labelMedium
                                   ?.copyWith(
                                     fontWeight: FontWeight.w600,
@@ -1762,12 +1784,16 @@ class _StatusSlot extends StatelessWidget {
     required this.failed,
     required this.unconfirmed,
     required this.mutedColor,
+    this.waitingForNetwork = false,
+    this.onRetry,
   });
 
   final bool sending;
   final bool failed;
   final bool unconfirmed;
   final Color mutedColor;
+  final bool waitingForNetwork;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1791,6 +1817,19 @@ class _StatusSlot extends StatelessWidget {
           Flexible(
             child: Text('发送中…', style: labelStyle?.copyWith(color: mutedColor)),
           ),
+        ],
+      );
+    } else if (failed && waitingForNetwork) {
+      child = Wrap(
+        key: MessageBubble.failedKey,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '待发送 · 等待网络',
+            style: labelStyle?.copyWith(color: AppColors.warning),
+          ),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: const Text('重试')),
         ],
       );
     } else if (failed) {
@@ -1851,6 +1890,7 @@ class _AttachmentCard extends StatelessWidget {
     required this.mine,
     required this.busy,
     required this.interactive,
+    required this.senderOffline,
     required this.textColor,
     required this.mutedColor,
     this.localMediaPreview,
@@ -1868,6 +1908,7 @@ class _AttachmentCard extends StatelessWidget {
   final bool mine;
   final bool busy;
   final bool interactive;
+  final bool senderOffline;
   final Color textColor;
   final Color mutedColor;
   final Uint8List? Function(String mediaId)? localMediaPreview;
@@ -2038,23 +2079,26 @@ class _AttachmentCard extends StatelessWidget {
         // click. Other attachments keep the visible download/save shortcuts.
         if (interactive && !video) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            spacing: AppSpacing.xs,
-            children: <Widget>[
-              _TinyAction(
-                icon: Icons.download_rounded,
-                label: busy ? '下载中…' : '下载',
-                color: mutedColor,
-                onTap: busy ? null : onDownload,
-              ),
-              _TinyAction(
-                icon: Icons.save_alt_rounded,
-                label: '另存为',
-                color: mutedColor,
-                onTap: busy ? null : onSaveAs,
-              ),
-            ],
-          ),
+          if (senderOffline)
+            _OfflineMediaStatus(onRetry: busy ? null : onDownload)
+          else
+            Wrap(
+              spacing: AppSpacing.xs,
+              children: <Widget>[
+                _TinyAction(
+                  icon: Icons.download_rounded,
+                  label: busy ? '下载中…' : '下载',
+                  color: mutedColor,
+                  onTap: busy ? null : onDownload,
+                ),
+                _TinyAction(
+                  icon: Icons.save_alt_rounded,
+                  label: '另存为',
+                  color: mutedColor,
+                  onTap: busy ? null : onSaveAs,
+                ),
+              ],
+            ),
         ],
       ],
     );
@@ -2097,6 +2141,60 @@ class _TinyAction extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+bool _senderIsOffline(Object? error) =>
+    error is AuthFailure && error.code == 'sender_server_offline';
+
+bool _mediaTemporarilyUnavailable(Object? error) =>
+    error is AuthFailure &&
+    error.status == 503 &&
+    error.code == 'media_unavailable';
+
+class _OfflineMediaStatus extends StatelessWidget {
+  const _OfflineMediaStatus({
+    required this.onRetry,
+    this.senderOffline = true,
+    this.width,
+    this.height,
+  });
+
+  final VoidCallback? onRetry;
+  final bool senderOffline;
+  final double? width;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          senderOffline ? '暂不可下载（发件服务器离线）' : '暂不可下载',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColors.inkMutedOnTint),
+        ),
+        if (onRetry != null)
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            onPressed: onRetry,
+            child: const Text('重试'),
+          ),
+      ],
+    );
+    if (height == null) return content;
+    return Container(
+      width: width,
+      height: height,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: AppColors.accentSoft,
+        borderRadius: BorderRadius.circular(AppRadius.media),
+      ),
+      child: SingleChildScrollView(child: content),
     );
   }
 }
@@ -2159,7 +2257,10 @@ abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
     if (mounted && _access.invalidated) setState(() {});
   }
 
-  Future<Uint8List> _previewFuture() => _preview ??= _access.loadListPreview();
+  Future<Uint8List> _previewFuture({bool thumbnailOnly = false}) =>
+      _preview ??= _access.loadListPreview(thumbnailOnly: thumbnailOnly);
+
+  void _retryPreview() => setState(() => _preview = null);
 
   @override
   void dispose() {
@@ -2235,6 +2336,13 @@ class _MediaImageState extends _ChatImageState<_MediaImage> {
           );
         }
         if (snapshot.hasError) {
+          if (_senderIsOffline(snapshot.error)) {
+            return _OfflineMediaStatus(
+              onRetry: _retryPreview,
+              width: w,
+              height: h,
+            );
+          }
           return _placeholder(w, h, Icons.image_not_supported_outlined);
         }
         return Container(
@@ -2470,26 +2578,23 @@ int _u32(Uint8List bytes, int offset) =>
 
 /// A body photo: original ratio, rounded on the photo itself, no bubble fill.
 class _BodyPhoto extends _ChatImage {
-  const _BodyPhoto({
+  _BodyPhoto({
     required super.chat,
     required super.conversation,
     required super.access,
-    required super.mediaId,
     required super.messageId,
+    required this.part,
     required this.maxWidth,
     super.localBytes,
     this.animateResize = false,
-  });
+  }) : super(mediaId: part.mediaId);
 
+  final ImagePart part;
   final double maxWidth;
 
   /// True for a full-bleed transcript photo; false inside a text bubble, where
   /// an intrinsic-width parent cannot measure an animated size.
   final bool animateResize;
-
-  /// Ratios survive page rebuilds, so a revisited conversation reserves the
-  /// right space on its first frame.
-  static final Map<String, double> _ratios = <String, double>{};
 
   @override
   State<_BodyPhoto> createState() => _BodyPhotoState();
@@ -2505,24 +2610,31 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
       key: ObjectKey(_access),
       future: invalidated || (local?.isNotEmpty ?? false)
           ? null
-          : _previewFuture(),
+          : _previewFuture(thumbnailOnly: widget.part.byteSize != null),
       builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
         final Uint8List? bytes = invalidated
             ? null
             : (local?.isNotEmpty ?? false)
             ? local
             : snapshot.data;
-        final double ratio = bytes == null
-            ? (_BodyPhoto._ratios[widget.mediaId] ?? 4 / 3)
-            : _BodyPhoto._ratios.putIfAbsent(
-                widget.mediaId,
-                () => imageAspectRatioOf(bytes),
+        final projectedRatio = invalidated ? null : widget.part.aspectRatio;
+        final ratio =
+            projectedRatio ??
+            (bytes == null ? 4 / 3 : imageAspectRatioOf(bytes));
+        final width = projectedRatio == null
+            ? widget.maxWidth
+            : math.min(
+                widget.maxWidth,
+                MediaQuery.sizeOf(context).height * 0.6 * ratio,
               );
-        final double width = widget.maxWidth;
         final double height = width / ratio;
-        final Widget content;
+        final senderOffline = _senderIsOffline(snapshot.error);
+        final unavailable =
+            !invalidated &&
+            (senderOffline || _mediaTemporarilyUnavailable(snapshot.error));
+        final Widget picture;
         if (bytes != null) {
-          content = ClipRRect(
+          picture = ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: Image(
               image: thumbnailImage(
@@ -2531,8 +2643,6 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
                 width: width,
                 height: height,
               ),
-              width: width,
-              height: height,
               fit: BoxFit.cover,
               gaplessPlayback: true,
               errorBuilder:
@@ -2544,14 +2654,16 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
                       ),
             ),
           );
+        } else if (unavailable) {
+          picture = _photoPlaceholder(width, height, Icons.cloud_off_outlined);
         } else if (invalidated || snapshot.hasError) {
-          content = _photoPlaceholder(
+          picture = _photoPlaceholder(
             width,
             height,
             Icons.image_not_supported_outlined,
           );
         } else {
-          content = Container(
+          picture = Container(
             width: width,
             height: height,
             decoration: BoxDecoration(
@@ -2566,6 +2678,39 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
             ),
           );
         }
+        final tile = SizedBox(
+          width: width,
+          child: AspectRatio(aspectRatio: ratio, child: picture),
+        );
+        final filename = widget.part.filename;
+        final byteSize = widget.part.byteSize;
+        final content = unavailable
+            ? SizedBox(
+                width: widget.maxWidth,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    tile,
+                    if (filename != null || byteSize != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xs),
+                        child: Text(
+                          [
+                            ?filename,
+                            if (byteSize != null) formatBytes(byteSize),
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    _OfflineMediaStatus(
+                      onRetry: _retryPreview,
+                      senderOffline: senderOffline,
+                    ),
+                  ],
+                ),
+              )
+            : tile;
         if (!widget.animateResize || reducedMotion) {
           return content;
         }

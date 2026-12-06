@@ -5,26 +5,39 @@ import json
 from uuid import uuid4
 
 from bb_auth_contract import ContractError
-from bb_auth_contract.chat import Media
+from bb_auth_contract.chat import Media, RecallInfo
 from bb_auth_contract.federation_chat import DirectMessage
-from bb_auth_contract.federation_media import MAX_BYTES, PeerDirectMedia
+from bb_auth_contract.federation_media import (
+    MAX_BYTES,
+    FederationMediaSegment,
+    PeerDirectMedia,
+)
 
 from .chat import fail, validated_upload
 from .chat_app_ids import opaque_id
-from .chat_recall_attempts import hidden
+from .chat_media_metadata import projected_metadata, segment_cover
+from .chat_recall_attempts import hidden, projected_in_snapshot
 from .federation_media import check_chunk
 from .storage import connection
 
 
-def collect_chunks(fetch):
+def collect_chunks(fetch, *, unavailable="media_unavailable"):
     collected = bytearray()
     expected = None
     while True:
         try:
             chunk = fetch(len(collected))
         except ContractError as error:
-            if error.status in (403, 502, 503, 504):
-                fail(503, "media_unavailable")
+            if (
+                error.status in (502, 503, 504)
+                and error.body["error"]["code"] != "invalid_federation_media"
+            ):
+                code = (
+                    unavailable
+                    if error.body["error"]["code"] == "federation_https_unverified"
+                    else "media_unavailable"
+                )
+                fail(503, code)
             raise
         if chunk.media.byte_size > MAX_BYTES:
             fail(413, "payload_too_large")
@@ -41,6 +54,14 @@ class MissingDirectMessage(ContractError):
         super().__init__(404, "not_found", "not_found")
 
 
+class DirectMessageRecalled(Exception):
+    """A recall became visible after the caller selected the message."""
+
+    def __init__(self, info: RecallInfo, fields: dict[str, str]):
+        self.info = info
+        self.fields = fields
+
+
 class DirectAppMedia:
     def __init__(self, directory):
         self.chat = directory.chat
@@ -52,30 +73,49 @@ class DirectAppMedia:
         return opaque_id(message.conversation_id, message.id + "/" + source)[:32]
 
     def project(self, viewer, item, media):
-        result = media.model_dump()
-        mid = self._id(item, media.media_id)
-        cover = media.cover_media_id
-        result["media_id"] = mid
-        result["cover_media_id"] = self._id(item, cover) if cover else None
+        cover = segment_cover(
+            media, item.presentation.segments if item.presentation else ()
+        )
+        result, display_cover = projected_metadata(
+            media, cover, lambda source: self._id(item, source)
+        )
         with connection(self.path, write=True) as db:
-            if hidden(db, viewer.account, "dm:" + item.conversation_id, item.id):
+            row = db.execute(
+                """SELECT json_extract(m.payload,'$.recall') AS recall
+                   FROM federation_direct_messages m JOIN federation_direct_sessions s
+                   ON s.id=m.session_id WHERE m.session_id=? AND m.id=?
+                   AND m.confirmed=1 AND s.local_user_id=?""",
+                (item.conversation_id, item.id, viewer.user.user_id),
+            ).fetchone()
+            if row is None:
                 raise MissingDirectMessage()
-            if not db.execute(
-                """SELECT 1 FROM federation_direct_messages m JOIN federation_direct_sessions s
-                   ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?
-                   AND json_extract(m.payload,'$.recall') IS NULL""",
-                (item.id, viewer.user.user_id),
-            ).fetchone():
-                raise MissingDirectMessage()
+            if row["recall"] is not None:
+                raise DirectMessageRecalled(
+                    RecallInfo.model_validate_json(row["recall"]), {}
+                )
+            info, fields = projected_in_snapshot(
+                db, viewer.account, "dm:" + item.conversation_id, item.id
+            )
+            if info is not None:
+                raise DirectMessageRecalled(info, fields)
             for id, source, metadata in (
-                (mid, media.media_id, json.dumps(result)),
-                (result["cover_media_id"], cover, None),
+                (result["media_id"], media.media_id, result),
+                (result["cover_media_id"], media.cover_media_id, display_cover),
             ):
                 if id:
                     db.execute(
-                        """INSERT OR IGNORE INTO chat_app_dm_media
-                           (id,session_id,message_id,source_id,metadata) VALUES (?,?,?,?,?)""",
-                        (id, item.conversation_id, item.id, source, metadata),
+                        """INSERT INTO chat_app_dm_media
+                           (id,session_id,message_id,source_id,metadata) VALUES (?,?,?,?,?)
+                           ON CONFLICT(id,session_id) DO UPDATE SET metadata=excluded.metadata
+                           WHERE chat_app_dm_media.metadata IS NULL
+                             AND excluded.metadata IS NOT NULL""",
+                        (
+                            id,
+                            item.conversation_id,
+                            item.id,
+                            source,
+                            json.dumps(metadata) if metadata is not None else None,
+                        ),
                     )
         return result
 
@@ -122,7 +162,7 @@ class DirectAppMedia:
                 check_chunk(query, chunk)
                 return chunk
 
-            metadata, data = collect_chunks(fetch)
+            metadata, data = collect_chunks(fetch, unavailable="sender_server_offline")
         metadata["media_id"] = row["id"]
         cover = metadata["cover_media_id"]
         metadata["cover_media_id"] = self._id(item, cover) if cover else None
@@ -148,7 +188,7 @@ class DirectAppMedia:
         return row
 
     def upload(self, viewer, file, sid, cover_media_id):
-        kind, mime, filename, data = validated_upload(file)
+        kind, mime, filename, data, width, height = validated_upload(file)
         if (kind == "video") != bool(cover_media_id):
             fail(422, "validation_error")
         metadata = Media(
@@ -158,6 +198,8 @@ class DirectAppMedia:
             mime_type=mime,
             byte_size=len(data),
             cover_media_id=cover_media_id,
+            width=width,
+            height=height,
         )
         with connection(self.path, write=True) as db:
             if cover_media_id:
@@ -185,4 +227,12 @@ class DirectAppMedia:
                 db, viewer.account, "dm:" + sid, row["message_id"]
             ):
                 fail(404, "not_found")
-            return Media.model_validate_json(row["metadata"])
+            media = Media.model_validate_json(row["metadata"])
+            cover = None
+            if media.cover_media_id:
+                saved = self._upload_row(db, viewer, sid, media.cover_media_id)
+                cover = Media.model_validate_json(saved["metadata"])
+            # Old uploads serialize exactly as before when a send is retried.
+            return FederationMediaSegment(
+                media=media, cover=cover if cover and cover.width is not None else None
+            )
