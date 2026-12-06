@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/application_chat_fixture.dart';
 import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
 
@@ -72,6 +73,14 @@ ChatMessage _groupMsg(
     parts: <MessagePart>[TextPart(text)],
     replyTo: replyTo,
   );
+}
+
+class _GroupOwnerFixture extends ApplicationChatFixture {
+  @override
+  Map<String, dynamic> group(String id) => {
+    ...super.group(id),
+    'role': 'owner',
+  };
 }
 
 class _InMemoryAlertApiClient extends ChatApiClient {
@@ -406,6 +415,151 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long bubble offers copy inside the transcript on both inputs', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final text = List.generate(80, (i) => '正文 ${i + 1}').join('\n');
+    final chat = FakeChatService(
+      self: _alice,
+      users: [_bob],
+      conversations: {
+        _bob.account: [_dmMsg(1, sender: _bob.account, text: text)],
+      },
+    );
+    addTearDown(chat.dispose);
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bubble = find.byKey(const ValueKey('chat-bubble-m-1@1'));
+    final viewport = tester.getRect(
+      find.ancestor(of: bubble, matching: find.byType(Scrollable)).first,
+    );
+    final clipped = tester.getRect(bubble).intersect(viewport);
+    expect(tester.getSize(bubble).height, greaterThan(viewport.height));
+    expect(clipped.height, greaterThan(viewport.height - 30));
+
+    final copy = find.byKey(MessageBubble.copyActionKey);
+    final anchor = tester.getRect(find.text(text)).intersect(viewport).center;
+    for (final longPress in [false, true]) {
+      if (longPress) {
+        await tester.longPressAt(anchor);
+      } else {
+        await tester.tapAt(anchor, buttons: kSecondaryMouseButton);
+      }
+      await tester.pumpAndSettle();
+      expect(
+        copy,
+        findsOneWidget,
+        reason: longPress ? 'long press' : 'right click',
+      );
+      expect(viewport.contains(tester.getTopLeft(copy)), isTrue);
+      expect(viewport.contains(tester.getBottomRight(copy)), isTrue);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, text);
+      copied = null;
+    }
+  });
+
+  testWidgets('recall disappears while a two-minute menu stays open', (
+    WidgetTester tester,
+  ) async {
+    const original = '两分钟内可撤回';
+    final chat = FakeChatService(
+      self: _alice,
+      users: [_bob],
+      conversations: {
+        _bob.account: [
+          ChatMessage(
+            id: 'window',
+            position: 1,
+            senderAccount: _alice.account,
+            targetAccount: _bob.account,
+            createdAt: DateTime.now().subtract(const Duration(seconds: 116)),
+            kind: ChatMessageKind.body,
+            parts: const [TextPart(original)],
+          ),
+        ],
+      },
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.text(original)),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('撤回'), findsNothing);
+    expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
+    expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(MessageBubble.copyActionKey), findsNothing);
+  });
+
+  testWidgets('group owner keeps recall for an old peer message', (
+    WidgetTester tester,
+  ) async {
+    final fixture = _GroupOwnerFixture();
+    addTearDown(fixture.chat.dispose);
+    final group = GroupConversationItem.fromJson(fixture.group(appOtherGroup));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(
+          group: group,
+          chat: fixture.chat,
+          groups: fixture.groups,
+          shared: fixture.shared,
+          profile: FakeProfileGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.text('今晚七点见')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('撤回'), findsOneWidget);
+    expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
   });
 
   testWidgets(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dart_markdown/dart_markdown.dart' as md;
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
@@ -430,6 +431,12 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
       return Center(child: Text(_loading ? '正在读取公告…' : '暂无公告'));
     }
     final theme = Theme.of(context).textTheme;
+    final nodes = chatMarkdown().parse(item.markdown);
+    final leading = nodes.firstOrNull;
+    final hasHeading =
+        leading is md.Element &&
+        (leading.type == 'atxHeading' || leading.type == 'setextHeading') &&
+        leading.attributes['level'] == '1';
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
@@ -437,7 +444,10 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
           key: ValueKey(item.id),
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            Text(item.title, style: theme.titleLarge),
+            if (hasHeading)
+              ChatMarkdown(nodes: [leading], style: theme.bodyLarge!)
+            else
+              Text(item.title, style: theme.titleLarge),
             Text(item.createdAt.split('T').first, style: theme.bodySmall),
             if (widget.owner)
               Wrap(
@@ -457,7 +467,7 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
               ),
             const SizedBox(height: AppSpacing.md),
             ChatMarkdown(
-              nodes: chatMarkdown().parse(item.markdown),
+              nodes: hasHeading ? nodes.sublist(1) : nodes,
               style: theme.bodyLarge!,
             ),
             for (final image in item.images)

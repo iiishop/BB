@@ -3259,14 +3259,16 @@ class ChatService {
     if (!captured.sameAs(session.identity)) {
       throw unauthenticated;
     }
+    if (message.isRecalled || message.recallState == 'pending') {
+      return QueryVisibleMessage(
+        item: VisibleMessage(message: message, blocks: const []),
+        missingMediaIds: const [],
+      );
+    }
     final List<VisibleBlock> blocks = <VisibleBlock>[];
     final List<String> missing = <String>[];
     final transport = applicationApi ?? api;
-    if (message.isRecalled) {
-      blocks.add(VisibleTextBlock(
-        message.recallState == 'pending' ? '撤回待确认' : '消息已撤回',
-      ));
-    } else if (message.isSystem) {
+    if (message.isSystem) {
       final text = message.systemText;
       if (text == null) throw upstreamMalformed;
       blocks.add(VisibleTextBlock(text));
