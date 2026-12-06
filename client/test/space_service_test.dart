@@ -173,6 +173,12 @@ void main() {
     var version = 1;
     var canRead = true;
     var sourceOffline = false;
+    var sourceReads = 0;
+    var repostReads = 0;
+    var failNextRepostRead = false;
+    var pauseNextRepostRead = false;
+    final repostReadStarted = Completer<void>();
+    final releaseRepostRead = Completer<void>();
     Map<String, dynamic> sourceCard() => {
       'access': 'readable',
       'post': sourceRef,
@@ -221,16 +227,34 @@ void main() {
             };
           case 'federation/get_post':
             final target = (body['post'] as Map)['post_id'];
-            if (target == 'source' && sourceOffline) throw upstreamUnavailable;
+            if (target == 'source') {
+              sourceReads++;
+              if (sourceOffline) throw upstreamUnavailable;
+            } else if (target == 'repost') {
+              repostReads++;
+              if (failNextRepostRead) {
+                failNextRepostRead = false;
+                throw upstreamUnavailable;
+              }
+              final card = repostCard();
+              if (pauseNextRepostRead) {
+                pauseNextRepostRead = false;
+                repostReadStarted.complete();
+                await releaseRepostRead.future;
+              }
+              return {
+                'items': [card],
+              };
+            }
             return {
-              'items': target == 'repost'
-                  ? [repostCard()]
-                  : [if (canRead) sourceCard()],
+              'items': [if (canRead) sourceCard()],
             };
           case 'federation/list_comments':
             return {'items': [], 'next_cursor': null};
           case 'overview':
             return spaceOverview().toJson();
+          case 'read_events':
+            return spaceEventPage([]).toJson();
           default:
             fail('unexpected request $action');
         }
@@ -298,6 +322,50 @@ void main() {
     expect(repostDetail.post?.reference?.image?.imageId, photoId);
     expect(controller.images.imageInvalidated(photoId), isFalse);
 
+    for (final (entry, retry) in [
+      ('refresh', controller.refresh),
+      ('poll', controller.pollEventsOnce),
+      ('event replay', () => publishEvent('space.changed')),
+    ]) {
+      canRead = false;
+      visibility = 'followers';
+      version++;
+      await publishEvent('space.access_revoked');
+      expect(repostDetail.post?.reference?.visibilityRestricted, isTrue);
+      expect(controller.images.imageInvalidated(photoId), isTrue);
+
+      canRead = true;
+      visibility = 'public';
+      version++;
+      failNextRepostRead = true;
+      await publishEvent('space.changed');
+      expect(failNextRepostRead, isFalse);
+      expect(sourceDetail.post?.text, '原帖正文');
+      expect(feedPost(repostKey).reference?.text, '服务端引用摘要');
+      expect(repostDetail.post?.reference?.visibilityRestricted, isTrue);
+      expect(repostDetail.post?.reference?.image, isNull);
+
+      final sourceReadsBeforeRetry = sourceReads;
+      final repostReadsBeforeRetry = repostReads;
+      await retry();
+      expect(repostReads, repostReadsBeforeRetry + 1, reason: entry);
+      expect(
+        sourceReads,
+        sourceReadsBeforeRetry + (entry == 'event replay' ? 1 : 0),
+        reason: entry,
+      );
+      expect(feedPost(repostKey).reference?.text, '服务端引用摘要', reason: entry);
+      expect(repostDetail.post?.reference?.text, '服务端引用摘要', reason: entry);
+      expect(
+        repostDetail.post?.reference?.image?.imageId,
+        photoId,
+        reason: entry,
+      );
+
+      await publishEvent('space.changed');
+      expect(repostDetail.post?.reference?.text, '服务端引用摘要');
+    }
+
     visibility = 'followers';
     sourceOffline = true;
     version++;
@@ -314,6 +382,34 @@ void main() {
     expect(feedPost(sourceKey).visibility, 'followers');
     expect(sourceDetail.post?.text, '原帖正文');
     expect(repostDetail.post?.reference?.text, '服务端引用摘要');
+
+    canRead = false;
+    version++;
+    await publishEvent('space.access_revoked');
+    canRead = true;
+    visibility = 'public';
+    version++;
+    failNextRepostRead = true;
+    await publishEvent('space.changed');
+
+    pauseNextRepostRead = true;
+    final retryInFlight = controller.pollEventsOnce();
+    try {
+      await repostReadStarted.future.timeout(const Duration(seconds: 2));
+      canRead = false;
+      visibility = 'followers';
+      version++;
+      await publishEvent('space.access_revoked');
+    } finally {
+      releaseRepostRead.complete();
+      await retryInFlight;
+    }
+    expect(feedPost(sourceKey), isA<SpaceLockedFeedPost>());
+    expect(feedPost(repostKey).reference?.visibilityRestricted, isTrue);
+    expect(repostDetail.post?.reference?.visibilityRestricted, isTrue);
+    expect(repostDetail.post?.reference?.text, isNull);
+    expect(repostDetail.post?.reference?.image, isNull);
+    expect(controller.images.imageInvalidated(photoId), isTrue);
   });
 
   test('partial feed retains a readable post during outage, then drops it after access loss', () async {

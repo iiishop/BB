@@ -164,6 +164,8 @@ class SpaceController extends ChangeNotifier {
   final Set<String> _tombstones = <String>{};
   final _revokedPosts = <String>{};
   final _pendingFederationChecks = <String>{};
+  // Source post ID to referrers still awaiting their own authorized read.
+  final _pendingReferrerChecks = <String, Set<String>>{};
   final _federationChecks = <String, Object>{};
 
   /// Comments whose deletion was already observed. Every public snapshot that
@@ -822,20 +824,34 @@ class SpaceController extends ChangeNotifier {
     if (!_disposed) await _loadFeedFirst(explicit: true);
   }
 
+  Set<String> _referrersTo(String postId, {bool restrictedOnly = false}) {
+    bool refersToSource(SpaceReference? reference) =>
+        reference != null &&
+        reference.postId == postId &&
+        (!restrictedOnly || reference.visibilityRestricted);
+
+    return {
+      for (final list in _allPostLists)
+        for (final post in list)
+          if (refersToSource(post.reference)) post.postId,
+      for (final detail in _details.values)
+        if (detail.post case final post?)
+          if (refersToSource(post.reference)) post.postId,
+    };
+  }
+
   Future<void> _reconcileFederatedAccess(
     SpaceServiceGateway service,
     String postId, {
     required bool restrictive,
   }) async {
     service.discardFederatedPost(postId);
-    final referrers = {
-      for (final list in _allPostLists)
-        for (final post in list)
-          if (post.reference?.postId == postId) post.postId,
-      for (final detail in _details.values)
-        if (detail.post?.reference?.postId == postId) detail.post!.postId,
-    };
-    if (_disposed || (!_hasPostSnapshot(postId) && referrers.isEmpty)) return;
+    if (_disposed ||
+        (!_hasPostSnapshot(postId) &&
+            !_pendingReferrerChecks.containsKey(postId) &&
+            _referrersTo(postId).isEmpty)) {
+      return;
+    }
 
     final check = Object();
     _federationChecks[postId] = check;
@@ -870,26 +886,12 @@ class SpaceController extends ChangeNotifier {
       final wasRevoked = _revokedPosts.contains(postId);
       if (wasRevoked) await images.invalidatePost(postId);
       if (!isCurrent()) return;
+      final pending = _pendingReferrerChecks[postId];
+      final referrers = _referrersTo(postId, restrictedOnly: !wasRevoked);
+      if (pending != null) referrers.addAll(pending);
+      if (referrers.isNotEmpty) _pendingReferrerChecks[postId] = referrers;
       _restorePostSnapshot(post);
-      if (!wasRevoked) return;
-      for (final referrer in referrers) {
-        try {
-          final refreshed = await service.getPost(referrer);
-          if (!isCurrent()) return;
-          if (refreshed is! SpaceLockedFeedPost &&
-              !_revokedPosts.contains(referrer) &&
-              !_tombstones.contains(referrer)) {
-            _replacePostSnapshot(refreshed);
-          }
-        } on AuthFailure catch (failure) {
-          if (failure.status != 403 &&
-              failure.status != 404 &&
-              !isSpaceOffline(failure)) {
-            rethrow;
-          }
-          // The scrubbed reference stays in place without an authorized read.
-        }
-      }
+      await _retryReferrers(service, postId, sourceCheck: check);
     } finally {
       if (identical(_federationChecks[postId], check)) {
         _federationChecks.remove(postId);
@@ -897,14 +899,63 @@ class SpaceController extends ChangeNotifier {
     }
   }
 
+  Future<void> _retryReferrers(
+    SpaceServiceGateway service,
+    String sourceId, {
+    Object? sourceCheck,
+  }) async {
+    final pending = _pendingReferrerChecks[sourceId];
+    if (pending == null) return;
+
+    bool isCurrent() =>
+        !_disposed &&
+        identical(_federationChecks[sourceId], sourceCheck) &&
+        identical(_pendingReferrerChecks[sourceId], pending) &&
+        !_revokedPosts.contains(sourceId) &&
+        !_tombstones.contains(sourceId);
+
+    for (final referrer in pending.toList()) {
+      if (!isCurrent()) return;
+      if (!pending.contains(referrer)) continue;
+      if (!_hasPostSnapshot(referrer)) {
+        pending.remove(referrer);
+        continue;
+      }
+      try {
+        final post = await service.getPost(referrer);
+        if (!isCurrent()) return;
+        if (pending.remove(referrer) &&
+            post is! SpaceLockedFeedPost &&
+            !_revokedPosts.contains(referrer) &&
+            !_tombstones.contains(referrer)) {
+          _replacePostSnapshot(post);
+        }
+      } on AuthFailure catch (failure) {
+        if (!isCurrent()) return;
+        if (isSpaceOffline(failure)) continue;
+        pending.remove(referrer);
+        if (failure.status != 403 && failure.status != 404) rethrow;
+      }
+    }
+    if (isCurrent() && pending.isEmpty) {
+      _pendingReferrerChecks.remove(sourceId);
+    }
+  }
+
   Future<bool> _retryFederatedAccessChecks() async {
     final service = gateway;
     if (service is! SpaceServiceGateway) return false;
     final pending = _pendingFederationChecks.toList();
+    final referrerSources = _pendingReferrerChecks.keys
+        .where((id) => !_pendingFederationChecks.contains(id))
+        .toList();
     for (final postId in pending) {
       if (_disposed) return false;
       if (!_pendingFederationChecks.contains(postId)) continue;
       await _reconcileFederatedAccess(service, postId, restrictive: true);
+    }
+    for (final sourceId in referrerSources) {
+      await _retryReferrers(service, sourceId);
     }
     return pending.any((postId) => !_pendingFederationChecks.contains(postId));
   }
@@ -928,6 +979,14 @@ class SpaceController extends ChangeNotifier {
     String postId, {
     bool restricted = false,
   }) async {
+    // A later restriction or deletion invalidates any read in flight for
+    // either side of the reference.
+    _pendingReferrerChecks.remove(postId);
+    for (final pending in _pendingReferrerChecks.values) {
+      pending.remove(postId);
+    }
+    _pendingReferrerChecks.removeWhere((_, pending) => pending.isEmpty);
+
     final evictions = <Future<void>>[];
     void scrub(List<SpacePost> list) {
       for (int i = 0; i < list.length; i++) {
