@@ -28,7 +28,12 @@ INTERNAL = {
     "events_read",
     "events_wait",
 }
-GUARDED_OPERATIONS = v2.BUSINESS | v2.GROUP_BUSINESS
+VOICE_TOOLS = {
+    name: v2.VOICE_BUSINESS[name]
+    for name in ("read_voice_call", "control_voice_call", "read_voice_call_operation")
+}
+GUARDED_OPERATIONS = v2.BUSINESS | v2.GROUP_BUSINESS | VOICE_TOOLS
+GUARDED_ERRORS = v2.ERRORS | v2.GROUP_ERRORS | v2.VOICE_ERRORS
 BODY_SENDS = {"send_message", "send_reply", "send_group_mention"}
 VISIBLE_QUERIES = {"get_message", "get_context", "read_messages", "wait_messages"}
 HIDDEN_FIELDS = ("content", "attachment", "reply_to", "body_format", "mention_spans")
@@ -174,6 +179,14 @@ class GuardedTransport:
                 if parsed["identity"] != self.identity:
                     raise ContractError(409, "stale_identity", "响应身份已失效")
                 result = parsed["result"]
+                if operation in VOICE_TOOLS:
+                    call = result if operation == "read_voice_call" else result["call"]
+                    if (
+                        ("operation_id" in body and result["operation_id"] != body["operation_id"])
+                        or ("call_id" in body and call["call_id"] != body["call_id"])
+                        or body["peer"] not in (call["caller"], call["callee"])
+                    ):
+                        raise ValueError("Unexpected voice call or operation")
                 if operation in {"view_cover", "update_cover"}:
                     account = payload.get("account") or self.identity["account"]
                     if (
@@ -185,7 +198,7 @@ class GuardedTransport:
                 return result
             error = v2.ErrorEnvelope.model_validate(response.json()).error
             expected_status = (SPACE_ERRORS.get(error.code) if operation in SPACE_TOOLS
-                               else (v2.ERRORS | v2.GROUP_ERRORS).get(error.code, (None,))[0])
+                               else GUARDED_ERRORS.get(error.code, (None,))[0])
             if expected_status != response.status_code:
                 raise ValueError("unexpected error status")
             # No upstream text/field echo: it may contain local capabilities or credentials.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Bridge } from "../../bundle/bridge.js";
@@ -9,6 +9,26 @@ import { digest } from "../../bundle/store.js";
 const account = "10000001",
   a = "10000002",
   b = "10000003";
+const voiceCases = JSON.parse(await readFile(
+  new URL("../../../server/contract/chat-v2-cases.json", import.meta.url),
+  "utf8",
+)).voice;
+
+function voiceInput(bridge, {peer = a, id = "d", type = "call.incoming", ...extra} = {}) {
+  const {event} = structuredClone(voiceCases.outputs.voice_events_read.result.items[0]);
+  Object.assign(event, {
+    event_id: "event-" + id + "-" + type,
+    type, origin_identity: {...bridge.client.identity}, peer_account: peer,
+    conversation: {type: "direct", id: "dm:" + [account, peer].sort().join(":")},
+    ...extra,
+  });
+  Object.assign(event.call, {
+    call_id: id.repeat(32),
+    expires_at: Date.now() / 1000 + 120,
+    state: type === "call.incoming" ? "ringing" : "ended",
+  });
+  return event;
+}
 function item(peer, position = 1) {
   return {
     message: {
@@ -99,6 +119,125 @@ test("one discovery subscription feeds summaries and preserves download scan", a
   assert.ok(!f.calls.some(c => c.path === "chat/read_messages"));
   assert.equal(f.bridge.journal.list().length, 0);
   assert.equal(f.cursors.size, 0);
+});
+
+test("voice pull uses the current peer and preserves downloads across pages", async (t) => {
+  const f = await fixture(t);
+  const {bridge} = f;
+  const ringA = voiceInput(bridge);
+  const ringB = voiceInput(bridge, {peer: b, id: "e"});
+  const remote = voiceInput(bridge, {
+    id: "f", peer_account: null, conversation: {type: "direct", id: "dm:" + "a".repeat(64)},
+  });
+  const remoteCollision = {...remote, peer_account: a};
+  const stale = voiceInput(bridge, {id: "1"});
+  stale.origin_identity.binding_revision++;
+  const expired = voiceInput(bridge, {id: "2"});
+  expired.call.expires_at = 1;
+  const duplicate = {...ringA, event_id: "second-id-for-same-ring"};
+  const endA = voiceInput(bridge, {type: "call.changed"});
+  let events = [ringA, ringB, remote, remoteCollision, stale, expired, duplicate];
+  const download = {type: "download.succeeded"};
+  const downloaded = [];
+  bridge.claimDownload = async (event, cursor) => downloaded.push({event, cursor});
+  bridge.notifications.tick = async () => {};
+  bridge.client.call = async (path, args) => {
+    f.calls.push({path, args});
+    if (path === "events/read") {
+      if (args.after_cursor === 0) return {items: [], has_more: true, next_cursor: 10};
+      return {
+        items: [...events, download].map((event, index) => ({event, cursor: 11 + index})),
+        has_more: false,
+      };
+    }
+    if (path === "calls/status") return events.find(event => event.call.call_id === args.call_id).call;
+    return {};
+  };
+  await bridge.tick(a);
+  await bridge.tick(b);
+  await bridge.tick(undefined);
+  events = [endA];
+  await bridge.tick(a);
+  await bridge.tick(a);
+  const reads = f.calls.filter(call => call.path === "events/read").map(call => call.args);
+  assert.deepEqual(reads, [a, b, undefined, a, a].flatMap(peer_account => [0, 10].map(after_cursor =>
+    ({include_calls: true, after_cursor, limit: 100, ...(peer_account ? {peer_account} : {})}))));
+  assert.deepEqual(f.delivered.map(message => {
+    const event = JSON.parse(message.content[0].text).message;
+    assert.equal("origin_identity" in event, false);
+    return [event.type, event.call.call_id, event.peer_account];
+  }), [
+    ["call.incoming", ringA.call.call_id, a],
+    ["call.incoming", ringB.call.call_id, b],
+    ["call.incoming", remote.call.call_id, null],
+    ["call.changed", endA.call.call_id, a],
+  ]);
+  assert.equal(downloaded.length, 5);
+  assert.ok(downloaded.every(item => item.event === download));
+  assert.ok(f.calls.every(call => !/^chat\//.test(call.path)));
+});
+
+test("pending call is checked again before model admission", async (t) => {
+  const f = await fixture(t);
+  const {bridge} = f;
+  const event = voiceInput(bridge);
+  bridge.client.call = async path => path === "calls/status" ? event.call : {};
+  await bridge.voice.claim(event, 1);
+  const message = f.delivered[0];
+  assert.ok(message);
+  event.call.state = "ended";
+  const decision = await f.hooks["agent/pre-step"](
+    {agent: f.agent, turn: 1, messages: [message]},
+    async () => ({kind: "enter", messages: [message]}),
+  );
+  assert.deepEqual(decision, {kind: "reject"});
+  assert.equal(bridge.journal.list()[0].settlement, "call_unavailable");
+  event.call.state = "ringing";
+  await bridge.voice.claim(event, 1);
+  assert.equal(f.delivered.length, 1);
+});
+
+test("recovery needs a fresh origin for an unpublished call and never replays projected calls", async (t) => {
+  const f = await fixture(t);
+  const {bridge} = f;
+  bridge.client.identity.auth_generation = "generation-one";
+  const event = voiceInput(bridge);
+  bridge.client.call = async path => path === "calls/status" ? event.call : {};
+  await bridge.voice.claim(event, 1);
+  bridge.client.identity.binding_revision++;
+  await bridge.recover();
+  await bridge.voice.claim(event, 1);
+  assert.equal(f.delivered.length, 1);
+  assert.equal(bridge.journal.list()[0].state, "awaiting_read");
+  const fresh = {...event, origin_identity: {...bridge.client.identity}};
+  await bridge.voice.claim(fresh, 2);
+  assert.equal(f.delivered.length, 2);
+  f.facts.push({type: "user/message", data: f.delivered[1]});
+  await bridge.recover();
+  await bridge.voice.claim(fresh, 2);
+  assert.equal(bridge.journal.list()[0].state, "completed");
+  assert.equal(f.delivered.length, 2);
+});
+
+test("legacy event feed remains available after opt-in validation rejection only", async (t) => {
+  const f = await fixture(t);
+  const {bridge} = f;
+  const download = {type: "download.succeeded"};
+  let failure = {status: 422, code: "validation_error"};
+  bridge.client.call = async (path, args) => {
+    f.calls.push({path, args});
+    if (args.include_calls) throw failure;
+    return {items: [{event: download, cursor: 1}], has_more: false};
+  };
+  const page = await bridge.voice.read(0, a);
+  assert.equal(page.items[0].event, download);
+  assert.deepEqual(f.calls.map(call => call.args), [
+    {after_cursor: 0, limit: 100, include_calls: true, peer_account: a},
+    {after_cursor: 0, limit: 100},
+  ]);
+  failure = {status: 409, code: "stale_binding"};
+  await assert.rejects(bridge.voice.read(0, a), error => error === failure);
+  assert.equal(f.calls.length, 3);
 });
 
 test("recall events filter exact scoped previews without advancing consumption", async t => {

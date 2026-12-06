@@ -9,7 +9,7 @@ import pytest
 from bb_auth_contract import chat_v2 as v2
 from mcp.types import ListToolsRequest
 
-from bb_dsh_plugin.guarded import GuardedTransport, invoke_guarded
+from bb_dsh_plugin.guarded import VOICE_TOOLS, GuardedTransport, invoke_guarded
 from bb_dsh_plugin.plugin import LocalClient, create_server
 
 CASES = json.loads(
@@ -17,6 +17,73 @@ CASES = json.loads(
 )
 IDENTITY = CASES["inputs"]["read_messages"]["expected_identity"]
 OWNER = "x" * 43
+
+
+@pytest.mark.parametrize("name", VOICE_TOOLS)
+async def test_voice_tools_follow_guarded_contract_samples(name):
+    path, request_model, response_model, status, _ = v2.VOICE_BUSINESS[name]
+    body = CASES["voice"]["inputs"][name]
+    response = CASES["voice"]["outputs"][name]
+    response_model.model_validate(response)
+    identity = body["expected_identity"]
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        assert request.headers[v2.OWNER_HEADER] == OWNER
+        assert request_model.model_validate_json(request.content).model_dump() == body
+        return httpx.Response(status, json=response)
+
+    client = GuardedTransport(
+        "http://127.0.0.1", OWNER, identity, transport=httpx.MockTransport(handle)
+    )
+    args = {k: v for k, v in body.items() if k != "expected_identity"}
+    value = await invoke_guarded(client, name, args)
+    assert not value.isError and value.structuredContent == response["result"]
+    assert calls == [path]
+
+
+@pytest.mark.parametrize("action", ["offer", "answer", "candidate", "renew"])
+async def test_voice_control_rejects_media_signaling(action):
+    body = CASES["voice"]["inputs"]["control_voice_call"]
+    args = {k: v for k, v in body.items() if k != "expected_identity"}
+    args["action"] = action
+
+    def forbidden(_):
+        pytest.fail("media signaling must never reach the local client")
+
+    client = GuardedTransport(
+        "http://127.0.0.1", OWNER, body["expected_identity"], transport=httpx.MockTransport(forbidden)
+    )
+    value = await invoke_guarded(client, "control_voice_call", args)
+    assert value.isError and value.structuredContent["error"]["code"] == "validation_error"
+
+
+@pytest.mark.parametrize("problem", ["stale_binding", "call_stale", "wrong_operation"])
+async def test_voice_tool_does_not_return_stale_or_unrelated_results(problem):
+    name = "control_voice_call"
+    body = CASES["voice"]["inputs"][name]
+    response = copy.deepcopy(CASES["voice"]["outputs"][name])
+    if problem == "stale_binding":
+        response["identity"]["binding_revision"] += 1
+        status, expected = 200, "stale_identity"
+    elif problem == "call_stale":
+        response = {"error": {"code": "call_stale", "message": "private upstream text", "fields": []}}
+        status, expected = 409, "call_stale"
+    else:
+        response["result"]["operation_id"] = "other-operation"
+        status, expected = 200, "upstream_unavailable"
+
+    client = GuardedTransport(
+        "http://127.0.0.1",
+        OWNER,
+        body["expected_identity"],
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, json=response)),
+    )
+    value = await invoke_guarded(client, name, {k: v for k, v in body.items() if k != "expected_identity"})
+    assert value.isError and value.structuredContent["error"]["code"] == expected
+    assert "private upstream text" not in value.model_dump_json()
+    assert "call_id" not in value.structuredContent
 
 
 @pytest.mark.parametrize(
@@ -145,9 +212,10 @@ async def test_unbound_server_never_falls_back_for_any_business_tool():
     server = create_server(
         LocalClient("http://127.0.0.1", transport=httpx.MockTransport(forbidden))
     )
+    inputs = CASES["inputs"] | CASES["voice"]["inputs"]
     for name in TOOL_MODELS:
         arguments = {
-            k: v for k, v in CASES["inputs"][name].items() if k != "expected_identity"
+            k: v for k, v in inputs[name].items() if k != "expected_identity"
         }
         reply = await server.request_handlers[CallToolRequest](
             CallToolRequest(

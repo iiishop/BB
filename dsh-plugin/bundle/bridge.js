@@ -3,10 +3,12 @@ import { Notifications } from "./notifications.js";
 import { History } from "./history.js";
 import { Operations } from "./operations.js";
 import { digest, Journal } from "./store.js";
+import { VoiceEvents } from "./voice.js";
 
 const recallEvents = new Set([
   "message.recall_pending", "message.recalled", "message.recall_failed",
 ]);
+const isConsumerEvent = row => row.kind === "download" || row.kind === "voice";
 
 // Metadata only. Messages, display receipts and watermarks stay authoritative in BB.
 function targetKey({account, target_account, conversation}, self) {
@@ -30,6 +32,7 @@ export class Bridge {
     this.operations = new Operations(client, root);
     this.history = new History(this);
     this.notifications = new Notifications(this);
+    this.voice = new VoiceEvents(this);
     this.tail = Promise.resolve();
     this.observers = Promise.resolve();
     this.closed = false;
@@ -61,6 +64,7 @@ export class Bridge {
         .list()
         .some(
           (row) =>
+            !isConsumerEvent(row) &&
             row.peer === peer &&
             ["uncertain", "dispatching"].includes(row.state),
         )
@@ -78,7 +82,8 @@ export class Bridge {
           if (p.agent !== self.agent) return next();
           self.turn = p.turn;
           await self.check();
-          return self.notifications.prepareModelStep(await next());
+          const decision = await self.voice.prepareStep(await next(), p.messages);
+          return self.notifications.prepareModelStep(decision);
         });
         ctx.on("llm/stream", async function* (options, next) {
           if (options.sessionId !== self.agent.session.id) {
@@ -112,6 +117,7 @@ export class Bridge {
             yield* next();
             return;
           }
+          const freshCalls = candidates.filter(row => row.kind === "voice" && row.state === "prepared");
           for (const row of candidates) {
             const m = options.messages.find((m) => m.id === row.nativeId);
             if (
@@ -132,6 +138,9 @@ export class Bridge {
           await self.checkpoint("dispatching");
           let finish;
           try {
+            if (freshCalls.some(row => !self.voice.eligible(row.event, self.voice.peer))) {
+              throw new Error("BB call changed during model admission");
+            }
             for await (const chunk of next()) {
               if (chunk.type === "finish") finish = chunk.reason.kind;
               yield chunk;
@@ -307,7 +316,8 @@ export class Bridge {
     const spaceMutations = this.ctx.tools.schemas()
       .filter((t) => t.name.startsWith("mcp__bb__space_") && t.name !== "mcp__bb__space_get_operation" && t.parameters?.properties?.operation_id)
       .map((t) => t.name.slice("mcp__bb__".length));
-    for (const name of ["send_message", "send_group_mention", "send_reply", "send_attachment", "start_download", ...spaceMutations]) {
+    const voiceMutations = this.ctx.tools.get("mcp__bb__control_voice_call") ? ["control_voice_call"] : [];
+    for (const name of ["send_message", "send_group_mention", "send_reply", "send_attachment", "start_download", ...spaceMutations, ...voiceMutations]) {
       const full = "mcp__bb__" + name,
         definition = this.ctx.tools.get(full);
       if (!definition) throw new Error("Missing MCP operation tool");
@@ -487,7 +497,7 @@ export class Bridge {
   // callback or flush failed after followup.
   async resumeDelivery(row, item, { replacePending = false } = {}) {
     if (!["claimed", "prepared"].includes(row.state)) return row;
-    if (row.kind !== "download" && this.inputBlocked(row.peer)) return row;
+    if (!isConsumerEvent(row) && this.inputBlocked(row.peer)) return row;
     await this.check();
     if (
       row.session !== this.agent.session.id ||
@@ -537,7 +547,7 @@ export class Bridge {
   }
   async deliver(row, item) {
     await this.check();
-    const bootstrap = await this.history.prepare(row);
+    const bootstrap = isConsumerEvent(row) ? { content: [] } : await this.history.prepare(row);
     const content = [...bootstrap.content, ...(await this.content(item))];
     row = {
       ...row,
@@ -556,6 +566,10 @@ export class Bridge {
     await this.checkpoint("prepared");
     const enqueue = async () => {
       await this.check();
+      if (row.kind === "voice" && !this.voice.eligible(row.event, this.voice.peer)) {
+        await this.journal.put({ ...row, state: "completed", settlement: "call_unavailable" });
+        return;
+      }
       this.agent.followup({
         id: row.nativeId,
         role: "user",
@@ -575,7 +589,7 @@ export class Bridge {
       row = this.journal.get(row.key);
       if (row.state === "completed") return;
       if (
-        row.kind !== "download" &&
+        !isConsumerEvent(row) &&
         (this.inputBlocked(row.peer) ||
           this.operations.blocks(row.peer, { settlement: true }))
       )
@@ -599,7 +613,7 @@ export class Bridge {
         throw new Error("BB turn evidence incomplete");
       await this.flush();
       await this.checkpoint("turn-success");
-      if (row.kind !== "download") {
+      if (!isConsumerEvent(row)) {
         try {
           await this.client.call("chat/confirm_presentation", {
             attempt_id: row.attempt,
@@ -655,8 +669,9 @@ export class Bridge {
     return item;
   }
   async recover() {
+    await this.voice.recover();
     for (const row of this.journal.list()) {
-      if (row.kind === "download" || !["claimed", "prepared"].includes(row.state)) continue;
+      if (isConsumerEvent(row) || !["claimed", "prepared"].includes(row.state)) continue;
       // No durable dispatch intent means no authorized provider exposure.
       // Stored tool results are context, not proof that a model received them.
       if (row.session === this.agent.session.id) {
@@ -836,6 +851,7 @@ export class Bridge {
   }
   async tick(peer) {
     await this.check();
+    this.voice.peer = peer;
     // Queries may present a later position before an earlier one. Retain its
     // proof and settle after the gap closes, without re-running the input.
     for (const row of this.journal
@@ -854,15 +870,16 @@ export class Bridge {
     }
     await this.client.call("events/subscribe", peer ? { peer_account: peer } : { discover: true });
     const downloads = [];
+    const calls = [];
     let after_cursor = 0;
     for (;;) {
-      const page = await this.client.call("events/read", {
-        after_cursor,
-        limit: 100,
-      });
+      const page = await this.voice.read(after_cursor, peer);
       for (const { event, cursor } of page.items) {
         if (recallEvents.has(event.type)) await this.applyRecallEvent(event);
         else if (event.type.startsWith("download.")) downloads.push({ event, cursor });
+        else if (event.type === "call.incoming" || event.type === "call.changed") {
+          calls.push({ event, cursor });
+        }
       }
       if (!page.has_more) break;
       if (page.next_cursor <= after_cursor) throw new Error("BB event cursor did not advance");
@@ -881,6 +898,7 @@ export class Bridge {
       notificationFailure = error;
     }
     for (const { event, cursor } of downloads) await this.claimDownload(event, cursor);
+    for (const { event, cursor } of calls) await this.voice.claim(event, cursor, peer);
     if (notificationFailure) throw notificationFailure;
   }
   async poll(peer) {
