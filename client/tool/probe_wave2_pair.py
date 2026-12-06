@@ -4,20 +4,24 @@ From the repository root, run
 `PYTHONPATH=server/tests uv run --project server --locked python client/tool/probe_wave2_pair.py`.
 """
 
-from contextlib import contextmanager
-from pathlib import Path
 import os
 import re
 import select
 import subprocess
 import tempfile
 import time
+from base64 import b64encode
+from contextlib import contextmanager
+from io import BytesIO
+from pathlib import Path
 
 import httpx
 from bb_auth_contract import chat_app
 from bb_auth_contract import space_federation as space
-from space_support import call as space_legacy_call, publish
-from test_chat_app import _chat, _send, _upload, app_nodes
+from PIL import Image
+from space_support import call as space_legacy_call
+from space_support import publish
+from test_chat_app import _chat, _history, _joined, _send, _upload, app_nodes
 from test_federation import DOMAINS
 from test_federation_directory import ACCOUNT, PASSWORD, _login
 
@@ -61,291 +65,364 @@ def dart_listener(port, root):
                     process.wait()
 
 
-with tempfile.TemporaryDirectory(prefix="dea640-pair-") as tmp:
-    root = Path(tmp)
-    with app_nodes(root) as ((a, _), (ap, bp), _, bindings, routes, _, _):
-        with (
-            dart_listener(a.port, root) as url,
-            httpx.Client(base_url=url, timeout=20) as local,
-        ):
+def probe(root):
+    with (
+        app_nodes(root) as ((a, b), (ap, bp), _, bindings, routes, _, _),
+        dart_listener(a.port, root) as url,
+        httpx.Client(base_url=url, timeout=20) as local,
+    ):
 
-            def call(path, body, status=200, owner="A" * 43):
-                response = local.post(
-                    path, json=body, headers={"X-BB-Consumer-Key": owner}
-                )
-                assert response.status_code == status, (
-                    path,
-                    response.status_code,
-                    response.text[:1200],
-                )
-                return response.json()
+        def call(path, body, status=200, owner="A" * 43):
+            response = local.post(path, json=body, headers={"X-BB-Consumer-Key": owner})
+            assert response.status_code == status, (
+                path,
+                response.status_code,
+                response.text[:1200],
+            )
+            return response.json()
 
-            call("/auth/login", {"account": ACCOUNT, "password": PASSWORD})
-            auth = call("/v2/status", {})["auth"]
-            bound = call(
-                "/v2/consumers/create",
-                {"expected_auth": auth, "session_id": "dea640-smoke"},
-            )
-            identity = bound["identity"]
-            identity.update(auth)
+        call("/auth/login", {"account": ACCOUNT, "password": PASSWORD})
+        auth = call("/v2/status", {})["auth"]
+        bound = call(
+            "/v2/consumers/create",
+            {"expected_auth": auth, "session_id": "dea640-smoke"},
+        )
+        identity = bound["identity"]
+        identity.update(auth)
 
-            def guarded(path, body, status=200, **kwargs):
-                result = call(
-                    "/v2/" + path,
-                    {"expected_identity": identity, **body},
-                    status,
-                    **kwargs,
-                )
-                if status == 200:
-                    assert result.pop("identity") == identity
-                    return result["result"]
-                return result["error"]["code"]
+        def guarded(path, body, status=200, **kwargs):
+            result = call(
+                "/v2/" + path,
+                {"expected_identity": identity, **body},
+                status,
+                **kwargs,
+            )
+            if status == 200:
+                assert result.pop("identity") == identity
+                return result["result"]
+            return result["error"]["code"]
 
-            directory = guarded(
-                "chat/list_users", {"number": ACCOUNT, "federation": True}
-            )
-            chat_app.DirectoryResolution.model_validate(directory)
-            assert directory["multiple"] and not directory["incomplete"]
-            assert len({c["ref"]["instance_id"] for c in directory["candidates"]}) == 2
-            assert (
-                guarded("chat/list_users", {"number": ACCOUNT}, 409, owner="B" * 43)
-                == "stale_binding"
-            )
-            assert (
-                guarded("chat/read_messages", {"account": ACCOUNT}, 422)
-                == "validation_error"
-            )
-            peer = next(
-                c["ref"]
-                for c in directory["candidates"]
-                if c["ref"]["instance_id"] == bindings[1]["identity"]["instance_id"]
-            )
-            print(
-                "PASS exact same-number resolution and consumer capability", flush=True
-            )
+        directory = guarded("chat/list_users", {"number": ACCOUNT, "federation": True})
+        chat_app.DirectoryResolution.model_validate(directory)
+        assert directory["multiple"] and not directory["incomplete"]
+        assert len({c["ref"]["instance_id"] for c in directory["candidates"]}) == 2
+        assert (
+            guarded("chat/list_users", {"number": ACCOUNT}, 409, owner="B" * 43)
+            == "stale_binding"
+        )
+        assert (
+            guarded("chat/read_messages", {"account": ACCOUNT}, 422)
+            == "validation_error"
+        )
+        peer = next(
+            c["ref"]
+            for c in directory["candidates"]
+            if c["ref"]["instance_id"] == bindings[1]["identity"]["instance_id"]
+        )
+        print("PASS exact same-number resolution and consumer capability", flush=True)
 
-            remote_auth = _login(bp, ACCOUNT)
-            local_auth = _login(ap, ACCOUNT)
-            own_post = publish(
-                ap, (ACCOUNT, local_auth), "isolated local DEA-640 fixture"
-            )
-            remote_post = publish(
-                bp, (ACCOUNT, remote_auth), "isolated DEA-640 fixture"
-            )
-            post = {"instance_id": peer["instance_id"], "post_id": remote_post}
+        remote_auth = _login(bp, ACCOUNT)
+        local_auth = _login(ap, ACCOUNT)
+        _, home_group, _ = _joined(a, b, ap, bp, local_auth, remote_auth)
+        directory = guarded(
+            "groups/find", {"group_number": "30000001", "federation": True}
+        )
+        chat_app.DirectoryResolution.model_validate(directory)
+        assert directory["multiple"] and not directory["incomplete"]
+        group = {"instance_id": peer["instance_id"], "group_id": home_group["id"]}
+        assert group in [row["ref"] for row in directory["candidates"]]
+        roster = guarded("groups/members", {"group_ref": group})
+        chat_app.AppGroupMemberPage.model_validate(roster)
+        assert {row["user_ref"]["instance_id"] for row in roster["items"]} == {
+            binding["identity"]["instance_id"] for binding in bindings
+        }
+        sent_group = guarded(
+            "chat/send_message",
+            {
+                "target_ref": group,
+                "operation_id": "dea640-group-message",
+                "content": [{"type": "text", "text": "cross-server group by Ref"}],
+            },
+        )
+        history = guarded("chat/read_messages", {"target_ref": group})
+        assert any(row["message"]["id"] == sent_group["id"] for row in history["items"])
+        print(
+            "PASS same-number groups, federated roster and Ref-scoped group chat",
+            flush=True,
+        )
 
-            def space_call(action, **payload):
-                model, response = space.CLIENT[action]
-                model.model_validate(payload)
-                result = guarded("space/federation/" + action, payload)
-                response.model_validate(result)
-                return result
+        own_post = publish(ap, (ACCOUNT, local_auth), "isolated local DEA-640 fixture")
+        remote_post = publish(bp, (ACCOUNT, remote_auth), "isolated DEA-640 fixture")
+        post = {"instance_id": peer["instance_id"], "post_id": remote_post}
 
-            page = space_call("list_posts")
-            assert any(x["post"] == post for x in page["items"])
-            assert any(x["post"]["post_id"] == own_post for x in page["items"])
-            assert space_call(
-                "set_follow", author=peer, following=True, operation_id="dea640-follow"
-            )["following"]
-            assert space_call(
-                "set_like", post=post, liked=True, operation_id="dea640-like"
-            )["liked"]
-            comment = {
-                "post": post,
-                "text": "test comment",
-                "operation_id": "dea640-comment",
-            }
-            first = space_call("create_comment", **comment)
-            assert space_call("create_comment", **comment) == first
-            assert (
-                guarded(
-                    "space/federation/create_comment",
-                    {**comment, "text": "changed"},
-                    409,
-                )
-                == "idempotency_conflict"
-            )
-            second = space_call(
-                "create_comment",
-                post=post,
-                reply_to=first["comment"]["comment_id"],
-                text="child",
-                operation_id="dea640-child",
-            )
-            assert space_call("list_comments", post=post, root_id=first["root_id"])[
-                "items"
-            ] == [second]
-            repost = space_call("repost", original=post, operation_id="dea640-repost")
-            assert repost["original"] == post
-            space_legacy_call(
-                bp,
-                (ACCOUNT, remote_auth),
-                "update_post_visibility",
-                post_id=remote_post,
-                expected_version=1,
-                visibility="followers",
-            )
-            assert not space_call(
-                "set_follow",
-                author=peer,
-                following=False,
-                operation_id="dea640-unfollow",
-            )["following"]
-            assert not space_call("get_post", post=post)["items"]
-            locked = next(
-                row for row in space_call("list_posts")["items"] if row["post"] == post
-            )
-            assert locked["access"] == "followers_only"
-            assert locked.keys().isdisjoint({"text", "images", "summary"})
-            restricted = space_call("get_post", post=repost["post"])["items"][0][
-                "reference_preview"
-            ]
-            assert (
-                restricted["message"] == "原帖收紧了可见范围"
-                and not restricted["images"]
-            )
-            space_legacy_call(
-                bp,
-                (ACCOUNT, remote_auth),
-                "update_post_visibility",
-                post_id=remote_post,
-                expected_version=2,
-                visibility="public",
-            )
-            restored = space_call("get_post", post=repost["post"])["items"][0][
-                "reference_preview"
-            ]
-            assert (
-                restored["access"] == "readable"
-                and restored["text"] == "isolated DEA-640 fixture"
-            )
-            print(
-                "PASS cross-server Space feed, follow, like, comments, replay and repost",
-                flush=True,
-            )
+        def space_call(action, **payload):
+            model, response = space.CLIENT[action]
+            model.model_validate(payload)
+            result = guarded("space/federation/" + action, payload)
+            response.model_validate(result)
+            return result
 
-            body = {
+        page = space_call("list_posts")
+        assert any(x["post"] == post for x in page["items"])
+        assert any(x["post"]["post_id"] == own_post for x in page["items"])
+        assert space_call(
+            "set_follow", author=peer, following=True, operation_id="dea640-follow"
+        )["following"]
+        assert space_call(
+            "set_like", post=post, liked=True, operation_id="dea640-like"
+        )["liked"]
+        comment = {
+            "post": post,
+            "text": "test comment",
+            "operation_id": "dea640-comment",
+        }
+        first = space_call("create_comment", **comment)
+        assert space_call("create_comment", **comment) == first
+        assert (
+            guarded(
+                "space/federation/create_comment",
+                {**comment, "text": "changed"},
+                409,
+            )
+            == "idempotency_conflict"
+        )
+        second = space_call(
+            "create_comment",
+            post=post,
+            reply_to=first["comment"]["comment_id"],
+            text="child",
+            operation_id="dea640-child",
+        )
+        assert space_call("list_comments", post=post, root_id=first["root_id"])[
+            "items"
+        ] == [second]
+        repost = space_call("repost", original=post, operation_id="dea640-repost")
+        assert repost["original"] == post
+        space_legacy_call(
+            bp,
+            (ACCOUNT, remote_auth),
+            "update_post_visibility",
+            post_id=remote_post,
+            expected_version=1,
+            visibility="followers",
+        )
+        assert not space_call(
+            "set_follow",
+            author=peer,
+            following=False,
+            operation_id="dea640-unfollow",
+        )["following"]
+        assert not space_call("get_post", post=post)["items"]
+        locked = next(
+            row for row in space_call("list_posts")["items"] if row["post"] == post
+        )
+        assert locked["access"] == "followers_only"
+        assert locked.keys().isdisjoint({"text", "images", "summary"})
+        restricted = space_call("get_post", post=repost["post"])["items"][0][
+            "reference_preview"
+        ]
+        assert (
+            restricted["message"] == "原帖收紧了可见范围" and not restricted["images"]
+        )
+        space_legacy_call(
+            bp,
+            (ACCOUNT, remote_auth),
+            "update_post_visibility",
+            post_id=remote_post,
+            expected_version=2,
+            visibility="public",
+        )
+        restored = space_call("get_post", post=repost["post"])["items"][0][
+            "reference_preview"
+        ]
+        assert (
+            restored["access"] == "readable"
+            and restored["text"] == "isolated DEA-640 fixture"
+        )
+        print(
+            "PASS cross-server Space feed, follow, like, comments, replay and repost",
+            flush=True,
+        )
+
+        body = {
+            "target_ref": peer,
+            "operation_id": "dea640-message",
+            "content": [{"type": "text", "text": "cross-server by Ref"}],
+        }
+        assert (
+            guarded("chat/send_message", {**body, "target_account": ACCOUNT}, 422)
+            == "validation_error"
+        )
+        sent = guarded("chat/send_message", body)
+        assert sent["id"] == guarded("chat/send_message", body)["id"]
+        page = guarded("chat/read_messages", {"target_ref": peer})
+        assert any(row["message"]["id"] == sent["id"] for row in page["items"])
+        print(
+            "PASS Ref-scoped cross-server send, operation replay and history",
+            flush=True,
+        )
+
+        raw = b"DEA-640 attached on Dart"
+        sent_file = guarded(
+            "chat/send_attachment",
+            {
                 "target_ref": peer,
-                "operation_id": "dea640-message",
-                "content": [{"type": "text", "text": "cross-server by Ref"}],
-            }
-            assert (
-                guarded("chat/send_message", {**body, "target_account": ACCOUNT}, 422)
-                == "validation_error"
-            )
-            sent = guarded("chat/send_message", body)
-            assert sent["id"] == guarded("chat/send_message", body)["id"]
-            page = guarded("chat/read_messages", {"target_ref": peer})
-            assert any(row["message"]["id"] == sent["id"] for row in page["items"])
-            print(
-                "PASS Ref-scoped cross-server send, operation replay and history",
-                flush=True,
-            )
-
-            profile = guarded("profile/view_nickname", {"user_ref": peer})
-            assert profile == {"account": ACCOUNT, "username": "同号用户b"}
-            consumption = guarded("chat/consumption", {"target_ref": peer})
-            assert consumption["consumption_key"]["target_ref"] == peer
-            assert (
-                consumption["consumption_key"]["home_instance_id"]
-                == bindings[0]["identity"]["instance_id"]
-            )
-            subscription = guarded("events/subscribe", {"target_ref": peer})
-            assert subscription["target_ref"] == peer
-            backlog = guarded("events/read", {"federation": True})
-            cursor = backlog["next_cursor"]
-            guarded("notifications/set", {"enabled": True})
-            conversation = subscription["conversation"]
-            reply = _send(bp, remote_auth, conversation, "wave-two-incoming")
-            feed = guarded(
-                "events/wait",
-                {"after_cursor": cursor, "federation": True, "timeout": 30},
-            )
-            assert any(
-                e["event"].get("message_id") == reply["id"] for e in feed["items"]
-            ), feed
-            notifications = guarded(
-                "notifications/changes", {"after_cursor": cursor, "federation": True}
-            )
-            assert any(
-                row.get("peer_ref") == peer and row["new_count"] >= 1
-                for row in notifications["items"]
-            )
-            print(
-                "PASS cross-origin profile, scoped consumption key and event wait",
-                flush=True,
-            )
-
-            data = b"DEA-640 synthetic attachment"
-            upload = _upload(
-                bp,
-                remote_auth,
-                conversation,
-                data,
-                "wave-two.bin",
-                "application/octet-stream",
-            )
-            media = _chat(
-                bp,
-                remote_auth,
-                "/messages/attachments",
-                {
-                    "conversation": conversation,
-                    "client_nonce": "wave-two-file",
-                    "media_id": upload["media_id"],
+                "operation_id": "dea640-outgoing-file",
+                "source": {
+                    "filename": "outgoing.bin",
+                    "mime_type": "application/octet-stream",
+                    "base64": b64encode(raw).decode("ascii"),
                 },
-            )
-            source = {
-                "instance_id": peer["instance_id"],
+            },
+        )
+        png = BytesIO()
+        Image.new("RGB", (4, 3), "blue").save(png, format="PNG")
+        sent_image = guarded(
+            "chat/send_message",
+            {
+                "target_ref": peer,
+                "operation_id": "dea640-outgoing-image",
+                "content": [
+                    {"type": "text", "text": "before"},
+                    {
+                        "type": "image",
+                        "source": {
+                            "filename": "outgoing.png",
+                            "mime_type": "image/png",
+                            "base64": b64encode(png.getvalue()).decode("ascii"),
+                        },
+                    },
+                    {"type": "text", "text": "after"},
+                ],
+            },
+        )
+        received = {
+            row["id"]: row
+            for row in _history(bp, remote_auth, sent["conversation"])["items"]
+        }
+        attachment = received[sent_file["id"]]["attachment"]
+        parts = received[sent_image["id"]]["content"]
+        assert [part["type"] for part in parts] == ["text", "image", "text"]
+        for media_id, original in [
+            (attachment["media_id"], raw),
+            (parts[1]["media_id"], png.getvalue()),
+        ]:
+            response = bp.get(f"/chat/app/media/{media_id}", headers=remote_auth)
+            assert response.status_code == 200 and response.content == original
+        print(
+            "PASS cross-server file and inline image with ordered text and exact bytes",
+            flush=True,
+        )
+
+        profile = guarded("profile/view_nickname", {"user_ref": peer})
+        assert profile == {"account": ACCOUNT, "username": "同号用户b"}
+        consumption = guarded("chat/consumption", {"target_ref": peer})
+        assert consumption["consumption_key"]["target_ref"] == peer
+        assert (
+            consumption["consumption_key"]["home_instance_id"]
+            == bindings[0]["identity"]["instance_id"]
+        )
+        subscription = guarded("events/subscribe", {"target_ref": peer})
+        assert subscription["target_ref"] == peer
+        backlog = guarded("events/read", {"federation": True})
+        cursor = backlog["next_cursor"]
+        guarded("notifications/set", {"enabled": True})
+        conversation = subscription["conversation"]
+        reply = _send(bp, remote_auth, conversation, "wave-two-incoming")
+        feed = guarded(
+            "events/wait",
+            {"after_cursor": cursor, "federation": True, "timeout": 30},
+        )
+        assert any(
+            e["event"].get("message_id") == reply["id"] for e in feed["items"]
+        ), feed
+        notifications = guarded(
+            "notifications/changes", {"after_cursor": cursor, "federation": True}
+        )
+        assert any(
+            row.get("peer_ref") == peer and row["new_count"] >= 1
+            for row in notifications["items"]
+        )
+        print(
+            "PASS cross-origin profile, scoped consumption key and event wait",
+            flush=True,
+        )
+
+        data = b"DEA-640 synthetic attachment"
+        upload = _upload(
+            bp,
+            remote_auth,
+            conversation,
+            data,
+            "wave-two.bin",
+            "application/octet-stream",
+        )
+        media = _chat(
+            bp,
+            remote_auth,
+            "/messages/attachments",
+            {
                 "conversation": conversation,
-                "message_id": media["id"],
-                "media_id": media["attachment"]["media_id"],
+                "client_nonce": "wave-two-file",
+                "media_id": upload["media_id"],
+            },
+        )
+        source = {
+            "instance_id": peer["instance_id"],
+            "conversation": conversation,
+            "message_id": media["id"],
+            "media_id": media["attachment"]["media_id"],
+        }
+
+        def start(id, status=202, **change):
+            request = {
+                "operation_id": id,
+                "media_id": source["media_id"],
+                "source_ref": {**source, **change},
             }
+            raw = call(
+                "/v2/downloads/start",
+                {"expected_identity": identity, **request},
+                status,
+            )
+            return raw["result"] if status == 202 else raw["error"]["code"]
 
-            def start(id, status=202, **change):
-                request = {
-                    "operation_id": id,
-                    "media_id": source["media_id"],
-                    "source_ref": {**source, **change},
-                }
-                raw = call(
-                    "/v2/downloads/start",
-                    {"expected_identity": identity, **request},
-                    status,
-                )
-                return raw["result"] if status == 202 else raw["error"]["code"]
+        def wait_task(task):
+            for _ in range(100):
+                result = guarded("downloads/get", {"task_id": task["task_id"]})
+                assert result["source_ref"] == source
+                if result["status"] in ("succeeded", "failed"):
+                    return result
+                time.sleep(0.1)
+            raise AssertionError("download did not settle")
 
-            def wait_task(task):
-                for _ in range(100):
-                    result = guarded("downloads/get", {"task_id": task["task_id"]})
-                    assert result["source_ref"] == source
-                    if result["status"] in ("succeeded", "failed"):
-                        return result
-                    time.sleep(0.1)
-                raise AssertionError("download did not settle")
-
+        assert (
+            start(
+                "wave-two-wrong-origin",
+                404,
+                instance_id=bindings[0]["identity"]["instance_id"],
+            )
+            == "not_found"
+        )
+        port = routes.pop(DOMAINS[1])
+        try:
+            cold = wait_task(start("wave-two-cold"))
             assert (
-                start(
-                    "wave-two-wrong-origin",
-                    404,
-                    instance_id=bindings[0]["identity"]["instance_id"],
-                )
-                == "not_found"
-            )
-            port = routes.pop(DOMAINS[1])
-            try:
-                cold = wait_task(start("wave-two-cold"))
-                assert (
-                    cold["status"] == "failed"
-                    and cold["error_code"] == "sender_server_offline"
-                ), cold
-                assert cold["actual_path"] is None
-            finally:
-                routes[DOMAINS[1]] = port
-            online = wait_task(start("wave-two-retry"))
-            assert online["status"] == "succeeded", online
-            assert Path(online["actual_path"]).read_bytes() == data
-            print(
-                "PASS source-ref fence, cold sender offline code and recovery bytes",
-                flush=True,
-            )
+                cold["status"] == "failed"
+                and cold["error_code"] == "sender_server_offline"
+            ), cold
+            assert cold["actual_path"] is None
+        finally:
+            routes[DOMAINS[1]] = port
+        online = wait_task(start("wave-two-retry"))
+        assert online["status"] == "succeeded", online
+        assert Path(online["actual_path"]).read_bytes() == data
+        print(
+            "PASS source-ref fence, cold sender offline code and recovery bytes",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="dea640-pair-") as tmp:
+        probe(Path(tmp))

@@ -29,7 +29,7 @@ class SpaceAuthorName extends StatefulWidget {
   });
 
   final SpaceAuthor author;
-  final SpaceGateway gateway;
+  final SpaceGateway? gateway;
   final TextStyle? style;
   final int? maxLines;
 
@@ -38,7 +38,7 @@ class SpaceAuthorName extends StatefulWidget {
 }
 
 class _SpaceAuthorNameState extends State<SpaceAuthorName> {
-  (SpaceGateway, String, ProfileGateway?)? _scope;
+  (SpaceGateway?, String, ProfileGateway?)? _scope;
   Future<({String number, FederationRef reference})?>? _reference;
 
   @override
@@ -330,10 +330,12 @@ class SpaceReferenceCard extends StatelessWidget {
     super.key,
     required this.reference,
     required this.onOpen,
+    this.gateway,
   });
 
   final SpaceReference reference;
   final void Function() onOpen;
+  final SpaceGateway? gateway;
 
   static const Key cardKey = Key('space-reference-card');
 
@@ -369,8 +371,10 @@ class SpaceReferenceCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     if (reference.author != null && !unavailable)
-                      Text(
-                        reference.author!.username,
+                      SpaceAuthorName(
+                        author: reference.author!,
+                        gateway: gateway,
+                        maxLines: 1,
                         style: text.labelLarge?.copyWith(
                           color: AppColors.accentDeep,
                         ),
@@ -686,7 +690,7 @@ class SpacePostCard extends StatelessWidget {
                             Text('仅粉丝可见', style: text.titleSmall),
                             if (followButton != null)
                               Text('关注后可查看这条说说。', style: text.bodySmall),
-                            if (followButton != null) followButton,
+                            ?followButton,
                           ],
                         ),
                       ),
@@ -731,6 +735,7 @@ class SpacePostCard extends StatelessWidget {
                 SpaceReferenceCard(
                   reference: post.reference!,
                   onOpen: onOpenReference,
+                  gateway: loader.gateway,
                 ),
               ),
             ],

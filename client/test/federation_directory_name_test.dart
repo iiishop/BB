@@ -1,6 +1,8 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/models/group_models.dart';
+import 'package:bb_client/ui/chat/chat_header.dart';
 import 'package:bb_client/ui/chat/directory_name.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,5 +108,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(name), findsOneWidget);
     expect(find.byType(Tooltip), findsNothing);
+  });
+
+  testWidgets('moves the only group count below a colliding name', (
+    tester,
+  ) async {
+    final group = FederationRef.fromJson({
+      'instance_id': 'b' * 64,
+      'group_id': 'group:${'d' * 32}',
+    });
+    final chat = _Directory(
+      DirectoryResolution({group: '青柠服'}, incomplete: false),
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Center(
+          child: SizedBox(
+            width: 320,
+            child: ChatHeader(
+              displayName: '测试群',
+              isGroup: true,
+              avatarBytes: null,
+              avatarLoading: false,
+              avatarSemanticLabel: '群头像',
+              onAvatarTap: () {},
+              onRefresh: () {},
+              groupNumber: '30000001',
+              groupCounts: const GroupMemberCounts(online: 9, total: 12),
+              chat: chat,
+              sourceRef: group,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final count = find.byKey(ChatHeader.headerGroupCountKey);
+    expect(count, findsOneWidget);
+    expect(find.text('青柠服'), findsOneWidget);
+    expect(
+      tester.getTopLeft(count).dy,
+      greaterThan(tester.getTopLeft(find.text('测试群')).dy),
+    );
+    expect(tester.takeException(), isNull);
   });
 }

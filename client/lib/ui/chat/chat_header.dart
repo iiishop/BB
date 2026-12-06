@@ -148,18 +148,46 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                     ],
                   ),
                   const SizedBox(height: AppSpacing.micro),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: GroupCountBadge(
-                          key: headerGroupCountKey,
-                          counts: groupCounts,
-                          loading: groupCountsLoading,
+                  if (isGroup)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '群号 ${groupNumber ?? ''}',
+                            key: headerStatusKey,
+                            style: text.labelMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
+                        if (collision) ...[
+                          const SizedBox(width: AppSpacing.sm),
+                          Flexible(
+                            child: GroupCountBadge(
+                              key: headerGroupCountKey,
+                              counts: groupCounts,
+                              loading: groupCountsLoading,
+                            ),
+                          ),
+                        ],
+                      ],
+                    )
+                  else
+                    Text(
+                      [
+                        if (collision && peerNumber != null) 'BB 号 $peerNumber',
+                        peerPresence == Presence.online ? '在线' : '离线',
+                      ].join(' · '),
+                      key: headerStatusKey,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelMedium?.copyWith(
+                        color: peerPresence == Presence.online
+                            ? AppColors.accent
+                            : AppColors.inkMuted,
                       ),
-                    ],
-                  ),
+                    ),
                 ],
               ),
             ),

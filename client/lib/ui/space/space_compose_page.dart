@@ -211,6 +211,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                     SpaceReferenceCard(
                       reference: _referenceOf(_compose.reference!),
                       onOpen: () {},
+                      gateway: widget.gateway,
                     ),
                   const SizedBox(height: AppSpacing.sm),
                   Expanded(
