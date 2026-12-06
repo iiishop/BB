@@ -916,7 +916,7 @@ class ChatV2Router {
         );
         final ChatMessage message = outcome.message ?? (throw upstreamMalformed);
         await _ensureBindingCurrent(service, context.identity, context.binding);
-        return _reply(expected, messageToJson(message));
+        return _reply(expected, _wireMessage(message));
       case '/v2/chat/send_attachment':
         final SendOutcome outcome = await service.sendAttachment(
           targetAccount: args.values['target_account'] as String,
@@ -926,7 +926,7 @@ class ChatV2Router {
         );
         final ChatMessage message = outcome.message ?? (throw upstreamMalformed);
         await _ensureBindingCurrent(service, context.identity, context.binding);
-        return _reply(expected, messageToJson(message));
+        return _reply(expected, _wireMessage(message));
       case '/v2/chat/read_messages':
         final String peer = args.values['account'] as String;
         return _queryReply(expected, service, context.identity, context.binding, (
@@ -1060,7 +1060,11 @@ class ChatV2Router {
         if (result == null) {
           throw _V2Error(404, 'not_found', _messageByCode['not_found']!);
         }
-        return _reply(expected, result.toJson());
+        final payload = result.toJson();
+        if (result.message case final m? when !m.isGroup && !m.isSystem) {
+          (payload['message'] as Map<String, dynamic>?)?.remove('conversation');
+        }
+        return _reply(expected, payload);
       case '/v2/downloads/start':
         final source = args.values['source_ref'] as MediaResourceRef?;
         final attachment = source == null
@@ -1921,6 +1925,13 @@ class ChatV2Router {
         ? message.targetAccount
         : message.senderAccount;
   }
+
+  Map<String, dynamic> _wireMessage(ChatMessage message) =>
+      messageToJson(message)
+        ..removeWhere(
+          (key, _) =>
+              key == 'conversation' && !message.isGroup && !message.isSystem,
+        );
 
   ({int status, Map<String, dynamic> body}) _reply(
     ExpectedIdentity identity,

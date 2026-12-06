@@ -1590,7 +1590,6 @@ enum LocalEventType {
     spaceFollowChanged => 'space.follow_changed',
     mediaRevoked => 'media.revoked',
   };
-  };
 }
 
 /// Durable client event handed to the DSH plugin.

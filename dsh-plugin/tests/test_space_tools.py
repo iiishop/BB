@@ -460,6 +460,10 @@ async def test_space_errors_preserved_without_private_echo(status, code):
 def test_dart_validators_are_generated_from_the_same_authority():
     from pathlib import Path
 
+    from bb_auth_contract import space_federation
+    from bb_auth_contract.chat_v2 import Protected
+    from pydantic import create_model
+
     def compact(value):
         if isinstance(value, dict):
             return {
@@ -482,4 +486,18 @@ def test_dart_validators_are_generated_from_the_same_authority():
         }
         for name, model in space.REQUESTS.items()
     }
+    expected.update(
+        {
+            "federation/" + name: {
+                "request": compact(request.model_json_schema()),
+                "response": compact(response.model_json_schema()),
+                "local_request": compact(
+                    create_model(
+                        "Local" + request.__name__, __base__=(Protected, request)
+                    ).model_json_schema()
+                ),
+            }
+            for name, (request, response) in space_federation.CLIENT.items()
+        }
+    )
     assert generated == expected
