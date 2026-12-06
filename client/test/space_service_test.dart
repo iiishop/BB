@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bb_client/models/auth_models.dart';
+import 'package:bb_client/models/federation_refs.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/services/space_api_client.dart';
 import 'package:bb_client/services/space_service.dart';
+import 'package:bb_client/ui/space/space_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class ContractApi extends SpaceApiClient {
@@ -31,6 +33,21 @@ class ContractApi extends SpaceApiClient {
     validateSpace(action, result, kind: 'response');
     return result;
   }
+}
+
+class _FederatedSpaceChatApi extends ChatApiClient {
+  _FederatedSpaceChatApi()
+    : super(baseUri: Uri.parse('http://127.0.0.1:8888'), application: true);
+
+  @override
+  Future<bool> supportsSpaceFederation(String token) async => true;
+
+  @override
+  Future<FederationRef> directorySelf({
+    required String token,
+    required String account,
+  }) async =>
+      FederationRef.fromJson({'instance_id': 'a' * 64, 'user_id': 'a' * 32});
 }
 
 Map<String, dynamic> receipt(String id) => {
@@ -64,6 +81,121 @@ void main() {
     await chat.dispose();
     await root.delete(recursive: true);
   });
+
+  SpaceServiceGateway federatedGateway(ContractApi api) {
+    final federatedChat = ChatService(
+      api: _FederatedSpaceChatApi(),
+      session: session,
+      ledger: ledger,
+      cacheRoot: root,
+    );
+    addTearDown(federatedChat.dispose);
+    return SpaceServiceGateway(
+      SpaceService(api: api, session: session, chat: federatedChat),
+    );
+  }
+
+  test(
+    'federated feed projects a locked card returned on a continuation',
+    () async {
+      final remote = 'b' * 64;
+      final requests = <Map<String, dynamic>>[];
+      final api = ContractApi((action, body, token) async {
+        expect(action, 'federation/list_posts');
+        expect(token, 'synthetic');
+        requests.add(body);
+        final continuation = body['cursor'] == 'c1';
+        return {
+          'items': [
+            {
+              'access': 'followers_only',
+              'post': {
+                'instance_id': remote,
+                'post_id': continuation ? 'locked-2' : 'locked-1',
+              },
+              'author': {
+                'user': {'instance_id': remote, 'user_id': 'c' * 32},
+                'username': '林午',
+              },
+              'published_at': '2026-12-06T04:10:00Z',
+              'visibility': 'followers',
+              'can_follow': true,
+            },
+          ],
+          'partial': false,
+          'next_cursor': continuation ? null : 'c1',
+        };
+      });
+      final gateway = federatedGateway(api);
+      final first = await gateway.listPosts(limit: 1);
+      expect(first.items.single.postId, '${remote}_locked-1');
+      expect(first.hasMore, isTrue);
+      final next = await gateway.listPosts(cursor: first.nextCursor, limit: 1);
+      expect(requests, [
+        {'limit': 1},
+        {'cursor': 'c1', 'limit': 1},
+      ]);
+      final locked = next.items.single as SpaceLockedFeedPost;
+      expect(locked.postId, '${remote}_locked-2');
+      expect(locked.author.username, '林午');
+      expect(locked.canFollow, isTrue);
+      expect(locked.text, isEmpty);
+      expect(locked.images, isEmpty);
+      expect(locked.reference, isNull);
+      expect(next.hasMore, isFalse);
+    },
+  );
+
+  test('partial feed retains a readable post during outage, then drops it after access loss', () async {
+    final remote = 'b' * 64;
+    final postRef = {'instance_id': remote, 'post_id': 'cached-post'};
+    final readable = {
+      'access': 'readable',
+      'post': postRef,
+      'author': {
+        'user': {'instance_id': remote, 'user_id': 'c' * 32},
+        'username': '林午',
+      },
+      'published_at': '2026-12-06T04:10:00Z',
+      'visibility': 'followers',
+      'following': true,
+      'version': 1,
+      'text': '仅已授权时可见',
+      'images': [],
+      'liked': false,
+      'like_count': 0,
+      'reference': null,
+    };
+    var partial = false;
+    var offline = false;
+    var checks = 0;
+    final gateway = federatedGateway(
+      ContractApi((action, body, _) async {
+        if (action == 'federation/list_posts') {
+          return {
+            'items': partial ? [] : [readable],
+            'partial': partial,
+            'next_cursor': null,
+          };
+        }
+        expect(action, 'federation/get_post');
+        expect(body, {'post': postRef});
+        checks++;
+        if (offline) throw upstreamUnavailable;
+        return {'items': []};
+      }),
+    );
+    expect((await gateway.listPosts()).items.single.text, '仅已授权时可见');
+    partial = true;
+    offline = true;
+    expect((await gateway.listPosts()).items.single.text, '仅已授权时可见');
+    offline = false;
+    expect((await gateway.listPosts()).items, isEmpty);
+    offline = true;
+    expect((await gateway.listPosts()).items, isEmpty);
+    expect(checks, 2);
+  });
+
   test('consumer cannot reuse another consumer operation ID on same server/account', () async {
     final a = jsonEncode(['server', '10000001', 'consumer-a']);
     final b = jsonEncode(['server', '10000001', 'consumer-b']);

@@ -128,6 +128,12 @@ void main() {
     );
     gateway.postPages['c1'] = spacePagePost([
       spacePost(postId: 'second-page', text: '第二页'),
+      const SpaceLockedFeedPost(
+        postId: 'locked-continuation',
+        author: SpaceAuthor(account: '10000003', username: '林午', avatarUrl: ''),
+        createdAt: '2026-12-06T04:10:00Z',
+        canFollow: true,
+      ),
     ]);
     final semantics = tester.ensureSemantics();
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
@@ -159,6 +165,20 @@ void main() {
       gate.complete();
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsOneWidget);
+      final locked = find.byKey(const Key('space-post-locked-continuation'));
+      await tester.ensureVisible(locked);
+      expect(
+        find.descendant(of: locked, matching: find.text('仅粉丝可见')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: locked, matching: find.text('关注')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('space-post-body-locked-continuation')),
+        findsNothing,
+      );
       expect(button, findsNothing);
     } finally {
       semantics.dispose();
