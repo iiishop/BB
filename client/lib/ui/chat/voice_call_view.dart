@@ -264,6 +264,7 @@ class _RingCard extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
     ];
+    final height = MediaQuery.sizeOf(context).height;
     return Semantics(
       container: true,
       liveRegion: true,
@@ -278,30 +279,82 @@ class _RingCard extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: mobile ? double.infinity : 370,
-            maxHeight:
-                MediaQuery.sizeOf(context).height * (mobile ? 0.62 : 0.6),
+            maxHeight: height * (mobile ? 0.62 : 0.6),
           ),
           child: SingleChildScrollView(
             padding: EdgeInsets.all(mobile ? 24 : 12),
             child: mobile
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        state,
-                        style: Theme.of(context).textTheme.labelLarge,
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: (height * 0.49 - 48).clamp(0, double.infinity),
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            state,
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 18),
+                          content,
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              const _CallChip(
+                                Icons.verified_user_outlined,
+                                'DTLS-SRTP',
+                              ),
+                              if (calls.call?.crossServer == true)
+                                const _CallChip(Icons.language, '跨服'),
+                            ],
+                          ),
+                          const Spacer(),
+                          const SizedBox(height: 20),
+                          if (calls.inviting)
+                            const Center(child: CircularProgressIndicator())
+                          else
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    onPressed: calls.end,
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(48, 50),
+                                      backgroundColor: AppColors.dangerSurface,
+                                      foregroundColor: AppColors.danger,
+                                    ),
+                                    icon: const Icon(Icons.call_end_rounded),
+                                    label: Text(inbound ? '拒绝' : '取消呼叫'),
+                                  ),
+                                ),
+                                if (inbound) ...[
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      onPressed: calls.answering
+                                          ? null
+                                          : calls.accept,
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(48, 50),
+                                      ),
+                                      icon: const Icon(Icons.call),
+                                      label: const Text('接听'),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          const SizedBox(height: 8),
+                          Text(
+                            inbound ? '接听后媒体流由 DTLS-SRTP 保护。' : '等待对方接听，可随时取消。',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 18),
-                      content,
-                      if (calls.call?.crossServer == true)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 12),
-                          child: _CallChip(Icons.language, '跨服'),
-                        ),
-                      const SizedBox(height: 20),
-                      Wrap(spacing: 12, runSpacing: 8, children: actions),
-                    ],
+                    ),
                   )
                 : Row(
                     children: [
@@ -827,7 +880,7 @@ class _VoiceCallStripState extends State<VoiceCallStrip> {
                   const SizedBox(width: 6),
                   _CallAvatar(name: calls.name, size: 26),
                   const SizedBox(width: 6),
-                  Expanded(
+                  Flexible(
                     child: Text(
                       calls.name,
                       maxLines: 1,

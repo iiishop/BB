@@ -166,7 +166,15 @@ void main() {
       await calls.tick();
       await tester.pumpAndSettle();
       expect(find.text('接听'), findsOneWidget);
-      if (size.width > 700) expect(focus.hasFocus, true);
+      if (size.width > 700) {
+        expect(focus.hasFocus, true);
+      } else {
+        final sheet = tester.getSize(find.byKey(const Key('voice-ringing')));
+        expect(
+          sheet.height,
+          inInclusiveRange(size.height * .47, size.height * .62),
+        );
+      }
       await tester.tap(find.text('接听'));
       await tester.pumpAndSettle();
       expect(api.actions, contains('accept'));
