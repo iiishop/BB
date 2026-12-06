@@ -440,6 +440,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -803,6 +814,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -955,6 +989,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -1389,6 +1434,29 @@
               "deleted"
             ],
             "title": "Reference",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -2124,6 +2192,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -2487,6 +2566,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -2640,6 +2742,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -3075,6 +3188,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -3147,6 +3283,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -3380,6 +3527,29 @@
             ],
             "title": "Reference",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -3604,6 +3774,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -4004,6 +4185,29 @@
               "deleted"
             ],
             "title": "Reference",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8046,6 +8250,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8144,6 +8359,29 @@
               "can_delete"
             ],
             "title": "Comment",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8294,6 +8532,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8465,6 +8714,29 @@
             ],
             "title": "Page[Comment]",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -8529,6 +8801,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8627,6 +8910,29 @@
               "can_delete"
             ],
             "title": "Comment",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -8782,6 +9088,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -8987,6 +9304,29 @@
             ],
             "title": "ExpectedIdentity",
             "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
+            "type": "object"
           }
         },
         "additionalProperties": false,
@@ -9065,6 +9405,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9073,6 +9424,29 @@
               "avatar_url"
             ],
             "title": "Author",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9208,6 +9582,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9288,6 +9673,29 @@
               "has_more"
             ],
             "title": "Page[Author]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9642,6 +10050,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -9768,6 +10187,29 @@
               "created_at"
             ],
             "title": "Notification",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -9900,6 +10342,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10098,6 +10551,29 @@
               "has_more"
             ],
             "title": "Page[Notification]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           }
         },
@@ -10685,6 +11161,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10693,6 +11180,29 @@
               "avatar_url"
             ],
             "title": "Author",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           },
           "Visitor": {
@@ -10851,6 +11361,17 @@
               "avatar_url": {
                 "title": "Avatar Url",
                 "type": "string"
+              },
+              "user_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
             "required": [
@@ -10931,6 +11452,29 @@
               "has_more"
             ],
             "title": "Page[Visitor]",
+            "type": "object"
+          },
+          "UserRef": {
+            "additionalProperties": false,
+            "properties": {
+              "instance_id": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "user_id": {
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "User Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "instance_id",
+              "user_id"
+            ],
+            "title": "UserRef",
             "type": "object"
           },
           "Visitor": {
@@ -14294,6 +14838,17 @@
             ],
             "title": "Reply To"
           },
+          "reply_to_author": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SpaceAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -14514,6 +15069,17 @@
                   }
                 ],
                 "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "created_at": {
                 "title": "Created At",
@@ -14769,6 +15335,17 @@
                   }
                 ],
                 "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "created_at": {
                 "title": "Created At",
@@ -15122,6 +15699,17 @@
                   }
                 ],
                 "title": "Reply To"
+              },
+              "reply_to_author": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SpaceAuthor"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "created_at": {
                 "title": "Created At",

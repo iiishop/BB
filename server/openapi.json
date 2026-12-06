@@ -27840,6 +27840,16 @@
           "avatar_url": {
             "type": "string",
             "title": "Avatar Url"
+          },
+          "user_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -44848,6 +44858,16 @@
               }
             ],
             "title": "Reply To"
+          },
+          "reply_to_author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpaceAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",

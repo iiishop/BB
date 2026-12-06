@@ -11,6 +11,7 @@ from pydantic import Field, create_model, model_validator
 
 from .chat import Account, Wire
 from .chat_v2 import ExpectedIdentity, Opaque, Position, Protected, Revision
+from .federation import UserRef
 from .media import MediaVariant
 
 VERSION = "dea481-space-v1"
@@ -210,6 +211,9 @@ class Author(Wire):
     account: Account
     username: str
     avatar_url: str
+    user_ref: UserRef | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Image(Wire):

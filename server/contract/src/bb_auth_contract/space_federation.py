@@ -225,6 +225,9 @@ class SpaceComment(SpacePostLookup):
     author: SpaceAuthor
     root_id: OpaqueId
     reply_to: OpaqueId | None
+    reply_to_author: SpaceAuthor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     created_at: str
     text: str | None
 

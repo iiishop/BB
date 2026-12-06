@@ -662,20 +662,24 @@ class FederatedSpace:
         )
 
     @staticmethod
-    def _comment_view(local, post, row):
+    def _comment_author(local, row):
+        return wire.SpaceAuthor(
+            user=UserRef(
+                instance_id=row["instance_id"] or local, user_id=row["user_id"]
+            ),
+            username=row["username"],
+        )
+
+    def _comment_view(self, local, post, row, parent):
         return wire.SpaceComment(
             post=post,
             comment=SpaceCommentRef(
                 instance_id=local, post_id=post.post_id, comment_id=row["id"]
             ),
-            author=wire.SpaceAuthor(
-                user=UserRef(
-                    instance_id=row["instance_id"] or local, user_id=row["user_id"]
-                ),
-                username=row["username"],
-            ),
+            author=self._comment_author(local, row),
             root_id=row["root_id"],
             reply_to=row["reply_to_id"],
+            reply_to_author=self._comment_author(local, parent) if parent else None,
             text=row["text"],
             created_at=row["created_at"],
         )
@@ -748,7 +752,7 @@ class FederatedSpace:
                 "SELECT * FROM space_comment_rows WHERE post_id=? AND id=?",
                 (post["id"], comment_id),
             ).fetchone()
-            return self._comment_view(local, body.post, row)
+            return self._comment_view(local, body.post, row, parent)
 
         return self._once(
             db, body, generation, "create-comment", wire.SpaceComment, mutate
@@ -773,8 +777,24 @@ class FederatedSpace:
             ),
         ).fetchall()
         page = rows[: body.limit]
+        parents = {}
+        if body.root_id is not None and page:
+            parent_ids = sorted({row["reply_to_id"] for row in page})
+            placeholders = ",".join("?" for _ in parent_ids)
+            parents = {
+                row["id"]: row
+                for row in db.execute(
+                    f"SELECT * FROM space_comment_rows WHERE post_id=? AND id IN ({placeholders})",
+                    (body.post.post_id, *parent_ids),
+                )
+            }
         return wire.SpaceCommentPage(
-            items=[self._comment_view(local, body.post, row) for row in page],
+            items=[
+                self._comment_view(
+                    local, body.post, row, parents.get(row["reply_to_id"])
+                )
+                for row in page
+            ],
             next_cursor=(page[-1]["created_at"], page[-1]["id"])
             if len(rows) > body.limit
             else None,

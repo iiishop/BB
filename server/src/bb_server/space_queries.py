@@ -123,14 +123,23 @@ def interaction_account(db, row, instance):
     return None
 
 
-def remote_author(username):
-    # Legacy Author requires an account number. Remote identity stays in the Ref API.
-    return {"account": "10000000", "username": username or "跨服用户", "avatar_url": ""}
+def remote_author(username, instance_id, user_id):
+    # Keep the legacy display fields while exposing the stored identity.
+    result = {
+        "account": "10000000",
+        "username": username or "跨服用户",
+        "avatar_url": "",
+    }
+    if instance_id is not None and user_id is not None:
+        result["user_ref"] = {"instance_id": instance_id, "user_id": user_id}
+    return result
 
 
 def interaction_author(db, row, instance):
     account = interaction_account(db, row, instance)
-    return author(db, account) if account else remote_author(row["username"])
+    if account is not None:
+        return author(db, account)
+    return remote_author(row["username"], row["instance_id"], row["user_id"])
 
 
 def comment(db, row, account, instance):
@@ -337,7 +346,11 @@ def notification(db, row, instance):
     accessible = target is not None and not restricted
     snippet = None
     actors = [
-        author(db, row["actor"]) if row["actor"] else remote_author(row["actor_name"])
+        author(db, row["actor"])
+        if row["actor"]
+        else remote_author(
+            row["actor_name"], row["actor_instance"], row["actor_user_id"]
+        )
     ]
     total = 1
     if row["kind"] == "like":

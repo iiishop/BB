@@ -66,6 +66,10 @@ def test_home_post_reflects_remote_interactions(tmp_path):
             "local reply",
             "reply to local reader",
         ]
+        assert "reply_to_author" not in roots[0]
+        assert replies[0]["reply_to_author"] == roots[0]["author"]
+        assert replies[1] == remote_reply
+        assert remote_reply["reply_to_author"] == replies[0]["author"]
         assert space_call(a, ah, "get_post", post=post)["items"][0]["like_count"] == 2
 
         detail = call(b, author, "get_post", post_id=pid)
@@ -80,10 +84,21 @@ def test_home_post_reflects_remote_interactions(tmp_path):
         branch = detail["preview_comments"][0]
         assert branch["root"]["comment_id"] == root_id
         assert branch["root"]["author"]["username"] == roots[0]["author"]["username"]
+        remote_ref = roots[0]["author"]["user"]
+        assert branch["root"]["author"] == {
+            "account": "10000000",
+            "username": roots[0]["author"]["username"],
+            "avatar_url": "",
+            "user_ref": remote_ref,
+        }
+        assert "user_ref" not in detail["author"]
         assert not branch["root"]["can_delete"]
         assert branch["replies"][0]["comment_id"] == local_reply
         assert branch["replies"][0]["reply_to_author"] == branch["root"]["author"]
         assert branch["replies"][1]["reply_to_author"]["account"] == SECOND
+        assert "user_ref" not in branch["replies"][0]["author"]
+        assert "user_ref" not in branch["replies"][1]["reply_to_author"]
+        assert branch["replies"][1]["author"]["user_ref"] == remote_ref
         assert call(b, author, "list_posts")["items"] == [detail]
         assert call(
             b,
@@ -115,10 +130,13 @@ def test_home_post_reflects_remote_interactions(tmp_path):
         )
         assert first_like["items"][0]["account"] == SECOND
         assert len(next_like["items"]) == 1 and not next_like["has_more"]
+        assert "user_ref" not in first_like["items"][0]
+        assert next_like["items"][0]["user_ref"] == remote_ref
 
         notices = call(b, author, "list_notifications")["items"]
         like = next(item for item in notices if item["kind"] == "like")
         assert (like["actor_count"], like["version"]) == (2, 2)
+        assert like["actors"] == first_like["items"] + next_like["items"]
         remote_notice = next(item for item in notices if item["comment_id"] == root_id)
         assert (remote_notice["actors"], remote_notice["snippet"]) == (
             [branch["root"]["author"]],
@@ -126,6 +144,7 @@ def test_home_post_reflects_remote_interactions(tmp_path):
         )
         (reply_notice,) = call(b, local_reader, "list_notifications")["items"]
         assert reply_notice["snippet"] == remote_reply["text"]
+        assert reply_notice["actors"][0]["user_ref"] == remote_ref
         assert any(
             item["notification_id"] == like["notification_id"]
             for item in call(b, author, "read_events")["items"]
