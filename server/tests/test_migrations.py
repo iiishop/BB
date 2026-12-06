@@ -5,10 +5,11 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+
 from bb_server.app import create_app
 from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
-from fastapi.testclient import TestClient
 
 
 def migrate_through(path, monkeypatch, version):

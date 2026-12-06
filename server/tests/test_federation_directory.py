@@ -16,8 +16,9 @@ from bb_auth_contract.federation_directory import (
     LocatedGroup,
     UserSearchResult,
 )
-from bb_server.storage import SCHEMA_VERSION, connection, migrate
 from test_federation import DOMAINS, Node, _endpoint, ingress
+
+from bb_server.storage import SCHEMA_VERSION, connection, migrate
 
 ACCOUNT = "10000001"
 SECOND = "10000002"

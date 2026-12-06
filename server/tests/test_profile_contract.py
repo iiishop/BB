@@ -9,9 +9,10 @@ from bb_auth_contract.federation_directory import PEER, PEER_PREFIX
 from bb_auth_contract.federation_lifecycle import LIFECYCLE_PEER
 from bb_auth_contract.federation_recovery import RECOVERY_PEER
 from bb_auth_contract.space_federation import PEER as SPACE_PEER
-from bb_server.app import create_app
 from fastapi.testclient import TestClient
 from test_profile import login
+
+from bb_server.app import create_app
 
 ROOT = Path(__file__).parents[1]
 CASES = json.loads((ROOT / "contract/profile-cases.json").read_text(encoding="utf-8"))

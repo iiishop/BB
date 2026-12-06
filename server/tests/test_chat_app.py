@@ -17,19 +17,6 @@ from bb_auth_contract.federation_chat import (
 from bb_auth_contract.federation_directory import GroupRef, UserRef
 from bb_auth_contract.federation_lifecycle import GroupDissolved
 from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
-from bb_server.app import create_app
-from bb_server.chat_app_direct_media import DirectAppMedia
-from bb_server.chat_app_directory import AppDirectory
-from bb_server.chat_app_ids import group_address
-from bb_server.chat_app_media import AppMedia
-from bb_server.chat_app_messages import AppMessages
-from bb_server.chat_store import set_group_membership
-from bb_server.federation import Federation
-from bb_server.federation_direct_chat import DirectChat, conversation_id
-from bb_server.federation_group_chat import GroupChat
-from bb_server.federation_lifecycle import _dissolve_remote, _retire_user
-from bb_server.federation_recall import apply_group_change
-from bb_server.storage import connection
 from fastapi.testclient import TestClient
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import (
@@ -43,6 +30,20 @@ from test_federation_directory import (
 )
 from test_federation_recovery import _until
 from test_profile_cover import encode, numbered_cover, upload
+
+from bb_server.app import create_app
+from bb_server.chat_app_direct_media import DirectAppMedia
+from bb_server.chat_app_directory import AppDirectory
+from bb_server.chat_app_ids import group_address
+from bb_server.chat_app_media import AppMedia
+from bb_server.chat_app_messages import AppMessages
+from bb_server.chat_store import set_group_membership
+from bb_server.federation import Federation
+from bb_server.federation_direct_chat import DirectChat, conversation_id
+from bb_server.federation_group_chat import GroupChat
+from bb_server.federation_lifecycle import _dissolve_remote, _retire_user
+from bb_server.federation_recall import apply_group_change
+from bb_server.storage import connection
 
 PREFIX = "/chat/app"
 
