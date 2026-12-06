@@ -8,7 +8,7 @@ import hashlib
 import json
 
 import httpx
-from bb_auth_contract import ContractError, space, structural_error
+from bb_auth_contract import ContractError, chat_app, space, structural_error
 from bb_auth_contract import chat_v2 as v2
 from bb_auth_contract.announcements import MAX_BYTES as MAX_ANNOUNCEMENT_IMAGE_BYTES
 from bb_auth_contract.cover import MAX_COVER_BYTES, MAX_DISPLAY_BYTES, READ_PATH
@@ -17,7 +17,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import TypeAdapter, ValidationError, create_model
 
 from .image_sources import CoverImageInput, read_image_source
-from .space_tools import SPACE_ERRORS, SPACE_TOOLS
+from .space_tools import FEDERATED_SPACE, SPACE_ERRORS, SPACE_TOOLS
 
 INTERNAL = {
     "notification_changes",
@@ -48,8 +48,31 @@ TOOL_MODELS = {
     for name, (_, request, _, _, _) in GUARDED_OPERATIONS.items()
     if name not in INTERNAL and name != "update_cover"
 }
-TOOL_MODELS.update(PROFILE_TOOLS)
+TOOL_MODELS.update(
+    {name: model for name, model in PROFILE_TOOLS.items() if name.startswith("update_")}
+)
 TOOL_MODELS["update_cover"] = CoverImageInput
+DIRECTORY_SELECTORS = {
+    "send_message": ("target_account", "target_ref"),
+    "send_attachment": ("target_account", "target_ref"),
+    "read_messages": ("account", "target_ref"),
+    "wait_messages": ("account", "target_ref"),
+    **{
+        name: ("account", "user_ref")
+        for name in TOOL_MODELS
+        if name.startswith("view_")
+    },
+}
+DIRECTORY_QUERIES = {"list_users", "find_group", "list_conversations"}
+
+
+class UnresolvedNumber(ContractError):
+    def __init__(self, resolution):
+        code = "ambiguous_number" if resolution.multiple else "directory_incomplete"
+        super().__init__(
+            409, code, "Choose a complete Ref or retry the directory lookup"
+        )
+        self.resolution = resolution.model_dump(mode="json")
 
 
 def _project_message(message):
@@ -91,18 +114,28 @@ class AwaitingBinding:
 
 
 class GuardedTransport:
-    def __init__(self, base_url, owner_key, identity, *, timeout=10, transport=None):
+    def __init__(
+        self,
+        base_url,
+        owner_key,
+        identity,
+        *,
+        timeout=10,
+        transport=None,
+        features=None,
+    ):
         # Reuse the origin allowlist, not its legacy routing.
         from .plugin import LocalClient
 
         self.local = LocalClient(base_url, timeout, transport=transport)
+        self.features = None if features is None else frozenset(features)
         try:
             self.owner = TypeAdapter(v2.OwnerKey).validate_python(owner_key)
             self.identity = v2.ExpectedIdentity.model_validate(identity).model_dump()
         except ValidationError:
             raise ValueError("Invalid local consumer binding configuration") from None
 
-    async def _post(self, path, body, timeout):
+    async def _post(self, path, body, timeout, *, protected=True):
         try:
             async with httpx.AsyncClient(
                 transport=self.local.transport,
@@ -113,7 +146,7 @@ class GuardedTransport:
                 return await client.post(
                     self.local.base_url + path,
                     json=body,
-                    headers={v2.OWNER_HEADER: self.owner},
+                    headers={v2.OWNER_HEADER: self.owner} if protected else {},
                 )
         except httpx.TimeoutException:
             raise ContractError(504, "upstream_timeout", "客户端请求超时") from None
@@ -138,58 +171,174 @@ class GuardedTransport:
                 raise ValueError("Unexpected binding response status")
             binding = response_model.model_validate(response.json())
         except ValueError:
-            raise ContractError(502, "upstream_unavailable", "客户端响应格式错误") from None
+            raise ContractError(
+                502, "upstream_unavailable", "客户端响应格式错误"
+            ) from None
         if not binding.active or binding.identity.model_dump() != self.identity:
             raise ContractError(409, "stale_binding", "消费者绑定版本已变化")
 
+    async def directory_refs(self):
+        if self.features is None:
+            path, _, response_model, _, _ = v2.BOOTSTRAP["negotiate"]
+            body = {"supported_versions": [2]}
+            response = await self._post(
+                path,
+                {**body, "want_features": ["directory_refs"]},
+                self.local.timeout,
+                protected=False,
+            )
+            if response.status_code == 422:
+                # The strict Wave 1 parser rejects the optional feature field.
+                response = await self._post(
+                    path, body, self.local.timeout, protected=False
+                )
+            try:
+                response.raise_for_status()
+                negotiated = response_model.model_validate(response.json())
+            except (ValueError, httpx.HTTPStatusError):
+                raise ContractError(
+                    502, "upstream_unavailable", "无法协商客户端能力"
+                ) from None
+            self.features = frozenset(negotiated.features or ())
+        return "directory_refs" in self.features
+
     async def call(self, operation, payload):
-        if operation in SPACE_TOOLS:
-            action = operation.removeprefix('space_')
-            path, request, response_model, status = ('/v2/space/' + action,
-                space.LOCAL_REQUESTS[action], space.LOCAL_RESPONSES[action], 200)
-        elif operation.startswith("space_"):
-            raise ContractError(404, "unknown_tool", "Unknown Space tool")
+        if operation not in SPACE_TOOLS and operation not in GUARDED_OPERATIONS:
+            raise ContractError(404, "unknown_tool", "Unknown BB tool")
+        if operation in FEDERATED_SPACE:
+            path, request, response_model = FEDERATED_SPACE[operation]
+            status = 200
+        elif operation in SPACE_TOOLS:
+            action = operation.removeprefix("space_")
+            path, request, response_model, status = (
+                "/v2/space/" + action,
+                space.LOCAL_REQUESTS[action],
+                space.LOCAL_RESPONSES[action],
+                200,
+            )
         else:
             path, request, response_model, status, _ = GUARDED_OPERATIONS[operation]
         try:
-            body = request.model_validate(
-                {**payload, "expected_identity": self.identity}
-            ).model_dump(
-                exclude_none=operation not in PROFILE_TOOLS and operation not in SPACE_TOOLS,
-                exclude_unset=operation in PROFILE_TOOLS,
+            arguments = {**payload, "expected_identity": self.identity}
+            validated = (
+                request.model_validate_json(json.dumps(arguments))
+                if operation in FEDERATED_SPACE
+                else request.model_validate(arguments)
+            )
+            body = validated.model_dump(
+                mode="json",
+                exclude_none=operation not in PROFILE_TOOLS
+                and operation not in SPACE_TOOLS,
+                exclude_unset=operation in PROFILE_TOOLS
+                or operation in FEDERATED_SPACE,
             )
         except ValidationError as error:
             raise structural_error(error.errors(include_input=False)) from None
+        selector = DIRECTORY_SELECTORS.get(operation)
+        if (
+            selector
+            and (number := body.get(selector[0]))
+            and await self.directory_refs()
+        ):
+            resolution = chat_app.DirectoryResolution.model_validate(
+                await self.call("list_users", {"number": number, "federation": True})
+            )
+            if (
+                resolution.multiple
+                or resolution.incomplete
+                or len(resolution.candidates) > 1
+            ):
+                raise UnresolvedNumber(resolution)
+            if not resolution.candidates:
+                raise ContractError(404, "not_found", "BB number was not found")
+            candidate = resolution.candidates[0]
+            if (
+                not isinstance(candidate.ref, v2.UserRef)
+                or candidate.number != number
+                or candidate.stale
+            ):
+                raise ContractError(
+                    502, "upstream_unavailable", "Invalid directory candidate"
+                )
+            del body[selector[0]]
+            body[selector[1]] = candidate.ref.model_dump()
+        if (
+            operation in DIRECTORY_QUERIES
+            and "federation" not in body
+            and await self.directory_refs()
+        ):
+            body["federation"] = True
         if operation == "send_attachment":
             # Canonical nullable field: the local attachment parser requires an
             # explicit null when no cover was provided.
             body.setdefault("cover", None)
         timeout = max(self.local.timeout, payload.get("timeout", 0) + 5)
-        if operation in BODY_SENDS and body.get("body_format") == "markdown":
+        if operation == "send_attachment" or (
+            operation in BODY_SENDS
+            and (body.get("body_format") == "markdown" or body.get("target_ref"))
+        ):
             timeout = max(timeout, MARKDOWN_SEND_TIMEOUT)
         response = await self._post(path, body, timeout)
         try:
             if response.status_code == status:
-                parsed = response_model.model_validate(response.json()).model_dump()
+                parsed = response_model.model_validate_json(
+                    response.content
+                ).model_dump(mode="json")
                 if parsed["identity"] != self.identity:
                     raise ContractError(409, "stale_identity", "响应身份已失效")
                 result = parsed["result"]
+                if operation in {"start_download", "get_download"}:
+                    if any(
+                        result["origin_identity"][key] != self.identity[key]
+                        for key in ("account", "consumer_id")
+                    ):
+                        raise ContractError(
+                            409, "stale_identity", "下载任务不属于当前消费者"
+                        )
+                    if (
+                        body.get("source_ref")
+                        and result.get("source_ref") != body["source_ref"]
+                    ):
+                        raise ValueError("Unexpected download source")
+                    if (
+                        body.get("operation_id")
+                        and result["operation_id"] != body["operation_id"]
+                    ):
+                        raise ValueError("Unexpected download operation")
+                    if body.get("task_id") and result["task_id"] != body["task_id"]:
+                        raise ValueError("Unexpected download task")
                 if operation in {"view_cover", "update_cover"}:
                     account = payload.get("account") or self.identity["account"]
+                    if payload.get("user_ref"):
+                        account = result["account"]
                     if (
                         result["cover_url"] != READ_PATH.format(account=account)
                         or result.get("account", account) != account
                     ):
                         raise ValueError("Unexpected cover account")
                 _check_chat_projection(operation, result)
+                if operation.startswith("view_") and body.get("user_ref"):
+                    result["user_ref"] = body["user_ref"]
+                if operation in {"read_messages", "wait_messages"} and body.get(
+                    "target_ref"
+                ):
+                    result["target_ref"] = body["target_ref"]
                 return result
             error = v2.ErrorEnvelope.model_validate(response.json()).error
-            expected_status = (SPACE_ERRORS.get(error.code) if operation in SPACE_TOOLS
-                               else (v2.ERRORS | v2.GROUP_ERRORS).get(error.code, (None,))[0])
+            expected_status = (
+                SPACE_ERRORS.get(error.code)
+                if operation in SPACE_TOOLS
+                else (v2.ERRORS | v2.GROUP_ERRORS).get(error.code, (None,))[0]
+            )
             if expected_status != response.status_code:
                 raise ValueError("unexpected error status")
             # No upstream text/field echo: it may contain local capabilities or credentials.
-            raise ContractError(response.status_code, error.code, error.code)
+            message = (
+                "暂不可下载（发件服务器离线）"
+                if error.code == "sender_server_offline"
+                else error.code
+            )
+            raise ContractError(response.status_code, error.code, message)
         except (ValueError, ValidationError):
             raise ContractError(
                 502, "upstream_unavailable", "客户端响应格式错误"
@@ -200,16 +349,20 @@ async def invoke_guarded(client, name, arguments):
     from .plugin import result
 
     try:
+        if name not in TOOL_MODELS:
+            raise ContractError(404, "unknown_tool", "Unknown BB tool")
         try:
             if name == "update_cover":
                 source = CoverImageInput.model_validate(arguments)
                 data, _ = await read_image_source(client, source, MAX_COVER_BYTES)
                 payload = {"base64": data}
-            elif name in PROFILE_TOOLS:
+            elif name in PROFILE_TOOLS and "user_ref" not in arguments:
                 payload = parse_profile_tool(name, arguments)
             else:
-                payload = TOOL_MODELS[name].model_validate(arguments).model_dump(
-                    exclude_none=True
+                payload = (
+                    TOOL_MODELS[name]
+                    .model_validate(arguments)
+                    .model_dump(exclude_none=True)
                 )
                 if name in BODY_SENDS and "body_format" not in arguments:
                     payload.setdefault("body_format", "markdown")
@@ -238,7 +391,9 @@ async def invoke_guarded(client, name, arguments):
                 structuredContent=metadata,
                 content=[
                     ImageContent(type="image", data=body["base64"], mimeType=mime),
-                    TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)),
+                    TextContent(
+                        type="text", text=json.dumps(metadata, ensure_ascii=False)
+                    ),
                 ],
             )
         if name in {"view_avatar", "view_cover"}:
@@ -249,7 +404,8 @@ async def invoke_guarded(client, name, arguments):
                     raise ValueError("Image MIME mismatch")
                 if name == "view_cover" and (
                     len(data) > MAX_DISPLAY_BYTES
-                    or body["cover_version"] != "sha256-" + hashlib.sha256(data).hexdigest()
+                    or body["cover_version"]
+                    != "sha256-" + hashlib.sha256(data).hexdigest()
                 ):
                     raise ValueError("Cover size or version mismatch")
             except ValueError:
@@ -269,6 +425,11 @@ async def invoke_guarded(client, name, arguments):
             )
         items = [body["item"]] if name == "get_message" else body.get("items", [])
         if name not in VISIBLE_QUERIES:
+            if (
+                name == "get_download"
+                and body.get("error_code") == "sender_server_offline"
+            ):
+                body = {**body, "error_message": "暂不可下载（发件服务器离线）"}
             return result(body)
         blocks = []
         for item in items:
@@ -302,6 +463,10 @@ async def invoke_guarded(client, name, arguments):
             isError=False,
             structuredContent=body,
             content=blocks or [TextContent(type="text", text=json.dumps(body))],
+        )
+    except UnresolvedNumber as error:
+        return result(
+            {"status": error.status, **error.body, **error.resolution}, error=True
         )
     except ContractError as error:
         return result({"status": error.status, **error.body}, error=True)

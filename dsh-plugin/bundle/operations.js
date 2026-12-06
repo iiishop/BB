@@ -1,6 +1,8 @@
 import { mkdir, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { digest, readJson, writeJson } from "./store.js";
+import { federationOptions } from "./client.js";
+import { legacyPeer, refKey } from "./conversation.js";
 // Dispatch metadata, never a second message/result database. Client operations
 // remain authoritative. A replacement queries every persisted operation, never sends.
 export class Operations {
@@ -37,7 +39,18 @@ export class Operations {
     this.rows.set(value.key, value);
     return value;
   }
-  async query(row, result) {
+  async query(row, result, {isError} = {}) {
+    if (row.kind === "federated_space") {
+      // Wave 2 federation mutations return a receipt directly. Their operation
+      // store is separate from the legacy /v2/space/get_operation lookup.
+      if (result && isError === false)
+        await this.put({...row, state: "succeeded"});
+      else if (isError && [401, 403, 404, 422].includes(result?.status))
+        await this.put({...row, state: "failed"});
+      else if (this.unresolved(row))
+        await this.put({...row, state: "uncertain"});
+      return null;
+    }
     try {
       let fact;
       if (row.kind === "download") {
@@ -50,6 +63,7 @@ export class Operations {
             const page = await this.client.call("events/read", {
               after_cursor,
               limit: 100,
+              ...federationOptions(this.client),
             });
             const event = page.items
               .map((entry) => entry.event)
@@ -66,6 +80,7 @@ export class Operations {
               break;
             }
             if (!page.has_more) break;
+            if (page.next_cursor <= after_cursor) throw new Error("BB event cursor did not advance");
             after_cursor = page.next_cursor;
           }
         }
@@ -108,7 +123,7 @@ export class Operations {
       return null;
     }
   }
-  async prepare(exec, sourcePeers = []) {
+  async prepare(exec, sourcePeers = [], targetRef) {
     const origin = exec.agent.session
       .snapshotEvents()
       .findLast(
@@ -148,13 +163,12 @@ export class Operations {
       operation_id,
       session: exec.agent.session.id,
       sessionCreatedAt: exec.agent.session.header.createdAt,
-      kind: exec.name.startsWith("mcp__bb__space_") ? "space" : exec.name === "mcp__bb__start_download" ? "download" : "send",
-      peer: exec.arguments.conversation?.type === "group"
-        ? exec.arguments.conversation.id
-        : exec.arguments.conversation?.type === "direct"
-          ? exec.arguments.conversation.id.split(":").slice(1)
-            .find(member => member !== this.client.identity.account)
-          : exec.arguments.target_account,
+      kind: exec.name.startsWith("mcp__bb__space_federated_") ? "federated_space"
+        : exec.name.startsWith("mcp__bb__space_") ? "space"
+        : exec.name === "mcp__bb__start_download" ? "download" : "send",
+      peer: legacyPeer(exec.arguments, this.client.identity.account),
+      targetRef: refKey(targetRef ?? exec.arguments.target_ref),
+      conversation: exec.arguments.conversation?.id ?? exec.arguments.source_ref?.conversation?.id,
       sourcePeers: [...new Set(sourcePeers)],
       payloadDigest,
       state: "dispatching",
@@ -178,11 +192,16 @@ export class Operations {
   unresolved(row) {
     return !["succeeded", "failed", "failed_absent"].includes(row.state);
   }
-  blocks(peer, { settlement = false } = {}) {
+  blocks(peer, { settlement = false, scope } = {}) {
     return [...this.rows.values()].some(
       (row) =>
         this.unresolved(row) &&
         (row.peer === peer ||
+          (scope && (row.targetRef
+            ? row.targetRef === refKey(scope.target_ref)
+            : row.conversation === scope.conversation.id ||
+              (scope.target_ref.instance_id === scope.home_instance_id &&
+                row.peer === legacyPeer({conversation: scope.conversation}, this.client.identity.account)))) ||
           row.sourcePeers?.includes(peer) ||
           // Pre-DEA-470 records have no peer metadata. They cannot freeze input
           // globally, but no consumption is safe until their scope/result is known.

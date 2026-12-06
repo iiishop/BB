@@ -200,7 +200,7 @@ async def test_query_tools_routes_identity_no_ack_and_ordered_images():
 
     transport = httpx.MockTransport(handle)
     guarded = GuardedTransport(
-        "http://127.0.0.1:9187", OWNER, IDENTITY, transport=transport
+        "http://127.0.0.1:9187", OWNER, IDENTITY, transport=transport, features=()
     )
     for name in ["list_conversations", "get_message", "get_context", "read_messages"]:
         body = {
@@ -314,7 +314,7 @@ async def test_attachment_without_cover_encodes_canonical_null():
         return httpx.Response(200, json=CASES["outputs"]["send_attachment"])
 
     client = GuardedTransport(
-        "http://127.0.0.1:9187", OWNER, IDENTITY, transport=httpx.MockTransport(handle)
+        "http://127.0.0.1:9187", OWNER, IDENTITY, transport=httpx.MockTransport(handle), features=()
     )
     args = {
         k: v

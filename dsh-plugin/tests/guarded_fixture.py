@@ -15,7 +15,7 @@ IDENTITY = {
 OWNER = "A" * 43
 
 
-def guarded_client(base_url, *, transport):
+def guarded_client(base_url, *, transport, features=()):
     def handle(request):
         assert request.url.path.startswith("/v2/")
         assert request.headers["X-BB-Consumer-Key"] == OWNER
@@ -29,5 +29,5 @@ def guarded_client(base_url, *, transport):
         return response
 
     return GuardedTransport(
-        base_url, OWNER, IDENTITY, transport=httpx.MockTransport(handle)
+        base_url, OWNER, IDENTITY, transport=httpx.MockTransport(handle), features=features
     )

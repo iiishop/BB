@@ -165,7 +165,7 @@ async def test_group_tools_use_protected_contract_and_omit_internal_tools():
         return httpx.Response(200, json=fixtures["outputs"][name])
 
     transport = GuardedTransport(
-        "http://127.0.0.1:9187", owner, identity, transport=httpx.MockTransport(handler)
+        "http://127.0.0.1:9187", owner, identity, transport=httpx.MockTransport(handler), features=()
     )
     server = create_server(transport.local, guarded=transport)
     result = await server.request_handlers[ListToolsRequest](ListToolsRequest())

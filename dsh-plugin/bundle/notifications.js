@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { digest, readJson, writeJson } from "./store.js";
-import { ClientFailure } from "./client.js";
+import { ClientFailure, federationOptions } from "./client.js";
+import { refKey } from "./conversation.js";
 
 const maxGroupPreviews = 20;
+const targetRef = (item) => item.group_ref ?? item.peer_ref;
+const previewKey = (item) => JSON.stringify([item.conversation.type,
+  item.conversation.id, refKey(targetRef(item)), item.membership_revision ?? null]);
+const needsAccessCheck = (item) => item.conversation.type === "group" || !!targetRef(item);
 
 function conversationPreviews(items) {
   const groups = items.filter(item => item.conversation.type === "group");
@@ -80,33 +85,39 @@ export class Notifications {
   currentPeer(peer) {
     return (this.scope ? this.scope() : peer) || null;
   }
+  matchesPeer(item, scope) {
+    if (!scope) return true;
+    if (!this.bridge.federated) return item.peer_account === scope;
+    const filter = this.bridge.peerFilter;
+    return filter?.number === scope && refKey(filter.ref) === refKey(item.peer_ref);
+  }
   filterBatch(batch, peer) {
     const scope = this.currentPeer(peer);
-    batch.items = Object.fromEntries(Object.entries(batch.items).filter(([, item]) =>
-      !scope || item.peer_account === scope));
+    batch.items = Object.fromEntries(Object.values(batch.items)
+      .filter(item => this.matchesPeer(item, scope)).map(item => [previewKey(item), item]));
     batch.peerScope = scope;
   }
   async activeGroupRevisions(items) {
-    const requested = new Set(items.filter(item => item.conversation.type === "group")
-      .map(item => item.conversation.id));
-    const revisions = new Map();
+    const requested = new Map(items.filter(needsAccessCheck).map(item => [previewKey(item), item]));
+    const active = new Set();
     let cursor;
     while (requested.size) {
       const page = await this.bridge.client.call("chat/list_conversations", {
         ...(cursor ? {cursor} : {}), order: "recent", limit: 100,
+        ...federationOptions(this.bridge.client, "directory_refs"),
       });
-      for (const {conversation, membership_revision} of page.items) {
-        if (requested.delete(conversation.id)) revisions.set(conversation.id, membership_revision);
+      for (const item of page.items) {
+        const key = previewKey(item);
+        if (requested.delete(key)) active.add(key);
       }
       if (!page.next_cursor) break;
       if (page.next_cursor === cursor) throw new Error("BB conversation cursor did not advance");
       cursor = page.next_cursor;
     }
-    return revisions;
+    return active;
   }
   filterActiveGroups(items, revisions) {
-    return items.filter(item => item.conversation.type !== "group" ||
-      revisions.get(item.conversation.id) === item.membership_revision);
+    return items.filter(item => !needsAccessCheck(item) || revisions.has(previewKey(item)));
   }
   currentPreviews(items, revisions) {
     return this.filterActiveGroups(items, revisions)
@@ -136,7 +147,7 @@ export class Notifications {
       event.type === "user/message" && nodes.has(event.seq) && this.owned(event.data));
     const groups = [...projected.map(event => event.data), ...decision.messages]
       .flatMap(message => this.owned(message)?.conversations ?? []);
-    if (!groups.some(item => item.conversation.type === "group" ||
+    if (!groups.some(item => needsAccessCheck(item) ||
         this.bridge.invalidatesPreview?.(item))) return decision;
     const revisions = await this.activeGroupRevisions(groups);
     await this.bridge.check();
@@ -197,7 +208,7 @@ export class Notifications {
         agent.inbox.remove(message.id);
         const peer = this.currentPeer();
         if (peer)
-          value.conversations = value.conversations.filter(c => c.peer_account === peer);
+          value.conversations = value.conversations.filter(c => this.matchesPeer(c, peer));
         const current = this.currentPreviews(value.conversations, revisions);
         if (current.length !== value.conversations.length) delete value.omitted_groups;
         value.conversations = current;
@@ -215,7 +226,9 @@ export class Notifications {
     const queue = this.state.deferred ?? [];
     const page = await this.bridge.client.call("notifications/changes", {
       after_cursor: after, ...(through === undefined ? {} : {through_cursor: through}),
-      retry_cursors: queue.slice(0, 100).map(d => d.cursor), limit: 100,
+      ...(queue.length ? {retry_cursors: queue.slice(0, 100).map(d => d.cursor)} : {}),
+      limit: 100,
+      ...federationOptions(this.bridge.client),
     });
     // Rotate unresolved entries so a failed peer cannot starve later retries.
     const deferred = [...queue.slice(100), ...(page.deferred ?? [])];
@@ -303,11 +316,11 @@ export class Notifications {
       if (page.settings.revision !== batch.revision) return;
       for (const item of page.items) {
         const scope = this.currentPeer(peer);
-        if (scope && item.peer_account !== scope) continue;
+        if (!this.matchesPeer(item, scope)) continue;
         if (b.invalidatesPreview?.(item)) continue;
-        const existing = batch.items[item.conversation.id];
-        const old = existing?.membership_revision === item.membership_revision ? existing : undefined;
-        batch.items[item.conversation.id] = {
+        const key = previewKey(item);
+        const old = batch.items[key];
+        batch.items[key] = {
           ...item, new_count: (old?.new_count ?? 0) + item.new_count,
           last_message: old && old.last_message.position > item.last_message.position
             ? old.last_message : item.last_message,
@@ -320,7 +333,7 @@ export class Notifications {
         };
       }
       this.filterBatch(batch, peer);
-      deferred = deferred.filter(d => !batch.peerScope || d.peer_account === batch.peerScope);
+      deferred = deferred.filter(d => this.matchesPeer(d, batch.peerScope));
       batch.scanned = page.next_cursor;
       batch.complete = !page.has_more;
       await this.save({ ...this.state, batch, deferred });
@@ -347,7 +360,7 @@ export class Notifications {
       const current = await b.client.call("notifications/get");
       this.filterBatch(batch, peer);
       batch.items = Object.fromEntries(this.currentPreviews(Object.values(batch.items), revisions)
-        .map(item => [item.conversation.id, item]));
+        .map(item => [previewKey(item), item]));
       if (!current.enabled || current.revision !== batch.revision) {
         await this.save({ ...this.state, batch: null });
         return;

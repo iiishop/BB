@@ -87,6 +87,7 @@ async def test_markdown_send_awaits_a_single_local_response():
         OWNER,
         IDENTITY,
         transport=httpx.MockTransport(local_sender),
+        features=(),
     )
     async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
         send = tasks.create_task(
