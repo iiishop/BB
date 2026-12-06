@@ -254,6 +254,12 @@ sealed class MessagePart extends BodySendPart {
             ? ImagePart(
                 json['media_id'] as String,
                 markdownSource: json['markdown_source'] as String?,
+                filename: json['filename'] is String
+                    ? json['filename'] as String
+                    : null,
+                byteSize: _positiveImageInt(json['byte_size']),
+                width: _positiveImageInt(json['width']),
+                height: _positiveImageInt(json['height']),
               )
             : null,
       'mention' => switch ((json['account'], json['text'])) {
@@ -323,13 +329,38 @@ class MentionPart extends TextPart {
 }
 
 class ImagePart extends MessagePart {
-  const ImagePart(this.mediaId, {this.markdownSource});
+  const ImagePart(
+    this.mediaId, {
+    this.markdownSource,
+    this.filename,
+    this.byteSize,
+    this.width,
+    this.height,
+  });
 
   final String mediaId;
   final String? markdownSource;
+  final String? filename;
+  final int? byteSize;
+  final int? width;
+  final int? height;
+
+  double? get aspectRatio {
+    final w = width;
+    final h = height;
+    return w != null && h != null && w > 0 && h > 0 ? w / h : null;
+  }
 
   @override
   Map<String, dynamic> toJson() => <String, dynamic>{
+    ...toSendJson(),
+    'filename': ?filename,
+    'byte_size': ?byteSize,
+    'width': ?width,
+    'height': ?height,
+  };
+
+  Map<String, dynamic> toSendJson() => <String, dynamic>{
     'type': 'image',
     'media_id': mediaId,
     'markdown_source': ?markdownSource,
@@ -341,6 +372,9 @@ class ImagePart extends MessagePart {
       : 'image:$mediaId:$markdownSource';
 }
 
+int? _positiveImageInt(Object? value) =>
+    value is int && value > 0 ? value : null;
+
 /// Metadata for an independent attachment message.
 class Attachment {
   const Attachment({
@@ -350,6 +384,8 @@ class Attachment {
     required this.mimeType,
     required this.byteSize,
     this.coverMediaId,
+    this.width,
+    this.height,
   });
 
   final String mediaId;
@@ -358,6 +394,8 @@ class Attachment {
   final String mimeType;
   final int byteSize;
   final String? coverMediaId;
+  final int? width;
+  final int? height;
 
   bool get opensExternally =>
       kind == AttachmentKind.document || kind == AttachmentKind.other;
@@ -393,6 +431,8 @@ class Attachment {
       mimeType: mime,
       byteSize: size,
       coverMediaId: cover is String ? cover : null,
+      width: _positiveImageInt(json['width']),
+      height: _positiveImageInt(json['height']),
     );
   }
 
@@ -403,6 +443,8 @@ class Attachment {
     'mime_type': mimeType,
     'byte_size': byteSize,
     'cover_media_id': coverMediaId,
+    'width': ?width,
+    'height': ?height,
   };
 }
 

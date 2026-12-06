@@ -211,10 +211,19 @@ class ChatMediaAccess {
     return media.bytes;
   });
 
-  Future<Uint8List> loadListPreview() => read(() async {
-    final cached = await readCachedOriginal();
-    requireAccess();
-    return cached ??
-        await chat.loadListPreview(mediaId, conversationId: conversation?.id);
-  });
+  Future<Uint8List> loadListPreview({bool thumbnailOnly = false}) =>
+      read(() async {
+        final cached = await readCachedOriginal();
+        requireAccess();
+        if (cached != null) return cached;
+        if (thumbnailOnly) {
+          final preview = await chat.loadMediaPreview(
+            mediaId,
+            thumbnail: true,
+            conversationId: conversation?.id,
+          );
+          return preview.bytes;
+        }
+        return chat.loadListPreview(mediaId, conversationId: conversation?.id);
+      });
 }

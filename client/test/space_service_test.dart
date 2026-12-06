@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/federation_refs.dart';
@@ -8,9 +9,14 @@ import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
+import 'package:bb_client/services/media_disk_cache.dart';
+import 'package:bb_client/services/private_cache_scope.dart';
 import 'package:bb_client/services/space_api_client.dart';
 import 'package:bb_client/services/space_service.dart';
 import 'package:bb_client/ui/space/space_gateway.dart';
+import 'package:bb_client/ui/space/space_controller.dart';
+import 'package:bb_client/ui/space/space_image_viewer.dart';
+import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class ContractApi extends SpaceApiClient {
@@ -161,7 +167,14 @@ void main() {
       'following': true,
       'version': 1,
       'text': '仅已授权时可见',
-      'images': [],
+      'images': [
+        {
+          'image_id': 'saved-image',
+          'filename': 'saved.png',
+          'mime_type': 'image/png',
+          'byte_size': 3,
+        },
+      ],
       'liked': false,
       'like_count': 0,
       'reference': null,
@@ -194,6 +207,55 @@ void main() {
     offline = true;
     expect((await gateway.listPosts()).items, isEmpty);
     expect(checks, 2);
+
+    partial = false;
+    offline = false;
+    final reauthorized = (await gateway.listPosts()).items.single;
+    final imageId = reauthorized.images.single.imageId;
+    final cacheDirectory = Directory('${root.path}/media');
+    final disk = MediaDiskCache(directory: cacheDirectory);
+    final scope = PrivateCacheScope.of(gateway.serverUri, gateway.account)!;
+    final loader = SpaceImageLoader(gateway, disk: disk);
+    addTearDown(loader.dispose);
+    final controller = SpaceController(
+      gateway: gateway,
+      autoPoll: false,
+      store: SpaceLocalStore(scopeKey: gateway.scopeKey),
+      images: loader,
+    );
+    addTearDown(controller.dispose);
+    controller.posts.add(reauthorized);
+    loader.observePost(reauthorized);
+    final variants = ['original', 'thumb'];
+    for (final variant in variants) {
+      final bytes = Uint8List.fromList([4, 8, 2]);
+      await disk.write(scope.key('space-$variant', imageId), bytes);
+      expect(await loader.peek(imageId, variant: variant), bytes);
+    }
+    final cachedFiles = await cacheDirectory
+        .list(recursive: true)
+        .where((entity) => entity is File && entity.path.endsWith('.bin'))
+        .cast<File>()
+        .toList();
+    expect(cachedFiles, hasLength(2));
+    partial = true;
+    await controller.applyFederationEvent(
+      gateway,
+      ServerEvent(
+        eventId: 1,
+        type: 'space.access_revoked',
+        occurredAt: DateTime.utc(2026, 12, 6),
+        resource: postRef,
+      ),
+    );
+    expect(controller.posts, isEmpty);
+    for (final file in cachedFiles) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final variant in variants) {
+      expect(loader.cached(imageId, variant: variant), isNull);
+      expect(await disk.read(scope.key('space-$variant', imageId)), isNull);
+    }
   });
 
   test('consumer cannot reuse another consumer operation ID on same server/account', () async {

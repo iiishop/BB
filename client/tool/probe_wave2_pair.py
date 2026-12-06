@@ -218,6 +218,49 @@ def probe(root):
         )
         assert locked["access"] == "followers_only"
         assert locked.keys().isdisjoint({"text", "images", "summary"})
+        second_locked = publish(
+            bp, (ACCOUNT, remote_auth), "isolated second followers-only fixture"
+        )
+        space_legacy_call(
+            bp,
+            (ACCOUNT, remote_auth),
+            "update_post_visibility",
+            post_id=second_locked,
+            expected_version=1,
+            visibility="followers",
+        )
+        locked_ids = {remote_post, second_locked}
+        cursor = None
+        seen_cursors = set()
+        locked_page_by_id = {}
+        for page_index in range(8):
+            page = space_call(
+                "list_posts", limit=1, **({"cursor": cursor} if cursor else {})
+            )
+            assert len(page["items"]) <= 1
+            for row in page["items"]:
+                post_id = row["post"]["post_id"]
+                if (
+                    row["post"]["instance_id"] == peer["instance_id"]
+                    and post_id in locked_ids
+                ):
+                    assert post_id not in locked_page_by_id
+                    assert row.keys() == set(space.SpaceLockedCard.model_fields)
+                    assert row["access"] == "followers_only" and row["can_follow"]
+                    locked_page_by_id[post_id] = page_index
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            assert cursor not in seen_cursors
+            seen_cursors.add(cursor)
+        else:
+            raise AssertionError("Square pagination did not terminate")
+        assert locked_page_by_id.keys() == locked_ids, locked_page_by_id
+        assert max(locked_page_by_id.values()) > 0
+        print(
+            "PASS two real remote locked Square cards survive pagination without body, images or summary",
+            flush=True,
+        )
         restricted = space_call("get_post", post=repost["post"])["items"][0][
             "reference_preview"
         ]
@@ -373,6 +416,34 @@ def probe(root):
             "message_id": media["id"],
             "media_id": media["attachment"]["media_id"],
         }
+        cold_png = BytesIO()
+        Image.new("RGB", (320, 160), "#478c71").save(cold_png, format="PNG")
+        cold_bytes = cold_png.getvalue()
+        cold_upload = _upload(
+            bp, remote_auth, conversation, cold_bytes, "cold-camp.png", "image/png"
+        )
+        cold_photo = _send(
+            bp,
+            remote_auth,
+            conversation,
+            "wave-two-cold-photo",
+            content=[
+                {"type": "text", "text": "before cold image"},
+                {"type": "image", "media_id": cold_upload["media_id"]},
+                {"type": "text", "text": "after cold image"},
+            ],
+        )
+        photo_id = cold_photo["id"]
+        assert any(
+            row["id"] == photo_id
+            for row in _history(ap, local_auth, conversation)["items"]
+        )
+        expected_photo = {
+            "filename": "cold-camp.png",
+            "byte_size": len(cold_bytes),
+            "width": 320,
+            "height": 160,
+        }
 
         def start(id, status=202, **change):
             request = {
@@ -406,6 +477,26 @@ def probe(root):
         )
         port = routes.pop(DOMAINS[1])
         try:
+            history = {
+                item["id"]: item
+                for item in _history(ap, local_auth, conversation)["items"]
+            }
+            image_part = history[photo_id]["content"][1]
+            assert {
+                field: image_part.get(field) for field in expected_photo
+            } == expected_photo
+            photo_media = f"/chat/app/media/{image_part['media_id']}"
+            result = ap.get(
+                photo_media, params={"variant": "thumb"}, headers=local_auth
+            )
+            assert (
+                result.status_code == 503
+                and result.json()["error"]["code"] == "sender_server_offline"
+            )
+            assert (
+                guarded("chat/read_messages", {"conversation": conversation}, 503)
+                == "sender_server_offline"
+            )
             cold = wait_task(start("wave-two-cold"))
             assert (
                 cold["status"] == "failed"
@@ -417,8 +508,22 @@ def probe(root):
         online = wait_task(start("wave-two-retry"))
         assert online["status"] == "succeeded", online
         assert Path(online["actual_path"]).read_bytes() == data
+        thumbnail = ap.get(photo_media, params={"variant": "thumb"}, headers=local_auth)
+        assert thumbnail.status_code == 200 and thumbnail.content != cold_bytes
+        assert ap.get(photo_media, headers=local_auth).content == cold_bytes
+        history = guarded("chat/read_messages", {"target_ref": peer})["items"]
+        saved = next(
+            row["message"]["content"][1]
+            for row in history
+            if row["message"]["id"] == photo_id
+        )
+        assert {field: saved.get(field) for field in expected_photo} == expected_photo
         print(
             "PASS source-ref fence, cold sender offline code and recovery bytes",
+            flush=True,
+        )
+        print(
+            "PASS cold inline filename, size and 2:1 dimensions, thumbnail recovery and distinct original",
             flush=True,
         )
 

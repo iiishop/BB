@@ -350,7 +350,10 @@ class ChatApiClient {
         'client_nonce': clientNonce,
         'reply_to_message_id': ?replyToMessageId,
         'body_format': ?bodyFormat,
-        'content': content.map((part) => part.toJson()).toList(),
+        'content': [
+          for (final part in content)
+            part is ImagePart ? part.toSendJson() : part.toJson(),
+        ],
         if (mentionedAccounts.isNotEmpty)
           'mentioned_accounts': mentionedAccounts,
       },

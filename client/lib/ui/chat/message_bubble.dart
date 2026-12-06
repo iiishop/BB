@@ -570,7 +570,7 @@ class MessageBubble extends StatelessWidget {
                 conversation: mediaConversation ?? message.conversation,
                 access: mediaAccess,
                 messageId: message.id,
-                mediaId: part.mediaId,
+                part: part,
                 localBytes: localMediaPreview?.call(part.mediaId),
                 maxWidth: maxWidth,
                 animateResize: true,
@@ -762,7 +762,7 @@ class MessageBubble extends StatelessWidget {
           conversation: mediaConversation ?? message.conversation,
           access: mediaAccess,
           messageId: message.id,
-          mediaId: part.mediaId,
+          part: part,
           localBytes: localMediaPreview?.call(part.mediaId),
           maxWidth: 220,
         ),
@@ -2134,10 +2134,21 @@ class _TinyAction extends StatelessWidget {
 bool _senderIsOffline(Object? error) =>
     error is AuthFailure && error.code == 'sender_server_offline';
 
+bool _mediaTemporarilyUnavailable(Object? error) =>
+    error is AuthFailure &&
+    error.status == 503 &&
+    error.code == 'media_unavailable';
+
 class _OfflineMediaStatus extends StatelessWidget {
-  const _OfflineMediaStatus({required this.onRetry, this.width, this.height});
+  const _OfflineMediaStatus({
+    required this.onRetry,
+    this.senderOffline = true,
+    this.width,
+    this.height,
+  });
 
   final VoidCallback? onRetry;
+  final bool senderOffline;
   final double? width;
   final double? height;
 
@@ -2147,12 +2158,16 @@ class _OfflineMediaStatus extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          '暂不可下载（发件服务器离线）',
+          senderOffline ? '暂不可下载（发件服务器离线）' : '暂不可下载',
           style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: AppColors.inkMutedOnTint),
         ),
         if (onRetry != null)
-          TextButton(onPressed: onRetry, child: const Text('重试')),
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            onPressed: onRetry,
+            child: const Text('重试'),
+          ),
       ],
     );
     if (height == null) return content;
@@ -2228,7 +2243,8 @@ abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
     if (mounted && _access.invalidated) setState(() {});
   }
 
-  Future<Uint8List> _previewFuture() => _preview ??= _access.loadListPreview();
+  Future<Uint8List> _previewFuture({bool thumbnailOnly = false}) =>
+      _preview ??= _access.loadListPreview(thumbnailOnly: thumbnailOnly);
 
   void _retryPreview() => setState(() => _preview = null);
 
@@ -2548,26 +2564,23 @@ int _u32(Uint8List bytes, int offset) =>
 
 /// A body photo: original ratio, rounded on the photo itself, no bubble fill.
 class _BodyPhoto extends _ChatImage {
-  const _BodyPhoto({
+  _BodyPhoto({
     required super.chat,
     required super.conversation,
     required super.access,
-    required super.mediaId,
     required super.messageId,
+    required this.part,
     required this.maxWidth,
     super.localBytes,
     this.animateResize = false,
-  });
+  }) : super(mediaId: part.mediaId);
 
+  final ImagePart part;
   final double maxWidth;
 
   /// True for a full-bleed transcript photo; false inside a text bubble, where
   /// an intrinsic-width parent cannot measure an animated size.
   final bool animateResize;
-
-  /// Ratios survive page rebuilds, so a revisited conversation reserves the
-  /// right space on its first frame.
-  static final Map<String, double> _ratios = <String, double>{};
 
   @override
   State<_BodyPhoto> createState() => _BodyPhotoState();
@@ -2583,24 +2596,31 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
       key: ObjectKey(_access),
       future: invalidated || (local?.isNotEmpty ?? false)
           ? null
-          : _previewFuture(),
+          : _previewFuture(thumbnailOnly: widget.part.byteSize != null),
       builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
         final Uint8List? bytes = invalidated
             ? null
             : (local?.isNotEmpty ?? false)
             ? local
             : snapshot.data;
-        final double ratio = bytes == null
-            ? (_BodyPhoto._ratios[widget.mediaId] ?? 4 / 3)
-            : _BodyPhoto._ratios.putIfAbsent(
-                widget.mediaId,
-                () => imageAspectRatioOf(bytes),
+        final projectedRatio = invalidated ? null : widget.part.aspectRatio;
+        final ratio =
+            projectedRatio ??
+            (bytes == null ? 4 / 3 : imageAspectRatioOf(bytes));
+        final width = projectedRatio == null
+            ? widget.maxWidth
+            : math.min(
+                widget.maxWidth,
+                MediaQuery.sizeOf(context).height * 0.6 * ratio,
               );
-        final double width = widget.maxWidth;
         final double height = width / ratio;
-        final Widget content;
+        final senderOffline = _senderIsOffline(snapshot.error);
+        final unavailable =
+            !invalidated &&
+            (senderOffline || _mediaTemporarilyUnavailable(snapshot.error));
+        final Widget picture;
         if (bytes != null) {
-          content = ClipRRect(
+          picture = ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: Image(
               image: thumbnailImage(
@@ -2609,8 +2629,6 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
                 width: width,
                 height: height,
               ),
-              width: width,
-              height: height,
               fit: BoxFit.cover,
               gaplessPlayback: true,
               errorBuilder:
@@ -2622,20 +2640,16 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
                       ),
             ),
           );
-        } else if (!invalidated && _senderIsOffline(snapshot.error)) {
-          content = _OfflineMediaStatus(
-            onRetry: _retryPreview,
-            width: width,
-            height: height,
-          );
+        } else if (unavailable) {
+          picture = _photoPlaceholder(width, height, Icons.cloud_off_outlined);
         } else if (invalidated || snapshot.hasError) {
-          content = _photoPlaceholder(
+          picture = _photoPlaceholder(
             width,
             height,
             Icons.image_not_supported_outlined,
           );
         } else {
-          content = Container(
+          picture = Container(
             width: width,
             height: height,
             decoration: BoxDecoration(
@@ -2650,6 +2664,39 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
             ),
           );
         }
+        final tile = SizedBox(
+          width: width,
+          child: AspectRatio(aspectRatio: ratio, child: picture),
+        );
+        final filename = widget.part.filename;
+        final byteSize = widget.part.byteSize;
+        final content = unavailable
+            ? SizedBox(
+                width: widget.maxWidth,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    tile,
+                    if (filename != null || byteSize != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xs),
+                        child: Text(
+                          [
+                            ?filename,
+                            if (byteSize != null) formatBytes(byteSize),
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    _OfflineMediaStatus(
+                      onRetry: _retryPreview,
+                      senderOffline: senderOffline,
+                    ),
+                  ],
+                ),
+              )
+            : tile;
         if (!widget.animateResize || reducedMotion) {
           return content;
         }
