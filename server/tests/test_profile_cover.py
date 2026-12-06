@@ -15,6 +15,7 @@ from test_profile import login
 
 from bb_server.app import create_app
 from bb_server.cover_images import DISPLAY_EDGE
+from bb_server.storage import SCHEMA_VERSION
 
 
 def numbered_cover(number, *, low_contrast=False):
@@ -291,8 +292,11 @@ def test_legacy_wrong_hash_alias_is_rechecked_after_restart(
         )
         a, b = ({"Authorization": f"Bearer {token}"} for token in tokens)
     with monkeypatch.context() as patch:
-        # Populate using the profile routes before running the real upgrade.
+        # Populate the legacy database before starting the current app with all migrations.
         patch.setattr("bb_server.app.migrate", lambda _path: None)
+        patch.setattr(
+            "bb_server.voice_calls.VoiceCalls.maintain", lambda _self, **_kwargs: None
+        )
         with TestClient(create_app(path)) as api:
             saved = upload(api, a, first)
             assert saved.status_code == 200
@@ -307,6 +311,8 @@ def test_legacy_wrong_hash_alias_is_rechecked_after_restart(
         db.execute("INSERT INTO account_covers VALUES (?,?)", (bob, cover_id))
 
     with TestClient(create_app(path)) as reopened:
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert cover_rows(path)[1] == 1
         assert upload(reopened, a, first).json() == saved.json()
         assert reopened.get(f"/covers/{bob}", headers=a).content == first
