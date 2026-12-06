@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../../models/conversation_models.dart';
 import '../../models/federation_refs.dart';
 import '../../services/chat_service.dart';
 
@@ -15,6 +16,8 @@ class DirectoryName extends StatefulWidget {
     required this.style,
     this.chat,
     this.reference,
+    this.senderId,
+    this.intrinsic = false,
     this.maxLines = 1,
     this.maxPillWidth = 110,
     this.nameKey,
@@ -27,6 +30,8 @@ class DirectoryName extends StatefulWidget {
   final TextStyle? style;
   final ChatService? chat;
   final FederationRef? reference;
+  final String? senderId;
+  final bool intrinsic;
   final int? maxLines;
   final double maxPillWidth;
   final Key? nameKey;
@@ -42,9 +47,12 @@ class _DirectoryNameState extends State<DirectoryName> {
 
   void _load() {
     final reference = widget.reference;
-    _resolution = reference == null
+    _resolution = reference == null && widget.senderId == null
         ? null
-        : widget.chat?.directorySources(widget.number, reference.type);
+        : widget.chat?.directorySources(
+            widget.number,
+            reference?.type ?? ConversationType.direct,
+          );
   }
 
   @override
@@ -74,11 +82,54 @@ class _DirectoryNameState extends State<DirectoryName> {
         widget.layout?.call(title, hasCollision) ?? title;
     if (_resolution == null) return place(title, false);
     return FutureBuilder<DirectoryResolution>(
-      key: ValueKey((widget.chat, widget.reference, widget.number)),
+      key: ValueKey((
+        widget.chat,
+        widget.reference,
+        widget.senderId,
+        widget.number,
+      )),
       future: _resolution,
       builder: (context, snapshot) {
-        final source = snapshot.data?.labels[widget.reference];
+        final senderId = widget.senderId;
+        final source = senderId == null
+            ? snapshot.data?.labels[widget.reference]
+            : snapshot.data?.sourceForSender(senderId);
         if (source == null) return place(title, false);
+        Widget sourcePill(double maxWidth) => Tooltip(
+          message: source,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.micro,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.accentSoft,
+              borderRadius: BorderRadius.circular(AppRadius.micro),
+            ),
+            child: Text(
+              source,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: AppColors.inkMutedOnTint),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        );
+        // Quote rows are measured by the bubble's intrinsic layout.
+        if (widget.intrinsic) {
+          return place(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: title),
+                const SizedBox(width: AppSpacing.xs),
+                Flexible(child: sourcePill(widget.maxPillWidth)),
+              ],
+            ),
+            true,
+          );
+        }
         return place(
           LayoutBuilder(
             builder: (context, constraints) {
@@ -91,30 +142,10 @@ class _DirectoryNameState extends State<DirectoryName> {
               final stack =
                   widget.layout == null &&
                   available < scaler.scale(AppFontSize.badge) * 2;
-              final pill = Tooltip(
-                message: source,
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(
-                      widget.maxPillWidth,
-                      stack ? constraints.maxWidth : math.max(0, available),
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: AppSpacing.micro,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.accentSoft,
-                    borderRadius: BorderRadius.circular(AppRadius.micro),
-                  ),
-                  child: Text(
-                    source,
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: AppColors.inkMutedOnTint),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+              final pill = sourcePill(
+                math.min(
+                  widget.maxPillWidth,
+                  stack ? constraints.maxWidth : math.max(0, available),
                 ),
               );
               if (stack) {

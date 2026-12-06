@@ -24,6 +24,7 @@ import 'chat_format.dart';
 import 'chat_markdown.dart';
 import 'chat_reply_helpers.dart';
 import 'pending_send.dart';
+import 'directory_name.dart';
 
 /// Plays the entrance for a genuinely new message.
 ///
@@ -144,6 +145,7 @@ class MessageBubble extends StatelessWidget {
     this.showAvatar = true,
     this.isRunEnd = true,
     this.showSenderName = false,
+    this.loadedQuoteSenderId,
     this.originKeyFor,
     this.mediaMaxWidth,
     this.bubbleMaxWidth,
@@ -216,6 +218,7 @@ class MessageBubble extends StatelessWidget {
 
   /// Group chats display the sender's username above incoming runs.
   final bool showSenderName;
+  final String? loadedQuoteSenderId;
 
   /// Page-owned key for one painted thumbnail occurrence of this message.
   ///
@@ -337,6 +340,8 @@ class MessageBubble extends StatelessWidget {
               _BubbleReplyQuote(
                 quoteKey: MessageBubble.quoteKeyFor(message.identity),
                 quote: message.replyTo!,
+                chat: chat,
+                senderId: message.replyTo!.senderId ?? loadedQuoteSenderId,
                 mine: mine,
                 selfAccount: selfAccount,
                 selfUserId: selfUserId,
@@ -476,15 +481,7 @@ class MessageBubble extends StatelessWidget {
                   runSpacing: 2,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    if (!mine && showAvatar && showSenderName)
-                      Text(
-                        _resolvedSenderLabel(),
-                        style: const TextStyle(
-                          fontSize: AppFontSize.meta,
-                          color: AppColors.inkMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                    if (!mine && showAvatar && showSenderName) _senderName(),
                     ...headerTags,
                   ],
                 ),
@@ -508,6 +505,18 @@ class MessageBubble extends StatelessWidget {
       ],
     );
   }
+
+  Widget _senderName() => DirectoryName(
+    name: _resolvedSenderLabel(),
+    number: message.senderAccount,
+    senderId: isValidAccount(message.senderAccount) ? message.senderId : null,
+    chat: chat,
+    style: const TextStyle(
+      fontSize: AppFontSize.meta,
+      color: AppColors.inkMuted,
+      fontWeight: FontWeight.w600,
+    ),
+  );
 
   String _resolvedSenderLabel() {
     if (message.senderUsername != null && message.senderUsername!.isNotEmpty) {
@@ -536,6 +545,8 @@ class MessageBubble extends StatelessWidget {
           child: _BubbleReplyQuote(
             quoteKey: MessageBubble.quoteKeyFor(message.identity),
             quote: message.replyTo!,
+            chat: chat,
+            senderId: message.replyTo!.senderId ?? loadedQuoteSenderId,
             mine: mine,
             selfAccount: selfAccount,
             selfUserId: selfUserId,
@@ -589,14 +600,7 @@ class MessageBubble extends StatelessWidget {
         if (!mine && showAvatar && showSenderName)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              _resolvedSenderLabel(),
-              style: const TextStyle(
-                fontSize: AppFontSize.meta,
-                color: AppColors.inkMuted,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            child: _senderName(),
           ),
         _BubbleActionSurface(
           message: message,
@@ -969,6 +973,8 @@ class _BubbleReplyQuote extends StatelessWidget {
   const _BubbleReplyQuote({
     required this.quoteKey,
     required this.quote,
+    required this.chat,
+    required this.senderId,
     required this.mine,
     required this.selfAccount,
     this.selfUserId,
@@ -977,6 +983,8 @@ class _BubbleReplyQuote extends StatelessWidget {
 
   final Key quoteKey;
   final ReplyQuote quote;
+  final ChatService chat;
+  final String? senderId;
   final bool mine;
   final String selfAccount;
   final String? selfUserId;
@@ -1009,6 +1017,7 @@ class _BubbleReplyQuote extends StatelessWidget {
       quote,
       selfAccount,
       selfUserId: selfUserId,
+      senderId: senderId,
     );
     final String preview = quote.preview.isEmpty ? '[消息]' : quote.preview;
     return Padding(
@@ -1043,10 +1052,15 @@ class _BubbleReplyQuote extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           Flexible(
-                            child: Text(
-                              author,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: DirectoryName(
+                              name: author,
+                              number: quote.senderAccount ?? '',
+                              senderId:
+                                  isValidAccount(quote.senderAccount ?? '')
+                                  ? senderId
+                                  : null,
+                              chat: chat,
+                              intrinsic: true,
                               style: Theme.of(context).textTheme.labelMedium
                                   ?.copyWith(
                                     fontWeight: FontWeight.w600,

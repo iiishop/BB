@@ -1227,7 +1227,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return shouldShowGapLabel(
       previousTime,
       message.createdAt,
-      sameSender: previousSender == message.senderAccount,
+      sameSender: previousSender == message.senderKey,
     );
   }
 
@@ -1320,7 +1320,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       for (final MapEntry(key: start, value: entry) in starts.entries) {
         _timeLabelSeeds[start] = (
           previousTime: entry.previous.createdAt,
-          previousSender: entry.previous.senderAccount,
+          previousSender: entry.previous.senderKey,
           // Count only the bubbles after the anchor and before this page.
           count: math.max(0, scanned - entry.scanned - 1) % _timeLabelInterval,
         );
@@ -3794,14 +3794,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             pending: pending,
           ),
     ];
+    final quoteSenderIds = {
+      for (final message in _messages)
+        if (!message.isSystem && !message.isRecalled)
+          message.id: message.senderId,
+    };
     bool sameRun(int left, int right) {
       if (entries[left].message.isSystem || entries[right].message.isSystem) {
         return false;
       }
       return continuesMessageRun(
-        entries[left].message.senderAccount,
+        entries[left].message.senderKey,
         entries[left].message.createdAt,
-        entries[right].message.senderAccount,
+        entries[right].message.senderKey,
         entries[right].message.createdAt,
       );
     }
@@ -3961,7 +3966,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               );
             }
             previousTime = message.createdAt;
-            previousSender = message.senderAccount;
+            previousSender = message.senderKey;
           }
           final Attachment? attachment = message.attachment;
           final bool pendingFirstFrame =
@@ -4006,6 +4011,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ? widget._peer?.identityKey
                       : null,
                   showSenderName: _isGroup,
+                  loadedQuoteSenderId:
+                      quoteSenderIds[message.replyTo?.messageId],
                   busy:
                       committed &&
                       attachment != null &&

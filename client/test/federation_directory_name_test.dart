@@ -3,11 +3,14 @@ import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/models/group_models.dart';
 import 'package:bb_client/ui/chat/chat_header.dart';
+import 'package:bb_client/ui/chat/chat_avatars.dart';
+import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:bb_client/ui/chat/directory_name.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_chat_service.dart';
+import 'support/fake_profile_gateway.dart';
 
 class _Directory extends FakeChatService {
   _Directory(this.resolution)
@@ -154,4 +157,101 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final parts in <List<MessagePart>>[
+    [const TextPart('你好')],
+    [const TextPart('你好'), const ImagePart('mixed-photo')],
+    [const ImagePart('photo-only')],
+  ]) {
+    for (final collision in [true, false]) {
+      testWidgets(
+        'group sender and quote, ${parts.map((p) => p.runtimeType)}, collision=$collision',
+        (tester) async {
+          final chat = _Directory(
+            DirectoryResolution(
+              collision ? {first: '青柠服', second: '未命名 9c41'} : {},
+              incomplete: collision,
+            ),
+          );
+          final avatars = ChatAvatarController(
+            profile: FakeProfileGateway(),
+            accounts: [],
+          );
+          addTearDown(chat.dispose);
+          addTearDown(avatars.dispose);
+          // IDs emitted by the application projection for the two refs above.
+          const senderId =
+              '5a2a16cc80e313f00189c05084548dc7bad758c870e5c5a0632ac8f633fb791c';
+          const authorId =
+              '3a226318577c1294000d86d8c1a09b11e92fde1417bc4c805415bf5d56a8a7fd';
+          final message = ChatMessage(
+            id: 'm1',
+            position: 1,
+            senderAccount: '12345678',
+            senderUsername: name,
+            senderId: senderId,
+            conversation: ConversationRef.group('group:${'d' * 32}'),
+            createdAt: DateTime.utc(2026),
+            kind: ChatMessageKind.body,
+            parts: parts,
+            replyTo: const ReplyQuote(
+              messageId: 'm0',
+              senderAccount: '12345678',
+              senderUsername: '原作者',
+              preview: '原消息',
+            ),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: 320,
+                    child: MessageBubble(
+                      message: message,
+                      selfAccount: '10000001',
+                      peerUsername: name,
+                      chat: chat,
+                      avatars: avatars,
+                      showSenderName: true,
+                      loadedQuoteSenderId: authorId,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final sender = find.text(name);
+          final author = find.text('原作者');
+          expect(sender, findsOneWidget);
+          expect(author, findsOneWidget);
+          final senderSource = find.text('青柠服');
+          final authorSource = find.text('未命名 9c41');
+          if (collision) {
+            expect(senderSource, findsOneWidget);
+            expect(authorSource, findsOneWidget);
+            for (final (label, source) in [
+              (sender, senderSource),
+              (author, authorSource),
+            ]) {
+              expect(
+                tester.getCenter(source).dy,
+                closeTo(tester.getCenter(label).dy, 1),
+              );
+              expect(
+                tester.getTopLeft(source).dx,
+                greaterThan(tester.getTopLeft(label).dx),
+              );
+            }
+          } else {
+            expect(senderSource, findsNothing);
+            expect(authorSource, findsNothing);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

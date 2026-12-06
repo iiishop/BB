@@ -1,3 +1,5 @@
+import 'package:crypto/crypto.dart';
+
 import 'conversation_models.dart';
 
 final _hex32 = RegExp(r'^[0-9a-f]{32}$');
@@ -57,6 +59,19 @@ class DirectoryResolution {
   final Map<FederationRef, String> labels;
   final bool incomplete;
   final Map<ConversationRef, FederationRef> conversationRefs;
+
+  String? sourceForSender(String senderId) {
+    for (final MapEntry(:key, :value) in labels.entries) {
+      // Match the sender ID from the application projection, including stale
+      // directory candidates that no longer expose a conversation address.
+      if (key.type == ConversationType.direct &&
+          sha256.convert('${key.instanceId}/${key.id}'.codeUnits).toString() ==
+              senderId) {
+        return value;
+      }
+    }
+    return null;
+  }
 
   factory DirectoryResolution.fromJson(Map<String, dynamic> json) {
     final labels = <FederationRef, String>{};

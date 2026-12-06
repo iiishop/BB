@@ -8,10 +8,11 @@ String replyQuoteAuthorLabel(
   ReplyQuote quote,
   String selfAccount, {
   String? selfUserId,
+  String? senderId,
 }) {
   final String? account = quote.senderAccount;
   if (selfUserId != null
-      ? quote.senderId == selfUserId
+      ? (senderId ?? quote.senderId) == selfUserId
       : account != null && account.isNotEmpty && account == selfAccount) {
     return '我';
   }
