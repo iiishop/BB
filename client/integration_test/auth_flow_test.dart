@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 import 'dart:ui'
     show
@@ -24,6 +25,7 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/profile_api_client.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/session_store.dart';
+import 'package:bb_client/services/webrtc_peer.dart';
 import 'package:bb_client/ui/auth_shell.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/clipboard_paste.dart';
@@ -49,6 +51,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as webrtc;
 import 'package:video_player/video_player.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -69,6 +72,50 @@ import 'application_chat_probe.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('WebRTC desktop plugin creates a peer without media capture', (
+    WidgetTester tester,
+  ) async {
+    if (Platform.isLinux) {
+      expect(
+        DynamicLibrary.process().providesSymbol(
+          'flutter_web_r_t_c_plugin_register_with_registrar',
+        ),
+        isTrue,
+      );
+      if (!await isWebRtcAudioBackendAvailable()) {
+        await expectLater(
+          createWebRtcPeer({'iceServers': <Object>[]}),
+          throwsA(isA<WebRtcAudioUnavailable>()),
+        );
+        debugPrint(
+          'WebRTC plugin loaded; peer creation guarded (no usable Pulse server)',
+        );
+        return;
+      }
+    }
+    final peer = await createWebRtcPeer({'iceServers': <Object>[]})
+        .timeout(const Duration(seconds: 15));
+    try {
+      expect(
+        await peer.getSignalingState().timeout(const Duration(seconds: 15)),
+        webrtc.RTCSignalingState.RTCSignalingStateStable,
+      );
+      final devices = await webrtc.navigator.mediaDevices
+          .enumerateDevices()
+          .timeout(const Duration(seconds: 15));
+      final inputs = devices
+          .where((device) => device.kind == 'audioinput')
+          .length;
+      final outputs = devices
+          .where((device) => device.kind == 'audiooutput')
+          .length;
+      debugPrint(
+        'WebRTC device count: audioinput=$inputs audiooutput=$outputs',
+      );
+    } finally {
+      await peer.dispose().timeout(const Duration(seconds: 15));
+    }
+  });
   const MethodChannel badge = MethodChannel('bb/desktop_badge');
   testWidgets('DEA-548 Linux has no application icon badge channel', (
     WidgetTester tester,
