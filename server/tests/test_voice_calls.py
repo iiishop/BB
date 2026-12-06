@@ -7,7 +7,8 @@ from contextlib import ExitStack
 import pytest
 from argon2 import PasswordHasher
 from bb_auth_contract import chat_v2 as v2
-from bb_auth_contract.calls import PREFIX
+from bb_auth_contract.call_federation import PeerCallSignals
+from bb_auth_contract.calls import PREFIX, CallSignalQuery
 from bb_auth_contract.conversation import direct_id
 from bb_auth_contract.federation import UserRef
 from fastapi.testclient import TestClient
@@ -18,6 +19,7 @@ from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import _pair
 from test_federation_recovery import _until
 
+from bb_server import call_store
 from bb_server.app import create_app
 from bb_server.chat_app_ids import user_id
 from bb_server.federation_direct_chat import conversation_id
@@ -98,6 +100,265 @@ def events(api, who, *, calls=True):
     )
     assert reply.status_code == 200, reply.text
     return reply.json()["items"]
+
+
+def signal_page(api, who, peer, call, *, status=200, **options):
+    return request(
+        api,
+        who,
+        "signals",
+        {
+            "peer": peer,
+            "call_id": call["call_id"],
+            "state_version": call["state_version"],
+            "ice_generation": call["ice_generation"],
+            "expires_at": call["expires_at"],
+            **options,
+        },
+        status=status,
+    )
+
+
+def assert_ice_restart_request(caller, callee, call):
+    caller_api, caller_auth, caller_ref = caller
+    callee_api, callee_auth, callee_ref = callee
+    generation = call["ice_generation"]
+    action = "ice_restart_request"
+    opt_in = {"include_ice_restart_requests": True}
+
+    sent = command(callee_api, callee_auth, caller_ref, call, action)
+    assert sent["call"]["state_version"] == call["state_version"]
+    assert sent["call"]["ice_generation"] == generation
+    assert sent["call"]["state"] == call["state"]
+    assert sent["call"]["expires_at"] == call["expires_at"]
+    assert command(callee_api, callee_auth, caller_ref, call, action) == sent
+    assert (
+        command(
+            callee_api,
+            callee_auth,
+            caller_ref,
+            call,
+            action,
+            operation_id="retry-other-id",
+        )["call"]
+        == sent["call"]
+    )
+
+    page = signal_page(caller_api, caller_auth, callee_ref, call, **opt_in)
+    (notice,) = [item for item in page["items"] if item["kind"] == action]
+    assert notice["ice_generation"] == generation
+    assert all(
+        notice[field] is None
+        for field in ("sdp", "candidate", "sdp_mid", "sdp_mline_index")
+    )
+    assert page["next_cursor"] == notice["cursor"]
+    assert signal_page(caller_api, caller_auth, callee_ref, call, **opt_in) == page
+    continued = signal_page(
+        caller_api,
+        caller_auth,
+        callee_ref,
+        call,
+        after_cursor=notice["cursor"],
+        **opt_in,
+    )
+    assert continued["items"] == []
+    assert continued["next_cursor"] == notice["cursor"]
+    assert signal_page(caller_api, caller_auth, callee_ref, call)["items"] == [
+        item for item in page["items"] if item["kind"] != action
+    ]
+    assert action not in {
+        item["kind"]
+        for item in signal_page(callee_api, callee_auth, caller_ref, call, **opt_in)[
+            "items"
+        ]
+    }
+
+    restarted = command(caller_api, caller_auth, callee_ref, call, "ice_restart")[
+        "call"
+    ]
+    assert restarted["ice_generation"] == generation + 1
+    assert restarted["state_version"] == call["state_version"] + 1
+    assert restarted["state"] == "connecting"
+    replay = command(callee_api, callee_auth, caller_ref, call, action)
+    assert replay["call"]["ice_generation"] == generation + 1
+    for override in (
+        {},
+        {"state_version": restarted["state_version"]},
+        {"ice_generation": restarted["ice_generation"]},
+    ):
+        assert (
+            command(
+                callee_api,
+                callee_auth,
+                caller_ref,
+                {**call, **override},
+                action,
+                operation_id="delayed-notice",
+                status=409,
+            )["error"]["code"]
+            == "call_stale"
+        )
+    assert (
+        signal_page(caller_api, caller_auth, callee_ref, restarted, **opt_in)["items"]
+        == []
+    )
+    assert (
+        signal_page(callee_api, callee_auth, caller_ref, restarted, **opt_in)["items"]
+        == []
+    )
+    return restarted
+
+
+def test_ice_restart_request_opt_in_preserves_legacy_peer_query():
+    actor = UserRef(instance_id="a" * 64, user_id="b" * 32)
+    baseline = {
+        "peer": {"instance_id": "c" * 64, "user_id": "d" * 32},
+        "call_id": "e" * 32,
+        "state_version": 2,
+        "ice_generation": 0,
+        "expires_at": 1_045.0,
+        "after_cursor": 0,
+    }
+    for enabled in (False, True):
+        query = CallSignalQuery(**baseline, include_ice_restart_requests=enabled)
+        signed_body = PeerCallSignals(actor=actor, session="f" * 64, request=query)
+        expected = (
+            {**baseline, "include_ice_restart_requests": True} if enabled else baseline
+        )
+        assert signed_body.model_dump()["request"] == expected
+
+
+def test_local_ice_restart_request_is_fenced_and_selected_caller_only(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "bb.sqlite"
+    now = [1_000.0]
+    monkeypatch.setattr(call_store, "_MAX_SIGNALS", 2)
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        _, eve, _ = user(api, path, "Evelyn")
+        other_callee = auth(api, bob)
+        other_caller = auth(api, alice)
+        action = "ice_restart_request"
+        ringing = invite(api, ah, br)["call"]
+        accepted = command(api, bh, ar, ringing, "accept")["call"]
+        offered = command(api, ah, br, accepted, "offer", sdp=audio_sdp("offer"))[
+            "call"
+        ]
+        answered = command(api, bh, ar, offered, "answer", sdp=audio_sdp("answer"))[
+            "call"
+        ]
+        command(api, ah, br, answered, "renew", media_connected=True)
+        active = command(api, bh, ar, answered, "renew", media_connected=True)["call"]
+        assert active["state"] == "active"
+        assert (
+            command(api, bh, ar, active, "candidate", candidate="overflow", status=409)[
+                "error"
+            ]["code"]
+            == "call_signal_limit"
+        )
+        restarted = assert_ice_restart_request((api, ah, ar), (api, bh, br), active)
+
+        for who, peer, fence, code, error in (
+            (ah, br, restarted, 409, "call_action_conflict"),
+            (other_callee, ar, restarted, 403, "call_device_not_selected"),
+            (eve, ar, restarted, 404, "call_not_found"),
+            ({}, ar, restarted, 401, "unauthenticated"),
+            (bh, ar, {**restarted, "expires_at": now[0]}, 409, "call_expired"),
+            (
+                bh,
+                ar,
+                {**restarted, "expires_at": restarted["expires_at"] + 1},
+                409,
+                "call_stale",
+            ),
+        ):
+            rejected = command(
+                api, who, peer, fence, action, operation_id="invalid", status=code
+            )
+            assert rejected["error"]["code"] == error
+        assert (
+            command(
+                api,
+                bh,
+                ar,
+                restarted,
+                action,
+                operation_id="ice-new-with-payload",
+                candidate="unexpected",
+                status=422,
+            )["error"]["code"]
+            == "validation_error"
+        )
+        assert (
+            command(api, bh, ar, restarted, action, status=409)["error"]["code"]
+            == "call_idempotency_conflict"
+        )
+        assert (
+            signal_page(
+                api,
+                other_caller,
+                br,
+                restarted,
+                include_ice_restart_requests=True,
+                status=403,
+            )["error"]["code"]
+            == "call_device_not_selected"
+        )
+        assert (
+            signal_page(api, ah, br, restarted, include_ice_restart_requests=True)[
+                "items"
+            ]
+            == []
+        )
+        command(api, bh, ar, restarted, action, operation_id="ice-new-generation")
+        (notice,) = signal_page(
+            api, ah, br, restarted, include_ice_restart_requests=True
+        )["items"]
+        assert (notice["kind"], notice["ice_generation"]) == (action, 1)
+        ended = command(api, ah, br, restarted, "hangup")["call"]
+        assert (
+            command(api, bh, ar, ended, action, operation_id="ice-ended", status=409)[
+                "error"
+            ]["code"]
+            == "call_ended"
+        )
+        assert (
+            signal_page(api, ah, br, ended, include_ice_restart_requests=True)["items"]
+            == []
+        )
+        next_ring = invite(api, ah, br, "invite-two")["call"]
+        assert (
+            command(
+                api, bh, ar, next_ring, action, operation_id="ice-ringing", status=409
+            )["error"]["code"]
+            == "call_action_conflict"
+        )
+
+
+@pytest.mark.parametrize("caller_is_authority", [True, False])
+def test_cross_server_ice_restart_request_in_both_authority_directions(
+    tmp_path, caller_is_authority
+):
+    with ingress(tmp_path) as (port, ca, routes, _), ExitStack() as stack:
+        a, b = Node.cluster(tmp_path, ("a", "b"), port, ca)
+        routes.update({DOMAINS[0]: a.port, DOMAINS[1]: b.port})
+        ap, bp = [stack.enter_context(node.business()) for node in (a, b)]
+        aa, ba = [stack.enter_context(node.admin()) for node in (a, b)]
+        a.login(aa, first=True)
+        b.login(ba, first=True)
+        a.bind(aa, DOMAINS[0], 0)
+        _pair(a, aa, b, ba, b.bind(ba, DOMAINS[1], 0))
+        _, ah, ar = user(ap, a.database, "Alice")
+        _, bh, br = user(bp, b.database, "Bobby")
+        directions = sorted(
+            ((ap, ah, ar), (bp, bh, br)), key=lambda side: side[2]["instance_id"]
+        )
+        caller, callee = directions if caller_is_authority else reversed(directions)
+        ring = invite(caller[0], caller[1], callee[2])["call"]
+        accepted = command(callee[0], callee[1], caller[2], ring, "accept")["call"]
+        assert_ice_restart_request(caller, callee, accepted)
 
 
 def test_first_incoming_calls_identify_each_peer_without_message_history(tmp_path):

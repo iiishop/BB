@@ -30,9 +30,10 @@ Action = Literal[
     "candidate",
     "hangup",
     "ice_restart",
+    "ice_restart_request",
     "renew",
 ]
-SignalType = Literal["offer", "answer", "candidate"]
+SignalType = Literal["offer", "answer", "candidate", "ice_restart_request"]
 
 
 class CallPeer(Wire):
@@ -67,7 +68,12 @@ class CallControl(CallVersion):
 
 class CallCommand(CallVersion):
     operation_id: OperationId
-    action: Action
+    action: Action = Field(
+        description=(
+            "ice_restart_request lets the selected callee notify the selected caller once "
+            "per ICE generation after acceptance. Only the caller's ice_restart advances it."
+        ),
+    )
     sdp: Annotated[str, Field(min_length=1, max_length=65536)] | None = Field(
         default=None, repr=False
     )
@@ -148,6 +154,15 @@ class CallSignalQuery(CallVersion):
     after_cursor: Generation = Field(
         default=0,
         description="Last processed signal cursor. Reset to zero for each new ICE generation.",
+    )
+    include_ice_restart_requests: bool = Field(
+        default=False,
+        # Keep signed queries with the default value compatible with older peers.
+        exclude_if=lambda value: not value,
+        description=(
+            "Opt in to receiving ice_restart_request signals on the selected caller device. "
+            "These signals carry no SDP or candidate."
+        ),
     )
 
 

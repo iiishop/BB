@@ -28394,9 +28394,11 @@
               "candidate",
               "hangup",
               "ice_restart",
+              "ice_restart_request",
               "renew"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "ice_restart_request lets the selected callee notify the selected caller once per ICE generation after acceptance. Only the caller's ice_restart advances it."
           },
           "sdp": {
             "anyOf": [
@@ -29033,7 +29035,8 @@
             "enum": [
               "offer",
               "answer",
-              "candidate"
+              "candidate",
+              "ice_restart_request"
             ],
             "title": "Kind"
           },
@@ -29159,6 +29162,12 @@
             "title": "After Cursor",
             "description": "Last processed signal cursor. Reset to zero for each new ICE generation.",
             "default": 0
+          },
+          "include_ice_restart_requests": {
+            "type": "boolean",
+            "title": "Include Ice Restart Requests",
+            "description": "Opt in to receiving ice_restart_request signals on the selected caller device. These signals carry no SDP or candidate.",
+            "default": false
           }
         },
         "additionalProperties": false,
