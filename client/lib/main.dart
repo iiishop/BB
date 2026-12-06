@@ -17,7 +17,6 @@ import 'services/chat_api_client.dart';
 import 'services/chat_service.dart';
 import 'services/group_service.dart';
 import 'services/heartbeat_controller.dart';
-import 'services/macos_webrtc_smoke.dart';
 import 'services/private_cache_cleanup.dart';
 import 'services/profile_api_client.dart';
 import 'services/profile_service.dart';
@@ -33,13 +32,6 @@ import 'ui/updates/update_scope.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  if (const bool.fromEnvironment('BB_MACOS_WEBRTC_SMOKE') &&
-      Platform.isMacOS &&
-      Platform.environment['BB_MACOS_WEBRTC_SMOKE'] == '1') {
-    await runMacosWebRtcSmoke();
-    return;
-  }
 
   final File sessionFile = await _resolveSessionFile();
   // The update stack lives above the authentication/server-address services so

@@ -12,9 +12,6 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
-    if ProcessInfo.processInfo.environment["BB_MACOS_WEBRTC_SMOKE"] == "1" {
-      MacosWebRtcSmoke().register(with: flutterViewController.engine.binaryMessenger)
-    }
     registerUpdater(with: flutterViewController.engine.binaryMessenger)
 
     let badgeChannel = FlutterMethodChannel(
