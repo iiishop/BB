@@ -181,7 +181,7 @@ onUnmounted(() => {
       </label>
       <label>
         <input v-model="enabled" type="checkbox" :disabled="busy !== null" />
-        启用主 TURN 组
+        启用 TURN 中继（主组）
       </label>
       <template v-if="enabled || saved.has_secret">
         <label class="field">
