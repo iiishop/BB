@@ -25,6 +25,7 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/profile_api_client.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/session_store.dart';
+import 'package:bb_client/services/voice_media.dart';
 import 'package:bb_client/services/webrtc_peer.dart';
 import 'package:bb_client/ui/auth_shell.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
@@ -114,6 +115,37 @@ void main() {
       );
     } finally {
       await peer.dispose().timeout(const Duration(seconds: 15));
+    }
+  });
+  testWidgets('Voice offers negotiate only DTLS-SRTP audio', (_) async {
+    final available = await isWebRtcAudioBackendAvailable();
+    final operation = WebRtcVoiceMedia.open(
+      {'sdpSemantics': 'unified-plan', 'iceServers': <Object>[]},
+      (_) {},
+      (_) {},
+    );
+    if (!available) {
+      await expectLater(operation, throwsA(isA<WebRtcAudioUnavailable>()));
+      debugPrint('Voice SDP smoke used the unavailable audio guard');
+      return;
+    }
+    final media = await operation.timeout(const Duration(seconds: 15));
+    try {
+      final sdp = await media
+          .describe(offer: true)
+          .timeout(const Duration(seconds: 15));
+      final mediaLines = const LineSplitter()
+          .convert(sdp)
+          .where((line) => line.startsWith('m='))
+          .toList();
+      expect(mediaLines, hasLength(1));
+      expect(
+        mediaLines.single,
+        matches(r'^m=audio \d+ (UDP|TCP)/TLS/RTP/SAVPF '),
+      );
+      expect(sdp, contains('a=fingerprint:'));
+    } finally {
+      await media.close().timeout(const Duration(seconds: 15));
     }
   });
   const MethodChannel badge = MethodChannel('bb/desktop_badge');

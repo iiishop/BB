@@ -4,6 +4,7 @@ import 'dart:math';
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/voice_call.dart';
 import 'auth_session.dart';
 import 'chat_api_client.dart';
 import 'chat_delivery_remote.dart';
@@ -399,6 +400,72 @@ class EventFeed {
     }
   }
 
+  Future<void> _pollVoice(AuthIdentity captured, ExpectedIdentity origin) async {
+    final epoch = _replayEpoch;
+    void requireCurrent() {
+      if (_disposed || epoch != _replayEpoch || !session.isCurrent(captured)) {
+        throw staleIdentity;
+      }
+    }
+    var cursor = await ledger.sharedEventCursor(
+      captured.account, origin.consumerId, voice: true,
+    );
+    while (true) {
+      requireCurrent();
+      final page = await deliveryRemote.request(captured.token, '/events', query: {
+        'include_calls': 'true',
+        'after_event_id': '$cursor',
+        'limit': '500',
+      });
+      requireCurrent();
+      final next = page['next_event_id'];
+      final hasMore = page['has_more'];
+      if (next is! int || hasMore is! bool ||
+          next < cursor || (hasMore && next == cursor)) {
+        throw upstreamMalformed;
+      }
+      final events = <LocalEvent>[];
+      var last = cursor;
+      for (final event in ChatDeliveryRemote.jsonItems(page)) {
+        final id = event['event_id'];
+        if (id is! int || id <= last || id > next) throw upstreamMalformed;
+        last = id;
+        final type = LocalEventType.tryParse(event['type']);
+        if (type == null || !type.isVoice) continue;
+        final VoiceCall call;
+        final VoiceEventAddress address;
+        try {
+          call = VoiceCall.fromJson(event['call'] as Map<String, dynamic>);
+          address = VoiceEventAddress.fromJson(event);
+        } catch (_) {
+          throw upstreamMalformed;
+        }
+        events.add(LocalEvent(
+          eventId: 'server:$id',
+          account: captured.account,
+          consumerSession: origin.consumerId,
+          type: type,
+          call: call,
+          voiceAddress: address,
+          originIdentity: origin.toJson(),
+        ));
+      }
+      if (next > cursor) {
+        final count = await _commitReplay(ledger.appendSharedEventPage(
+          account: captured.account,
+          origin: origin,
+          cursor: next,
+          voice: true,
+          events: events,
+          requireCurrent: requireCurrent,
+        ));
+        if (count > 0) _revision++;
+      }
+      if (!hasMore) return;
+      cursor = next;
+    }
+  }
+
   Future<void> _pollConsumer({
     required AuthIdentity captured,
     required String consumerSession,
@@ -534,6 +601,8 @@ class EventFeed {
     required String consumerSession,
     required int afterCursor,
     int limit = 50,
+    bool includeCalls = false,
+    VoiceEventSelector? callSelector,
     ExpectedIdentity? expectedIdentity,
   }) async {
     final AuthIdentity captured = _captureReadIdentity(expectedIdentity);
@@ -545,11 +614,14 @@ class EventFeed {
       );
     }
     _validateLimit(limit);
+    if (includeCalls) await _pollVoice(captured, expectedIdentity!);
     final LocalEventPage page = await _readAs(
       captured,
       consumerSession: consumerSession,
       afterCursor: afterCursor,
       limit: limit,
+      includeCalls: includeCalls,
+      callSelector: callSelector,
       expectedIdentity: expectedIdentity,
     );
     if (!session.isCurrent(captured)) {
@@ -575,6 +647,8 @@ class EventFeed {
     required String consumerSession,
     required int afterCursor,
     required int limit,
+    required bool includeCalls,
+    required VoiceEventSelector? callSelector,
     required ExpectedIdentity? expectedIdentity,
   }) async {
     await deliverPendingFor(captured.account);
@@ -583,6 +657,8 @@ class EventFeed {
       consumerSession: consumerSession,
       afterCursor: afterCursor,
       limit: limit,
+      includeCalls: includeCalls,
+      callSelector: callSelector,
       expectedIdentity: expectedIdentity,
       stillCurrent: expectedIdentity == null
           ? null
@@ -594,6 +670,8 @@ class EventFeed {
     required String consumerSession,
     required int afterCursor,
     int limit = 50,
+    bool includeCalls = false,
+    VoiceEventSelector? callSelector,
     Duration timeout = const Duration(seconds: 60),
     ExpectedIdentity? expectedIdentity,
   }) async {
@@ -607,6 +685,8 @@ class EventFeed {
     }
     _validateLimit(limit);
     final DateTime deadline = DateTime.now().add(timeout);
+    var nextVoicePoll = DateTime.now();
+    var cursor = afterCursor;
     while (!_disposed) {
       final AuthIdentity? current = session.identity;
       if (current == null) {
@@ -630,14 +710,20 @@ class EventFeed {
         );
       }
 
+      if (includeCalls && !DateTime.now().isBefore(nextVoicePoll)) {
+        await _pollVoice(captured, expectedIdentity!);
+        nextVoicePoll = DateTime.now().add(pollInterval);
+      }
       final int seenRevision = _revision;
       // 1) backlog first, 2) only then subscribe/wait. The revision check
       // closes the append-between-read-and-wait gap.
       final LocalEventPage page = await _readAs(
         captured,
         consumerSession: consumerSession,
-        afterCursor: afterCursor,
+        afterCursor: cursor,
         limit: limit,
+      includeCalls: includeCalls,
+      callSelector: callSelector,
         expectedIdentity: expectedIdentity,
       );
       if (!session.isCurrent(captured)) {
@@ -651,6 +737,7 @@ class EventFeed {
         );
       }
       if (_disposed) break;
+      cursor = page.nextCursor;
       if (page.items.isNotEmpty) {
         return LocalEventPage(
           items: page.items,
@@ -663,7 +750,7 @@ class EventFeed {
       if (remaining <= Duration.zero) {
         return LocalEventPage(
           items: const <LocalEventEntry>[],
-          nextCursor: afterCursor,
+          nextCursor: cursor,
           hasMore: false,
           reason: 'timeout',
         );

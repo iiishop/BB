@@ -8,6 +8,7 @@ library;
 
 import 'conversation_models.dart';
 import 'send_capability.dart';
+import 'voice_call.dart';
 
 export 'conversation_models.dart';
 
@@ -639,6 +640,7 @@ class ChatMessage {
     this.recall,
     this.recallState,
     this.recallError,
+    this.callRecord,
   });
 
   final String id;
@@ -669,6 +671,7 @@ class ChatMessage {
   final ChatRecallInfo? recall;
   final String? recallState;
   final String? recallError;
+  final VoiceCallRecord? callRecord;
 
   bool get isRecalled => recall != null;
 
@@ -779,6 +782,7 @@ class ChatMessage {
       recall: recall,
       recallState: recallState,
       recallError: recallError,
+      callRecord: callRecord,
     );
   }
 
@@ -804,7 +808,10 @@ class ChatMessage {
             !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(operationId))) {
       throw const FormatException('invalid message association');
     }
-    final ChatMessageKind? kind = ChatMessageKind.tryParse(json['kind']);
+    final isCall = json['kind'] == 'call_record';
+    final ChatMessageKind? kind = isCall
+        ? ChatMessageKind.body
+        : ChatMessageKind.tryParse(json['kind']);
     if (id is! String ||
         position is! int ||
         createdAt is! String ||
@@ -900,6 +907,9 @@ class ChatMessage {
       recall: recalled ? ChatRecallInfo.fromJson(json['recall']) : null,
       recallState: json['recall_state'] as String?,
       recallError: json['recall_error'] as String?,
+      callRecord: isCall
+          ? VoiceCallRecord.fromJson(json['call_record'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -1455,7 +1465,11 @@ enum LocalEventType {
   conversationAccessChanged,
   notificationAvailable,
   downloadSucceeded,
-  downloadFailed;
+  downloadFailed,
+  callIncoming,
+  callChanged;
+
+  bool get isVoice => this == callIncoming || this == callChanged;
 
   static LocalEventType? tryParse(Object? value) {
     return switch (value) {
@@ -1468,6 +1482,8 @@ enum LocalEventType {
       'notification.available' => notificationAvailable,
       'download.succeeded' => downloadSucceeded,
       'download.failed' => downloadFailed,
+      'call.incoming' => callIncoming,
+      'call.changed' => callChanged,
       _ => null,
     };
   }
@@ -1482,6 +1498,8 @@ enum LocalEventType {
     notificationAvailable => 'notification.available',
     downloadSucceeded => 'download.succeeded',
     downloadFailed => 'download.failed',
+    callIncoming => 'call.incoming',
+    callChanged => 'call.changed',
   };
 }
 
@@ -1508,6 +1526,8 @@ class LocalEvent {
     this.conversation,
     this.announcementId,
     this.action,
+    this.call,
+    this.voiceAddress,
   });
 
   final String eventId;
@@ -1532,6 +1552,8 @@ class LocalEvent {
   final ConversationRef? conversation;
   final String? announcementId;
   final String? action;
+  final VoiceCall? call;
+  final VoiceEventAddress? voiceAddress;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'version': localEventVersion,
@@ -1546,6 +1568,8 @@ class LocalEvent {
     if (conversation != null) 'conversation': conversation!.toJson(),
     'announcement_id': ?announcementId,
     'action': ?action,
+    if (call != null) 'call': call!.toJson(),
+    if (voiceAddress != null) 'voice_address': voiceAddress!.toJson(),
     if (groupId != null) 'group_id': groupId,
     if (membershipRevision != null) 'membership_revision': membershipRevision,
     if (historyThrough != null) 'history_through': historyThrough,
@@ -1582,6 +1606,12 @@ class LocalEvent {
           : ConversationRef.fromJson(json['conversation']),
       announcementId: json['announcement_id'] as String?,
       action: json['action'] as String?,
+      voiceAddress: json['voice_address'] == null
+          ? null
+          : VoiceEventAddress.fromJson(json['voice_address'] as Map<String, dynamic>),
+      call: json['call'] == null
+          ? null
+          : VoiceCall.fromJson(json['call'] as Map<String, dynamic>),
       peerAccount: json['peer_account'] is String
           ? json['peer_account'] as String
           : null,
@@ -1891,8 +1921,13 @@ class VisibleMessage {
 Map<String, dynamic> messageToJson(
   ChatMessage message, {
   bool includeAssociation = false,
+  bool includeCallRecord = false,
 }) => <String, dynamic>{
   ..._messageToJson(message),
+  if ((includeCallRecord ? message.callRecord : null) case final record?) ...{
+    'kind': 'call_record',
+    'call_record': record.toJson(),
+  },
   if (includeAssociation && message.operationId != null)
     'operation_id': message.operationId,
 };

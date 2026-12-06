@@ -7,6 +7,7 @@ import 'dart:typed_data' show Uint8List;
 import '../config/media_policy.dart';
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/voice_call.dart';
 import '../models/mention_models.dart';
 import 'auth_session.dart';
 import 'avatar_cache.dart';
@@ -1044,6 +1045,8 @@ class ChatService {
     required ExpectedIdentity expectedIdentity,
     required int afterCursor,
     int limit = 50,
+    bool includeCalls = false,
+    VoiceEventSelector? callSelector,
   }) async {
     final captured = (await requireIdentity(expectedIdentity)).identity;
     final page = await eventFeed.read(
@@ -1051,6 +1054,8 @@ class ChatService {
       expectedIdentity: expectedIdentity,
       afterCursor: afterCursor,
       limit: limit,
+      includeCalls: includeCalls,
+      callSelector: callSelector,
     );
     return _scopeSharedEvents(expectedIdentity, captured, page);
   }
@@ -1059,6 +1064,8 @@ class ChatService {
     required ExpectedIdentity expectedIdentity,
     required int afterCursor,
     int limit = 50,
+    bool includeCalls = false,
+    VoiceEventSelector? callSelector,
     int timeoutSeconds = 60,
   }) async {
     if (!const <int>{30, 60, 120}.contains(timeoutSeconds)) {
@@ -1070,6 +1077,8 @@ class ChatService {
       expectedIdentity: expectedIdentity,
       afterCursor: afterCursor,
       limit: limit,
+      includeCalls: includeCalls,
+      callSelector: callSelector,
       timeout: Duration(seconds: timeoutSeconds),
     );
     return _scopeSharedEvents(expectedIdentity, captured, page);

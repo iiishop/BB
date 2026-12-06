@@ -1,0 +1,416 @@
+import 'package:bb_client/models/auth_models.dart';
+import 'package:bb_client/models/chat_models.dart' show MessagePage;
+import 'package:bb_client/models/conversation_models.dart';
+import 'package:bb_client/models/voice_call.dart';
+import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/chat_api_client.dart';
+import 'package:bb_client/services/voice_call_controller.dart';
+import 'package:bb_client/services/voice_media.dart';
+import 'package:bb_client/ui/chat/voice_call_view.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final _peer = (instanceId: '1' * 64, userId: 'a' * 32);
+final _self = (instanceId: '2' * 64, userId: 'b' * 32);
+final _address = ConversationRef.parseId('dm:${'c' * 64}');
+final _now = DateTime.utc(2026, 12, 6);
+
+void main() {
+  late AuthSession session;
+  late _Api api;
+  late _Audio audio;
+  late VoiceCallController calls;
+  late DateTime time;
+
+  setUp(() {
+    time = _now;
+    session = AuthSession()
+      ..establish(
+        token: 'test',
+        user: const AuthUser(account: '10000001', username: '自己'),
+      );
+    api = _Api();
+    audio = _Audio();
+    calls = VoiceCallController(
+      session: session,
+      api: api,
+      clock: () => time,
+      peerName: (_, id) async {
+        expect(id, '3' * 64);
+        return '远程昵称远程昵称远程昵称远程昵称';
+      },
+      openMedia: (configuration, candidate, _) async {
+        expect(configuration['iceTransportPolicy'], 'all');
+        candidate({'candidate': 'local-ice', 'sdp_mline_index': 0});
+        return audio;
+      },
+    );
+  });
+
+  tearDown(() => calls.dispose());
+
+  test('cold ring negotiates, buffers ICE, and stops on logout', () async {
+    await calls.tick();
+    expect(calls.incoming, true);
+    expect(calls.name, startsWith('远程昵称'));
+    expect(calls.call?.peerDomain, 'long.example.test');
+    expect(calls.conversation, _address);
+    expect(calls.encrypted, false);
+
+    await calls.accept();
+    await calls.tick();
+    expect(api.actions, ['accept', 'answer', 'candidate', 'renew']);
+    expect(audio.remote, ['offer', 'remote-ice']);
+    expect(calls.micUnavailable, true);
+    expect(calls.encrypted, true);
+    expect(calls.relay, true);
+    audio.permission = true;
+    await calls.retryMicrophone();
+    expect(calls.micUnavailable, false);
+    calls.toggleMute();
+    expect(audio.muted, true);
+
+    session.clear();
+    expect(calls.call, isNull);
+    expect(audio.closed, true);
+  });
+
+  test('glare uses the authoritative incoming call and other-device accept stops ringing', () async {
+    await calls.inviteUser('3' * 64, _address, '远程对方');
+    expect(api.actions, ['invite-user']);
+    expect(calls.call, isNull);
+    await calls.tick();
+    expect(calls.incoming, true);
+    api
+      ..phase = 'connecting'
+      ..selected = false;
+    await calls.tick();
+    expect(calls.call, isNull);
+    expect(audio.remote, isEmpty);
+  });
+
+  test(
+    'caller rotates expiring TURN credentials through a new ICE generation',
+    () async {
+      api
+        ..outbound = true
+        ..turn = true;
+      await calls.inviteUser('3' * 64, _address, '对方');
+      expect(calls.call?.state, VoiceCallState.ringing);
+      api.phase = 'connecting';
+      await calls.tick();
+      await calls.tick();
+      expect(
+        api.actions,
+        containsAllInOrder(['invite-user', 'offer', 'candidate', 'renew']),
+      );
+      expect(calls.call?.state, VoiceCallState.active);
+
+      time = _now.add(const Duration(seconds: 20));
+      await calls.tick();
+      expect(api.actions.last, 'ice_restart');
+      expect(calls.call?.generation, 1);
+    },
+  );
+
+  test('signaling loss closes media before the lease expires', () async {
+    await calls.tick();
+    await calls.accept();
+    await calls.tick();
+    expect(calls.encrypted, true);
+    api.offline = true;
+    await calls.tick();
+    expect(calls.call, isNull);
+    expect(audio.closed, true);
+    expect(calls.error, isNotNull);
+  });
+
+  for (final size in [const Size(1280, 801), const Size(390, 845)]) {
+    testWidgets('ring, collapse and expand at ${size.width} with 2x text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: VoiceCallLayer(
+              calls: calls,
+              child: Scaffold(
+                body: Column(
+                  children: [
+                    TextField(focusNode: focus, autofocus: true),
+                    ListenableBuilder(
+                      listenable: calls,
+                      builder: (_, _) => calls.collapsed
+                          ? VoiceCallStrip(calls: calls)
+                          : const SizedBox(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await calls.tick();
+      await tester.pumpAndSettle();
+      expect(find.text('接听'), findsOneWidget);
+      if (size.width > 700) expect(focus.hasFocus, true);
+      await tester.tap(find.text('接听'));
+      await tester.pumpAndSettle();
+      expect(api.actions, contains('accept'));
+      expect(calls.call?.state, VoiceCallState.connecting);
+      await calls.tick();
+      await tester.pumpAndSettle();
+      expect(
+        calls.micUnavailable,
+        true,
+        reason: '${api.actions} ${calls.error}',
+      );
+      expect(find.textContaining('未获授权'), findsOneWidget);
+      if (size.width > 700) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        await tester.tap(find.text('收起'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceCallStrip), findsOneWidget);
+      await tester.tap(find.byTooltip('展开通话'));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceCallStrip), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('records align to direction and redial on one tap', (
+    tester,
+  ) async {
+    var redials = 0;
+    VoiceCallRecord record(String direction) => VoiceCallRecord.fromJson({
+      'call_id': '4' * 32,
+      'caller': voicePeerJson(_peer),
+      'callee': voicePeerJson(_self),
+      'direction': direction,
+      'reason': 'completed',
+      'duration_seconds': 204,
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              VoiceRecordBubble(
+                record: record('outgoing'),
+                time: '14:04',
+                onCall: () => redials++,
+              ),
+              VoiceRecordBubble(
+                record: record('incoming'),
+                time: '14:05',
+                onCall: () => redials++,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final outbound = find.text('呼出 · 已接通');
+    final inbound = find.text('呼入 · 已接通');
+    expect(
+      tester.getCenter(outbound).dx,
+      greaterThan(tester.getCenter(inbound).dx),
+    );
+    await tester.tap(inbound);
+    expect(redials, 1);
+    expect(find.text('03:24'), findsNWidgets(2));
+  });
+}
+
+class _Api extends ChatApiClient {
+  _Api() : super(baseUri: Uri.parse('http://127.0.0.1'));
+
+  String phase = 'ringing';
+  bool selected = true;
+  bool offline = false;
+  bool outbound = false;
+  bool turn = false;
+  int generation = 0;
+  final actions = <String>[];
+
+  Map<String, dynamic> _state() => {
+    'call_id': '4' * 32,
+    'caller': voicePeerJson(outbound ? _self : _peer),
+    'callee': voicePeerJson(outbound ? _peer : _self),
+    'peer_user_id': '3' * 64,
+    'peer_origin': {
+      'instance_id': _peer.instanceId,
+      'domain': 'long.example.test',
+    },
+    'state': phase,
+    'state_version':
+        (switch (phase) {
+          'ringing' => 1,
+          'connecting' => 2,
+          _ => 3,
+        }) +
+        generation * 3,
+    'ice_generation': generation,
+    'expires_at': _now.millisecondsSinceEpoch ~/ 1000 + 45,
+    'selected': (outbound || phase != 'ringing') && selected,
+    'accepted_here': phase != 'ringing' && selected,
+    'connected_at': phase == 'active'
+        ? _now.millisecondsSinceEpoch / 1000
+        : null,
+  };
+
+  @override
+  Future<MessagePage> conversationHistory({
+    required String token,
+    required ConversationRef conversation,
+    int? afterPosition = 0,
+    int? beforePosition,
+    int limit = 50,
+  }) async => const MessagePage(items: [], nextPosition: 0, hasMore: false);
+
+  @override
+  Future<ServerEventPage> events({
+    required String token,
+    int afterEventId = 0,
+    int limit = 100,
+    bool includeGroups = false,
+    bool includeCalls = false,
+    bool includeNoticeChanges = false,
+  }) async => ServerEventPage(
+    nextEventId: 1,
+    hasMore: false,
+    items: afterEventId == 0 && !outbound
+        ? [
+            ServerEvent.fromJson({
+              'type': 'call.incoming',
+              'event_id': 1,
+              'occurred_at': _now.toIso8601String(),
+              'call': _state(),
+              'conversation': _address.toJson(),
+              'peer_account': null,
+            }),
+          ]
+        : [],
+  );
+
+  @override
+  Future<Map<String, dynamic>> voiceRequest(
+    String token,
+    String action,
+    Map<String, dynamic> body,
+  ) async {
+    if (offline) {
+      throw const AuthFailure(
+        status: 503,
+        code: 'upstream_unavailable',
+        message: 'offline',
+      );
+    }
+    switch (action) {
+      case 'status':
+        return _state();
+      case 'signals':
+        return {
+          'call': _state(),
+          'items': body['after_cursor'] == 0
+              ? [
+                  {
+                    'kind': 'candidate',
+                    'ice_generation': 0,
+                    'candidate': 'remote-ice',
+                  },
+                  {
+                    'kind': outbound ? 'answer' : 'offer',
+                    'ice_generation': 0,
+                    'sdp': 'audio-offer',
+                  },
+                ]
+              : [],
+          'next_cursor': 2,
+        };
+      case 'ice':
+        return {
+          'stun_urls': ['stun:192.0.2.1'],
+          'turn': turn
+              ? {
+                  'urls': ['turn:192.0.2.2'],
+                  'username': 'short-lived',
+                  'credential': 'test-value',
+                  'refresh_at': _now.millisecondsSinceEpoch / 1000 + 1,
+                }
+              : null,
+        };
+      case 'control':
+        final verb = body['action'] as String;
+        actions.add(verb);
+        switch (verb) {
+          case 'accept':
+            phase = 'connecting';
+          case 'renew':
+            phase = 'active';
+          case 'ice_restart':
+            generation++;
+            phase = 'connecting';
+        }
+        return {'call': _state()};
+      default:
+        actions.add(action);
+        return {'call': _state(), 'collision': true};
+    }
+  }
+}
+
+class _Audio implements VoiceMedia {
+  final remote = <String>[];
+  bool muted = false;
+  bool closed = false;
+  bool permission = false;
+
+  @override
+  VoiceMediaState state = VoiceMediaState.connected;
+  @override
+  bool get microphoneAvailable => false;
+  @override
+  bool get canSwitchSpeaker => false;
+  @override
+  Future<bool> openMicrophone() async => permission;
+  @override
+  void mute(bool muted) => this.muted = muted;
+  @override
+  Future<String> describe({required bool offer}) async =>
+      offer ? 'offer' : 'answer';
+  @override
+  Future<void> remoteCandidate(Map<String, dynamic> signal) async =>
+      remote.add(signal['candidate'] as String);
+  @override
+  Future<void> remoteDescription(String type, String sdp) async =>
+      remote.add(type);
+  @override
+  Future<List<VoiceDevice>> devices() async => [];
+  @override
+  Future<void> select(VoiceDevice device) async {}
+  @override
+  Future<void> speaker(bool enabled) async {}
+  @override
+  Future<VoiceNetwork> network() async => (relay: true, weak: false);
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import '../models/auth_models.dart';
 import '../models/chat_models.dart';
+import '../models/voice_call.dart';
 import 'client_identity.dart';
 import 'private_cache_scope.dart';
 
@@ -536,10 +537,10 @@ class ChatLedger {
 
   /// Group and notification source progress is additive to the legacy pair
   /// cursors. Each page and its source position commit in the same flush.
-  Future<int> sharedEventCursor(String account, String consumer) {
+  Future<int> sharedEventCursor(String account, String consumer, {bool voice = false}) {
     return _locked(() async {
       final feeds = _account(account)['events'] as Map<String, dynamic>;
-      return (feeds[consumer] as Map<String, dynamic>?)?['shared_source_cursor']
+      return (feeds[consumer] as Map<String, dynamic>?)?[voice ? 'voice_source_cursor' : 'shared_source_cursor']
           as int? ?? 0;
     });
   }
@@ -548,6 +549,7 @@ class ChatLedger {
     required String account,
     required ExpectedIdentity origin,
     required int cursor,
+    bool voice = false,
     required List<LocalEvent> events,
     required void Function() requireCurrent,
   }) {
@@ -561,7 +563,7 @@ class ChatLedger {
         'source_event_ids': <String>[],
         'server_cursor': 0,
       }) as Map<String, dynamic>;
-      if ((feed['shared_source_cursor'] as int? ?? 0) >= cursor) return 0;
+      if ((feed[voice ? 'voice_source_cursor' : 'shared_source_cursor'] as int? ?? 0) >= cursor) return 0;
       final sourceIds = (feed['source_event_ids'] as List).cast<String>();
       final known = sourceIds.toSet();
       final entries = feed['entries'] as List;
@@ -573,7 +575,7 @@ class ChatLedger {
         sourceIds.add(event.eventId);
       }
       feed['next_cursor'] = next;
-      feed['shared_source_cursor'] = cursor;
+      feed[voice ? 'voice_source_cursor' : 'shared_source_cursor'] = cursor;
       await _flush();
       return next - start;
     });
@@ -2089,6 +2091,8 @@ class ChatLedger {
     required String consumerSession,
     required int afterCursor,
     int limit = 50,
+    bool includeCalls = false,
+    VoiceEventSelector? callSelector,
     ExpectedIdentity? expectedIdentity,
     bool Function()? stillCurrent,
   }) {
@@ -2116,14 +2120,44 @@ class ChatLedger {
             (LocalEventEntry a, LocalEventEntry b) =>
                 a.cursor.compareTo(b.cursor),
           );
-      final List<LocalEventEntry> page = all
-          .where((LocalEventEntry entry) => entry.cursor > afterCursor)
-          .take(limit)
-          .toList();
-      final int nextCursor = page.isEmpty ? afterCursor : page.last.cursor;
-      final bool hasMore = all.any(
-        (LocalEventEntry entry) => entry.cursor > nextCursor,
-      );
+      final now = DateTime.now();
+      final latestCall = <String, LocalEventEntry>{};
+      if (includeCalls) {
+        for (final entry in all) {
+          final call = entry.event.call;
+          if (call == null) continue;
+          final prior = latestCall[call.id]?.event.call;
+          if (prior == null || call.version >= prior.version) {
+            latestCall[call.id] = entry;
+          }
+        }
+      }
+      final page = <LocalEventEntry>[];
+      var nextCursor = afterCursor;
+      var hasMore = false;
+      for (final entry in all) {
+        if (entry.cursor <= afterCursor) continue;
+        final event = entry.event;
+        final call = event.call;
+        if (event.type.isVoice) {
+          final origin = ExpectedIdentity.tryParse(event.originIdentity ?? {});
+          final latest = call == null ? null : latestCall[call.id]?.event.call;
+          if (!includeCalls || origin == null || expectedIdentity == null ||
+              !expectedIdentity.matches(origin) || call == null ||
+              event.voiceAddress?.matches(callSelector) != true ||
+              (event.type == LocalEventType.callIncoming &&
+                  (!call.validAt(now) || latest?.state != VoiceCallState.ringing))) {
+            nextCursor = entry.cursor;
+            continue;
+          }
+        }
+        if (page.length == limit) {
+          hasMore = true;
+          break;
+        }
+        page.add(entry);
+        nextCursor = entry.cursor;
+      }
       return LocalEventPage(
         items: List<LocalEventEntry>.unmodifiable(page),
         nextCursor: nextCursor,

@@ -12,6 +12,7 @@ import 'foreground_recovery.dart';
 import 'services/auth_api_client.dart';
 import 'services/auth_service.dart';
 import 'services/auth_session.dart';
+import 'services/voice_call_controller.dart';
 import 'services/chat_api_client.dart';
 import 'services/chat_service.dart';
 import 'services/group_service.dart';
@@ -142,6 +143,7 @@ class _BbRootState extends State<BbRoot> {
     }
     if (changed) {
       if (previous != null) {
+        unawaited(previous.calls.end());
         previous.heartbeat.stop();
         await previous.auth.retire();
       }
@@ -184,6 +186,8 @@ class _BbRootState extends State<BbRoot> {
           chat: services.chat,
           groups: services.groups,
           shared: services.shared,
+          calls: services.calls,
+          callNavigator: services.callNavigator,
           space: SpaceServiceGateway(
             services.space,
             mediaDisk: services.chat.mediaDisk,
@@ -227,6 +231,7 @@ class _AppServices {
     required this.groups,
     required this.shared,
     required this.space,
+    required this.calls,
   });
 
   final Uri baseUri;
@@ -237,6 +242,8 @@ class _AppServices {
   final GroupService groups;
   final SharedConversationService shared;
   final SpaceService space;
+  final VoiceCallController calls;
+  final callNavigator = GlobalKey<NavigatorState>();
 
   static Future<_AppServices> create(Uri baseUri, File sessionFile) async {
     final session = AuthSession();
@@ -261,7 +268,11 @@ class _AppServices {
       },
     );
     final chat = ChatService(
-      api: ChatApiClient(baseUri: baseUri, application: true),
+      api: ChatApiClient(
+        baseUri: baseUri,
+        application: true,
+        voiceHistory: true,
+      ),
       session: session,
       ledger: await caches.openLedger(claimLegacy: true),
       cacheRoot: caches.chatDirectory,
@@ -301,6 +312,16 @@ class _AppServices {
       session: session,
       chat: chat,
     );
+    final calls = VoiceCallController(
+      session: session,
+      api: chat.api,
+      peerName: (token, userId) async =>
+          (await profile.api.fetchDirectoryProfile(
+            token: token,
+            userId: userId,
+          )).username,
+    );
+    calls.start();
     return _AppServices._(
       baseUri: baseUri,
       auth: auth,
@@ -310,10 +331,12 @@ class _AppServices {
       groups: chat.groups,
       shared: chat.sharedConversations,
       space: space,
+      calls: calls,
     );
   }
 
   Future<void> dispose() async {
+    calls.dispose();
     heartbeat.stop();
     // Teardown is not consent to discard unsaved content. Server changes are
     // refused above while drafts exist; account drafts remain isolated.
