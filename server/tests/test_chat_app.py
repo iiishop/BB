@@ -6,15 +6,29 @@ from uuid import uuid4
 
 import pytest
 from argon2 import PasswordHasher
-from bb_auth_contract.chat import Media
-from bb_auth_contract.federation_chat import PEER_PREFIX, DirectMessage
-from bb_auth_contract.federation_directory import UserRef
+from bb_auth_contract.chat import Media, RecallInfo
+from bb_auth_contract.federation_chat import (
+    PEER_PREFIX,
+    DirectMessage,
+    FederatedGroupMessage,
+    GroupGrant,
+    RecallChange,
+)
+from bb_auth_contract.federation_directory import GroupRef, UserRef
+from bb_auth_contract.federation_lifecycle import GroupDissolved
 from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
 from bb_server.app import create_app
 from bb_server.chat_app_direct_media import DirectAppMedia
+from bb_server.chat_app_directory import AppDirectory
+from bb_server.chat_app_ids import group_address
+from bb_server.chat_app_media import AppMedia
+from bb_server.chat_app_messages import AppMessages
+from bb_server.chat_store import set_group_membership
 from bb_server.federation import Federation
 from bb_server.federation_direct_chat import DirectChat, conversation_id
-from bb_server.federation_lifecycle import _retire_user
+from bb_server.federation_group_chat import GroupChat
+from bb_server.federation_lifecycle import _dissolve_remote, _retire_user
+from bb_server.federation_recall import apply_group_change
 from bb_server.storage import connection
 from fastapi.testclient import TestClient
 from test_federation import DOMAINS, Node, ingress
@@ -902,6 +916,244 @@ def test_application_list_survives_peer_retirement_during_media_projection(
             assert (
                 db.execute("SELECT count(*) FROM chat_app_dm_media").fetchone()[0] == 0
             )
+
+
+@pytest.mark.parametrize(
+    "transition",
+    [
+        "profile_dissolution",
+        "media_dissolution",
+        "recall",
+        "quote_recall",
+        "freeze",
+        "new_period",
+        "unchanged",
+    ],
+)
+def test_application_conversation_projection_observes_group_changes(
+    tmp_path,
+    monkeypatch,
+    transition,
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path, maintenance_interval=60)) as api:
+        account = _request(
+            api,
+            {},
+            "/auth/register",
+            {"username": "Probe viewer", "password": PASSWORD},
+            status=201,
+        )["account"]
+        auth = _login(api, account)
+        local = Federation(path, time).store.local()[1].instance_id
+        with connection(path) as db:
+            viewer_id = db.execute(
+                "SELECT federation_id FROM users WHERE account=?", (account,)
+            ).fetchone()[0]
+        viewer = UserRef(instance_id=local, user_id=viewer_id)
+        peer = UserRef(instance_id="e" * 64, user_id="a" * 32)
+        groups = sorted(
+            (
+                GroupRef(instance_id=peer.instance_id, group_id="group:" + char * 32)
+                for char in "bc"
+            ),
+            key=lambda ref: group_address(local, ref),
+        )
+        group, unaffected = groups
+        address, other_address = (group_address(local, ref) for ref in groups)
+        home = GroupChat(path, time)
+        attachment = FederatedGroupMessage(
+            id="race-probe",
+            position=2,
+            created_at="2026-12-06T00:00:01Z",
+            author=peer,
+            kind="attachment",
+            text="[附件]",
+            reply_to="original",
+            segments=[
+                FederationMediaSegment(
+                    media=Media(
+                        media_id="c" * 32,
+                        media_type="other",
+                        filename="probe.bin",
+                        mime_type="application/octet-stream",
+                        byte_size=1,
+                    )
+                )
+            ],
+        )
+        quoted = FederatedGroupMessage(
+            id="original",
+            position=1,
+            created_at="2026-12-06T00:00:00Z",
+            author=peer,
+            kind="text",
+            text="original quote",
+        )
+        grant = GroupGrant(active=True, revision=1, visible_after=0)
+        home.cache(viewer, group, grant, [quoted, attachment], name="Changing group")
+        home.cache(viewer, unaffected, grant, name="Other group")
+        initial, other = _list(api, auth)
+        assert initial["last_message"]["attachment"]["filename"] == "probe.bin"
+        assert initial["last_message"]["reply_to"]["preview"] == "original quote"
+        assert other["conversation"]["id"] == other_address
+        media_id = initial["last_message"]["attachment"]["media_id"]
+        media_path = PREFIX + "/media/" + media_id
+        with connection(path, write=True) as db:
+            db.execute(
+                "UPDATE chat_app_group_media SET bytes=? WHERE id=?", (b"x", media_id)
+            )
+
+        transitions = []
+
+        def change():
+            transitions.append(transition)
+            if transition.endswith("dissolution"):
+                with connection(path, write=True) as db:
+                    _dissolve_remote(
+                        db,
+                        local,
+                        group.instance_id,
+                        GroupDissolved(group_id=group.group_id),
+                    )
+            elif transition in ("recall", "quote_recall"):
+                target = attachment if transition == "recall" else quoted
+                with connection(path, write=True) as db:
+                    apply_group_change(
+                        db,
+                        viewer,
+                        group,
+                        RecallChange(
+                            message_id=target.id,
+                            position=target.position,
+                            recall=RecallInfo(
+                                recalled_by="moderator",
+                                recalled_by_name="Moderator",
+                                recalled_at="2026-12-06T00:00:02Z",
+                            ),
+                        ),
+                    )
+            elif transition == "freeze":
+                home.cache(
+                    viewer, group, GroupGrant(active=False, revision=2, visible_after=0)
+                )
+            elif transition == "new_period":
+                home.cache(
+                    viewer, group, GroupGrant(active=False, revision=2, visible_after=0)
+                )
+                home.cache(
+                    viewer, group, GroupGrant(active=True, revision=3, visible_after=2)
+                )
+
+        profile = AppDirectory.group_profile
+        project = AppMedia.project
+        render = AppMessages.group_message
+
+        def project_profile(directory, caller, ref, **kwargs):
+            if ref == group and transition == "profile_dissolution" and not transitions:
+                change()
+            return profile(directory, caller, ref, **kwargs)
+
+        def project_media(media_service, caller, ref, message, media):
+            if (
+                ref == group
+                and transition not in ("profile_dissolution", "quote_recall")
+                and not transitions
+            ):
+                if transition == "new_period":
+                    # The attachment was projected just before the old grant disappeared.
+                    result = project(media_service, caller, ref, message, media)
+                    change()
+                    return result
+                change()
+            return project(media_service, caller, ref, message, media)
+
+        def render_message(service, caller, ref, message, quote):
+            result = render(service, caller, ref, message, quote)
+            if ref == group and transition == "quote_recall" and not transitions:
+                change()
+            return result
+
+        monkeypatch.setattr(AppDirectory, "group_profile", project_profile)
+        monkeypatch.setattr(AppMedia, "project", project_media)
+        monkeypatch.setattr(AppMessages, "group_message", render_message)
+        limit = 2 if transition == "profile_dissolution" else 1
+        page = _chat(api, auth, f"/conversations?limit={limit}")
+        assert transitions == [transition]
+        assert page["next_cursor"] == (address if limit == 1 else None)
+        assert _chat(api, auth, f"/conversations?after_id={address}")["items"] == [
+            other
+        ]
+        if transition.endswith("dissolution"):
+            assert page["items"] == ([other] if limit == 2 else [])
+        else:
+            (row,) = page["items"]
+            last = row["last_message"]
+            if transition == "recall":
+                assert last is None or (
+                    last["status"] == "recalled" and last["attachment"] is None
+                )
+                assert api.get(media_path, headers=auth).status_code == 404
+            elif transition == "quote_recall":
+                assert last["reply_to"]["recalled"]
+                assert last["reply_to"]["preview"] != quoted.text
+                assert last["attachment"] == initial["last_message"]["attachment"]
+            elif transition == "freeze":
+                assert row["membership_revision"] == 2
+                assert row["send_capability"]["reason"] == "not_member"
+                assert last == initial["last_message"]
+                assert api.get(media_path, headers=auth).content == b"x"
+            elif transition == "new_period":
+                assert row["membership_revision"] == 3
+                assert row["history_through"] == 2
+                assert last is None
+                assert api.get(media_path, headers=auth).status_code == 404
+            else:
+                assert row == initial
+
+
+def test_application_conversations_skip_native_group_when_membership_ends(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path, maintenance_interval=60)) as api:
+        accounts = [
+            _request(
+                api,
+                {},
+                "/auth/register",
+                {"username": name, "password": PASSWORD},
+                status=201,
+            )["account"]
+            for name in ("Group owner", "Leaving member")
+        ]
+        group = _request(
+            api,
+            _login(api, accounts[0]),
+            "/chat/groups/create",
+            {
+                "name": "Local group",
+                "operation_id": "create-local-group",
+            },
+        )["conversation"]
+        member = accounts[1]
+        auth = _login(api, member)
+        with connection(path, write=True) as db:
+            set_group_membership(db, group["id"], member, True, "2026-12-06T00:00:00Z")
+        sent = _send(api, auth, group, "local-group-message")
+        assert _list(api, auth)[0]["last_message"]["id"] == sent["id"]
+        history = AppMessages._native_group_history
+
+        def leave_after_read(service, viewer, ref, *args):
+            page = history(service, viewer, ref, *args)
+            with connection(path, write=True) as db:
+                assert set_group_membership(
+                    db, ref.group_id, member, False, "2026-12-06T00:00:01Z"
+                )
+            return page
+
+        monkeypatch.setattr(AppMessages, "_native_group_history", leave_after_read)
+        assert _list(api, auth) == []
 
 
 def test_application_preserves_native_revocation(tmp_path):
