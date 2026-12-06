@@ -3821,7 +3821,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _buildBody() {
-    if (widget.active && _loading && _messages.isEmpty) {
+    if (_canConfirmDisplayed && _loading && _messages.isEmpty) {
       return const Center(
         child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
       );

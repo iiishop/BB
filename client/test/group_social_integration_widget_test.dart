@@ -153,10 +153,17 @@ class _UiSocialServer {
   Future<void> _handle(HttpRequest request) async {
     request.response.persistentConnection = false;
     final String path = Uri.decodeComponent(request.uri.path);
-    final List<int> raw = await request.fold<List<int>>(
-      <int>[],
-      (List<int> acc, List<int> chunk) => acc..addAll(chunk),
-    );
+    final List<int> raw;
+    try {
+      raw = await request.fold<List<int>>(
+        <int>[],
+        (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+      );
+    } on HttpException {
+      // An abandoned read can close the socket before the full request body.
+      if (path == '/chat/groups/members') return;
+      rethrow;
+    }
     Map<String, dynamic>? jsonBody;
     if (raw.isNotEmpty &&
         request.headers.contentType?.mimeType == 'application/json') {

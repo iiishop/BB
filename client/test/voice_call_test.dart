@@ -345,6 +345,27 @@ void main() {
     },
   );
 
+  test(
+    'lost restart receipt is resolved by its original operation ID',
+    () async {
+      api.outbound = true;
+      await calls.inviteUser('3' * 64, _address, '对方');
+      api.phase = 'connecting';
+      await calls.tick();
+      api
+        ..restartSignal = true
+        ..loseRestartReceipt = true;
+      await calls.tick();
+      expect(api.restartOperation, isNotEmpty);
+      expect(api.resolvedOperation, api.restartOperation);
+      expect(
+        api.actions.where((action) => action == 'ice_restart'),
+        hasLength(1),
+      );
+      expect(calls.call?.generation, 1);
+    },
+  );
+
   test('ICE keeps TURN group order and honours explicit public switches', () {
     Map<String, dynamic> turn(String source) => {
       'source': source,
@@ -587,6 +608,9 @@ class _Api extends ChatApiClient {
   int generation = 0;
   bool restartSignal = false;
   bool oldSignalEndpoint = false;
+  bool loseRestartReceipt = false;
+  String? restartOperation;
+  String? resolvedOperation;
   final signalQueries = <Map<String, dynamic>>[];
   final actions = <String>[];
   final invites = <Map<String, dynamic>>[];
@@ -738,6 +762,18 @@ class _Api extends ChatApiClient {
           case 'ice_restart':
             generation++;
             phase = 'connecting';
+            restartOperation = body['operation_id'] as String;
+            if (loseRestartReceipt) throw upstreamUnavailable;
+        }
+        return {'call': _state()};
+      case 'operation':
+        resolvedOperation = body['operation_id'] as String;
+        if (resolvedOperation != restartOperation) {
+          throw const AuthFailure(
+            status: 404,
+            code: 'call_operation_not_found',
+            message: '操作未找到',
+          );
         }
         return {'call': _state()};
       case 'invite':
