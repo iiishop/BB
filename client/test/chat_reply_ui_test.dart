@@ -484,6 +484,96 @@ void main() {
     }
   });
 
+  for (final lineCount in [1, 80]) {
+    testWidgets('open menu follows a $lineCount-line bubble after resizing', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final text = List.generate(lineCount, (i) => '正文 ${i + 1}').join('\n');
+      final chat = FakeChatService(
+        self: _alice,
+        users: [_bob],
+        conversations: {
+          _bob.account: [_dmMsg(1, sender: _alice.account, text: text)],
+        },
+      );
+      addTearDown(chat.dispose);
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final showChat = ValueNotifier(true);
+      addTearDown(showChat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: ValueListenableBuilder(
+            valueListenable: showChat,
+            child: ChatPage(
+              peer: _bob,
+              chat: chat,
+              profile: FakeProfileGateway(),
+            ),
+            builder: (_, showChat, child) =>
+                showChat ? child! : const Scaffold(body: Text('聊天已关闭')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bubbleText = find.text(text);
+      final transcript = find
+          .ancestor(of: bubbleText, matching: find.byType(Scrollable))
+          .first;
+      final copy = find.byKey(MessageBubble.copyActionKey);
+      final wideAnchor = tester
+          .getRect(bubbleText)
+          .intersect(tester.getRect(transcript))
+          .center;
+      await tester.tapAt(wideAnchor, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(copy.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(copy).dx, greaterThan(390));
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+
+      final narrowView = tester.getRect(transcript);
+      expect(copy, findsOneWidget);
+      expect(narrowView.contains(tester.getTopLeft(copy)), isTrue);
+      expect(narrowView.contains(tester.getBottomRight(copy)), isTrue);
+      expect(copy.hitTestable(), findsOneWidget);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, text);
+      expect(copy, findsNothing);
+
+      final narrowAnchor = tester
+          .getRect(bubbleText)
+          .intersect(narrowView)
+          .center;
+      await tester.tapAt(narrowAnchor, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(copy.hitTestable(), findsOneWidget);
+      showChat.value = false;
+      tester.view.physicalSize = const Size(400, 820);
+      await tester.pumpAndSettle();
+      expect(copy, findsNothing);
+      expect(find.text('聊天已关闭').hitTestable(), findsOneWidget);
+    });
+  }
+
   testWidgets('recall disappears while a two-minute menu stays open', (
     WidgetTester tester,
   ) async {

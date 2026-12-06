@@ -1250,28 +1250,56 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }) async {
     if (!_hasAnyMenuAction || _desktopMenuOpen) return;
     final navigator = Navigator.of(context);
-    final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
-    final bubble = context.findRenderObject()! as RenderBox;
-    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-    Rect bounds(RenderBox box) => MatrixUtils.transformRect(
-      box.getTransformTo(overlay),
-      Offset.zero & box.size,
-    );
-    final overlayBounds = Offset.zero & overlay.size;
-    final view = viewport is RenderBox
-        ? bounds(viewport).intersect(overlayBounds)
-        : overlayBounds;
-    final target = bounds(bubble).intersect(view);
-    final safeView = view.deflate(8);
     const arrowHeight = 14.0;
-    if (target.isEmpty ||
-        safeView.width <= 0 ||
-        safeView.height <= arrowHeight) {
-      return;
+    _BubbleMenuGeometry? measure() {
+      if (!context.mounted || !navigator.mounted) return null;
+      final overlay = navigator.overlay?.context.findRenderObject();
+      final bubble = context.findRenderObject();
+      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+      if (overlay is! RenderBox ||
+          !overlay.attached ||
+          !overlay.hasSize ||
+          bubble is! RenderBox ||
+          !bubble.attached ||
+          !bubble.hasSize) {
+        return null;
+      }
+      Rect bounds(RenderBox box) => MatrixUtils.transformRect(
+        box.getTransformTo(overlay),
+        Offset.zero & box.size,
+      );
+      final overlayBounds = Offset.zero & overlay.size;
+      final view =
+          viewport is RenderBox && viewport.attached && viewport.hasSize
+          ? bounds(viewport).intersect(overlayBounds)
+          : overlayBounds;
+      final safeView = view.deflate(8);
+      final target = bounds(bubble).intersect(view);
+      if (target.isEmpty ||
+          safeView.width <= 0 ||
+          safeView.height <= arrowHeight) {
+        return null;
+      }
+
+      final pointer = globalAnchor == null
+          ? target.center
+          : overlay.globalToLocal(globalAnchor);
+      return (
+        safeView: safeView,
+        target: target,
+        anchor: Offset(
+          pointer.dx
+              .clamp(target.left, target.right)
+              .clamp(safeView.left, safeView.right),
+          pointer.dy
+              .clamp(target.top, target.bottom)
+              .clamp(safeView.top, safeView.bottom),
+        ),
+      );
     }
-    final anchor = globalAnchor == null
-        ? target.center
-        : overlay.globalToLocal(globalAnchor);
+
+    final initialGeometry = measure();
+    if (initialGeometry == null) return;
 
     final actions = <({String value, String label, IconData icon, Key? key})>[
       if (widget.onReply != null)
@@ -1318,31 +1346,39 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         ? 0.0
         : (actions.length / columns).ceil() * rowHeight;
     final recallHeight = 48.0 + math.max(0, textScale - 1) * 14;
-    final width = math.min(
-      safeView.width,
-      math.max(112.0, 76.0 * columns * math.min(textScale, 1.25)),
-    );
-    final maxHeight = safeView.height - arrowHeight;
     final reduced = AppMotion.isReduced(context);
+    final preferredWidth = math.max(
+      112.0,
+      76.0 * columns * math.min(textScale, 1.25),
+    );
     _desktopMenuOpen = true;
     try {
-      final action = await navigator.push(
-        _BubbleMenuRoute(
-          reduced: reduced,
-          recall: recall,
-          recallRemaining: recallRemaining,
-          dismissWhenRecallExpires: actions.isEmpty,
-          barrierDismissible: true,
-          barrierColor: Colors.transparent,
-          barrierLabel: MaterialLocalizations.of(context)
-              .modalBarrierDismissLabel,
-          transitionBuilder: (context, animation, _, child) {
-            final progress = animation.drive(CurveTween(curve: AppMotion.out));
-            return FadeTransition(opacity: progress, child: child);
+      late final _BubbleMenuRoute route;
+      route = _BubbleMenuRoute(
+        reduced: reduced,
+        recall: recall,
+        recallRemaining: recallRemaining,
+        dismissWhenRecallExpires: actions.isEmpty,
+        barrierDismissible: true,
+        barrierColor: Colors.transparent,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
+        transitionBuilder: (context, animation, _, child) {
+          final progress = animation.drive(CurveTween(curve: AppMotion.out));
+          return FadeTransition(opacity: progress, child: child);
+        },
+        pageBuilder: (routeContext, _, _) => _BubbleMenuViewport(
+          initial: initialGeometry,
+          measure: measure,
+          onTargetLost: () {
+            if (route.isActive) navigator.removeRoute(route);
           },
-          pageBuilder: (routeContext, _, _) => ValueListenableBuilder<bool>(
+          builder: (context, geometry) => ValueListenableBuilder<bool>(
             valueListenable: recall,
             builder: (context, showRecall, _) {
+              final (:safeView, :target, :anchor) = geometry;
+              final width = math.min(safeView.width, preferredWidth);
+              final maxHeight = safeView.height - arrowHeight;
               if (!showRecall && actions.isEmpty) {
                 return const SizedBox.shrink();
               }
@@ -1478,6 +1514,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
           ),
         ),
       );
+      final action = await navigator.push(route);
       _handleAction(action, returnFocusOnDismiss: true);
     } finally {
       _desktopMenuOpen = false;
@@ -1628,6 +1665,52 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       ),
     );
   }
+}
+
+typedef _BubbleMenuGeometry = ({Rect safeView, Rect target, Offset anchor});
+
+class _BubbleMenuViewport extends StatefulWidget {
+  const _BubbleMenuViewport({
+    required this.initial,
+    required this.measure,
+    required this.onTargetLost,
+    required this.builder,
+  });
+
+  final _BubbleMenuGeometry initial;
+  final _BubbleMenuGeometry? Function() measure;
+  final VoidCallback onTargetLost;
+  final Widget Function(BuildContext, _BubbleMenuGeometry) builder;
+
+  @override
+  State<_BubbleMenuViewport> createState() => _BubbleMenuViewportState();
+}
+
+class _BubbleMenuViewportState extends State<_BubbleMenuViewport> {
+  late _BubbleMenuGeometry _geometry = widget.initial;
+  Size? _size;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final size = constraints.biggest;
+      if (size != _size) {
+        _size = size;
+        // The transcript under this route must finish reflow before we read
+        // the bubble and viewport render boxes.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _size != size) return;
+          final geometry = widget.measure();
+          if (geometry == null) {
+            widget.onTargetLost();
+          } else if (geometry != _geometry) {
+            setState(() => _geometry = geometry);
+          }
+        });
+      }
+      return widget.builder(context, _geometry);
+    },
+  );
 }
 
 class _BubbleMenuRoute extends RawDialogRoute<String> {
