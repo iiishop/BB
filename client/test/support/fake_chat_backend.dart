@@ -44,6 +44,7 @@ class FakeChatBackend {
   bool timeOutNextUpload = false;
   final List<Map<String, dynamic>> bodySendRequests = [];
   final messageProjectionOverrides = <String, Map<String, dynamic>>{};
+  final conversationProjectionOverrides = <String, Map<String, dynamic>>{};
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -626,6 +627,7 @@ class FakeChatBackend {
         'last_activity_at': last.createdAt.toIso8601String(),
         'display_name': _users[peer],
         'latest_position': last.position,
+        ...?conversationProjectionOverrides[peer],
       });
     }
     await _write(request, 200, <String, dynamic>{

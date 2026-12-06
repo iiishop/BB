@@ -210,6 +210,8 @@ class DirectConversationItem extends SharedConversation {
     this.peerRef,
     this.previewMessage,
     this.hasPreviewMessage = false,
+    this.fallbackPreview,
+    this.hasFallbackPreview = false,
     this.missedCallPosition,
   });
 
@@ -228,6 +230,8 @@ class DirectConversationItem extends SharedConversation {
   final ChatMessage? previewMessage;
   @override
   final bool hasPreviewMessage;
+  final ChatMessage? fallbackPreview;
+  final bool hasFallbackPreview;
   final int? missedCallPosition;
 
   @override
@@ -282,6 +286,10 @@ class DirectConversationItem extends SharedConversation {
       lastMessage: ChatMessage.fromJson(last),
       previewMessage: _readPreview(json),
       hasPreviewMessage: json.containsKey('preview_message'),
+      fallbackPreview: json['fallback_preview'] == null
+          ? null
+          : ChatMessage.fromJson(json['fallback_preview']),
+      hasFallbackPreview: json.containsKey('fallback_preview'),
       missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
       lastActivityAt: at.toUtc(),
       latestPosition: latest,

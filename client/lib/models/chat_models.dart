@@ -1033,6 +1033,8 @@ class ChatUser {
     this.lastMessage,
     this.previewMessage,
     this.hasPreviewMessage = false,
+    this.fallbackPreview,
+    this.hasFallbackPreview = false,
     this.missedCallPosition,
   });
 
@@ -1049,6 +1051,8 @@ class ChatUser {
   final UserPreview? lastMessage;
   final UserPreview? previewMessage;
   final bool hasPreviewMessage;
+  final UserPreview? fallbackPreview;
+  final bool hasFallbackPreview;
   final int? missedCallPosition;
 
   UserPreview? get displayPreview =>
@@ -1093,6 +1097,10 @@ class ChatUser {
           ? null
           : UserPreview.fromJson(json['preview_message']),
       hasPreviewMessage: json.containsKey('preview_message'),
+      fallbackPreview: json['fallback_preview'] == null
+          ? null
+          : UserPreview.fromJson(json['fallback_preview']),
+      hasFallbackPreview: json.containsKey('fallback_preview'),
       missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
     );
   }
@@ -1109,6 +1117,7 @@ class ChatUser {
     'last_contact_at': lastContactAt?.toIso8601String(),
     'last_message': lastMessage?.toJson(),
     if (hasPreviewMessage) 'preview_message': previewMessage?.toJson(),
+    if (hasFallbackPreview) 'fallback_preview': fallbackPreview?.toJson(),
     if (missedCallPosition case final position?)
       'missed_call_unread': {'position': position},
   };
@@ -1187,6 +1196,8 @@ class ConversationRecord {
     this.displayName,
     this.previewMessage,
     this.hasPreviewMessage = false,
+    this.fallbackPreview,
+    this.hasFallbackPreview = false,
     this.missedCallPosition,
   });
 
@@ -1197,6 +1208,8 @@ class ConversationRecord {
   final int latestPosition;
   final ChatMessage? previewMessage;
   final bool hasPreviewMessage;
+  final ChatMessage? fallbackPreview;
+  final bool hasFallbackPreview;
   final int? missedCallPosition;
 
   factory ConversationRecord.fromJson(Object? json) {
@@ -1225,6 +1238,10 @@ class ConversationRecord {
           ? null
           : ChatMessage.fromJson(json['preview_message']),
       hasPreviewMessage: json.containsKey('preview_message'),
+      fallbackPreview: json['fallback_preview'] == null
+          ? null
+          : ChatMessage.fromJson(json['fallback_preview']),
+      hasFallbackPreview: json.containsKey('fallback_preview'),
       missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
       lastActivityAt: at.toUtc(),
       latestPosition: latest,

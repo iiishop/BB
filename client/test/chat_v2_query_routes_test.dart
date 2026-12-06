@@ -319,6 +319,47 @@ void main() {
     );
   });
 
+  test('conversation snapshots preserve nullable fallback previews', () async {
+    const path = '/v2/chat/list_conversations';
+    final fallback = {
+      'id': b1Id,
+      'position': 1,
+      'created_at': '2026-12-06T16:00:00Z',
+      'kind': 'body',
+      'sender_account': _peer,
+      'sender_username': 'bob',
+      'target_account': _account,
+      'content': [
+        {'type': 'text', 'text': 'b1'},
+      ],
+    };
+    backend.conversationProjectionOverrides.addAll({
+      _peer: {
+        'missed_call_unread': {'position': 3},
+        'fallback_preview': fallback,
+      },
+      _third: {
+        'missed_call_unread': {'position': 1},
+        'fallback_preview': null,
+      },
+    });
+    final page = await ok(path, withIdentity({'order': 'recent', 'limit': 1}));
+    final cursor = page['body']['result']['next_cursor'] as String;
+    final next = await ok(
+      path,
+      withIdentity({'order': 'recent', 'cursor': cursor}),
+    );
+    final rows = {
+      for (final response in [page, next])
+        for (final row in response['body']['result']['items'] as List)
+          row['peer_account']: row as Map<String, dynamic>,
+    };
+    expect(rows[_peer]!['fallback_preview']['id'], b1Id);
+    expect(rows[_peer]!['fallback_preview']['content'], fallback['content']);
+    expect(rows[_third]!.containsKey('fallback_preview'), isTrue);
+    expect(rows[_third]!['fallback_preview'], isNull);
+  });
+
   test('get_message is direct, ordered and refuses incomplete display',
       () async {
     final Map<String, dynamic> response = await ok(

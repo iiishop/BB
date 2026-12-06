@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -8,13 +9,29 @@ import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
+import 'package:bb_client/services/http_transport.dart';
+import 'package:bb_client/ui/chat/users_view.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/application_chat_fixture.dart';
+import 'support/fake_profile_gateway.dart';
 
 const _viewer = AuthUser(account: '10000001', username: 'Viewer');
 const _address = 'dm:10000001:10000002';
 const _activity = '2026-12-06T16:00:00Z';
+const _sender = {'sender_account': '10000002', 'sender_username': '林麦'};
+const _priorPreview = {..._sender, 'id': 'old-summary', 'preview_body': '先前正文'};
+const _missedPreview = {
+  ..._sender,
+  'id': 'missed-summary',
+  'preview_body': '未接听',
+};
+const _newPreview = {
+  ..._sender,
+  'id': 'new-summary',
+  'preview_body': '漏接后收到的新正文',
+};
 
 Map<String, dynamic> _contact({int? missed}) => {
   'account': '10000002',
@@ -24,12 +41,7 @@ Map<String, dynamic> _contact({int? missed}) => {
   'presence': 'offline',
   'conversation': {'type': 'direct', 'id': _address},
   'last_contact_at': _activity,
-  'last_message': {
-    'id': 'old-summary',
-    'preview_body': '先前正文',
-    'sender_account': '10000002',
-    'sender_username': '林麦',
-  },
+  'last_message': _priorPreview,
   if (missed != null) 'missed_call_unread': {'position': missed},
 };
 
@@ -47,6 +59,74 @@ void main() {
       expect(empty.toJson()['preview_message'], isNull);
     },
   );
+
+  test('contact preview round trips absent, empty and present fallback', () {
+    for (final fields in <Map<String, dynamic>>[
+      {},
+      {'fallback_preview': null},
+      {'fallback_preview': _priorPreview},
+    ]) {
+      final user = ChatUser.fromJson({..._contact(missed: 2), ...fields});
+      final restored = ChatUser.fromJson(user.toJson());
+      expect(
+        restored.hasFallbackPreview,
+        fields.containsKey('fallback_preview'),
+      );
+      expect(restored.fallbackPreview?.toJson(), fields['fallback_preview']);
+    }
+  });
+
+  for (final (name, fields, label) in [
+    ('older visible body', {'fallback_preview': _priorPreview}, '林麦：先前正文'),
+    ('explicit empty fallback', {'fallback_preview': null}, '暂无消息'),
+    (
+      'newer visible body',
+      {'preview_message': _newPreview, 'fallback_preview': _priorPreview},
+      '林麦：漏接后收到的新正文',
+    ),
+    ('legacy call preview', <String, dynamic>{}, '暂无消息'),
+  ]) {
+    testWidgets('viewed missed call shows $name before ACK', (tester) async {
+      final fixture = _PendingSeenFixture(fields);
+      addTearDown(fixture.chat.dispose);
+      addTearDown(fixture.groups.dispose);
+      addTearDown(() {
+        if (!fixture.seenAck.isCompleted) fixture.seenAck.complete();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UsersListView(
+              chat: fixture.chat,
+              profile: FakeProfileGateway(),
+              onOpenChat: (_) async {},
+              onSelect: fixture.chat.viewMissedCall,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final row = find.byKey(UsersListView.rowKey(appOtherUser));
+      final red = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.call_missed_rounded),
+      );
+      expect(red, findsOneWidget);
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(fixture.seenWrites, 1);
+      expect(fixture.seenAck.isCompleted, isFalse);
+      expect(red, findsNothing);
+      expect(
+        find.descendant(of: row, matching: find.text(label)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.seenAck.complete();
+      await tester.pumpAndSettle();
+    });
+  }
 
   test(
     'pending foreign group never falls back to cached last message',
@@ -70,6 +150,9 @@ void main() {
   );
 
   test('offline seen intent survives reopening and a newer missed call stays unread', () async {
+    final previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = _LoopbackHttpOverrides();
+    addTearDown(() => HttpOverrides.global = previousOverrides);
     final root = await Directory.systemTemp.createTemp('bb-missed-view-');
     final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => root.delete(recursive: true));
@@ -151,4 +234,63 @@ void main() {
     expect(await reopened.ledger.pendingMissedCalls(_viewer.account), isEmpty);
     expect((await reopened.listUsers()).items.single.missedCallPosition, 3);
   });
+}
+
+class _LoopbackHttpOverrides extends HttpOverrides {}
+
+class _PendingSeenFixture extends ApplicationChatFixture {
+  _PendingSeenFixture(this.previewFields);
+
+  final Map<String, dynamic> previewFields;
+  final seenAck = Completer<void>();
+  int seenWrites = 0;
+
+  @override
+  Map<String, dynamic> user(String id) => {
+    ...super.user(id),
+    'username': '林麦',
+    'missed_call_unread': {'position': 2},
+    'last_message': _missedPreview,
+    if (previewFields.isNotEmpty) 'preview_message': _missedPreview,
+    ...previewFields,
+  };
+
+  @override
+  Future<TransportResponse> send(
+    String method,
+    Uri url, {
+    required String service,
+    required Duration timeout,
+    required int maxBytes,
+    Map<String, String> headers = const {},
+    List<int>? body,
+    RequestCancellation? cancellation,
+    void Function(int, int?)? onProgress,
+    bool recoverable = false,
+    bool retryRead = false,
+  }) async {
+    if (url.path == '/chat/app/conversations/missed-calls/seen') {
+      expect(method, 'POST');
+      seenWrites++;
+      await seenAck.future;
+      return TransportResponse(
+        200,
+        Uint8List.fromList(utf8.encode('{"seen_through_position":2}')),
+        const {},
+      );
+    }
+    return super.send(
+      method,
+      url,
+      service: service,
+      timeout: timeout,
+      maxBytes: maxBytes,
+      headers: headers,
+      body: body,
+      cancellation: cancellation,
+      onProgress: onProgress,
+      recoverable: recoverable,
+      retryRead: retryRead,
+    );
+  }
 }

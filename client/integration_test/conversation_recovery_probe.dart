@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -113,13 +114,19 @@ Future<void> runConversationRecoveryProbe(WidgetTester tester) async {
       await capture('$label-list');
 
       final row = find.byKey(UsersListView.rowKey(appOtherUser));
+      final redIcon = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.call_missed_rounded),
+      );
+      Finder preview(String text) =>
+          find.descendant(of: row, matching: find.text(text));
       await tester.tap(row);
       await tester.pumpAndSettle();
       if (!baseline) {
         expect(fixture.seenWrites, 1, reason: '$label active row opened');
         expect(fixture.seenBody, {'conversation_id': appDirect, 'position': 2});
         expect(fixture.seenAuthorization, 'Bearer test-token');
-        expect(fixture.seenPosition, 2);
+        expect(fixture.seenPosition, isNull);
         expect(
           find.textContaining('未接'),
           findsWidgets,
@@ -130,12 +137,63 @@ Future<void> runConversationRecoveryProbe(WidgetTester tester) async {
         await tester.pageBack();
         await tester.pumpAndSettle();
       }
+      await capture('$label-seen');
       if (!baseline) {
-        expect(find.byIcon(Icons.call_missed_rounded), findsNothing);
-        expect(find.text('林麦：先发的可见正文'), findsOneWidget);
+        expect(redIcon, findsNothing);
+        expect(
+          preview('林麦：先发的可见正文'),
+          findsOneWidget,
+          reason: '$label, ACK pending',
+        );
+        expect(fixture.seenPosition, isNull);
         expect(fixture.seenWrites, 1);
       }
-      await capture('$label-seen');
+      fixture.seenAck.complete();
+      await tester.pumpAndSettle();
+      if (!baseline) {
+        expect(fixture.seenPosition, 2);
+        expect(preview('林麦：先发的可见正文'), findsOneWidget);
+      }
+
+      // Leave this chat before the next call. A call in the active chat is
+      // already being viewed and should be cleared automatically.
+      if (size.width >= 700) {
+        await tester.tap(find.byKey(UsersListView.rowKey(appLocalUser)));
+        await tester.pumpAndSettle();
+      }
+      fixture.historySize = 3;
+      fixture.chat.invalidateCallSummary(
+        ServerEvent(
+          eventId: 1,
+          type: 'call.changed',
+          occurredAt: now,
+          conversation: ConversationRef.parseId(appDirect),
+          call: VoiceCall.fromJson({
+            'call_id': '3' * 32,
+            'caller': voicePeerJson(_peer),
+            'callee': voicePeerJson(_self),
+            'peer_user_id': appOtherUser,
+            'peer_origin': {'instance_id': _peer.instanceId, 'domain': null},
+            'state': 'ended',
+            'state_version': 2,
+            'ice_generation': 0,
+            'expires_at': now.millisecondsSinceEpoch ~/ 1000,
+            'accepted_here': false,
+            'selected': false,
+            'end_reason': 'missed',
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!baseline) {
+        expect(
+          redIcon,
+          findsOneWidget,
+          reason: '$label, a newer call at position 3',
+        );
+        expect(preview('未接来电'), findsOneWidget);
+        expect(fixture.seenWrites, 1);
+      }
 
       api.failing = true;
       for (var i = 0; i < 3; i++) {
@@ -168,6 +226,7 @@ Future<void> runConversationRecoveryProbe(WidgetTester tester) async {
       await tester.pump();
       voice.dispose();
       heartbeat.dispose();
+      if (!fixture.seenAck.isCompleted) fixture.seenAck.complete();
       await fixture.chat.dispose();
       fixture.groups.dispose();
     }
@@ -179,13 +238,20 @@ class _SummaryFixture extends ApplicationChatFixture {
     historySize = 2;
   }
 
+  final seenAck = Completer<void>();
   int seenWrites = 0;
   int? seenPosition;
   Map<String, dynamic>? seenBody;
   String? seenAuthorization;
 
-  Map<String, Object> _preview(String text, {bool mine = false}) => {
-    'id': text == '先发的可见正文' ? 'direct-1' : 'direct-2',
+  static const _priorBody = '先发的可见正文';
+
+  Map<String, Object> _preview(
+    String text, {
+    required int position,
+    bool mine = false,
+  }) => {
+    'id': 'direct-$position',
     'sender_account': mine ? appSelfAccount : '10000002',
     'sender_id': mine ? appSelfId : appOtherUser,
     'sender_username': mine ? 'Viewer' : '林麦',
@@ -193,21 +259,27 @@ class _SummaryFixture extends ApplicationChatFixture {
   };
 
   @override
-  Map<String, dynamic> user(String id) => {
-    ...super.user(id),
-    'username': id == appOtherUser ? '林麦' : '周宁',
-    'last_contact_at': id == appOtherUser
-        ? '2026-12-06T11:55:00Z'
-        : '2026-12-06T11:50:00Z',
-    if (id == appOtherUser) ...{
-      'last_message': _preview(seenPosition == null ? '语音通话 未接听' : '先发的可见正文'),
-      'preview_message': _preview(
-        seenPosition == null ? '语音通话 未接听' : '先发的可见正文',
-      ),
-      if (seenPosition == null) 'missed_call_unread': {'position': 2},
-    } else
-      'last_message': _preview('对方未接听', mine: true),
-  };
+  Map<String, dynamic> user(String id) {
+    final prior = _preview(_priorBody, position: 1);
+    final unread = historySize > (seenPosition ?? 0);
+    final selected = unread ? _preview('未接听', position: historySize) : prior;
+    return {
+      ...super.user(id),
+      'username': id == appOtherUser ? '林麦' : '周宁',
+      'last_contact_at': id == appOtherUser
+          ? '2026-12-06T11:55:00Z'
+          : '2026-12-06T11:50:00Z',
+      if (id == appOtherUser) ...{
+        'last_message': selected,
+        'preview_message': selected,
+        if (unread) ...{
+          'missed_call_unread': {'position': historySize},
+          'fallback_preview': prior,
+        },
+      } else
+        'last_message': _preview('对方未接听', position: 2, mine: true),
+    };
+  }
 
   @override
   Map<String, dynamic> group(String id) => {
@@ -223,11 +295,16 @@ class _SummaryFixture extends ApplicationChatFixture {
     bool mine = false,
     String? text,
   }) => {
-    ...super.message(id, position: position, mine: mine, text: text),
-    if (id == appDirect && position == 2) ...{
+    ...super.message(
+      id,
+      position: position,
+      mine: mine,
+      text: id == appDirect ? (position == 1 ? _priorBody : '未接听') : text,
+    ),
+    if (id == appDirect && position > 1) ...{
       'kind': 'call_record',
       'call_record': {
-        'call_id': '4' * 32,
+        'call_id': '$position' * 32,
         'caller': voicePeerJson(_peer),
         'callee': voicePeerJson(_self),
         'direction': 'incoming',
@@ -256,6 +333,7 @@ class _SummaryFixture extends ApplicationChatFixture {
       seenBody = payload;
       seenAuthorization = headers[HttpHeaders.authorizationHeader];
       seenWrites++;
+      await seenAck.future;
       seenPosition = payload['position'] as int;
       return TransportResponse(
         200,

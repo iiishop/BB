@@ -827,7 +827,9 @@ class ChatService {
     for (final row in applicationRows.whereType<DirectConversationItem>()) {
       if (opaqueDirectConversationIdPattern.hasMatch(row.conversation.id)) {
         projected.add(row);
-      } else if (row.hasPreviewMessage || row.missedCallPosition != null) {
+      } else if (row.hasPreviewMessage ||
+          row.hasFallbackPreview ||
+          row.missedCallPosition != null) {
         native[row.conversation.id] = row;
       }
     }
@@ -956,6 +958,13 @@ class ChatService {
       'preview_message': item.previewMessage == null
           ? null
           : messageToJson(item.previewMessage!, includeCallRecord: true),
+    if (item case DirectConversationItem(
+      hasFallbackPreview: true,
+      fallbackPreview: final fallback,
+    ))
+      'fallback_preview': fallback == null
+          ? null
+          : messageToJson(fallback, includeCallRecord: true),
     if (item case DirectConversationItem(missedCallPosition: final position?))
       'missed_call_unread': {'position': position},
   };
