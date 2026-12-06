@@ -677,8 +677,9 @@ class VoiceCallController extends ChangeNotifier {
     media.mute(owner.muted || owner.listenOnly);
     if (owner.speaker && media.canSwitchSpeaker) {
       await _routeAudio(() async {
-        if (_ownsMedia(owner, media) && owner.speaker)
+        if (_ownsMedia(owner, media) && owner.speaker) {
           await media.speaker(true);
+        }
       });
     }
     // Keep signaling and lease renewal running while a system permission prompt is open.
