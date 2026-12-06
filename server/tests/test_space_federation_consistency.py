@@ -1,10 +1,12 @@
 """The author and visiting peers read the same Space interactions and live feed."""
 
+from base64 import b64encode
 from uuid import uuid4
 
 from space_support import call, publish
 from test_chat_app import app_nodes
 from test_federation_directory import ACCOUNT, SECOND, _login
+from test_space import png
 from test_wave_two import space_call
 
 from bb_server.storage import connection
@@ -272,7 +274,16 @@ def test_followed_author_feed_is_independent_of_page_size(tmp_path):
         after_unfollow = space_call(
             a, reader, "list_posts", limit=1, cursor=first["next_cursor"]
         )
-        assert after_unfollow == {"items": [], "next_cursor": None, "partial": False}
+        (locked,) = after_unfollow["items"]
+        assert locked == {
+            "access": "followers_only",
+            "post": tail["items"][0]["post"],
+            "author": tail["items"][0]["author"],
+            "published_at": tail["items"][0]["published_at"],
+            "visibility": "followers",
+            "can_follow": True,
+        }
+        assert after_unfollow["next_cursor"] is None and not after_unfollow["partial"]
 
         unfollowed = space_call(a, reader, "list_posts", limit=1)
         assert unfollowed["next_cursor"]
@@ -292,6 +303,63 @@ def test_followed_author_feed_is_independent_of_page_size(tmp_path):
         )
 
 
+def test_square_continuation_keeps_remote_locked_cards_redacted(tmp_path):
+    with app_nodes(tmp_path) as (_, (a, b), _, _, _, _, _):
+        reader, writer = _login(a, ACCOUNT), _login(b, ACCOUNT)
+        author = (ACCOUNT, writer)
+        posts = []
+        for text in ("private body 1", "private body 2"):
+            draft = call(b, author, "create_draft", text=text)["resource_id"]
+            call(
+                b,
+                author,
+                "add_image",
+                draft_id=draft,
+                expected_version=1,
+                filename="hidden.png",
+                base64=b64encode(png()).decode(),
+            )
+            posts.append(
+                call(b, author, "publish_draft", draft_id=draft, expected_version=2)[
+                    "resource_id"
+                ]
+            )
+        public = space_call(a, reader, "list_posts", limit=2)["items"]
+        assert [card["post"]["post_id"] for card in public] == posts[::-1]
+        assert all(card["text"] and card["images"] for card in public)
+        for post_id in posts:
+            call(
+                b,
+                author,
+                "update_post_visibility",
+                post_id=post_id,
+                expected_version=1,
+                visibility="followers",
+            )
+        full = space_call(a, reader, "list_posts", limit=2)
+        first = space_call(a, reader, "list_posts", limit=1)
+        assert first["next_cursor"]
+        second = space_call(
+            a, reader, "list_posts", limit=1, cursor=first["next_cursor"]
+        )
+        cards = first["items"] + second["items"]
+        assert cards == full["items"]
+        assert [card["post"]["post_id"] for card in cards] == posts[::-1]
+        assert not any(page["partial"] for page in (full, first, second))
+        assert second["next_cursor"] is None
+        for card in cards:
+            assert set(card) == {
+                "access",
+                "post",
+                "author",
+                "published_at",
+                "visibility",
+                "can_follow",
+            }
+            assert card["access"] == "followers_only"
+            assert card["visibility"] == "followers" and card["can_follow"]
+
+
 def test_square_continuation_fills_page_after_removal_and_visibility_loss(tmp_path):
     with app_nodes(tmp_path) as (_, (a, b), _, _, _, _, _):
         ah, bh = _login(a, ACCOUNT), _login(b, ACCOUNT)
@@ -299,7 +367,7 @@ def test_square_continuation_fills_page_after_removal_and_visibility_loss(tmp_pa
         oldest, older, removed = [
             publish(b, author, text) for text in ("oldest", "older", "deleted")
         ]
-        # Enough locked cards to consume an entire batch on continuation.
+        # Enough private entries to consume an entire batch on continuation.
         restricted = [publish(b, author, f"restricted {i}") for i in range(11)]
         newest = publish(b, author, "top")
         first = space_call(a, ah, "list_posts", limit=1)
@@ -312,7 +380,7 @@ def test_square_continuation_fills_page_after_removal_and_visibility_loss(tmp_pa
                 "update_post_visibility",
                 post_id=post_id,
                 expected_version=1,
-                visibility="followers",
+                visibility="private",
             )
         tail = space_call(a, ah, "list_posts", limit=2, cursor=first["next_cursor"])
         assert [item["post"]["post_id"] for item in tail["items"]] == [older, oldest]

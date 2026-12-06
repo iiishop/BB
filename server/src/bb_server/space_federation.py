@@ -308,13 +308,8 @@ class FederatedSpace:
                 before = tuple(row)
                 cards = results[row["instance_id"]]
                 card = cards.get(row["post_id"]) if cards is not None else None
-                # A fresh Square can show locked remote previews. Continuations
-                # use the source's current authorization for each remote post.
-                if card is None or (
-                    not fresh
-                    and row["instance_id"] != local
-                    and card.access != "readable"
-                ):
+                # The source returns the approved Square card for every page.
+                if card is None:
                     continue
                 if len(items) == query.limit:
                     has_more = True
