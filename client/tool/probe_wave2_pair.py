@@ -358,9 +358,15 @@ def probe(root):
                 ],
             },
         )
+        conversations = guarded("chat/list_conversations", {"federation": True})
+        conversation = next(
+            row["conversation"]
+            for row in conversations["items"]
+            if row.get("peer_ref") == peer
+        )
         received = {
             row["id"]: row
-            for row in _history(bp, remote_auth, sent["conversation"])["items"]
+            for row in _history(bp, remote_auth, conversation)["items"]
         }
         attachment = received[sent_file["id"]]["attachment"]
         parts = received[sent_image["id"]]["content"]
