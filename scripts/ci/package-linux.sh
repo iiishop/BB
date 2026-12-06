@@ -115,7 +115,7 @@ Architecture: $DEB_ARCH
 Installed-Size: $SIZE
 Maintainer: $MAINTAINER
 Homepage: $HOMEPAGE
-Depends: libgtk-3-0, libblkid1, liblzma5, libstdc++6
+Depends: libgtk-3-0, libblkid1, liblzma5, libstdc++6, libgbm1, libdrm2, libx11-xcb1, libpulse0, pulseaudio-utils, libasound2t64 | libasound2, libgl1, libegl1, libgles2, libgl1-mesa-dri
 Description: $SUMMARY
  Flutter 桌面客户端。装完用 $PKG 启动。
 EOF
@@ -147,6 +147,8 @@ Requires:       gtk3
 Requires:       libblkid
 Requires:       xz-libs
 Requires:       libstdc++
+Requires:       mesa-libgbm, libdrm, libX11-xcb, pulseaudio-libs, pulseaudio-utils
+Requires:       alsa-lib, libglvnd-glx, libglvnd-egl, libglvnd-gles, mesa-dri-drivers
 AutoReqProv:    no
 
 %description

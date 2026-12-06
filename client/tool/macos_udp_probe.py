@@ -1,7 +1,5 @@
 """Exercise loopback UDP under the exact Runner release entitlements on macOS."""
 
-import os
-from contextlib import redirect_stdout
 from pathlib import Path
 import plistlib
 import socket
@@ -40,18 +38,16 @@ def exchange(binary, label, mode):
             print(output.rstrip())
             if replied and process.returncode == 0 and output.strip() == "received pong":
                 return "round-trip"
-            if label == "release" and process.returncode == 1 and "errno=" in output:
-                return "socket-error"
-            raise RuntimeError(f"{label} {mode}: inconclusive UDP probe")
+            raise RuntimeError(f"{label} {mode}: UDP round-trip failed")
 
 
 def run(entitlements, work):
     expected = plistlib.loads(entitlements.read_bytes())
-    for key in ("app-sandbox", "network.client", "device.audio-input"):
+    for key in ("app-sandbox", "network.client", "network.server", "device.audio-input"):
         if expected.get(f"com.apple.security.{key}") is not True:
             raise ValueError(f"missing release entitlement {key}")
-    if "com.apple.security.network.server" in expected:
-        raise ValueError("unexpected network.server in release signature")
+    if "com.apple.security.cs.allow-jit" in expected:
+        raise ValueError("unexpected allow-jit in release signature")
 
     app = work / "WebRTCUdpProbe.app"
     binary = app / "Contents/MacOS/bb-webrtc-udp-probe"
@@ -89,27 +85,6 @@ def run(entitlements, work):
         print(f"release {mode} result={result}")
 
 
-def record(entitlements, directory, log):
-    with log.open("w") as sink, redirect_stdout(sink):
-        try:
-            run(entitlements, directory)
-        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as error:
-            print(f"INCONCLUSIVE: {error}")
-            sink.flush()
-            subprocess.run(
-                ["log", "show", "--last", "2m", "--style", "compact", "--predicate",
-                 'eventMessage CONTAINS[c] "bb-webrtc-udp-probe"'],
-                stdout=sink, stderr=subprocess.STDOUT, check=False, timeout=15,
-            )
-
-
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="bb-webrtc-udp-") as directory:
-        workspace = os.environ.get("GITHUB_WORKSPACE")
-        if workspace:
-            evidence = Path(workspace, "macos-evidence")
-            evidence.mkdir(exist_ok=True)
-            # Preserve the verdict even if the packaging or auth smoke later fails.
-            record(Path(sys.argv[1]), Path(directory), evidence / "webrtc-udp.log")
-        else:
-            run(Path(sys.argv[1]), Path(directory))
+        run(Path(sys.argv[1]), Path(directory))

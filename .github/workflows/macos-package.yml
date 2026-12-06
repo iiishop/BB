@@ -5,11 +5,13 @@ on:
     paths:
       - 'client/macos/**'
       - 'client/lib/ui/updates/update_scope.dart'
+      - 'client/lib/services/macos_webrtc_smoke.dart'
       - 'client/lib/updates/macos_update_installer.dart'
       - 'client/lib/updates/release_*.dart'
       - 'client/lib/updates/update_contract.dart'
       - 'client/test/support/release_test_support.dart'
       - 'client/tool/macos_update_download_test.dart'
+      - 'client/tool/macos_udp_probe.*'
       - 'client/pubspec.*'
       - '.github/workflows/macos-package.yml'
       - '.github/workflows/release.yml'
@@ -96,8 +98,13 @@ jobs:
           set -euo pipefail
           flutter --version | tee -a ../macos-evidence/build.log
           flutter pub get
-          flutter build macos --release
+          flags=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            flags+=(--dart-define=BB_MACOS_WEBRTC_SMOKE=true)
+          fi
+          flutter build macos --release "${flags[@]}"
       - name: Verify the signed bundle inside the ZIP
+        id: packaged_bundle
         env:
           ZIP: ${{ steps.package.outputs.zip }}
         run: |
@@ -118,13 +125,23 @@ jobs:
           path: ${{ steps.package.outputs.zip }}
           if-no-files-found: error
           retention-days: 14
+      - name: Exercise UDP binding and bidirectional WebRTC media
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged_bundle.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -u client/tool/macos_udp_probe.py client/macos/Runner/Release.entitlements \
+            2>&1 | tee macos-evidence/webrtc-udp.log
+          BB_MACOS_WEBRTC_SMOKE=1 python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], timeout=50, check=True)' \
+            "$RUNNER_TEMP/bb-macos-extracted/bb_client.app/Contents/MacOS/bb_client" \
+            2>&1 | tee macos-evidence/webrtc-ice-media.log
+          grep -Fx 'MACOS_WEBRTC_SMOKE PASS' macos-evidence/webrtc-ice-media.log
       - uses: astral-sh/setup-uv@v5
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged_bundle.outcome == 'success' }}
         with:
           python-version: '3.13'
           enable-cache: true
       - name: Exercise registration and login from the extracted app
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged_bundle.outcome == 'success' }}
         run: |
           bash scripts/ci/smoke-macos-auth.sh \
             "$RUNNER_TEMP/bb-macos-extracted/bb_client.app" "$PWD/macos-evidence"

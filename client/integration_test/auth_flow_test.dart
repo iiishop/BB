@@ -25,6 +25,7 @@ import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/profile_api_client.dart';
 import 'package:bb_client/services/profile_service.dart';
 import 'package:bb_client/services/session_store.dart';
+import 'package:bb_client/services/webrtc_peer.dart';
 import 'package:bb_client/ui/auth_shell.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/clipboard_paste.dart';
@@ -81,18 +82,18 @@ void main() {
         ),
         isTrue,
       );
-      // libwebrtc can abort in native ADM initialization without an audio
-      // backend. The probe uses a reachable PulseAudio or PipeWire-Pulse server.
-      final pulse = await Process.run('timeout', ['5s', 'pactl', 'info']);
-      if (pulse.exitCode != 0) {
+      if (!await isWebRtcAudioBackendAvailable()) {
+        await expectLater(
+          createWebRtcPeer({'iceServers': <Object>[]}),
+          throwsA(isA<WebRtcAudioUnavailable>()),
+        );
         debugPrint(
           'WebRTC plugin loaded; peer creation guarded (no usable Pulse server)',
         );
         return;
       }
     }
-    final peer = await webrtc
-        .createPeerConnection({'iceServers': <Object>[]})
+    final peer = await createWebRtcPeer({'iceServers': <Object>[]})
         .timeout(const Duration(seconds: 15));
     try {
       expect(
