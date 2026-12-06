@@ -161,6 +161,87 @@ void main() {
     expect(calls.error, isNotNull);
   });
 
+  for (final reopenWhilePending in [false, true]) {
+    test(
+      'listen-only and reopen with capture pending: $reopenWhilePending',
+      () async {
+        await calls.tick();
+        await calls.accept();
+        await calls.tick();
+        expect(calls.micUnavailable, isTrue);
+
+        final capture = Completer<bool>();
+        audio.pendingCapture = capture;
+        final retry = calls.retryMicrophone();
+        expect(audio.captureRequests, 2);
+        calls.listenOnly();
+        expect(calls.micUnavailable, isFalse);
+        expect(calls.muted, isTrue);
+        expect(audio.muted, isTrue);
+
+        if (reopenWhilePending) calls.toggleMute();
+        capture.complete(true);
+        await retry;
+        await Future<void>.delayed(Duration.zero);
+        expect(audio.enabledOnCapture, reopenWhilePending);
+        expect(calls.muted, !reopenWhilePending);
+        expect(audio.trackEnabled, reopenWhilePending);
+
+        if (!reopenWhilePending) {
+          calls.toggleMute();
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(calls.muted, isFalse);
+        expect(calls.micUnavailable, isFalse);
+        expect(audio.trackEnabled, isTrue);
+        expect(audio.captureRequests, 2);
+      },
+    );
+  }
+
+  test('an explicit reopen receives the pending permission failure', () async {
+    await calls.tick();
+    await calls.accept();
+    await calls.tick();
+
+    final capture = Completer<bool>();
+    audio.pendingCapture = capture;
+    final retry = calls.retryMicrophone();
+    calls.listenOnly();
+    calls.toggleMute();
+    capture.complete(false);
+    await retry;
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.micUnavailable, isTrue);
+    expect(calls.muted, isTrue);
+    expect(audio.trackEnabled, isNull);
+
+    audio.permission = true;
+    await calls.retryMicrophone();
+    expect(calls.micUnavailable, isFalse);
+    expect(calls.muted, isFalse);
+    expect(audio.trackEnabled, isTrue);
+  });
+
+  test('speaker and device changes apply in click order', () async {
+    await calls.tick();
+    await calls.accept();
+    await calls.tick();
+    final routeGate = Completer<void>();
+    audio.routeGate = routeGate;
+    final speakerOn = calls.toggleSpeaker();
+    final speakerOff = calls.toggleSpeaker();
+    final select = calls.select((id: 'headset', name: 'Headset', input: false));
+    await Future<void>.delayed(Duration.zero);
+    final firstChanges = List.of(audio.routeChanges);
+    routeGate.complete();
+    await Future.wait([speakerOn, speakerOff, select]);
+    expect(firstChanges, ['speaker:true']);
+    expect(audio.routeChanges, ['speaker:true', 'speaker:false', 'headset']);
+    expect(calls.speaker, isFalse);
+    expect(calls.deviceSummary, contains('Headset'));
+  });
+
   for (final size in [const Size(1280, 801), const Size(390, 845)]) {
     testWidgets('ring, collapse and expand at ${size.width} with 2x text', (
       tester,
@@ -425,20 +506,44 @@ class _Api extends ChatApiClient {
 
 class _Audio implements VoiceMedia {
   final remote = <String>[];
+  final routeChanges = <String>[];
   bool muted = false;
   bool closed = false;
   bool permission = false;
+  bool? trackEnabled;
+  bool? enabledOnCapture;
+  int captureRequests = 0;
+  Completer<bool>? pendingCapture;
+  Completer<void>? routeGate;
+  Future<bool>? _capture;
 
   @override
   VoiceMediaState state = VoiceMediaState.connected;
   @override
-  bool get microphoneAvailable => false;
+  bool get microphoneAvailable => trackEnabled != null;
   @override
-  bool get canSwitchSpeaker => false;
+  bool get canSwitchSpeaker => routeGate != null;
   @override
-  Future<bool> openMicrophone() async => permission;
+  Future<bool> openMicrophone() async {
+    if (microphoneAvailable) return true;
+    return _capture ??= _openTrack().whenComplete(() => _capture = null);
+  }
+
+  Future<bool> _openTrack() async {
+    captureRequests++;
+    final pending = pendingCapture;
+    pendingCapture = null;
+    if (!(pending == null ? permission : await pending.future)) return false;
+    enabledOnCapture = trackEnabled = !muted;
+    return true;
+  }
+
   @override
-  void mute(bool muted) => this.muted = muted;
+  void mute(bool muted) {
+    this.muted = muted;
+    if (trackEnabled != null) trackEnabled = !muted;
+  }
+
   @override
   Future<String> describe({required bool offer}) async =>
       offer ? 'offer' : 'answer';
@@ -451,9 +556,17 @@ class _Audio implements VoiceMedia {
   @override
   Future<List<VoiceDevice>> devices() async => [];
   @override
-  Future<void> select(VoiceDevice device) async {}
+  Future<void> select(VoiceDevice device) async {
+    routeChanges.add(device.id);
+    await routeGate?.future;
+  }
+
   @override
-  Future<void> speaker(bool enabled) async {}
+  Future<void> speaker(bool enabled) async {
+    routeChanges.add('speaker:$enabled');
+    await routeGate?.future;
+  }
+
   @override
   Future<VoiceNetwork> network() async => (relay: true, weak: false);
   @override

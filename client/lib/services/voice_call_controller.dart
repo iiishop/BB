@@ -36,6 +36,7 @@ class VoiceCallController extends ChangeNotifier {
   _VoiceSession? _active;
   AuthIdentity? _workerIdentity;
   Future<void>? _cleanup;
+  Future<void> _audioRouting = Future.value();
   int _eventsCursor = 0;
   DateTime _nextEvents = DateTime.fromMillisecondsSinceEpoch(0);
   bool _polling = false;
@@ -136,6 +137,9 @@ class VoiceCallController extends ChangeNotifier {
       !_disposed &&
       identical(_active, value) &&
       session.isCurrent(value.identity);
+
+  bool _ownsMedia(_VoiceSession owner, VoiceMedia media) =>
+      _owns(owner) && identical(owner.media, media);
 
   Future<void> inviteUser(
     String userId,
@@ -670,34 +674,62 @@ class VoiceCallController extends ChangeNotifier {
     }
     owner.media = media;
     unawaited(_loadRecent(owner));
-    media.mute(owner.muted);
-    if (owner.speaker && media.canSwitchSpeaker) await media.speaker(true);
+    media.mute(owner.muted || owner.listenOnly);
+    if (owner.speaker && media.canSwitchSpeaker) {
+      await _routeAudio(() async {
+        if (_ownsMedia(owner, media) && owner.speaker)
+          await media.speaker(true);
+      });
+    }
     // Keep signaling and lease renewal running while a system permission prompt is open.
-    if (!owner.listenOnly) unawaited(retryMicrophone());
+    if (_ownsMedia(owner, media) && !owner.listenOnly) {
+      unawaited(_openMicrophone(owner));
+    }
   }
 
   Future<void> retryMicrophone() async {
     final owner = _active;
-    final media = owner?.media;
-    if (owner == null || media == null || owner.requestingMic) return;
-    owner.requestingMic = true;
-    try {
-      final success = await media.openMicrophone();
-      if (_owns(owner) && owner.media == media) {
-        owner.micUnavailable = !success;
-        owner.listenOnly = !success;
-        notifyListeners();
-      }
-    } finally {
-      owner.requestingMic = false;
+    if (owner == null) return;
+    final reopening = owner.listenOnly;
+    if (reopening) {
+      owner.listenOnly = false;
+      owner.muted = false;
+      owner.media?.mute(false);
     }
+    final pending = _openMicrophone(owner);
+    if (reopening) notifyListeners();
+    await pending;
+  }
+
+  Future<void> _openMicrophone(_VoiceSession owner) async {
+    final generation = ++owner.micGeneration;
+    final media = owner.media;
+    if (media == null) return;
+    // The media adapter shares any in-flight capture with the newer intent.
+    bool success;
+    try {
+      success = await media.openMicrophone();
+    } catch (_) {
+      success = false;
+    }
+    if (!_ownsMedia(owner, media)) return;
+    final current = owner.micGeneration == generation;
+    if (current) {
+      owner.micUnavailable = !success;
+      owner.listenOnly = !success;
+    }
+    media.mute(owner.muted || owner.listenOnly);
+    if (current) notifyListeners();
   }
 
   void listenOnly() {
     final owner = _active;
     if (owner == null) return;
+    owner.micGeneration++;
     owner.micUnavailable = false;
     owner.listenOnly = true;
+    owner.muted = true;
+    owner.media?.mute(true);
     notifyListeners();
   }
 
@@ -713,22 +745,30 @@ class VoiceCallController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Speaker and device selection both change the native audio route.
+  Future<void> _routeAudio(Future<void> Function() action) {
+    final pending = _audioRouting.then((_) => action());
+    _audioRouting = pending.catchError((Object _) {});
+    return pending;
+  }
+
   Future<void> toggleSpeaker() async {
     final owner = _active;
     final media = owner?.media;
     if (owner == null || media == null || !media.canSwitchSpeaker) return;
-    try {
-      await media.speaker(!owner.speaker);
-      if (_owns(owner)) {
-        owner.speaker = !owner.speaker;
-        notifyListeners();
-      }
-    } catch (_) {
-      if (_owns(owner)) {
+    await _routeAudio(() async {
+      if (!_ownsMedia(owner, media)) return;
+      final enabled = !owner.speaker;
+      try {
+        await media.speaker(enabled);
+        if (!_ownsMedia(owner, media)) return;
+        owner.speaker = enabled;
+      } catch (_) {
+        if (!_ownsMedia(owner, media)) return;
         _error = '无法切换扬声器';
-        notifyListeners();
       }
-    }
+      notifyListeners();
+    });
   }
 
   Future<List<VoiceDevice>> devices() async =>
@@ -736,22 +776,24 @@ class VoiceCallController extends ChangeNotifier {
 
   Future<void> select(VoiceDevice device) async {
     final owner = _active;
-    if (owner == null) return;
-    try {
-      await owner.media?.select(device);
-      if (!_owns(owner)) return;
-      if (device.input) {
-        owner.inputName = device.name;
-      } else {
-        owner.outputName = device.name;
+    final media = owner?.media;
+    if (owner == null || media == null) return;
+    await _routeAudio(() async {
+      if (!_ownsMedia(owner, media)) return;
+      try {
+        await media.select(device);
+        if (!_ownsMedia(owner, media)) return;
+        if (device.input) {
+          owner.inputName = device.name;
+        } else {
+          owner.outputName = device.name;
+        }
+      } catch (_) {
+        if (!_ownsMedia(owner, media)) return;
+        _error = '无法切换音频设备';
       }
       notifyListeners();
-    } catch (_) {
-      if (_owns(owner)) {
-        _error = '无法切换音频设备';
-        notifyListeners();
-      }
-    }
+    });
   }
 
   void _release() {
@@ -816,7 +858,7 @@ class _VoiceSession {
   bool muted = false;
   bool speaker = false;
   bool micUnavailable = false;
-  bool requestingMic = false;
+  int micGeneration = 0;
   bool listenOnly = false;
   bool busy = false;
   final candidates = Queue<Map<String, dynamic>>();
