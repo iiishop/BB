@@ -110,13 +110,21 @@ class AppRecallMessage(Wire):
     conversation: AppConversationRef
 
 
+class AppReplyQuote(chat.ReplyQuote):
+    sender_id: UserId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class AppDirectMessage(AssociatedMessage):
+    reply_to: AppReplyQuote | None = None
     sender_id: UserId | None = None
     sender_username: str | None = None
     target_user_id: UserId | None = None
 
 
 class AppGroupMessage(AssociatedGroupMessage):
+    reply_to: AppReplyQuote | None = None
     sender_id: UserId | None = None
 
 

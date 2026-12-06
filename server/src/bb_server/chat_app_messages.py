@@ -101,10 +101,14 @@ class AppMessages:
     def native_message(self, viewer, item):
         if item["kind"] == "system":
             return item
+        quote = item.get("reply_to")
+        quote_account = (
+            quote["sender_account"] if quote and not quote.get("recalled") else None
+        )
         with connection(self.path) as db:
             rows = db.execute(
-                "SELECT account,username,federation_id FROM users WHERE account IN (?,?)",
-                (item["sender_account"], item.get("target_account")),
+                "SELECT account,username,federation_id FROM users WHERE account IN (?,?,?)",
+                (item["sender_account"], item.get("target_account"), quote_account),
             ).fetchall()
         cards = {row["account"]: row for row in rows}
         local = viewer.user.instance_id
@@ -117,6 +121,13 @@ class AppMessages:
             item["target_user_id"] = user_id(
                 UserRef(instance_id=local, user_id=target["federation_id"])
             )
+        if quoted_sender := cards.get(quote_account):
+            item["reply_to"] = {
+                **quote,
+                "sender_id": user_id(
+                    UserRef(instance_id=local, user_id=quoted_sender["federation_id"])
+                ),
+            }
         return item
 
     def display_author(self, viewer, ref):
@@ -297,6 +308,8 @@ class AppMessages:
             recalled = info is not None
         if recalled:
             out.update(preview=chat_recall.RECALLED_QUOTE, recalled=True)
+        elif author is not None:
+            out["sender_id"] = user_id(author)
         return out
 
     def _direct_history(self, viewer, sid, after, before, limit):

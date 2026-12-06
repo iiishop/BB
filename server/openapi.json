@@ -25008,7 +25008,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -25493,7 +25493,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -26070,7 +26070,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -26567,6 +26567,75 @@
           "conversation"
         ],
         "title": "AppRecallMessage"
+      },
+      "AppReplyQuote": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "sender_account": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{7}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "preview": {
+            "type": "string",
+            "title": "Preview"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recalled"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message_id",
+          "sender_account",
+          "sender_username",
+          "preview"
+        ],
+        "title": "AppReplyQuote"
       },
       "AppSendAttachment": {
         "properties": {

@@ -261,6 +261,7 @@ class DirectConversationDiscovery(query.ConsumerConversation):
 
 
 class GroupConversationDiscovery(query.ConsumerGroupConversation):
+    last_message: chat_app.Message | None
     group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 

@@ -9935,7 +9935,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -10300,13 +10300,13 @@
           "last_message": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Message"
+                "$ref": "#/components/schemas/AppDirectMessage"
               },
               {
-                "$ref": "#/components/schemas/GroupMessage"
+                "$ref": "#/components/schemas/AppGroupMessage"
               },
               {
-                "$ref": "#/components/schemas/SystemMessage"
+                "$ref": "#/components/schemas/AppSystemMessage"
               },
               {
                 "type": "null"
@@ -11284,7 +11284,7 @@
           "reply_to": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReplyQuote"
+                "$ref": "#/components/schemas/AppReplyQuote"
               },
               {
                 "type": "null"
@@ -17896,6 +17896,77 @@
           "result"
         ],
         "title": "Reply[VoiceEventWait]",
+        "type": "object"
+      },
+      "AppReplyQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recalled"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          }
+        },
+        "required": [
+          "message_id",
+          "sender_account",
+          "sender_username",
+          "preview"
+        ],
+        "title": "AppReplyQuote",
         "type": "object"
       }
     },
