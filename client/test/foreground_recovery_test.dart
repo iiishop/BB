@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -69,6 +70,38 @@ void main() {
       await _pausedThenResumed();
       await Future<void>.delayed(Duration.zero);
       // Reaching here without an unhandled error is the assertion.
+    },
+  );
+
+  test(
+    'a network change on resume rotates reads and joins a running recovery',
+    () async {
+      var current = {'wifi:fixture'};
+      var rotations = 0;
+      var recoveries = 0;
+      final first = Completer<void>();
+      final recovery = ForegroundRecovery(
+        networkAddresses: () async => current,
+        onNetworkChanged: () => rotations++,
+        onResumed: () {
+          recoveries++;
+          return first.future;
+        },
+      )..attach();
+      addTearDown(recovery.detach);
+      await Future<void>.delayed(Duration.zero);
+      current = {'cellular:fixture'};
+      await _pausedThenResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect((rotations, recoveries), (1, 1));
+      await _pausedThenResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect((rotations, recoveries), (1, 1));
+      first.complete();
+      await Future<void>.delayed(Duration.zero);
+      await _pausedThenResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect((rotations, recoveries), (1, 2));
     },
   );
 

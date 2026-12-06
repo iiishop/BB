@@ -17,6 +17,8 @@ import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/client_identity.dart';
+import '../../services/auth_session.dart';
+import '../../services/http_transport.dart';
 import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/chat_query.dart';
 import '../../services/chat_service.dart';
@@ -74,10 +76,12 @@ class ChatPage extends StatefulWidget {
     this.desktopLayout = false,
     this.leading,
     this.active = true,
+    this.confirmMissedCalls = true,
   }) : _peer = peer,
        assert(peer != null || group != null);
 
   final ChatUser? _peer;
+  final bool confirmMissedCalls;
 
   /// Effective peer snapshot (synthesized cleanly from [group] when in group mode
   /// so callers inspecting `peer` keep compatibility).
@@ -240,6 +244,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// so a background poll cannot consume the other conversation's unread badge.
   final Map<String, ChatMessage> _pendingDisplayed = <String, ChatMessage>{};
   ModalRoute<dynamic>? _modalRoute;
+  late AuthIdentity? _viewIdentity;
+  bool _missedCallCheckScheduled = false;
+
+  void _scheduleMissedCallView() {
+    if (_missedCallCheckScheduled || widget._peer?.missedCallPosition == null) {
+      return;
+    }
+    _missedCallCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _missedCallCheckScheduled = false;
+      final identity = _viewIdentity;
+      final peer = widget._peer;
+      if (_canConfirmDisplayed &&
+          widget.confirmMissedCalls &&
+          identity != null &&
+          widget.chat.session.isCurrent(identity) &&
+          peer != null) {
+        widget.chat.viewMissedCall(peer);
+      }
+    });
+  }
+
   bool _routeCurrent = true;
   int _modalCovers = 0;
 
@@ -276,6 +302,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// so its finally cannot clear a newer request's _fetching flag.
   int _historyTicket = 0;
   int? _activeHistoryTicket;
+  RequestCancellation? _historyCancellation;
+  bool _historyLoaded = false;
+
+  void _cancelHistory() {
+    _historyCancellation?.cancel();
+    _historyCancellation = null;
+    _groupCountsCancellation?.cancel();
+    _groupCountsCancellation = null;
+    _groupCountsInFlight = false;
+    _groupCountsLoading = false;
+    _groupCountsTicket++;
+    _activeHistoryTicket = null;
+    _fetching = false;
+    _loadingOlder = false;
+  }
+
+  void _resumeHistory() {
+    if (!_canConfirmDisplayed) return;
+    if (_historyLoaded) {
+      unawaited(_pollNew());
+    } else {
+      unawaited(_loadInitial());
+    }
+  }
+
   static const int _maxLocalPreviewEntries = 8;
   static const int _maxLocalPreviewBytes = 24 * 1024 * 1024;
   bool _loading = true;
@@ -408,6 +459,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _viewIdentity = widget.chat.session.identity;
     WidgetsBinding.instance.addObserver(this);
     // Both sides are requested once when the conversation opens. The AppBar and
     // every bubble read this same controller, so scrolling cannot add requests.
@@ -430,11 +482,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       unawaited(_loadGroupAvatar());
     }
     _attachAlerts();
-    unawaited(_loadInitial());
+    if (widget.active) unawaited(_loadInitial());
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted && !_fetching && !_revoked) {
-        unawaited(_pollNew());
-      }
+      if (_canConfirmDisplayed && !_fetching) _resumeHistory();
     });
   }
 
@@ -945,13 +995,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.didChangeDependencies();
     _settleReducedTimelineMotion();
     _modalRoute = ModalRoute.of(context);
+    _scheduleMissedCallView();
     final bool current = _modalRoute?.isCurrent ?? true;
     if (current != _routeCurrent) {
       _routeCurrent = current;
       if (current) {
+        _resumeHistory();
         _flushDisplayed();
         _scheduleViewportAlertCheck();
       } else {
+        _cancelHistory();
         _clearAlertViewport();
       }
     }
@@ -960,6 +1013,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant ChatPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.chat != widget.chat) {
+      _viewIdentity = widget.chat.session.identity;
+    }
+    _scheduleMissedCallView();
     final String oldScope =
         oldWidget.group?.conversation.id ??
         oldWidget._peer?.conversation?.id ??
@@ -1015,7 +1072,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       _attachAlerts();
     }
-    if (oldScope != newScope) {
+    if (oldScope != newScope || oldWidget.chat != widget.chat) {
+      _cancelHistory();
+      _historyLoaded = false;
       // Requests captured for the previous conversation must never write into
       // this page. A real navigation creates a new state; this guard also
       // covers a parent that reuses the widget with another target.
@@ -1105,12 +1164,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           oldGroup.membershipRevision != newGroup.membershipRevision;
       final bool groupsServiceChanged = oldWidget.groups != widget.groups;
       if (becameActive) {
+        _resumeHistory();
         // The pane just became visible again: only now do the arrivals that
         // were staged while it was hidden become display facts.
         _flushDisplayed();
         _syncConversationAlerts();
         _scheduleViewportAlertCheck();
       } else if (oldWidget.active && !widget.active) {
+        _cancelHistory();
         _clearAlertViewport();
       }
       if (_isGroup &&
@@ -1126,6 +1187,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cancelHistory();
     _groupAvatarObservation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _clearAlertViewport();
@@ -1168,6 +1230,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   int _beginHistoryRequest() {
     final int ticket = ++_historyTicket;
     _activeHistoryTicket = ticket;
+    _historyCancellation = RequestCancellation();
     _fetching = true;
     return ticket;
   }
@@ -1176,6 +1239,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return mounted &&
         !_revoked &&
         _activeHistoryTicket == ticket &&
+        (_viewIdentity == null ||
+            widget.chat.session.isCurrent(_viewIdentity!)) &&
         _pageEpoch == epoch &&
         _scopeId == scope;
   }
@@ -1185,6 +1250,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     int? beforePosition,
     int limit = _historyWindow,
     bool resolveViewer = true,
+  }) {
+    final cancellation = _historyCancellation;
+    Future<MessagePage> read() => _readHistory(
+      afterPosition: afterPosition,
+      beforePosition: beforePosition,
+      limit: limit,
+      resolveViewer: resolveViewer,
+    );
+    return cancellation == null ? read() : cancellation.run(read);
+  }
+
+  Future<MessagePage> _readHistory({
+    required int? afterPosition,
+    required int? beforePosition,
+    required int limit,
+    required bool resolveViewer,
   }) async {
     final ConversationRef? conversation = _conversation;
     if (resolveViewer && widget.chat.api.application) {
@@ -1333,6 +1414,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _endHistoryRequest(int ticket) {
     if (_activeHistoryTicket == ticket) {
+      _historyCancellation = null;
       _fetching = false;
       _activeHistoryTicket = null;
     }
@@ -1347,15 +1429,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _groupCountsTicket == ticket;
   }
 
+  RequestCancellation? _groupCountsCancellation;
+  bool _manualGroupCount = false;
+
   Future<void> _refreshGroupCounts({required bool showLoading}) async {
     final GroupConversationItem? group = widget.group;
     final GroupService? groups = widget.groups;
     if (!_isGroup || group == null || groups == null || _revoked) {
       return;
     }
-    if (!showLoading && _groupCountsInFlight) {
+    if (!widget.active || (_groupCountsInFlight &&
+        (!showLoading || _manualGroupCount))) {
       return;
     }
+    // An explicit refresh supersedes a background snapshot. Cancel the older
+    // read and keep the confirmed count visible while its replacement runs.
+    _groupCountsCancellation?.cancel();
+    final cancel = RequestCancellation();
+    _groupCountsCancellation = cancel;
+    _manualGroupCount = showLoading;
     final int epoch = _pageEpoch;
     final String scope = _scopeId;
     final int ticket = ++_groupCountsTicket;
@@ -1364,11 +1456,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       setState(() => _groupCountsLoading = true);
     }
     try {
-      final GroupMemberPage page = await groups.listGroupMembers(
+      final GroupMemberPage page = await cancel.run(() => groups.listGroupMembers(
         conversation: group.conversation,
         limit: 1,
         includeCounts: true,
-      );
+      ));
       if (!_groupCountsRequestCurrent(ticket, epoch, scope)) {
         return;
       }
@@ -1390,6 +1482,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     } finally {
       if (_groupCountsTicket == ticket) {
+        _groupCountsCancellation = null;
         _groupCountsInFlight = false;
         if (mounted && _groupCountsLoading) {
           setState(() => _groupCountsLoading = false);
@@ -1489,7 +1582,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     bool refreshGroupCounts = true,
     bool keepReadingPosition = false,
   }) async {
-    if (_fetching || _revoked) {
+    if (_fetching || _revoked || !widget.active) {
       return;
     }
     if (refreshGroupCounts && _isGroup) {
@@ -1501,8 +1594,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final int capabilityGeneration = _sendCapabilityGeneration;
     if (mounted) {
       setState(() {
-        _loading = true;
-        _error = null;
+        _loading = !_historyLoaded && _error == null;
+        if (_historyLoaded) _error = null;
       });
     }
     try {
@@ -1537,7 +1630,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _fetchedThrough = page.items.isEmpty ? 0 : page.items.last.position;
         _hasOlder = page.hasMore;
         _loadingOlder = false;
+        _historyLoaded = true;
         _loading = false;
+        _error = null;
         _animateIdentities.clear();
         _unseenNew = followEnd ? 0 : _unseenNew + newPeerMessages;
       });
@@ -1648,7 +1743,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _pollNew() async {
-    if (_fetching || _revoked) {
+    if (_fetching || !_canConfirmDisplayed) {
       return;
     }
     if (_isGroup && widget.active) {
@@ -1669,6 +1764,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           afterPosition: cursor,
           limit: 100,
         );
+        if (!_historyRequestCurrent(ticket, epoch, scope)) return;
         capability = page.sendCapability;
         loaded.addAll(page.items);
         final int next = page.nextPosition > cursor
@@ -1959,10 +2055,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _resumeHistory();
       _syncConversationAlerts();
       _flushDisplayed();
       _scheduleViewportAlertCheck();
     } else {
+      _cancelHistory();
       _clearAlertViewport();
     }
   }
@@ -1994,6 +2092,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// it reuses confirmed display receipts, never the consumption ACK, and
   /// never an outbound read receipt.
   void _flushDisplayed() {
+    _scheduleMissedCallView();
     if (!_canConfirmDisplayed || _pendingDisplayed.isEmpty) {
       return;
     }
@@ -3722,7 +3821,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _buildBody() {
-    if (_loading && _messages.isEmpty) {
+    if (_canConfirmDisplayed && _loading && _messages.isEmpty) {
       return const Center(
         child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
       );

@@ -145,7 +145,8 @@ void main() {
       expect(find.byType(ChatPage), findsNothing);
       await tester.tap(find.byKey(HomeView.navChatKey));
       await tester.pumpAndSettle();
-      expect(find.text('消息'), findsOneWidget);
+      expect(find.text('当前服务器的注册用户都在这里，点一行开始聊天。'), findsNothing);
+      expect(find.byKey(HomeView.groupMenuKey), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

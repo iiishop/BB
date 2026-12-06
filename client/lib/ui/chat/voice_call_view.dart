@@ -168,10 +168,12 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Flexible(child: Text(error)),
-                            IconButton(
-                              tooltip: '关闭通话提示',
-                              onPressed: calls.dismissError,
-                              icon: const Icon(Icons.close),
+                            Semantics(
+                              label: '关闭通话提示',
+                              child: IconButton(
+                                onPressed: calls.dismissError,
+                                icon: const Icon(Icons.close),
+                              ),
                             ),
                           ],
                         ),
@@ -612,6 +614,14 @@ class _CallPanel extends StatelessWidget {
                         padding: const EdgeInsets.only(top: 10),
                         child: Text(
                           calls.weak ? '网络较弱，声音可能断续。' : '服务器转发加密后的媒体流。',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    if (calls.publicTurnAvailable)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.sm),
+                        child: Text(
+                          VoiceCallController.publicTurnNotice,
                           style: Theme.of(context).textTheme.labelMedium,
                         ),
                       ),

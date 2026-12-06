@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/auth_models.dart';
 import 'auth_service.dart';
+import 'auth_session.dart';
 
 /// Session presence state shown by the client.
 enum HeartbeatPhase {
@@ -56,6 +57,9 @@ class HeartbeatController {
   final int missedThreshold;
 
   Timer? _timer;
+  Future<void>? _inFlight;
+  AuthIdentity? _beatIdentity;
+  int _generation = 0;
   int _missed = 0;
   HeartbeatPhase _phase = HeartbeatPhase.idle;
   bool _disposed = false;
@@ -93,6 +97,9 @@ class HeartbeatController {
   }
 
   void stop() {
+    _generation++;
+    _inFlight = null;
+    _beatIdentity = null;
     _timer?.cancel();
     _timer = null;
     _missed = 0;
@@ -100,22 +107,34 @@ class HeartbeatController {
   }
 
   /// Sends one heartbeat now. Exposed so tests and logout paths are explicit.
-  Future<void> beatNow() async {
+  Future<void> beatNow() {
     final identity = auth.session.identity;
-    if (identity == null) {
-      return;
-    }
+    if (_disposed || identity == null) return Future<void>.value();
+    if (identity.sameAs(_beatIdentity) && _inFlight != null) return _inFlight!;
+    if (!identity.sameAs(_beatIdentity)) _missed = 0;
+    _beatIdentity = identity;
+    final generation = ++_generation;
+    return _inFlight = _beat(identity, generation).whenComplete(() {
+      if (generation == _generation) _inFlight = null;
+    });
+  }
+
+  Future<void> _beat(AuthIdentity identity, int generation) async {
+    bool isCurrent() =>
+        !_disposed &&
+        generation == _generation &&
+        auth.session.isCurrent(identity);
     try {
       await auth.api.heartbeat(identity.token);
       // A late response from the previous session must not touch the state of a
       // newly logged-in one (QA-465-02).
-      if (!auth.session.isCurrent(identity)) {
+      if (!isCurrent()) {
         return;
       }
       _missed = 0;
       _setPhase(HeartbeatPhase.online);
     } on AuthFailure catch (failure) {
-      if (!auth.session.isCurrent(identity)) {
+      if (!isCurrent()) {
         return;
       }
       if (failure.status == 401) {
@@ -129,7 +148,7 @@ class HeartbeatController {
         _setPhase(HeartbeatPhase.reconnecting);
       }
     } catch (_) {
-      if (!auth.session.isCurrent(identity)) {
+      if (!isCurrent()) {
         return;
       }
       // Unknown transport errors are treated exactly like a missed beat: keep
@@ -160,6 +179,9 @@ class HeartbeatController {
 
   void dispose() {
     _disposed = true;
+    _generation++;
+    _inFlight = null;
+    _beatIdentity = null;
     _timer?.cancel();
     _timer = null;
     _listeners.clear();

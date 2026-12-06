@@ -32,6 +32,82 @@ typedef OpenVoiceMedia = Future<VoiceMedia> Function(
   void Function(VoiceMediaState) state,
 );
 
+/// Negotiated ICE transport settings. Only the authority supplies TURN
+/// credentials. Older authorities can still use the public STUN defaults.
+class VoiceIceConfiguration {
+  VoiceIceConfiguration(Map<String, dynamic> response, DateTime now) {
+    final provided = (response['stun_urls'] as List).cast<String>();
+    final stun = provided.isNotEmpty || response['public_stun_enabled'] != null
+        ? provided
+        : _legacyPublicStun;
+    final legacy = response['turn'] as Map<String, dynamic>?;
+    final turns = response.containsKey('turn_servers')
+        ? (response['turn_servers'] as List)
+              .cast<Map<String, dynamic>>()
+              .toList()
+        : [?legacy];
+    int priority(Map<String, dynamic> turn) => switch (turn['source']) {
+      'paired' => 1,
+      'public' => 2,
+      _ => 0,
+    };
+    // Preserve the authority's ordering between groups with the same source.
+    final ordered = [
+      for (var rank = 0; rank < 3; rank++)
+        ...turns.where((turn) => priority(turn) == rank),
+    ];
+    final servers = <Map<String, dynamic>>[
+      if (stun.isNotEmpty) {'urls': stun.toSet().toList()},
+    ];
+    final nowSeconds = now.millisecondsSinceEpoch / 1000;
+    for (final turn in ordered) {
+      final public = turn['source'] == 'public';
+      if (public && response['public_turn_enabled'] == false) continue;
+      final urls = (turn['urls'] as List).cast<String>();
+      if (urls.isEmpty) continue;
+      if (turn['expires_at'] case final num expires
+          when expires <= nowSeconds) {
+        expiredTurn = true;
+        continue;
+      }
+      hasTurn = true;
+      includesPublicTurn |= public;
+      servers.add({
+        'urls': urls.toSet().toList(),
+        'username': turn['username'] as String,
+        'credential': turn['credential'] as String,
+      });
+      if (turn['refresh_at'] case final num refresh when !public) {
+        final at = DateTime.fromMillisecondsSinceEpoch(
+          (refresh * 1000).toInt(),
+        );
+        if (refreshAt == null || at.isBefore(refreshAt!)) refreshAt = at;
+      }
+    }
+    peer = {
+      'sdpSemantics': 'unified-plan',
+      'iceTransportPolicy': 'all',
+      'iceServers': servers,
+    };
+  }
+
+  static const _legacyPublicStun = [
+    'stun:stun.miwifi.com:3478',
+    'stun:stun.hitv.com:3478',
+    'stun:stun.chat.bilibili.com:3478',
+    'stun:stun.qq.com:3478',
+    'stun:stun.cloudflare.com:3478',
+    'stun:global.stun.twilio.com:3478',
+    'stun:stun.l.google.com:19302',
+  ];
+
+  late final Map<String, dynamic> peer;
+  bool hasTurn = false;
+  bool includesPublicTurn = false;
+  bool expiredTurn = false;
+  DateTime? refreshAt;
+}
+
 class WebRtcVoiceMedia implements VoiceMedia {
   WebRtcVoiceMedia._(this._peer);
 
@@ -56,9 +132,25 @@ class WebRtcVoiceMedia implements VoiceMedia {
         'sdp_mline_index': ?value.sdpMLineIndex,
       });
     };
+    void publishState(VoiceMediaState next) {
+      if (media._closed || media._state == next) return;
+      media._state = next;
+      state(next);
+    }
+
+    peer.onIceConnectionState = (value) {
+      switch (value) {
+        case rtc.RTCIceConnectionState.RTCIceConnectionStateDisconnected:
+          publishState(VoiceMediaState.disconnected);
+        case rtc.RTCIceConnectionState.RTCIceConnectionStateFailed:
+          publishState(VoiceMediaState.failed);
+        default:
+          // The peer-connection state confirms DTLS and media readiness.
+          break;
+      }
+    };
     peer.onConnectionState = (value) {
-      if (media._closed) return;
-      media._state = switch (value) {
+      publishState(switch (value) {
         rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected =>
           VoiceMediaState.connected,
         rtc.RTCPeerConnectionState.RTCPeerConnectionStateDisconnected =>
@@ -67,8 +159,7 @@ class WebRtcVoiceMedia implements VoiceMedia {
         rtc.RTCPeerConnectionState.RTCPeerConnectionStateClosed =>
           VoiceMediaState.failed,
         _ => VoiceMediaState.connecting,
-      };
-      state(media._state);
+      });
     };
     try {
       // Reserving the audio sender allows a listen-only call to recover its

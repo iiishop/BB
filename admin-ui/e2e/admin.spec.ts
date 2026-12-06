@@ -383,6 +383,40 @@ async function exerciseServerUpdates(page: Page) {
   expect(submissions).toHaveLength(1);
 }
 
+async function exerciseCallIce(page: Page) {
+  const card = page.getByRole('region', { name: '通话网络', exact: true });
+  const effective = card.getByRole('region', { name: '实际生效节点池' });
+  await expect(effective.getByText('stun:stun.miwifi.com:3478')).toBeVisible();
+  await expect(effective.getByText('内置免费 TURN', { exact: true })).toBeVisible();
+  await expect(card.getByText(/中继方可见双方连接 IP/)).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: '.evidence/screens/15-call-ice-defaults-desktop.png', fullPage: true });
+
+  await card.getByLabel('启用公共 STUN').uncheck();
+  await card.getByLabel('自定义 STUN 地址').fill('stun:127.0.0.1:9');
+  await card.getByLabel('启用内置免费 TURN 兜底').uncheck();
+  await card.getByRole('button', { name: '添加自建 TURN 组' }).click();
+  const backup = card.getByRole('group', { name: '自建备用 TURN 组 1' });
+  await backup.getByLabel('TURN 地址').fill('turn:127.0.0.1:9?transport=tcp');
+  await backup.getByLabel('共享密钥').fill('browser-test-turn-secret');
+  await card.getByRole('button', { name: '保存通话网络' }).click();
+  await expect(card.getByText('通话网络配置已保存。')).toBeVisible();
+  await expect(effective.getByText('stun:127.0.0.1:9', { exact: true })).toBeVisible();
+  await expect(effective.getByText('turn:127.0.0.1:9?transport=tcp')).toBeVisible();
+  await expect(effective.getByText('内置免费 TURN', { exact: true })).toHaveCount(0);
+
+  await page.reload();
+  await expect(card.getByLabel('启用公共 STUN')).not.toBeChecked();
+  await expect(card.getByLabel('启用内置免费 TURN 兜底')).not.toBeChecked();
+  await expect(backup.getByLabel('共享密钥')).toHaveValue('');
+  await expect(backup.getByText('已设置。留空会保留现有密钥。')).toBeVisible();
+  await card.getByRole('button', { name: '自检已保存的配置' }).click();
+  await expect(card.getByRole('heading', { name: '管理主机自检结果' })).toBeVisible();
+  await expect(card.getByText(/端口拒绝连接|响应超时/).first()).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: '.evidence/screens/16-call-ice-probe-desktop.png', fullPage: true });
+}
+
 test('DEA-469 admin UI and DEA-539 updates with the real management session @real-a @b-preview', async ({
   page,
 }) => {
@@ -428,11 +462,9 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   await page.getByLabel('密码', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
-  await expect(page.locator('nav .nav__link')).toHaveCount(4);
-  await expect(page.locator('nav .nav__link').nth(0)).toHaveText('Home');
-  await expect(page.locator('nav .nav__link').nth(1)).toHaveText('配置');
-  await expect(page.locator('nav .nav__link').nth(2)).toHaveText('用户与群组');
-  await expect(page.locator('nav .nav__link').nth(3)).toHaveText('跨服互联');
+  await expect(page.locator('nav .nav__link')).toHaveText([
+    'Home', '配置', '用户与群组', '聊天审计', '跨服互联',
+  ]);
   await shot('04-home');
   await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('管理概览 / Overview')).toBeVisible();
@@ -449,6 +481,7 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   await expect(page.getByText('阶段 B 尚未接通')).toHaveCount(0);
   await expect(page.getByText('配置版本 v0').first()).toBeVisible();
   await expect(page.getByText('托管尚未生效', { exact: true })).toBeVisible();
+  await exerciseCallIce(page);
   await shot('05-config-real-backend');
 
   // Refresh restores the real session and the live configuration view.
@@ -457,7 +490,7 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   );
   await page.reload();
   expect((await restoredConfig).status()).toBe(200);
-  await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '配置', exact: true })).toBeVisible();
   await expect(page.getByText('管理设置 / Settings')).toBeVisible();
 
   const workspaceReadsAfterLogout: string[] = [];
@@ -497,7 +530,7 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   };
   await installMockStageB(page, mock);
   await page.reload();
-  await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '配置', exact: true })).toBeVisible();
   await expect(page.getByText('阶段 B 尚未接通')).toHaveCount(0);
   const manual = page.getByRole('region', { name: '手工域名检查' });
   const checkEntrance = manual.getByRole('button', { name: '检查公网入口' });
@@ -652,7 +685,7 @@ test('DEA-469 admin UI and DEA-539 updates with the real management session @rea
   await expect(page.getByRole('heading', { name: '欢迎，admin' })).toBeVisible();
   await shot('11-desktop-home');
   await page.goto('/admin/config');
-  await expect(page.getByRole('heading', { name: '配置' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '配置', exact: true })).toBeVisible();
   await expect(manual).toContainText(CHANGED_DOMAIN);
   expect(await page.evaluate(() =>
     document.documentElement.scrollWidth - document.documentElement.clientWidth,

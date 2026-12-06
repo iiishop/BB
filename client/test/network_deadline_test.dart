@@ -102,12 +102,17 @@ void main() {
                 ),
           ),
         );
-        expect(HttpTransport.diagnostics.length, before + 1);
-        final diagnostic = HttpTransport.diagnostics.last;
-        expect(diagnostic.service, service);
-        expect(diagnostic.kind, NetworkErrorKind.socket);
-        expect(diagnostic.phase, NetworkPhase.opening);
-        expect(diagnostic.errorType, contains('SocketException'));
+        final attempts = HttpTransport.diagnostics.skip(before).toList();
+        expect(
+          attempts,
+          hasLength(service == 'auth' || service == 'chat' ? 2 : 1),
+        );
+        for (final diagnostic in attempts) {
+          expect(diagnostic.service, service);
+          expect(diagnostic.kind, NetworkErrorKind.socket);
+          expect(diagnostic.phase, NetworkPhase.opening);
+          expect(diagnostic.errorType, contains('SocketException'));
+        }
       },
     );
   }

@@ -389,12 +389,10 @@ void main() {
       await pumpAt(tester, const Size(390, 844));
 
       final Rect avatar = tester.getRect(find.byKey(HomeView.avatarEntryKey));
-      final Rect title = tester.getRect(find.text('消息'));
       final Rect account = tester.getRect(find.text(_self.account));
       expect(
         avatar.top,
-        lessThan(title.top),
-        reason: 'the entry moved above the 消息 title',
+        lessThan(tester.getTopLeft(find.byKey(UsersListView.onlineOnlyKey)).dy),
       );
       expect(
         (avatar.center.dy - account.center.dy).abs(),
@@ -440,7 +438,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tapAt(oldEntryPoint);
       await tester.pumpAndSettle();
-      expect(find.text('消息'), findsOneWidget);
+      expect(find.text('当前服务器的注册用户都在这里，点一行开始聊天。'), findsNothing);
+      expect(find.byKey(HomeView.groupMenuKey), findsOneWidget);
       expect(find.byType(ProfilePanel), findsNothing);
       expect(find.byType(ChatPage), findsNothing);
       expect(tester.takeException(), isNull);

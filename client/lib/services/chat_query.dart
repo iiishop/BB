@@ -153,6 +153,12 @@ class ChatQueryService {
       conversation: directConversation(captured.account, row.peerAccount),
       displayName: row.displayName ?? row.peerAccount,
       lastMessage: row.lastMessage,
+      previewMessage: row.previewMessage,
+      hasPreviewMessage: row.hasPreviewMessage,
+      fallbackPreview: row.fallbackPreview,
+      hasFallbackPreview: row.hasFallbackPreview,
+      missedCallPosition: row.missedCallPosition,
+      missedCallMessageId: row.missedCallMessageId,
       lastActivityAt: row.lastActivityAt,
       latestPosition: row.latestPosition,
       consumedThrough: consumed,
@@ -349,6 +355,12 @@ class ConversationSummary {
   const ConversationSummary({
     required this.peerAccount,
     required this.lastMessage,
+    this.previewMessage,
+    this.hasPreviewMessage = false,
+    this.fallbackPreview,
+    this.hasFallbackPreview = false,
+    this.missedCallPosition,
+    this.missedCallMessageId,
     required this.lastActivityAt,
     required this.latestPosition,
     required this.consumedThrough,
@@ -361,6 +373,12 @@ class ConversationSummary {
 
   final String peerAccount;
   final ChatMessage lastMessage;
+  final ChatMessage? previewMessage;
+  final bool hasPreviewMessage;
+  final ChatMessage? fallbackPreview;
+  final bool hasFallbackPreview;
+  final int? missedCallPosition;
+  final String? missedCallMessageId;
   final DateTime lastActivityAt;
   final int latestPosition;
   final int consumedThrough;
@@ -373,6 +391,19 @@ class ConversationSummary {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'peer_account': peerAccount,
     'last_message': messageToJson(lastMessage),
+    if (hasPreviewMessage)
+      'preview_message': previewMessage == null
+          ? null
+          : messageToJson(previewMessage!, includeCallRecord: true),
+    if (hasFallbackPreview)
+      'fallback_preview': fallbackPreview == null
+          ? null
+          : messageToJson(fallbackPreview!, includeCallRecord: true),
+    if (missedCallPosition case final position?)
+      'missed_call_unread': {
+        'position': position,
+        'message_id': ?missedCallMessageId,
+      },
     'last_activity_at': lastActivityAt.toIso8601String(),
     'latest_position': latestPosition,
     'consumed_through': consumedThrough,

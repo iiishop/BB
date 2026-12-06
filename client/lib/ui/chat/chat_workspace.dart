@@ -185,6 +185,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
       <String, GroupConversationItem>{};
   final ValueNotifier<int> _groupsRefresh = ValueNotifier<int>(0);
   bool _autoSelected = false;
+  String? _explicitDirectSelection;
   bool _resetScheduled = false;
 
   late bool _expanded = _fold.status.isForwardOrCompleted;
@@ -267,11 +268,12 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
       _opened.add(id);
     }
     _peers[id] = user;
-    if (_selected == id) {
+    if (_selected == id && (!markViewed || _explicitDirectSelection == id)) {
       return;
     }
     setState(() {
       _selected = id;
+      _explicitDirectSelection = markViewed ? id : null;
     });
     if (markViewed && user.conversation == null) {
       // Same view fact the phone entry records; display bookkeeping only.
@@ -367,7 +369,8 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
           (previous.presence != user.presence ||
               previous.username != user.username ||
               previous.avatarVersion != user.avatarVersion ||
-              previous.avatarUrl != user.avatarUrl)) {
+              previous.avatarUrl != user.avatarUrl ||
+              previous.missedCallPosition != user.missedCallPosition)) {
         _peers[id] = user;
         changed = true;
       }
@@ -595,6 +598,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
           Expanded(
             child: UsersListView(
               chat: widget.chat,
+              active: widget.visible,
               profile: widget.profile,
               shared: widget.shared,
               groups: widget.groups,
@@ -678,6 +682,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
               // hidden pages keep polling data but stage their receipts. A pane
               // that the host section has covered counts as hidden too.
               active: widget.visible && keyId == _selected,
+              confirmMissedCalls: _explicitDirectSelection == keyId,
             ),
       ],
     );

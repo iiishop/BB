@@ -20,6 +20,8 @@ from bb_auth_contract.chat_app import (
     ApplicationCapabilities,
     AppMarkAlertsSeen,
     AppMessageContext,
+    AppMissedCallSeen,
+    AppMissedCallSeenReceipt,
     AppRecallMessage,
     AppSendAttachment,
     AppSendMessage,
@@ -110,6 +112,16 @@ def install(app, current_session, no_query, directory, notices, native_media):
                 if item["last_message"]:
                     item["last_message"] = by_id[item["last_message"]["id"]]
         return page
+
+    @app.post(
+        PREFIX + "/conversations/missed-calls/seen",
+        response_model=AppMissedCallSeenReceipt,
+        responses=errors,
+    )
+    def mark_missed_seen(body: AppMissedCallSeen, identity=auth):
+        return messages.mark_missed_seen(
+            identity["account"], body.conversation_id, body.position
+        )
 
     @app.get(
         PREFIX + "/conversations/{conversation_id}/messages",

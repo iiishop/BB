@@ -9221,7 +9221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_CallIceServers___"
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_PeerIceServers___"
                 }
               }
             }
@@ -20717,6 +20717,109 @@
         }
       }
     },
+    "/chat/app/conversations/missed-calls/seen": {
+      "post": {
+        "summary": "Mark Missed Seen",
+        "operationId": "mark_missed_seen_chat_app_conversations_missed_calls_seen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppMissedCallSeen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMissedCallSeenReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/chat/app/conversations/{conversation_id}/messages": {
       "get": {
         "summary": "History",
@@ -25196,6 +25299,37 @@
               }
             ]
           },
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missed_call_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissedCallMarker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker."
+          },
           "user_ref": {
             "anyOf": [
               {
@@ -25366,6 +25500,46 @@
           },
           "conversation": {
             "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Message",
+            "description": "Latest visible content, or null if none. Omitted on legacy rows."
+          },
+          "missed_call_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissedCallMarker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Preview",
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker."
           },
           "peer_user_id": {
             "type": "string",
@@ -25770,6 +25944,36 @@
           "avatar_version": {
             "type": "string",
             "title": "Avatar Version"
+          },
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Message",
+            "description": "Latest visible content, or null if none. Omitted on legacy rows or while pending."
+          },
+          "preview_pending": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Pending"
           },
           "send_capability": {
             "$ref": "#/components/schemas/SendCapability"
@@ -26554,6 +26758,55 @@
           "items"
         ],
         "title": "AppMessageContext"
+      },
+      "AppMissedCallSeen": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Position"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+            "title": "Conversation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "position",
+          "conversation_id"
+        ],
+        "title": "AppMissedCallSeen"
+      },
+      "AppMissedCallSeenReceipt": {
+        "properties": {
+          "seen_through_position": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Seen Through Position"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seen_through_position"
+        ],
+        "title": "AppMissedCallSeenReceipt"
       },
       "AppRecallMessage": {
         "properties": {
@@ -28178,9 +28431,11 @@
               "candidate",
               "hangup",
               "ice_restart",
+              "ice_restart_request",
               "renew"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "ice_restart_request lets the selected callee notify the selected caller once per ICE generation after acceptance. Only the caller's ice_restart advances it."
           },
           "sdp": {
             "anyOf": [
@@ -28336,12 +28591,30 @@
                 "type": "null"
               }
             ]
+          },
+          "public_stun_enabled": {
+            "type": "boolean",
+            "title": "Public Stun Enabled"
+          },
+          "public_turn_enabled": {
+            "type": "boolean",
+            "title": "Public Turn Enabled"
+          },
+          "turn_servers": {
+            "items": {
+              "$ref": "#/components/schemas/CallTurnServer"
+            },
+            "type": "array",
+            "title": "Turn Servers"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "stun_urls"
+          "stun_urls",
+          "public_stun_enabled",
+          "public_turn_enabled",
+          "turn_servers"
         ],
         "title": "CallIceServers"
       },
@@ -28799,7 +29072,8 @@
             "enum": [
               "offer",
               "answer",
-              "candidate"
+              "candidate",
+              "ice_restart_request"
             ],
             "title": "Kind"
           },
@@ -28925,6 +29199,12 @@
             "title": "After Cursor",
             "description": "Last processed signal cursor. Reset to zero for each new ICE generation.",
             "default": 0
+          },
+          "include_ice_restart_requests": {
+            "type": "boolean",
+            "title": "Include Ice Restart Requests",
+            "description": "Opt in to receiving ice_restart_request signals on the selected caller device. These signals carry no SDP or candidate.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -29055,6 +29335,55 @@
         ],
         "title": "CallStatus"
       },
+      "CallTurnServer": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Urls"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "credential": {
+            "type": "string",
+            "title": "Credential"
+          },
+          "expires_at": {
+            "type": "integer",
+            "title": "Expires At"
+          },
+          "refresh_at": {
+            "type": "integer",
+            "title": "Refresh At"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "paired",
+              "public"
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "urls",
+          "username",
+          "credential",
+          "expires_at",
+          "refresh_at",
+          "source"
+        ],
+        "title": "CallTurnServer"
+      },
       "ChatDenial": {
         "properties": {
           "status": {
@@ -29153,33 +29482,6 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[AnnouncementChanges]"
-      },
-      "ChatPeerAnswer_CallIceServers_": {
-        "properties": {
-          "body": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CallIceServers"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "error": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatDenial"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "ChatPeerAnswer[CallIceServers]"
       },
       "ChatPeerAnswer_CallOperation_": {
         "properties": {
@@ -29693,6 +29995,33 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ChatPeerAnswer[LifecyclePage]"
+      },
+      "ChatPeerAnswer_PeerIceServers_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerIceServers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[PeerIceServers]"
       },
       "ChatPeerAnswer_RecallChanges_": {
         "properties": {
@@ -34211,7 +34540,7 @@
           "account": {
             "type": "string",
             "title": "Account",
-            "description": "Eight ASCII digits; server allocates 10000000\u201399999999"
+            "description": "Eight ASCII digits; server allocates 10000000–99999999"
           }
         },
         "additionalProperties": false,
@@ -35019,6 +35348,33 @@
           "conversation"
         ],
         "title": "MessageRecalledEvent"
+      },
+      "MissedCallMarker": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Position"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "position"
+        ],
+        "title": "MissedCallMarker"
       },
       "Notice": {
         "properties": {
@@ -39630,6 +39986,35 @@
         ],
         "title": "PeerGroupSend"
       },
+      "PeerIceServers": {
+        "properties": {
+          "stun_urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Stun Urls"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnCredential"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stun_urls"
+        ],
+        "title": "PeerIceServers"
+      },
       "PeerIssueTurn": {
         "properties": {
           "actor": {
@@ -39696,27 +40081,6 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[AnnouncementChanges]]"
-      },
-      "PeerResult_ChatPeerAnswer_CallIceServers__": {
-        "properties": {
-          "request_digest": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 64,
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Request Digest"
-          },
-          "body": {
-            "$ref": "#/components/schemas/ChatPeerAnswer_CallIceServers_"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "request_digest",
-          "body"
-        ],
-        "title": "PeerResult[ChatPeerAnswer[CallIceServers]]"
       },
       "PeerResult_ChatPeerAnswer_CallOperation__": {
         "properties": {
@@ -40116,6 +40480,27 @@
           "body"
         ],
         "title": "PeerResult[ChatPeerAnswer[LifecyclePage]]"
+      },
+      "PeerResult_ChatPeerAnswer_PeerIceServers__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_PeerIceServers_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[PeerIceServers]]"
       },
       "PeerResult_ChatPeerAnswer_RecallChanges__": {
         "properties": {
@@ -41071,7 +41456,7 @@
               }
             ],
             "title": "Username",
-            "description": "Omit to preserve; null rejected; trim to 3\u201324 code points"
+            "description": "Omit to preserve; null rejected; trim to 3–24 code points"
           },
           "signature": {
             "anyOf": [
@@ -41742,13 +42127,13 @@
           "password": {
             "type": "string",
             "title": "Password",
-            "description": "At least 6 characters, with ASCII A\u2013Z, a\u2013z and 0\u20139; never trimmed",
+            "description": "At least 6 characters, with ASCII A–Z, a–z and 0–9; never trimmed",
             "writeOnly": true
           },
           "username": {
             "type": "string",
             "title": "Username",
-            "description": "Trimmed display name, 3\u201324 characters; duplicates allowed"
+            "description": "Trimmed display name, 3–24 characters; duplicates allowed"
           }
         },
         "additionalProperties": false,
@@ -43910,27 +44295,6 @@
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[AnnouncementChanges]]]"
       },
-      "Signed_PeerResult_ChatPeerAnswer_CallIceServers___": {
-        "properties": {
-          "payload": {
-            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_CallIceServers__"
-          },
-          "signature": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 128,
-            "pattern": "^[0-9a-f]{128}$",
-            "title": "Signature"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "payload",
-          "signature"
-        ],
-        "title": "Signed[PeerResult[ChatPeerAnswer[CallIceServers]]]"
-      },
       "Signed_PeerResult_ChatPeerAnswer_CallOperation___": {
         "properties": {
           "payload": {
@@ -44329,6 +44693,27 @@
           "signature"
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[LifecyclePage]]]"
+      },
+      "Signed_PeerResult_ChatPeerAnswer_PeerIceServers___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_PeerIceServers__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[PeerIceServers]]]"
       },
       "Signed_PeerResult_ChatPeerAnswer_RecallChanges___": {
         "properties": {

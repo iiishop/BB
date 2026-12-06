@@ -210,6 +210,8 @@ class ApplicationChatFixture extends HttpTransport {
     List<int>? body,
     RequestCancellation? cancellation,
     void Function(int received, int? total)? onProgress,
+    bool recoverable = false,
+    bool retryRead = false,
   }) async {
     final String path = url.path;
     if (method == 'POST' && path == '/chat/app/groups/announcements') {

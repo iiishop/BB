@@ -354,6 +354,9 @@ class GroupApiClient {
     final response = await _http.send(
       'POST',
       baseUri.resolve(path),
+      cancellation: path == '$_groupPath/members'
+          ? RequestCancellation.current
+          : null,
       service: 'group',
       timeout: timeout,
       maxBytes: maxJsonBytes,

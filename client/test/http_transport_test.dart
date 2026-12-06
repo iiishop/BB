@@ -84,6 +84,11 @@ class _DelayedOpenClient implements HttpClient {
   }
 
   @override
+  set idleTimeout(Duration value) {
+    inner.idleTimeout = value;
+  }
+
+  @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     final request = await inner.openUrl(method, url);
     if (!opened.isCompleted) opened.complete();
@@ -96,6 +101,60 @@ class _DelayedOpenClient implements HttpClient {
 }
 
 void main() {
+  test(
+    'read retry uses one total deadline and leaves writes on their pool',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final clients = <HttpClient>[];
+      final transport = HttpTransport(
+        factory: () {
+          final client = HttpClient();
+          clients.add(client);
+          return client;
+        },
+      );
+      addTearDown(() {
+        for (final client in clients) {
+          client.close(force: true);
+        }
+      });
+      final path = Uri.parse('http://127.0.0.1:${server.port}/probe');
+      final readPorts = <int>[];
+      final writePorts = <int>[];
+      server.listen((request) async {
+        final ports = request.method == 'GET' ? readPorts : writePorts;
+        ports.add(request.connectionInfo!.remotePort);
+        request.response.statusCode =
+            request.method == 'GET' && ports.length == 1 ? 503 : 200;
+        await request.response.close();
+      });
+      Future<TransportResponse> request(String method) => transport.send(
+        method,
+        path,
+        service: 'probe',
+        timeout: const Duration(seconds: 1),
+        maxBytes: 1024,
+        retryRead: true,
+      );
+      expect((await request('POST')).status, 200);
+      expect((await request('GET')).status, 200);
+      expect(readPorts, hasLength(2));
+      expect(writePorts, hasLength(1));
+      transport.refreshReadPool();
+      expect((await request('GET')).status, 200);
+      expect((await request('POST')).status, 200);
+      expect(readPorts.last, isNot(readPorts.first));
+      expect(writePorts.toSet(), hasLength(1));
+      expect(
+        clients.every(
+          (client) => client.idleTimeout == const Duration(seconds: 12),
+        ),
+        true,
+      );
+    },
+  );
+
   test('cancelling one active body preserves concurrent request and its pooled socket', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
@@ -58,6 +60,31 @@ void main() {
     expect(heartbeat.phase, HeartbeatPhase.online);
     expect(heartbeat.missedBeats, 0);
   });
+
+  test(
+    'same identity joins a beat and replacement identity fences late errors',
+    () async {
+      final api = _BlockedHeartbeat();
+      final heartbeat = HeartbeatController(
+        auth: AuthService(api: api, session: session),
+      );
+      addTearDown(heartbeat.dispose);
+      final old = heartbeat.beatNow();
+      expect(identical(heartbeat.beatNow(), old), true);
+      expect(api.receipts, hasLength(1));
+
+      final user = session.user!;
+      session.establish(token: 'replacement', user: user);
+      final current = heartbeat.beatNow();
+      expect(api.receipts, hasLength(2));
+      api.receipts.last.complete();
+      await current;
+      api.receipts.first.completeError(unauthenticated);
+      await old;
+      expect(heartbeat.phase, HeartbeatPhase.online);
+      expect(heartbeat.missedBeats, 0);
+    },
+  );
 
   test('three failures keep credentials and show reconnecting', () async {
     backend.heartbeatStatus = 500;
@@ -124,4 +151,16 @@ void main() {
     expect(backend.heartbeatCalls, calls);
     expect(heartbeat.phase, HeartbeatPhase.idle);
   });
+}
+
+class _BlockedHeartbeat extends AuthApiClient {
+  _BlockedHeartbeat() : super(baseUri: Uri.parse('http://127.0.0.1'));
+  final receipts = <Completer<void>>[];
+
+  @override
+  Future<void> heartbeat(String token) {
+    final receipt = Completer<void>();
+    receipts.add(receipt);
+    return receipt.future;
+  }
 }

@@ -1,12 +1,14 @@
 """Voice signaling against the real app, storage and paired HTTPS listeners."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
 import pytest
 from argon2 import PasswordHasher
 from bb_auth_contract import chat_v2 as v2
-from bb_auth_contract.calls import PREFIX
+from bb_auth_contract.call_federation import PeerCallSignals
+from bb_auth_contract.calls import PREFIX, CallSignalQuery
 from bb_auth_contract.conversation import direct_id
 from bb_auth_contract.federation import UserRef
 from fastapi.testclient import TestClient
@@ -15,7 +17,9 @@ from test_admin import PASSWORD as ADMIN_PASSWORD
 from test_auth import register
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import _pair
+from test_federation_recovery import _until
 
+from bb_server import call_store
 from bb_server.app import create_app
 from bb_server.chat_app_ids import user_id
 from bb_server.federation_direct_chat import conversation_id
@@ -96,6 +100,265 @@ def events(api, who, *, calls=True):
     )
     assert reply.status_code == 200, reply.text
     return reply.json()["items"]
+
+
+def signal_page(api, who, peer, call, *, status=200, **options):
+    return request(
+        api,
+        who,
+        "signals",
+        {
+            "peer": peer,
+            "call_id": call["call_id"],
+            "state_version": call["state_version"],
+            "ice_generation": call["ice_generation"],
+            "expires_at": call["expires_at"],
+            **options,
+        },
+        status=status,
+    )
+
+
+def assert_ice_restart_request(caller, callee, call):
+    caller_api, caller_auth, caller_ref = caller
+    callee_api, callee_auth, callee_ref = callee
+    generation = call["ice_generation"]
+    action = "ice_restart_request"
+    opt_in = {"include_ice_restart_requests": True}
+
+    sent = command(callee_api, callee_auth, caller_ref, call, action)
+    assert sent["call"]["state_version"] == call["state_version"]
+    assert sent["call"]["ice_generation"] == generation
+    assert sent["call"]["state"] == call["state"]
+    assert sent["call"]["expires_at"] == call["expires_at"]
+    assert command(callee_api, callee_auth, caller_ref, call, action) == sent
+    assert (
+        command(
+            callee_api,
+            callee_auth,
+            caller_ref,
+            call,
+            action,
+            operation_id="retry-other-id",
+        )["call"]
+        == sent["call"]
+    )
+
+    page = signal_page(caller_api, caller_auth, callee_ref, call, **opt_in)
+    (notice,) = [item for item in page["items"] if item["kind"] == action]
+    assert notice["ice_generation"] == generation
+    assert all(
+        notice[field] is None
+        for field in ("sdp", "candidate", "sdp_mid", "sdp_mline_index")
+    )
+    assert page["next_cursor"] == notice["cursor"]
+    assert signal_page(caller_api, caller_auth, callee_ref, call, **opt_in) == page
+    continued = signal_page(
+        caller_api,
+        caller_auth,
+        callee_ref,
+        call,
+        after_cursor=notice["cursor"],
+        **opt_in,
+    )
+    assert continued["items"] == []
+    assert continued["next_cursor"] == notice["cursor"]
+    assert signal_page(caller_api, caller_auth, callee_ref, call)["items"] == [
+        item for item in page["items"] if item["kind"] != action
+    ]
+    assert action not in {
+        item["kind"]
+        for item in signal_page(callee_api, callee_auth, caller_ref, call, **opt_in)[
+            "items"
+        ]
+    }
+
+    restarted = command(caller_api, caller_auth, callee_ref, call, "ice_restart")[
+        "call"
+    ]
+    assert restarted["ice_generation"] == generation + 1
+    assert restarted["state_version"] == call["state_version"] + 1
+    assert restarted["state"] == "connecting"
+    replay = command(callee_api, callee_auth, caller_ref, call, action)
+    assert replay["call"]["ice_generation"] == generation + 1
+    for override in (
+        {},
+        {"state_version": restarted["state_version"]},
+        {"ice_generation": restarted["ice_generation"]},
+    ):
+        assert (
+            command(
+                callee_api,
+                callee_auth,
+                caller_ref,
+                {**call, **override},
+                action,
+                operation_id="delayed-notice",
+                status=409,
+            )["error"]["code"]
+            == "call_stale"
+        )
+    assert (
+        signal_page(caller_api, caller_auth, callee_ref, restarted, **opt_in)["items"]
+        == []
+    )
+    assert (
+        signal_page(callee_api, callee_auth, caller_ref, restarted, **opt_in)["items"]
+        == []
+    )
+    return restarted
+
+
+def test_ice_restart_request_opt_in_preserves_legacy_peer_query():
+    actor = UserRef(instance_id="a" * 64, user_id="b" * 32)
+    baseline = {
+        "peer": {"instance_id": "c" * 64, "user_id": "d" * 32},
+        "call_id": "e" * 32,
+        "state_version": 2,
+        "ice_generation": 0,
+        "expires_at": 1_045.0,
+        "after_cursor": 0,
+    }
+    for enabled in (False, True):
+        query = CallSignalQuery(**baseline, include_ice_restart_requests=enabled)
+        signed_body = PeerCallSignals(actor=actor, session="f" * 64, request=query)
+        expected = (
+            {**baseline, "include_ice_restart_requests": True} if enabled else baseline
+        )
+        assert signed_body.model_dump()["request"] == expected
+
+
+def test_local_ice_restart_request_is_fenced_and_selected_caller_only(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "bb.sqlite"
+    now = [1_000.0]
+    monkeypatch.setattr(call_store, "_MAX_SIGNALS", 2)
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        _, eve, _ = user(api, path, "Evelyn")
+        other_callee = auth(api, bob)
+        other_caller = auth(api, alice)
+        action = "ice_restart_request"
+        ringing = invite(api, ah, br)["call"]
+        accepted = command(api, bh, ar, ringing, "accept")["call"]
+        offered = command(api, ah, br, accepted, "offer", sdp=audio_sdp("offer"))[
+            "call"
+        ]
+        answered = command(api, bh, ar, offered, "answer", sdp=audio_sdp("answer"))[
+            "call"
+        ]
+        command(api, ah, br, answered, "renew", media_connected=True)
+        active = command(api, bh, ar, answered, "renew", media_connected=True)["call"]
+        assert active["state"] == "active"
+        assert (
+            command(api, bh, ar, active, "candidate", candidate="overflow", status=409)[
+                "error"
+            ]["code"]
+            == "call_signal_limit"
+        )
+        restarted = assert_ice_restart_request((api, ah, ar), (api, bh, br), active)
+
+        for who, peer, fence, code, error in (
+            (ah, br, restarted, 409, "call_action_conflict"),
+            (other_callee, ar, restarted, 403, "call_device_not_selected"),
+            (eve, ar, restarted, 404, "call_not_found"),
+            ({}, ar, restarted, 401, "unauthenticated"),
+            (bh, ar, {**restarted, "expires_at": now[0]}, 409, "call_expired"),
+            (
+                bh,
+                ar,
+                {**restarted, "expires_at": restarted["expires_at"] + 1},
+                409,
+                "call_stale",
+            ),
+        ):
+            rejected = command(
+                api, who, peer, fence, action, operation_id="invalid", status=code
+            )
+            assert rejected["error"]["code"] == error
+        assert (
+            command(
+                api,
+                bh,
+                ar,
+                restarted,
+                action,
+                operation_id="ice-new-with-payload",
+                candidate="unexpected",
+                status=422,
+            )["error"]["code"]
+            == "validation_error"
+        )
+        assert (
+            command(api, bh, ar, restarted, action, status=409)["error"]["code"]
+            == "call_idempotency_conflict"
+        )
+        assert (
+            signal_page(
+                api,
+                other_caller,
+                br,
+                restarted,
+                include_ice_restart_requests=True,
+                status=403,
+            )["error"]["code"]
+            == "call_device_not_selected"
+        )
+        assert (
+            signal_page(api, ah, br, restarted, include_ice_restart_requests=True)[
+                "items"
+            ]
+            == []
+        )
+        command(api, bh, ar, restarted, action, operation_id="ice-new-generation")
+        (notice,) = signal_page(
+            api, ah, br, restarted, include_ice_restart_requests=True
+        )["items"]
+        assert (notice["kind"], notice["ice_generation"]) == (action, 1)
+        ended = command(api, ah, br, restarted, "hangup")["call"]
+        assert (
+            command(api, bh, ar, ended, action, operation_id="ice-ended", status=409)[
+                "error"
+            ]["code"]
+            == "call_ended"
+        )
+        assert (
+            signal_page(api, ah, br, ended, include_ice_restart_requests=True)["items"]
+            == []
+        )
+        next_ring = invite(api, ah, br, "invite-two")["call"]
+        assert (
+            command(
+                api, bh, ar, next_ring, action, operation_id="ice-ringing", status=409
+            )["error"]["code"]
+            == "call_action_conflict"
+        )
+
+
+@pytest.mark.parametrize("caller_is_authority", [True, False])
+def test_cross_server_ice_restart_request_in_both_authority_directions(
+    tmp_path, caller_is_authority
+):
+    with ingress(tmp_path) as (port, ca, routes, _), ExitStack() as stack:
+        a, b = Node.cluster(tmp_path, ("a", "b"), port, ca)
+        routes.update({DOMAINS[0]: a.port, DOMAINS[1]: b.port})
+        ap, bp = [stack.enter_context(node.business()) for node in (a, b)]
+        aa, ba = [stack.enter_context(node.admin()) for node in (a, b)]
+        a.login(aa, first=True)
+        b.login(ba, first=True)
+        a.bind(aa, DOMAINS[0], 0)
+        _pair(a, aa, b, ba, b.bind(ba, DOMAINS[1], 0))
+        _, ah, ar = user(ap, a.database, "Alice")
+        _, bh, br = user(bp, b.database, "Bobby")
+        directions = sorted(
+            ((ap, ah, ar), (bp, bh, br)), key=lambda side: side[2]["instance_id"]
+        )
+        caller, callee = directions if caller_is_authority else reversed(directions)
+        ring = invite(caller[0], caller[1], callee[2])["call"]
+        accepted = command(callee[0], callee[1], caller[2], ring, "accept")["call"]
+        assert_ice_restart_request(caller, callee, accepted)
 
 
 def test_first_incoming_calls_identify_each_peer_without_message_history(tmp_path):
@@ -589,6 +852,76 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
                 )
             assert b"one-sided-synthetic-secret" not in node.database.read_bytes()
 
+        authority_side, replica_side = (
+            ((ap, ah, ar), (bp, bh, br))
+            if a_is_authority
+            else ((bp, bh, br), (ap, ah, ar))
+        )
+        calling, receiving = (
+            (authority_side, replica_side)
+            if issuer_is_authority
+            else (replica_side, authority_side)
+        )
+        origin_api, origin_auth, _ = calling
+        target_api, target_auth, target_ref = receiving
+        missed = invite(origin_api, origin_auth, target_ref, "cross-server-missed")[
+            "call"
+        ]
+        with connection(authority.database, write=True) as db:
+            db.execute(
+                "UPDATE audio_calls SET caller_deadline=? WHERE id=?",
+                (time.time() - 1, missed["call_id"]),
+            )
+        assert (
+            request(
+                origin_api,
+                origin_auth,
+                "status",
+                {"peer": target_ref, "call_id": missed["call_id"]},
+            )["end_reason"]
+            == "missed"
+        )
+
+        def read_row(api, auth):
+            reply = api.get("/chat/app/conversations?include_calls=true", headers=auth)
+            assert reply.status_code == 200, reply.text
+            return reply.json()["items"][0]
+
+        row = _until(
+            lambda: read_row(target_api, target_auth),
+            lambda item: "missed_call_unread" in item,
+        )
+        assert row["preview_message"]["call_record"]["call_id"] == missed["call_id"]
+        marker = row["missed_call_unread"]
+        assert marker == {
+            "position": row["preview_message"]["position"],
+            "message_id": row["preview_message"]["id"],
+        }
+        reply = target_api.get("/chat/app/users", headers=target_auth)
+        assert reply.status_code == 200, reply.text
+        contact = next(
+            item
+            for item in reply.json()["items"]
+            if item["conversation"] == row["conversation"]
+        )
+        assert contact["missed_call_unread"] == marker
+        assert contact["preview_message"]["id"] == marker["message_id"]
+        assert row["fallback_preview"]["call_record"]["call_id"] == active["call_id"]
+        assert "missed_call_unread" not in read_row(origin_api, origin_auth)
+        seen = {"conversation_id": row["conversation"]["id"], **marker}
+        for api, headers, expected in (
+            (origin_api, origin_auth, 404),
+            (target_api, target_auth, 200),
+        ):
+            reply = api.post(
+                "/chat/app/conversations/missed-calls/seen", headers=headers, json=seen
+            )
+            assert reply.status_code == expected, reply.text
+        row = read_row(target_api, target_auth)
+        assert "missed_call_unread" not in row
+        assert row["preview_message"]["call_record"]["reason"] == "completed"
+        assert row["latest_position"] == seen["position"]
+
 
 def test_existing_databases_upgrade_in_place(tmp_path, monkeypatch):
     from test_migrations import migrate_through
@@ -628,7 +961,7 @@ def test_existing_databases_upgrade_in_place(tmp_path, monkeypatch):
     assert store.session(active) == saved_session
     assert admin_db.stat().st_mode & 0o077 == 0
     with connection(admin_db) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         assert tuple(
             db.execute(
                 "SELECT revision,shared_secret FROM call_ice_settings"
@@ -674,3 +1007,394 @@ def test_expired_rings_and_restart_never_restore_media(tmp_path):
         assert not page["items"]
     with connection(path) as db:
         assert db.execute("SELECT count(*) FROM audio_call_records").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("history", ["visible", "recalled", "calls-only", "newer-only"])
+def test_missed_summary_includes_the_preview_after_viewing(tmp_path, history):
+    path = tmp_path / "bb.sqlite"
+    now = [1_800_000_000.0]
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        cid = direct_id(alice, bob)
+        conversation = {"id": cid, "type": "direct"}
+
+        def send(nonce, body):
+            response = api.post(
+                "/chat/app/messages",
+                headers=ah,
+                json={
+                    "conversation": conversation,
+                    "client_nonce": nonce,
+                    "content": [{"type": "text", "text": body}],
+                },
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["id"]
+
+        def row(route, headers):
+            response = api.get(f"/chat/app/{route}", headers=headers)
+            assert response.status_code == 200, response.text
+            return next(
+                item
+                for item in response.json()["items"]
+                if item["conversation"] == conversation
+            )
+
+        original = send("visible", "先发的可见正文") if history == "visible" else None
+        if history in ("visible", "recalled"):
+            recalled = send("recalled", "recalled")
+            response = api.post(
+                f"/chat/app/messages/{recalled}/recall",
+                headers=ah,
+                json={"conversation": conversation},
+            )
+            assert response.status_code == 200, response.text
+
+        seen_url = "/chat/app/conversations/missed-calls/seen"
+        for index in range(2):
+            call = invite(api, ah, br, f"missed-{index}")["call"]
+            now[0] = call["expires_at"]
+            assert api.post("/auth/heartbeat", headers=ah).status_code == 200
+            assert api.post("/auth/heartbeat", headers=bh).status_code == 200
+            assert (
+                request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
+                    "end_reason"
+                ]
+                == "missed"
+            )
+        before = row("conversations", bh)
+        marker = before["missed_call_unread"]
+        assert marker == {
+            "position": before["preview_message"]["position"],
+            "message_id": before["preview_message"]["id"],
+        }
+        newer = send("newer", "未接听") if history == "newer-only" else None
+
+        fallbacks = {}
+        for route in ("conversations", "users"):
+            summary = row(route, bh)
+            assert summary["missed_call_unread"] == marker
+            preview = summary["preview_message"]
+            if newer is not None:
+                assert preview["id"] == newer
+                assert preview["id"] != marker["message_id"]
+                if route == "users":
+                    assert preview["preview_body"] == "未接听"
+                else:
+                    assert preview["kind"] == "body"
+                    assert preview["content"] == [{"type": "text", "text": "未接听"}]
+            else:
+                assert preview["id"] == marker["message_id"]
+                if route == "conversations":
+                    assert preview["call_record"]["call_id"] == call["call_id"]
+                else:
+                    assert preview["preview_body"] == "未接听"
+            fallback = summary["fallback_preview"]
+            fallbacks[route] = fallback
+            if original is None:
+                assert fallback is None
+            else:
+                assert fallback["id"] == original
+                if route == "users":
+                    assert fallback["preview_body"] == "先发的可见正文"
+                else:
+                    assert fallback["content"] == [
+                        {"type": "text", "text": "先发的可见正文"}
+                    ]
+            caller = row(route, ah)
+            assert "missed_call_unread" not in caller
+            assert "fallback_preview" not in caller
+
+        response = api.post(
+            seen_url, headers=bh, json={"conversation_id": cid, **marker}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {"seen_through_position": marker["position"]}
+        for route, fallback in fallbacks.items():
+            cleared = row(route, bh)
+            assert "missed_call_unread" not in cleared
+            assert "fallback_preview" not in cleared
+            if newer is None:
+                assert cleared["preview_message"] == fallback
+            else:
+                assert cleared["preview_message"]["id"] == newer
+                if route == "users":
+                    assert cleared["preview_message"]["preview_body"] == "未接听"
+                else:
+                    assert cleared["preview_message"]["content"] == [
+                        {"type": "text", "text": "未接听"}
+                    ]
+
+
+def test_missed_summary_recipient_watermark_is_account_scoped_monotonic_and_durable(
+    tmp_path,
+):
+    path = tmp_path / "bb.sqlite"
+    now = [1_800_000_000.0]
+
+    def create():
+        return create_app(path, clock=lambda: now[0])
+
+    def summary(api, headers):
+        result = api.get("/chat/app/conversations", headers=headers)
+        assert result.status_code == 200, result.text
+        return result.json()["items"][0]
+
+    seen_url = "/chat/app/conversations/missed-calls/seen"
+    with TestClient(create()) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        _, ch, _ = user(api, path, "Cathy")
+        other_device = auth(api, bob)
+        cid = direct_id(alice, bob)
+        conversation = {"id": cid, "type": "direct"}
+        msg = api.post(
+            "/chat/app/messages",
+            headers=ah,
+            json={
+                "conversation": conversation,
+                "client_nonce": "saved-text",
+                "content": [{"type": "text", "text": "hello"}],
+            },
+        )
+        assert msg.status_code == 200, msg.text
+        original = msg.json()["id"]
+
+        def expire_ringing(operation_id):
+            call = invite(api, ah, br, operation_id)["call"]
+            now[0] = call["expires_at"]
+            assert api.post("/auth/heartbeat", headers=ah).status_code == 200
+            assert api.post("/auth/heartbeat", headers=bh).status_code == 200
+            assert (
+                request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
+                    "end_reason"
+                ]
+                == "missed"
+            )
+            return summary(api, bh)["missed_call_unread"]["position"]
+
+        older = expire_ringing("first-missed")
+        newer = expire_ringing("second-missed")
+        assert older < newer
+        assert "missed_call_unread" not in summary(api, ah)
+        old_token = {"conversation_id": cid, "position": older}
+        new_token = {"conversation_id": cid, "position": newer}
+        for wrong in (ah, ch):
+            assert api.post(seen_url, headers=wrong, json=old_token).status_code == 404
+        assert api.post(seen_url, json=old_token).status_code == 401
+        assert (
+            api.post(
+                seen_url, headers=bh, json={**new_token, "position": newer + 1}
+            ).status_code
+            == 404
+        )
+        assert api.post(seen_url, headers=bh, json=old_token).json() == {
+            "seen_through_position": older,
+        }
+        assert summary(api, other_device)["missed_call_unread"]["position"] == newer
+        assert summary(api, other_device)["fallback_preview"]["id"] == original
+        before = {
+            key: events(api, headers)
+            for key, headers in (("caller", ah), ("callee", bh))
+        }
+        for token in (new_token, old_token, new_token):
+            result = api.post(seen_url, headers=bh, json=token)
+            assert result.status_code == 200, result.text
+            assert result.json()["seen_through_position"] == newer
+        after = events(api, other_device)
+        assert len(after) == len(before["callee"]) + 1
+        assert (
+            after[-1]["type"] == "call.changed"
+            and after[-1]["conversation"] == conversation
+        )
+        assert events(api, ah) == before["caller"]
+        cleared = summary(api, other_device)
+        assert "missed_call_unread" not in cleared
+        assert cleared["preview_message"]["id"] == original
+        assert cleared["latest_position"] == newer
+        contacts = api.get("/chat/app/users", headers=bh).json()["items"]
+        contact = next(
+            item for item in contacts if item["conversation"] == conversation
+        )
+        assert contact["preview_message"]["preview_body"] == "hello"
+        assert contact["last_contact_at"] == cleared["last_activity_at"]
+        history = api.get(
+            f"/chat/app/conversations/{cid}/messages?include_calls=true", headers=bh
+        )
+        assert [
+            item["call_record"]["reason"] for item in history.json()["items"][-2:]
+        ] == [
+            "missed",
+            "missed",
+        ]
+
+        answered = invite(api, ah, br, "answer-without-connecting")["call"]
+        connecting = command(api, bh, ar, answered, "accept")["call"]
+        now[0] = connecting["expires_at"]
+        assert (
+            request(api, bh, "status", {"peer": ar, "call_id": answered["call_id"]})[
+                "end_reason"
+            ]
+            == "missed"
+        )
+        assert "missed_call_unread" not in summary(api, bh)
+        assert (
+            summary(api, bh)["preview_message"]["call_record"]["call_id"]
+            == answered["call_id"]
+        )
+
+    with TestClient(create()) as api:
+        assert "missed_call_unread" not in summary(api, auth(api, bob))
+        assert summary(api, auth(api, bob))["latest_position"] > newer
+
+
+def test_public_ice_and_managed_groups_are_ordered_and_separate(tmp_path):
+    from bb_server.call_ice_store import (
+        PUBLIC_STUN_URLS,
+        PUBLIC_TURN_AUTH,
+        PUBLIC_TURN_URLS,
+    )
+
+    path, admin_db = tmp_path / "bb.sqlite", tmp_path / "admin.db"
+    with client_for(admin_db, lambda: 1800.0) as admin:
+        assert change(admin, login(admin)).status_code == 204
+        headers = login(admin, ADMIN_PASSWORD)
+        route = "/admin/api/call-ice"
+        defaults = admin.get(route).json()
+        assert defaults["effective_stun_urls"] == list(PUBLIC_STUN_URLS)
+        assert defaults["effective_turn_groups"] == [
+            {"source": "public", "urls": list(PUBLIC_TURN_URLS)}
+        ]
+        body = {
+            **settings("private-primary"),
+            "managed_turn_groups": [
+                {
+                    "urls": ["turn:backup.example.net"],
+                    "shared_secret": "private-backup",
+                },
+            ],
+        }
+        saved = admin.put(route, headers=headers, json=body)
+        assert saved.status_code == 200, saved.text
+        assert "private-" not in saved.text and PUBLIC_TURN_AUTH not in saved.text
+        assert [item["source"] for item in saved.json()["effective_turn_groups"]] == [
+            "managed",
+            "managed",
+            "public",
+        ]
+        with TestClient(
+            create_app(path, admin_database=admin_db, clock=lambda: 1800.0)
+        ) as api:
+            _, ah, ar = user(api, path, "Alice")
+            _, bh, br = user(api, path, "Bobby")
+            ring = invite(api, ah, br)["call"]
+            command(api, bh, ar, ring, "accept")
+            lookup = {"peer": br, "call_id": ring["call_id"]}
+            servers = request(api, ah, "ice", lookup)
+            assert servers["stun_urls"] == body["stun_urls"]
+            assert servers["turn_servers"][0] == {
+                **servers["turn"],
+                "source": "managed",
+            }
+            assert [group["urls"] for group in servers["turn_servers"]] == [
+                body["turn_urls"],
+                ["turn:backup.example.net"],
+                list(PUBLIC_TURN_URLS),
+            ]
+            off = admin.put(
+                route,
+                headers=headers,
+                json={
+                    **body,
+                    "expected_revision": 2,
+                    "stun_urls": [],
+                    "public_stun_enabled": False,
+                    "public_turn_enabled": False,
+                    "managed_turn_groups": [
+                        {"index": 0, "urls": ["turn:backup.example.net"]}
+                    ],
+                },
+            )
+            assert off.status_code == 200, off.text
+            after = request(api, ah, "ice", lookup)
+            assert after["stun_urls"] == []
+            assert len(after["turn_servers"]) == 2
+            with connection(admin_db) as db:
+                row = db.execute("SELECT * FROM call_ice_settings").fetchone()
+                assert row["shared_secret"] == "private-primary"
+                assert PUBLIC_TURN_AUTH not in str(tuple(row))
+                assert "private-backup" in row["managed_turn_groups"]
+
+
+def test_upgrade_from_31_and_admin_002_preserves_existing_configuration_and_history(
+    tmp_path,
+):
+    from bb_server.admin_storage import AdminStore
+    from bb_server.call_ice_store import PUBLIC_STUN_URLS, load
+    from bb_server.storage import migrate
+
+    path, admin_db = tmp_path / "bb.sqlite", tmp_path / "admin.db"
+    now = [1_800_000_000.0]
+    store = AdminStore(admin_db, lambda: now[0])
+    store.migrate()
+    with connection(admin_db, write=True) as db:
+        db.execute("ALTER TABLE call_ice_settings DROP COLUMN managed_turn_groups")
+        db.execute("PRAGMA user_version=2")
+        db.execute(
+            "UPDATE call_ice_settings SET revision=3, settings=?, shared_secret=?",
+            (
+                '{"turn_enabled":true,"turn_urls":["turn:old.example.org"]}',
+                "legacy-admin-secret",
+            ),
+        )
+    # Standalone business listener can read v2 before a manager upgrades v3.
+    assert load(admin_db).stun_urls == list(PUBLIC_STUN_URLS)
+    for _ in range(2):
+        store.migrate()
+    with connection(admin_db) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert tuple(
+            db.execute(
+                "SELECT revision,shared_secret,managed_turn_groups FROM call_ice_settings"
+            ).fetchone()
+        ) == (3, "legacy-admin-secret", "[]")
+
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        call = invite(api, ah, br)["call"]
+        now[0] = call["expires_at"]
+        assert (
+            request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
+                "end_reason"
+            ]
+            == "missed"
+        )
+    # Reconstruct the v31 schema with the terminal call and its original
+    # message still intact. Only the schema and tables introduced by v32 differ.
+    with connection(path, write=True) as db:
+        db.execute("DROP TABLE missed_call_messages")
+        db.execute("DROP TABLE missed_call_seen")
+        db.execute(
+            "ALTER TABLE federation_group_cache_grants DROP COLUMN summary_complete_through"
+        )
+        db.execute("PRAGMA user_version=31")
+    migrate(path)
+    migrate(path)
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        cid = direct_id(alice, bob)
+        headers = auth(api, bob)
+        response = api.get("/chat/app/conversations", headers=headers)
+        assert response.status_code == 200, response.text
+        (row,) = response.json()["items"]
+        assert "missed_call_unread" not in row
+        assert row["preview_message"]["call_record"]["call_id"] == call["call_id"]
+        assert (
+            api.post(
+                "/chat/app/conversations/missed-calls/seen",
+                headers=headers,
+                json={"conversation_id": cid, "position": row["latest_position"]},
+            ).status_code
+            == 404
+        )

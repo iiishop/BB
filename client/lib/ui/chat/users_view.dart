@@ -14,6 +14,7 @@ import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
+import '../../services/http_transport.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/avatar_reads.dart';
@@ -70,9 +71,11 @@ class UsersListView extends StatefulWidget {
     this.onSelect,
     this.onDirectoryLoaded,
     this.onlineFilter,
+    this.active = true,
   });
 
   final ChatService chat;
+  final bool active;
   final ProfileGateway profile;
   final SharedConversationService? shared;
   final GroupService? groups;
@@ -143,7 +146,8 @@ class UsersListView extends StatefulWidget {
   State<UsersListView> createState() => _UsersListViewState();
 }
 
-class _UsersListViewState extends State<UsersListView> {
+class _UsersListViewState extends State<UsersListView>
+    with WidgetsBindingObserver {
   final List<ChatUser> _users = <ChatUser>[];
   final List<GroupConversationItem> _groups = <GroupConversationItem>[];
   final GlobalKey _rowsKey = GlobalKey();
@@ -156,8 +160,41 @@ class _UsersListViewState extends State<UsersListView> {
   String? _error;
   Timer? _refreshTimer;
   StreamSubscription<void>? _displayedSub;
+  StreamSubscription<bool>? _summarySub;
+
+  void _listenToSummaries() {
+    _summarySub = widget.chat.conversationSummaryChanges.listen((reload) {
+      if (!mounted) return;
+      setState(() {});
+      if (reload) unawaited(_load(silent: true, invalidate: true));
+    });
+  }
+
   MentionRecipientController? _ownedAlerts;
-  bool _inFlight = false;
+  Future<void>? _directoryRead;
+  RequestCancellation? _directoryCancellation;
+  bool _directoryLoaded = false;
+  bool get _canLoad =>
+      mounted &&
+      widget.active &&
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+          AppLifecycleState.resumed;
+
+  void _cancelDirectory() {
+    _directoryCancellation?.cancel();
+    _directoryCancellation = null;
+    _directoryRead = null;
+    _reloadQueued = false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_load(silent: _directoryLoaded));
+    } else {
+      _cancelDirectory();
+    }
+  }
 
   MentionRecipientController? get _effectiveAlerts =>
       widget.alerts ?? _ownedAlerts;
@@ -209,6 +246,7 @@ class _UsersListViewState extends State<UsersListView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.presence?.addListener(_onPresenceChanged);
     widget.onlineFilter?.addListener(_onFilterChanged);
     widget.shared?.access.addListener(_onAccessOrRefreshTriggered);
@@ -217,9 +255,10 @@ class _UsersListViewState extends State<UsersListView> {
     });
     widget.refreshTrigger?.addListener(_onAccessOrRefreshTriggered);
     _attachAlerts();
+    _listenToSummaries();
     unawaited(_load());
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted && !_inFlight) {
+      if (_canLoad && _directoryRead == null) {
         unawaited(_load(silent: true));
       }
     });
@@ -241,6 +280,23 @@ class _UsersListViewState extends State<UsersListView> {
   @override
   void didUpdateWidget(covariant UsersListView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.chat != widget.chat) {
+      _cancelDirectory();
+      _directoryLoaded = false;
+      _users.clear();
+      _groups.clear();
+      _unread = {};
+      _knownPreviews = {};
+      _coveredPreviews = {};
+      _selfUserId = null;
+      unawaited(_summarySub?.cancel());
+      _listenToSummaries();
+    }
+    if (!widget.active) {
+      _cancelDirectory();
+    } else if (!oldWidget.active || oldWidget.chat != widget.chat) {
+      unawaited(_load(silent: _directoryLoaded));
+    }
     if (oldWidget.onlineFilter != widget.onlineFilter) {
       oldWidget.onlineFilter?.removeListener(_onFilterChanged);
       widget.onlineFilter?.addListener(_onFilterChanged);
@@ -274,11 +330,14 @@ class _UsersListViewState extends State<UsersListView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelDirectory();
     widget.presence?.removeListener(_onPresenceChanged);
     widget.onlineFilter?.removeListener(_onFilterChanged);
     widget.shared?.access.removeListener(_onAccessOrRefreshTriggered);
     unawaited(_displayedSub?.cancel());
     _displayedSub = null;
+    unawaited(_summarySub?.cancel());
     widget.refreshTrigger?.removeListener(_onAccessOrRefreshTriggered);
     _effectiveAlerts?.removeListener(_onAlertsChanged);
     _ownedAlerts?.dispose();
@@ -303,7 +362,7 @@ class _UsersListViewState extends State<UsersListView> {
 
   void _onAccessOrRefreshTriggered() {
     if (mounted) {
-      unawaited(_load(silent: true));
+      unawaited(_load(silent: true, invalidate: true));
     }
   }
 
@@ -337,6 +396,7 @@ class _UsersListViewState extends State<UsersListView> {
   /// scan. A failed attempt keeps the last confirmed badges and stays dirty so
   /// the next poll retries instead of waiting for another preview change.
   Future<void> _refreshUnread() async {
+    if (!_canLoad) return;
     if (_unreadRefreshInFlight) {
       _unreadRetryNow = true;
       return;
@@ -344,6 +404,8 @@ class _UsersListViewState extends State<UsersListView> {
     _unreadRefreshInFlight = true;
     _unreadDirty = false;
     final Map<String, String?> covered = _knownPreviews;
+    final chat = widget.chat;
+    final identity = chat.session.identity;
     try {
       final Map<String, int> unread = Map<String, int>.from(
         widget.chat.api.application
@@ -352,6 +414,11 @@ class _UsersListViewState extends State<UsersListView> {
               )
             : await widget.chat.incomingUnreadByPeer(),
       );
+      if (!_canLoad ||
+          chat != widget.chat ||
+          (identity != null && !chat.session.isCurrent(identity))) {
+        return;
+      }
       if (widget.shared != null && _groups.isNotEmpty) {
         unread.addAll(
           await widget.shared!.incomingUnreadByGroup(
@@ -360,7 +427,9 @@ class _UsersListViewState extends State<UsersListView> {
           ),
         );
       }
-      if (!mounted) {
+      if (!_canLoad ||
+          chat != widget.chat ||
+          (identity != null && !chat.session.isCurrent(identity))) {
         return;
       }
       setState(() {
@@ -406,18 +475,22 @@ class _UsersListViewState extends State<UsersListView> {
   /// list therefore reads every page before ordering, exactly as the live
   /// chat test does, and refuses a cursor that does not advance instead of
   /// looping forever.
-  Future<List<ChatUser>> _loadDirectory() async {
+  Future<List<ChatUser>> _loadDirectory(
+    ChatService chat,
+    RequestCancellation cancel,
+  ) async {
     final List<ChatUser> users = <ChatUser>[];
     final Set<String> seen = <String>{};
     String after = '';
     final Set<String> cursors = <String>{};
     while (true) {
-      final UserPage page = await widget.chat.listUsers(
+      final UserPage page = await chat.listUsers(
         afterAccount: after,
         limit: 100,
       );
+      if (cancel.isCancelled) throw upstreamUnavailable;
       for (final ChatUser user in page.items) {
-        if ((!widget.chat.api.application || user.conversation != null) &&
+        if ((!chat.api.application || user.conversation != null) &&
             seen.add(user.identityKey)) {
           users.add(user);
         }
@@ -433,8 +506,11 @@ class _UsersListViewState extends State<UsersListView> {
     }
   }
 
-  Future<List<GroupConversationItem>> _loadSharedGroups() async {
-    final SharedConversationService? shared = widget.shared;
+  Future<List<GroupConversationItem>> _loadSharedGroups(
+    SharedConversationService? shared,
+    String self,
+    RequestCancellation cancel,
+  ) async {
     if (shared == null) {
       return const <GroupConversationItem>[];
     }
@@ -446,13 +522,11 @@ class _UsersListViewState extends State<UsersListView> {
         afterId: afterId,
         limit: 100,
       );
+      if (cancel.isCancelled) throw upstreamUnavailable;
       for (final SharedConversation item in page.items) {
         if (item is GroupConversationItem &&
             seen.add(item.conversation.id) &&
-            !shared.access.isRevoked(
-              widget.chat.selfAccount,
-              item.conversation.id,
-            )) {
+            !shared.access.isRevoked(self, item.conversation.id)) {
           groups.add(item);
         }
       }
@@ -468,67 +542,116 @@ class _UsersListViewState extends State<UsersListView> {
     }
   }
 
-  Future<void> _load({bool silent = false}) async {
-    if (_inFlight) {
-      // A caller that needs the current directory (notably the refresh after
-      // returning from a conversation) must not be dropped just because a
-      // periodic read started earlier. Queue one more read; the in-flight
-      // snapshot is discarded when it arrives.
-      _reloadQueued = true;
-      return;
+  Future<void> _load({bool silent = false, bool invalidate = false}) {
+    if (!_canLoad) return Future<void>.value();
+    if (_directoryRead case final running?) {
+      _reloadQueued |= invalidate;
+      return running;
     }
-    _inFlight = true;
-    if (!silent && mounted) {
+    final cancel = RequestCancellation();
+    _directoryCancellation = cancel;
+    return _directoryRead = _readDirectory(cancel, silent: silent).whenComplete(
+      () {
+        if (identical(_directoryCancellation, cancel)) {
+          _directoryRead = null;
+          _directoryCancellation = null;
+          if (_reloadQueued) unawaited(_load(silent: true));
+        }
+      },
+    );
+  }
+
+  Future<void> _readDirectory(
+    RequestCancellation cancel, {
+    required bool silent,
+  }) async {
+    final chat = widget.chat;
+    final shared = widget.shared;
+    final identity = chat.session.identity;
+    final self = chat.selfAccount;
+    bool current() =>
+        _canLoad &&
+        !cancel.isCancelled &&
+        widget.chat == chat &&
+        widget.shared == shared &&
+        (identity == null || chat.session.isCurrent(identity));
+    if (!silent && !_directoryLoaded) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
-    final PresenceDirectory? presence = widget.presence;
+    final presence = widget.presence;
     try {
-      while (true) {
+      while (current()) {
         _reloadQueued = false;
-        // Reserve the presence ordering ticket for this read: a snapshot that
-        // started earlier must not overwrite a targeted read that started
-        // later and already confirmed a value.
-        final int? observation = presence?.beginObservation();
-        final String? selfUserId = widget.chat.api.application
-            ? await widget.chat.applicationUserId()
-            : null;
-        final List<ChatUser> directory = await _loadDirectory();
-        final List<GroupConversationItem> groups = await _loadSharedGroups();
-        final List<ChatUser> users = sortChatUsersByLastMessage(directory);
-        if (!mounted) {
-          return;
+        final observation = presence?.beginObservation();
+        // Both branches keep their last confirmed data when the other fails.
+        Object? directoryError;
+        Object? groupsError;
+        String? selfUserId = _selfUserId;
+        List<ChatUser>? directory;
+        List<GroupConversationItem>? groups;
+        await Future.wait([
+          cancel.run(() async {
+            try {
+              selfUserId = chat.api.application
+                  ? await chat.applicationUserId()
+                  : null;
+              directory = await _loadDirectory(chat, cancel);
+            } catch (failure) {
+              directoryError = failure;
+            }
+          }),
+          cancel.run(() async {
+            try {
+              groups = await _loadSharedGroups(shared, self, cancel);
+            } catch (failure) {
+              groupsError = failure;
+            }
+          }),
+        ]);
+        if (!current()) return;
+        if (_reloadQueued) continue;
+        for (final error in [directoryError, groupsError]) {
+          if (error is AuthFailure && error.status == 401) throw error;
         }
-        if (_reloadQueued) {
-          // A newer read was requested while this one was in flight; its
-          // snapshot may be older than the send that triggered the request.
-          continue;
+        if (directory == null && groups == null) {
+          throw directoryError ?? groupsError ?? upstreamUnavailable;
         }
+        if (directory == null && _users.isEmpty && (groups?.isEmpty ?? true)) {
+          throw directoryError ?? upstreamUnavailable;
+        }
+        final users = directory == null
+            ? _users.toList()
+            : sortChatUsersByLastMessage(directory!);
         setState(() {
           _users
             ..clear()
             ..addAll(users);
-          _groups
-            ..clear()
-            ..addAll(groups);
+          if (groups != null) {
+            _groups
+              ..clear()
+              ..addAll(groups!);
+          }
           _selfUserId = selfUserId;
+          _directoryLoaded = true;
           _loading = false;
           _error = null;
         });
-        widget.onDirectoryLoaded?.call(List<ChatUser>.unmodifiable(_users));
-        widget.onGroupsLoaded?.call(
-          List<GroupConversationItem>.unmodifiable(_groups),
-        );
-        // A fresh directory read is authoritative for the accounts it
-        // contains; share it so an open conversation cannot keep a stale
-        // header. The ticket makes an older read lose.
-        presence?.seed(users, observation: observation);
+        if (directory != null) {
+          widget.onDirectoryLoaded?.call(List<ChatUser>.unmodifiable(_users));
+          presence?.seed(users, observation: observation);
+        }
+        if (groups != null) {
+          widget.onGroupsLoaded?.call(
+            List<GroupConversationItem>.unmodifiable(_groups),
+          );
+        }
         _knownPreviews = <String, String?>{
           for (final ChatUser user in users)
-            user.identityKey: user.lastMessage?.id,
-          for (final GroupConversationItem group in groups)
+            user.identityKey: '${user.lastContactAt}:${user.lastMessage?.id}',
+          for (final GroupConversationItem group in _groups)
             'group:${group.conversation.id}:${group.membershipRevision}':
                 '${group.latestPosition}:${group.historyThrough}',
         };
@@ -538,7 +661,7 @@ class _UsersListViewState extends State<UsersListView> {
         break;
       }
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       if (failure.status == 401) {
@@ -551,36 +674,29 @@ class _UsersListViewState extends State<UsersListView> {
       }
       setState(() {
         _loading = false;
-        if (_users.isEmpty) {
+        if (_users.isEmpty && _groups.isEmpty) {
           _error = failure.message;
         }
       });
     } catch (_) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       setState(() {
         _loading = false;
-        if (_users.isEmpty) {
+        if (_users.isEmpty && _groups.isEmpty) {
           _error = '用户列表加载失败，请检查网络后重试';
         }
       });
-    } finally {
-      _inFlight = false;
-      if (_reloadQueued) {
-        // A request arrived after the loop's last check and could not be
-        // joined, so start a fresh read instead of leaving its caller stale.
-        _reloadQueued = false;
-        if (mounted) {
-          unawaited(_load(silent: true));
-        }
-      }
     }
   }
 
   // Explicit refreshes must recount even if viewing changed no preview id.
   Future<void> _refresh({bool silent = false}) async {
-    await Future.wait([_load(silent: silent), _refreshUnread()]);
+    await Future.wait([
+      _load(silent: silent, invalidate: silent),
+      _refreshUnread(),
+    ]);
   }
 
   Future<void> _open(ChatUser user) async {
@@ -689,12 +805,12 @@ class _UsersListViewState extends State<UsersListView> {
     required double gutter,
     required bool compact,
   }) {
-    if (_loading && _users.isEmpty) {
+    if (widget.active && _loading && _users.isEmpty && _groups.isEmpty) {
       return const Center(
         child: AppBusyIndicator(size: null, semanticLabel: '正在加载'),
       );
     }
-    if (_error != null && _users.isEmpty) {
+    if (_error != null && _users.isEmpty && _groups.isEmpty) {
       return _directoryStatus(<Widget>[
         const Icon(
           Icons.cloud_off_rounded,
@@ -1160,7 +1276,19 @@ class _UserRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final UserPreview? preview = user.lastMessage;
+    final viewed = chat.hasViewedMissedCall(user);
+    final missedCall = user.missedCallPosition != null && !viewed;
+    UserPreview? preview = user.displayPreview;
+    if (viewed && preview != null) {
+      final missedMessageId = user.missedCallMessageId;
+      // Older servers only provide the position and the preview caption.
+      final previewIsMissedCall = missedMessageId == null
+          ? const {'未接听', '语音通话 未接听'}.contains(preview.previewBody.trim())
+          : preview.id == missedMessageId;
+      if (previewIsMissedCall) {
+        preview = user.hasFallbackPreview ? user.fallbackPreview : null;
+      }
+    }
     final String senderName = preview == null
         ? ''
         : ((selfUserId != null && preview.senderId != null
@@ -1168,14 +1296,18 @@ class _UserRow extends StatelessWidget {
                   : preview.senderAccount == selfAccount)
               ? '我'
               : preview.senderUsername);
-    final String previewText = preview == null
+    final body = preview?.previewBody.trim() ?? '';
+    final previewText = missedCall
+        ? '未接来电'
+        : body.isEmpty
         ? '暂无消息'
-        : '$senderName：${preview.previewBody}';
+        : (senderName.isEmpty ? body : '$senderName：$body');
     return _ConversationRow(
       identity: user.account,
       details: details,
       chat: chat,
       preview: previewText,
+      missedCall: missedCall,
       current: current,
       compact: compact,
       onTap: onTap,
@@ -1197,6 +1329,7 @@ class _ConversationRow extends StatelessWidget {
     required this.details,
     required this.chat,
     required this.preview,
+    this.missedCall = false,
     required this.current,
     required this.compact,
     required this.onTap,
@@ -1207,6 +1340,7 @@ class _ConversationRow extends StatelessWidget {
   final _ConversationRowDetails details;
   final ChatService chat;
   final String preview;
+  final bool missedCall;
   final bool current;
   final bool compact;
   final VoidCallback onTap;
@@ -1278,20 +1412,40 @@ class _ConversationRow extends StatelessWidget {
                     ),
                   const SizedBox(height: AppSpacing.xs),
                   TweenAnimationBuilder<Color?>(
-                    key: ValueKey(AppMotion.isReduced(context)),
+                    key: ValueKey((AppMotion.isReduced(context), missedCall)),
                     tween: ColorTween(
-                      end: unread > 0 ? AppColors.ink : secondary,
+                      end: missedCall
+                          ? AppColors.danger
+                          : (unread > 0 ? AppColors.ink : secondary),
                     ),
                     duration: AppMotion.duration(context, AppMotion.micro),
                     builder: (context, color, child) => DefaultTextStyle(
                       style: text.bodySmall!.copyWith(color: color),
                       child: child!,
                     ),
-                    child: Text(
-                      preview,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: missedCall
+                        ? Row(
+                            children: [
+                              const Icon(
+                                Icons.call_missed_rounded,
+                                size: AppSpacing.md,
+                                color: AppColors.danger,
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Flexible(
+                                child: Text(
+                                  preview,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                   ),
                 ],
               );
@@ -1576,11 +1730,11 @@ class _GroupRowState extends State<_GroupRow> {
   }
 
   String _previewLabel(ChatMessage? last) {
-    if (last == null) {
-      return '暂无消息';
-    }
+    if (widget.group.previewPending) return '正在同步消息';
+    if (last == null || last.isRecalled) return '暂无消息';
     if (last.isSystem) {
-      return last.systemText ?? '系统提示';
+      final text = last.systemText?.trim() ?? '';
+      return text.isEmpty ? '暂无消息' : text;
     }
     final String sender =
         last.isMine(widget.selfAccount, selfUserId: widget.selfUserId)
@@ -1603,6 +1757,7 @@ class _GroupRowState extends State<_GroupRow> {
           .map((MessagePart p) => p is TextPart ? p.text : '[图片]')
           .join(' ');
     }
+    if (body.trim().isEmpty) return '暂无消息';
     return sender.isEmpty ? body : '$sender：$body';
   }
 
@@ -1612,7 +1767,7 @@ class _GroupRowState extends State<_GroupRow> {
       identity: widget.group.conversation.id,
       details: widget.details,
       chat: widget.chat,
-      preview: _previewLabel(widget.group.lastMessage),
+      preview: _previewLabel(widget.group.displayPreview),
       current: widget.current,
       compact: widget.compact,
       onTap: widget.onTap,

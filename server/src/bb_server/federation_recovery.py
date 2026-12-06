@@ -477,6 +477,7 @@ class Recovery:
                     data.page.items,
                     generation=generation,
                     synced_from=cursor,
+                    sync_complete=not data.page.has_more,
                     name=data.name,
                 )
                 more, reachable = data.page.has_more, True

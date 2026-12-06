@@ -188,6 +188,8 @@ class _HomeViewState extends State<HomeView>
         oldWidget.user.account != widget.user.account) {
       _avatarObservation?.cancel();
       _avatar = null;
+      _profileRead = null;
+      _profile = null;
       unawaited(_load());
     }
     if (oldWidget.groups != widget.groups) {
@@ -455,23 +457,39 @@ class _HomeViewState extends State<HomeView>
     setState(() {});
   }
 
-  Future<void> _load() async {
+  Future<void>? _profileRead;
+
+  Future<void> _load() {
+    final profile = widget.profile;
+    final account = widget.user.account;
+    return _profileRead ??= _readProfile(profile, account).whenComplete(() {
+      if (mounted &&
+          widget.profile == profile &&
+          widget.user.account == account) {
+        _profileRead = null;
+      }
+    });
+  }
+
+  Future<void> _readProfile(ProfileGateway gateway, String account) async {
+    bool current() =>
+        mounted && widget.profile == gateway && widget.user.account == account;
     setState(() {
-      _loading = true;
+      _loading = _profile == null;
       _error = null;
     });
     try {
-      final Profile profile = await widget.profile.loadProfile();
-      if (!mounted) return;
+      final Profile profile = await gateway.loadProfile();
+      if (!current()) return;
       setState(() {
         _profile = profile;
         _loading = false;
       });
       _avatarObservation?.cancel();
-      final observation = widget.profile.watchAvatar(
+      final observation = gateway.watchAvatar(
         thumb: true,
         changed: (bytes) {
-          if (mounted && !identical(_avatar, bytes)) {
+          if (current() && !identical(_avatar, bytes)) {
             setState(() => _avatar = bytes);
           }
         },
@@ -479,7 +497,7 @@ class _HomeViewState extends State<HomeView>
       _avatarObservation = observation;
       unawaited(
         observation.settled.catchError((Object failure) {
-          if (mounted &&
+          if (current() &&
               identical(_avatarObservation, observation) &&
               failure is AuthFailure &&
               failure.status == 401) {
@@ -488,7 +506,7 @@ class _HomeViewState extends State<HomeView>
         }),
       );
     } on AuthFailure catch (failure) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       if (failure.status == 401) {
@@ -501,7 +519,7 @@ class _HomeViewState extends State<HomeView>
         _error = failure.message;
       });
     } catch (_) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       setState(() {
@@ -808,7 +826,11 @@ class _HomeViewState extends State<HomeView>
             displayWidth: displayWidth,
           );
         }
-        return _singleChatScaffold(context, showHeaderAvatar: showHeaderAvatar);
+        return _singleChatScaffold(
+          context,
+          showHeaderAvatar: showHeaderAvatar,
+          visible: visible,
+        );
       },
     );
   }
@@ -876,9 +898,8 @@ class _HomeViewState extends State<HomeView>
     );
   }
 
-  /// The brand/「消息」header shared by the phone list and the split list pane.
+  /// The account toolbar shared by the phone list and the split list pane.
   Widget _chatHeader(BuildContext context, {required bool showHeaderAvatar}) {
-    final TextTheme text = Theme.of(context).textTheme;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
@@ -889,66 +910,50 @@ class _HomeViewState extends State<HomeView>
             AppSpacing.lg,
             AppSpacing.xs,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              _BrandRow(
-                account: widget.user.account,
-                avatarEntry: showHeaderAvatar ? _headerAvatar() : null,
-                trailing: AppTooltipGroup(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      if (widget.onFindUser != null || widget.groups != null)
-                        AppTooltip(
-                          message: '找用户',
-                          child: IconButton(
-                            key: HomeView.findUserKey,
-                            icon: const Icon(Icons.search_rounded),
-                            onPressed: () => unawaited(_handleFindUser()),
-                          ),
-                        ),
-                      AppTooltip(
-                        message: '添加',
-                        child: AppMenuButton(
-                          key: HomeView.groupMenuKey,
-                          icon: Icons.add_rounded,
-                          actions: [
-                            (
-                              label: '创建群',
-                              onPressed:
-                                  widget.onCreateGroup != null ||
-                                      (widget.groups != null &&
-                                          widget.chat != null)
-                                  ? () => unawaited(_handleCreateGroup())
-                                  : null,
-                            ),
-                            (
-                              label: '申请加入群',
-                              onPressed:
-                                  widget.onFindGroup != null ||
-                                      widget.groups != null
-                                  ? () => unawaited(_handleFindGroup())
-                                  : null,
-                            ),
-                          ],
-                        ),
+          child: _BrandRow(
+            account: widget.user.account,
+            avatarEntry: showHeaderAvatar ? _headerAvatar() : null,
+            trailing: AppTooltipGroup(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (widget.onFindUser != null || widget.groups != null)
+                    AppTooltip(
+                      message: '找用户',
+                      child: IconButton(
+                        key: HomeView.findUserKey,
+                        icon: const Icon(Icons.search_rounded),
+                        onPressed: () => unawaited(_handleFindUser()),
                       ),
-                    ],
+                    ),
+                  AppTooltip(
+                    message: '添加',
+                    child: AppMenuButton(
+                      key: HomeView.groupMenuKey,
+                      icon: Icons.add_rounded,
+                      actions: [
+                        (
+                          label: '创建群',
+                          onPressed:
+                              widget.onCreateGroup != null ||
+                                  (widget.groups != null && widget.chat != null)
+                              ? () => unawaited(_handleCreateGroup())
+                              : null,
+                        ),
+                        (
+                          label: '申请加入群',
+                          onPressed:
+                              widget.onFindGroup != null ||
+                                  widget.groups != null
+                              ? () => unawaited(_handleFindGroup())
+                              : null,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                '消息',
-                style: text.headlineMedium?.copyWith(
-                  fontSize: 30,
-                  letterSpacing: -0.6,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text('当前服务器的注册用户都在这里，点一行开始聊天。', style: text.bodySmall),
-            ],
+            ),
           ),
         ),
       ),
@@ -958,6 +963,7 @@ class _HomeViewState extends State<HomeView>
   Widget _singleChatScaffold(
     BuildContext context, {
     required bool showHeaderAvatar,
+    required bool visible,
   }) {
     final TextTheme text = Theme.of(context).textTheme;
     final bool reconnecting =
@@ -982,6 +988,7 @@ class _HomeViewState extends State<HomeView>
                     Expanded(
                       child: UsersListView(
                         chat: widget.chat!,
+                        active: visible,
                         profile: widget.profile,
                         shared: widget.shared,
                         groups: widget.groups,

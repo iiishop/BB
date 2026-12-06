@@ -6985,6 +6985,36 @@
         ],
         "title": "DraftSave"
       },
+      "EffectiveTurnGroup": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Urls"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "public"
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "urls",
+          "source"
+        ],
+        "title": "EffectiveTurnGroup"
+      },
       "ErrorDetail": {
         "properties": {
           "code": {
@@ -7311,6 +7341,16 @@
             "title": "Allow Paired Relay",
             "default": false
           },
+          "public_stun_enabled": {
+            "type": "boolean",
+            "title": "Public Stun Enabled",
+            "default": true
+          },
+          "public_turn_enabled": {
+            "type": "boolean",
+            "title": "Public Turn Enabled",
+            "default": true
+          },
           "revision": {
             "type": "integer",
             "minimum": 1.0,
@@ -7319,13 +7359,39 @@
           "has_secret": {
             "type": "boolean",
             "title": "Has Secret"
+          },
+          "managed_turn_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ManagedTurnGroup"
+            },
+            "type": "array",
+            "title": "Managed Turn Groups"
+          },
+          "effective_stun_urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Effective Stun Urls"
+          },
+          "effective_turn_groups": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveTurnGroup"
+            },
+            "type": "array",
+            "title": "Effective Turn Groups"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "revision",
-          "has_secret"
+          "has_secret",
+          "managed_turn_groups",
+          "effective_stun_urls",
+          "effective_turn_groups"
         ],
         "title": "IceSettingsView"
       },
@@ -7416,6 +7482,27 @@
           "expires_at"
         ],
         "title": "Invitation"
+      },
+      "ManagedTurnGroup": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Urls"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "urls"
+        ],
+        "title": "ManagedTurnGroup"
       },
       "ManualVerification": {
         "properties": {
@@ -7956,6 +8043,16 @@
             "title": "Allow Paired Relay",
             "default": false
           },
+          "public_stun_enabled": {
+            "type": "boolean",
+            "title": "Public Stun Enabled",
+            "default": true
+          },
+          "public_turn_enabled": {
+            "type": "boolean",
+            "title": "Public Turn Enabled",
+            "default": true
+          },
           "expected_revision": {
             "type": "integer",
             "minimum": 1.0,
@@ -7980,6 +8077,21 @@
             "type": "boolean",
             "title": "Clear Secret",
             "default": false
+          },
+          "managed_turn_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SaveManagedTurnGroup"
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed Turn Groups"
           }
         },
         "additionalProperties": false,
@@ -7988,6 +8100,55 @@
           "expected_revision"
         ],
         "title": "SaveIceSettings"
+      },
+      "SaveManagedTurnGroup": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Urls"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
+          },
+          "shared_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 1,
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Secret"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "urls"
+        ],
+        "title": "SaveManagedTurnGroup"
       },
       "Signed_Invitation_": {
         "properties": {

@@ -73,6 +73,11 @@ class HistoryQuery(v1.Wire):
         return self
 
 
+class MissedCallMarker(v1.Wire):
+    position: Annotated[int, Field(ge=1, le=9007199254740991)]
+    message_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
 class Conversation(v1.Wire):
     peer_account: v1.Account
     display_name: str | None = None

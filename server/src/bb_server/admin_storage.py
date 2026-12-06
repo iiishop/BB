@@ -54,10 +54,10 @@ class AdminStore:
                 )
                 db.execute("INSERT INTO admin_attempts VALUES (1, 0, 0)")
                 db.execute(f"PRAGMA application_id={APPLICATION_ID}")
-            elif app_id != APPLICATION_ID or version not in (1, 2):
+            elif app_id != APPLICATION_ID or version not in (1, 2, 3):
                 raise RuntimeError("Not an empty or supported management database")
-            if version < 2:
-                self._apply_migration(db, 2)
+            for target in range(max(version + 1, 2), 4):
+                self._apply_migration(db, target)
 
     @staticmethod
     def _apply_migration(db, version):
