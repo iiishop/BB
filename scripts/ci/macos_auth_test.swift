@@ -71,10 +71,10 @@ final class MacOSAuthSmokeTests: XCTestCase {
             app.typeKey(.return, modifierFlags: [])
         }
 
-        func expectResponse(_ request: String, status: Int) {
+        func expectResponse(_ request: String, status: Int, method: String = "POST") {
             let received = NSPredicate { _, _ in
                 let log = try? String(contentsOf: serverLog, encoding: .utf8)
-                return log?.contains("\"POST \(request) HTTP/1.1\" \(status) ") == true
+                return log?.contains("\"\(method) \(request) HTTP/1.1\" \(status) ") == true
             }
             let response = XCTNSPredicateExpectation(predicate: received, object: nil)
             if XCTWaiter.wait(for: [response], timeout: 20) != .completed {
@@ -102,7 +102,9 @@ final class MacOSAuthSmokeTests: XCTestCase {
         try locateLabel("输入登录密码", click: true)
         enter(password)
         expectResponse("/auth/login", status: 200)
-        try locateLabel("消息")
+        // The signed-in home fetches this protected resource after restoring
+        // the authenticated session. Vision can misread the rendered heading.
+        expectResponse("/chat/app/me", status: 200, method: "GET")
         attach(window.screenshot(), "Login passed")
     }
 }
