@@ -178,7 +178,7 @@ class SpaceServiceGateway implements SpaceGateway {
   final SpaceService service;
   final MediaDiskCache? mediaDisk;
   AuthIdentity? _federationLogin;
-  Future<String?>? _federationHome;
+  Future<FederationRef?>? _federationHome;
   final _federationFirstPage = <String, SpacePost>{};
 
   void discardFederatedPost(String postId) =>
@@ -207,9 +207,13 @@ class SpaceServiceGateway implements SpaceGateway {
   readFederatedAuthor(String authorKey, ProfileService profile) async {
     final author = _spaceRef(authorKey, 'user_id');
     if (author == null) return null;
+    return _readFederatedAuthor(FederationRef.fromJson(author), profile);
+  }
+
+  Future<({Profile profile, String userId, AuthIdentity identity})>
+  _readFederatedAuthor(FederationRef ref, ProfileService profile) async {
     final identity = service.session.identity;
     if (identity == null) throw unauthenticated;
-    final ref = FederationRef.fromJson(author);
     final address = await service.chat.api.resolveDirectoryRef(
       token: identity.token,
       target: ref,
@@ -220,17 +224,24 @@ class SpaceServiceGateway implements SpaceGateway {
   }
 
   Future<({String number, FederationRef reference})?> directoryAuthor(
-    String authorKey,
+    SpaceAuthor author,
     ProfileService profile,
   ) async {
-    if (_spaceRef(authorKey, 'user_id') case final ref?) {
-      final target = await readFederatedAuthor(authorKey, profile);
-      if (target == null) return null;
-      return (
-        number: target.profile.account,
-        reference: FederationRef.fromJson(ref),
-      );
+    final authorKey = author.account;
+    final embedded = _spaceRef(authorKey, 'user_id');
+    final ref =
+        author.userRef ??
+        (embedded == null ? null : FederationRef.fromJson(embedded));
+    if (ref != null) {
+      // The directory cannot open a conversation with the signed-in author.
+      if (ref == await _homeReference()) {
+        return (number: account, reference: ref);
+      }
+      final target = await _readFederatedAuthor(ref, profile);
+      return (number: target.profile.account, reference: ref);
     }
+    // Legacy Space uses this shape for a remote author without an identity.
+    if (authorKey == '10000000' && author.avatarUrl.isEmpty) return null;
     final home = await _homeInstance();
     if (home == null || !isValidAccount(authorKey)) return null;
     final result = await service.chat.directorySources(

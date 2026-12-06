@@ -72,22 +72,25 @@ class SpaceAuthorName extends StatefulWidget {
 }
 
 class _SpaceAuthorNameState extends State<SpaceAuthorName> {
-  (SpaceGateway?, String, ProfileGateway?)? _scope;
+  (SpaceGateway?, String, FederationRef?, bool, ProfileGateway?)? _scope;
   Future<({String number, FederationRef reference})?>? _reference;
 
   @override
   Widget build(BuildContext context) {
     final profile = SpaceAvatarScope.maybeOf(context)?.profile;
-    // Legacy Space represents a remote person without their identity this way.
-    final gateway =
-        widget.author.account == '10000000' && widget.author.avatarUrl.isEmpty
-        ? null
-        : widget.gateway;
-    final key = (gateway, widget.author.account, profile);
+    final gateway = widget.gateway;
+    final author = widget.author;
+    final key = (
+      gateway,
+      author.account,
+      author.userRef,
+      author.avatarUrl.isEmpty,
+      profile,
+    );
     if (_scope != key) {
       _scope = key;
       _reference = gateway is SpaceServiceGateway && profile is ProfileService
-          ? gateway.directoryAuthor(widget.author.account, profile)
+          ? gateway.directoryAuthor(author, profile)
           : null;
     }
     return FutureBuilder<({String number, FederationRef reference})?>(

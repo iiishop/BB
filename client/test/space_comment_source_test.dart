@@ -77,12 +77,16 @@ class _Gateway extends SpaceServiceGateway {
 
   @override
   Future<({String number, FederationRef reference})?> directoryAuthor(
-    String account,
+    SpaceAuthor author,
     ProfileService profile,
-  ) async => (
-    number: account == _remote.account ? _number : account,
-    reference: account == _remote.account ? _peer : _home,
-  );
+  ) async {
+    if (author.account == _legacyRemote.account && author.userRef == null) {
+      return null;
+    }
+    return author.account == _remote.account || author.userRef == _peer
+        ? (number: _number, reference: _peer)
+        : (number: author.account, reference: _home);
+  }
 }
 
 class _Loader extends Fake implements SpaceImageLoader {

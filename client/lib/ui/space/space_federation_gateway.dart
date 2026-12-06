@@ -53,7 +53,9 @@ Map<String, dynamic> _spaceObject(Object? value) =>
     value as Map<String, dynamic>;
 
 extension _SpaceFederation on SpaceServiceGateway {
-  Future<String?> _homeInstance() async {
+  Future<String?> _homeInstance() async => (await _homeReference())?.instanceId;
+
+  Future<FederationRef?> _homeReference() async {
     final captured = service.session.identity;
     if (captured == null) throw unauthenticated;
     if (!captured.sameAs(_federationLogin)) {
@@ -67,11 +69,10 @@ extension _SpaceFederation on SpaceServiceGateway {
           !await api.supportsSpaceFederation(captured.token)) {
         return null;
       }
-      final home = await api.directorySelf(
+      return api.directorySelf(
         token: captured.token,
         account: captured.account,
       );
-      return home.instanceId;
     }();
     try {
       final home = await read;
@@ -233,11 +234,15 @@ extension _SpaceFederation on SpaceServiceGateway {
     );
   }
 
-  SpaceAuthor _federationAuthor(Map<String, dynamic> author) => SpaceAuthor(
-    account: _spaceKey(_spaceObject(author['user']), 'user_id'),
-    username: author['username'] as String,
-    avatarUrl: '',
-  );
+  SpaceAuthor _federationAuthor(Map<String, dynamic> author) {
+    final ref = FederationRef.fromJson(author['user']);
+    return SpaceAuthor(
+      account: spaceFederatedKey(ref.instanceId, ref.id),
+      username: author['username'] as String,
+      avatarUrl: '',
+      userRef: ref,
+    );
+  }
 
   SpaceImage _federationImage(String postKey, Map<String, dynamic> image) =>
       SpaceImage(
@@ -256,7 +261,9 @@ extension _SpaceFederation on SpaceServiceGateway {
       postId: postId,
       rootId: row['root_id'] as String,
       replyToId: row['reply_to'] as String?,
-      replyToAuthor: null,
+      replyToAuthor: row['reply_to_author'] == null
+          ? null
+          : _federationAuthor(_spaceObject(row['reply_to_author'])),
       author: _federationAuthor(_spaceObject(row['author'])),
       createdAt: row['created_at'] as String,
       text: row['text'] as String?,

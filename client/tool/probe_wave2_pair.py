@@ -2,8 +2,10 @@
 
 From the repository root, run
 `PYTHONPATH=server/tests uv run --project server --locked python client/tool/probe_wave2_pair.py`.
+Add `--space-author-ui` to exercise Flutter Space badges on the same pair.
 """
 
+import argparse
 import os
 import re
 import select
@@ -66,7 +68,7 @@ def dart_listener(port, root):
                     process.wait()
 
 
-def probe(root):
+def probe(root, *, space_author_ui=False):
     with (
         app_nodes(root) as ((a, b), (ap, bp), _, bindings, routes, _, _),
         dart_listener(a.port, root) as url,
@@ -552,7 +554,37 @@ def probe(root):
             flush=True,
         )
 
+        if space_author_ui:
+            subprocess.run(
+                [
+                    "flutter",
+                    "test",
+                    "--no-pub",
+                    "--reporter",
+                    "expanded",
+                    "test/live_space_author_e2e_test.dart",
+                ],
+                cwd="client",
+                env={
+                    **os.environ,
+                    "BB_LIVE_FEDERATION_A_URL": f"http://127.0.0.1:{a.port}",
+                    "BB_LIVE_FEDERATION_B_URL": f"http://127.0.0.1:{b.port}",
+                    "BB_LIVE_FEDERATION_SAME_ACCOUNT": ACCOUNT,
+                    "BB_LIVE_FEDERATION_PASSWORD": PASSWORD,
+                    "BB_LIVE_SPACE_AUTHOR_SOURCE": DOMAINS[0],
+                },
+                timeout=120,
+                check=True,
+            )
+
 
 if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument(
+        "--space-author-ui",
+        action="store_true",
+        help="Also verify live Space author badges in Flutter.",
+    )
+    args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="dea640-pair-") as tmp:
-        probe(Path(tmp))
+        probe(Path(tmp), space_author_ui=args.space_author_ui)
