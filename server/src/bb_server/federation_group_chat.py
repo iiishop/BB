@@ -167,7 +167,9 @@ def _legacy_segments(db, payload):
     linked = {
         row["id"]: media_view(row)
         for row in db.execute(
-            """SELECT m.* FROM chat_message_media relation JOIN media m ON m.id=relation.media_id
+            """SELECT m.* FROM chat_message_media relation
+               JOIN media attached ON attached.id=relation.media_id
+               JOIN media m ON m.id=attached.id OR m.id=attached.cover_id
                WHERE relation.message_id=?""",
             (payload["id"],),
         )
@@ -178,10 +180,12 @@ def _legacy_segments(db, payload):
             # A native mention already carries the display text saved at send time.
             segments.append({"type": "text", "text": part["text"]})
         elif part["media_id"] in linked:
+            media = linked[part["media_id"]]
             segments.append(
                 {
                     "type": "media",
-                    "media": linked[part["media_id"]],
+                    "media": media,
+                    "cover": linked.get(media["cover_media_id"]),
                     "markdown_source": part.get("markdown_source"),
                 }
             )

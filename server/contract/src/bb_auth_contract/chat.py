@@ -42,6 +42,19 @@ class Image(Wire):
     )
 
 
+class RenderedImage(Image):
+    filename: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    byte_size: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    width: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    height: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+
+
 class InlineMention(Wire):
     type: Literal["mention"]
     account: Account = Field(
@@ -54,7 +67,7 @@ class RenderedMention(InlineMention):
 
 
 MessagePart = Annotated[
-    RenderedText | Image | RenderedMention, Field(discriminator="type")
+    RenderedText | RenderedImage | RenderedMention, Field(discriminator="type")
 ]
 
 
@@ -175,6 +188,20 @@ class Media(Wire):
     mime_type: str
     byte_size: int
     cover_media_id: str | None = None
+    width: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    height: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def image_dimensions(self):
+        if (self.width is None) != (self.height is None) or (
+            self.width is not None and self.media_type != "image"
+        ):
+            raise ValueError("image dimensions require both width and height")
+        return self
 
 
 class MessageEntry(Wire):

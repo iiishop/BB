@@ -23517,7 +23517,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -23526,7 +23526,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -24094,7 +24094,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -24103,7 +24103,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -25257,7 +25257,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -25266,7 +25266,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -25446,7 +25446,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -25455,7 +25455,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -28203,7 +28203,7 @@
           },
           "images": {
             "items": {
-              "$ref": "#/components/schemas/bb_auth_contract__space__Image"
+              "$ref": "#/components/schemas/Image-Output"
             },
             "type": "array",
             "title": "Images"
@@ -28862,6 +28862,16 @@
               }
             ],
             "title": "Markdown Source"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -29821,7 +29831,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -29830,7 +29840,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -30604,6 +30614,53 @@
         ],
         "title": "Image"
       },
+      "Image-Output": {
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Image Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "mime_type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Mime Type"
+          },
+          "byte_size": {
+            "type": "integer",
+            "title": "Byte Size"
+          },
+          "original_url": {
+            "type": "string",
+            "title": "Original Url"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "title": "Thumbnail Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image_id",
+          "filename",
+          "mime_type",
+          "byte_size",
+          "original_url",
+          "thumbnail_url"
+        ],
+        "title": "Image"
+      },
       "ImageContent": {
         "properties": {
           "image_id": {
@@ -31107,6 +31164,30 @@
               }
             ],
             "title": "Cover Media Id"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
           }
         },
         "additionalProperties": false,
@@ -31193,7 +31274,7 @@
                   "$ref": "#/components/schemas/RenderedText"
                 },
                 {
-                  "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                  "$ref": "#/components/schemas/RenderedImage"
                 },
                 {
                   "$ref": "#/components/schemas/RenderedMention"
@@ -31202,7 +31283,7 @@
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
-                  "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                  "image": "#/components/schemas/RenderedImage",
                   "mention": "#/components/schemas/RenderedMention",
                   "text": "#/components/schemas/RenderedText"
                 }
@@ -31383,7 +31464,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -31392,7 +31473,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -36752,7 +36833,7 @@
           },
           "images": {
             "items": {
-              "$ref": "#/components/schemas/bb_auth_contract__space__Image"
+              "$ref": "#/components/schemas/Image-Output"
             },
             "type": "array",
             "title": "Images"
@@ -37744,7 +37825,7 @@
           "image": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/bb_auth_contract__space__Image"
+                "$ref": "#/components/schemas/Image-Output"
               },
               {
                 "type": "null"
@@ -38066,6 +38147,86 @@
         ],
         "title": "RemoteGroupUpdate"
       },
+      "RenderedImage": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "image",
+            "title": "Type"
+          },
+          "media_id": {
+            "type": "string",
+            "title": "Media Id"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Size"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "media_id"
+        ],
+        "title": "RenderedImage"
+      },
       "RenderedMention": {
         "properties": {
           "type": {
@@ -38163,7 +38324,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/bb_auth_contract__chat__Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -38172,7 +38333,7 @@
                   "discriminator": {
                     "propertyName": "type",
                     "mapping": {
-                      "image": "#/components/schemas/bb_auth_contract__chat__Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     }
@@ -42910,39 +43071,6 @@
         ],
         "title": "EventPage"
       },
-      "bb_auth_contract__chat__Image": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "image",
-            "title": "Type"
-          },
-          "media_id": {
-            "type": "string",
-            "title": "Media Id"
-          },
-          "markdown_source": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 20000,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Markdown Source"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "type",
-          "media_id"
-        ],
-        "title": "Image"
-      },
       "bb_auth_contract__chat__Operation": {
         "properties": {
           "operation_id": {
@@ -43131,53 +43259,6 @@
           "has_more"
         ],
         "title": "EventPage"
-      },
-      "bb_auth_contract__space__Image": {
-        "properties": {
-          "image_id": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
-            "title": "Image Id"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "mime_type": {
-            "type": "string",
-            "enum": [
-              "image/png",
-              "image/jpeg",
-              "image/webp"
-            ],
-            "title": "Mime Type"
-          },
-          "byte_size": {
-            "type": "integer",
-            "title": "Byte Size"
-          },
-          "original_url": {
-            "type": "string",
-            "title": "Original Url"
-          },
-          "thumbnail_url": {
-            "type": "string",
-            "title": "Thumbnail Url"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "image_id",
-          "filename",
-          "mime_type",
-          "byte_size",
-          "original_url",
-          "thumbnail_url"
-        ],
-        "title": "Image"
       },
       "bb_auth_contract__space__Operation": {
         "properties": {

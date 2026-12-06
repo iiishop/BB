@@ -232,6 +232,7 @@ def validate_presentation(db, body, grant, generation):
                 cover["received"] != metadata.byte_size
                 or cover["content_sha256"] != cover["verified_sha256"]
                 or metadata.media_type != "image"
+                or (part.cover is not None and metadata != part.cover)
             ):
                 fail(422, "invalid_upload")
             ids.add(media.cover_media_id)

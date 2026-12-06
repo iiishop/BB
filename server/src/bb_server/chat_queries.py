@@ -8,11 +8,13 @@ from bb_auth_contract.conversation import direct_id
 
 from .avatars import default_version
 from .chat_app_ids import projected_group_id
+from .chat_media_metadata import project_native_images
 from .chat_store import authorize, group_ref, missing
 from .storage import connection
 
 
 def project_messages(db, account, items, association=False):
+    project_native_images(db, items)
     for item in items:
         item.pop("operation_id", None)
     own = {m["id"] for m in items if m.get("sender_account") == account}
@@ -251,7 +253,7 @@ def latest_direct_message(db, account, peer):
         "SELECT payload FROM messages WHERE conversation_id=? ORDER BY position DESC LIMIT 1",
         (direct_id(account, peer),),
     ).fetchone()
-    return json.loads(row[0]) if row else None
+    return project_messages(db, account, [json.loads(row[0])])[0] if row else None
 
 
 def _space_sources(db, pairs):

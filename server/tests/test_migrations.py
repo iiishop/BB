@@ -33,6 +33,38 @@ def migrate_through(path, monkeypatch, version):
         db.execute(f"PRAGMA user_version={version}")
 
 
+def test_media_dimensions_upgrade_preserves_images_without_dimensions(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "v30-chat.db"
+    migrate_through(path, monkeypatch, 30)
+    with connection(path, write=True) as db:
+        db.executemany(
+            "INSERT INTO users(account,username,password) VALUES (?,?,'$argon2id$fixture')",
+            [("12345678", "Sender"), ("12345679", "Recipient")],
+        )
+        db.execute(
+            """INSERT INTO media(id,owner,peer,mime,kind,filename,size)
+               VALUES ('old','12345678','12345679','image/png','image','old.png',7)"""
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path, write=True) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert tuple(
+            db.execute(
+                "SELECT filename,size,width,height FROM media WHERE id='old'"
+            ).fetchone()
+        ) == ("old.png", 7, None, None)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("UPDATE media SET width=8 WHERE id='old'")
+        db.execute("UPDATE media SET width=8,height=6 WHERE id='old'")
+        assert tuple(
+            db.execute("SELECT width,height FROM media WHERE id='old'").fetchone()
+        ) == (8, 6)
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
 def test_wave_two_upgrade_replays_only_existing_public_posts(tmp_path, monkeypatch):
     path = tmp_path / "wave-one.db"
     migrate_through(path, monkeypatch, 24)

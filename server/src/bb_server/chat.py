@@ -60,12 +60,13 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse, Response
+from PIL import ExifTags, UnidentifiedImageError
 from PIL import Image as PILImage
-from PIL import UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from . import chat_alerts, chat_mentions, chat_queries, chat_replies, chat_store
 from .avatars import avatar_bytes, etag_matches
+from .chat_media_metadata import media_view
 from .media_thumbnails import thumbnail
 from .storage import connection, find_session
 
@@ -112,17 +113,6 @@ class AuthorizedChatFile(FileResponse):
 
 def fail(status, code):
     raise ContractError(status, code, code)
-
-
-def media_view(row):
-    return {
-        "media_id": row["id"],
-        "media_type": row["kind"],
-        "filename": row["filename"],
-        "mime_type": row["mime"],
-        "byte_size": row["size"],
-        "cover_media_id": row["cover_id"],
-    }
 
 
 def readable_media(db, mid, account, *, peer=None, group_id=None):
@@ -336,6 +326,7 @@ def validated_upload(file):
     if not data or len(data) > MAX_MEDIA:
         fail(413, "payload_too_large")
     kind = MIMES[mime]
+    width = height = None
     if kind == "image":
         try:
             with PILImage.open(io.BytesIO(data)) as image:
@@ -346,6 +337,11 @@ def validated_upload(file):
                 ):
                     fail(415, "unsupported_media_type")
                 image.verify()
+            # Pillow verification must precede operations that decode pixels.
+            with PILImage.open(io.BytesIO(data)) as image:
+                width, height = image.size
+                if image.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8):
+                    width, height = height, width
         except (
             UnidentifiedImageError,
             OSError,
@@ -369,7 +365,7 @@ def validated_upload(file):
         )[:200]
         or "file"
     )
-    return kind, mime, filename, data
+    return kind, mime, filename, data, width, height
 
 
 def install(
@@ -737,7 +733,7 @@ def install(
     ):
         if (target_account is None) == (conversation_id is None):
             fail(422, "validation_error")
-        kind, mime, filename, data = validated_upload(file)
+        kind, mime, filename, data, width, height = validated_upload(file)
         mid = uuid.uuid4().hex
         directory.mkdir(parents=True, exist_ok=True)
         with connection(path, write=True) as db:
@@ -770,7 +766,8 @@ def install(
                 finally:
                     os.close(fd)
             db.execute(
-                "INSERT INTO media VALUES (?,?,?,?,?,?,?,?,?)",
+                """INSERT INTO media(id,owner,peer,mime,kind,filename,size,cover_id,group_id,width,height)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     mid,
                     account,
@@ -781,6 +778,8 @@ def install(
                     len(data),
                     cover_media_id,
                     group_id,
+                    width,
+                    height,
                 ),
             )
             return media_view(

@@ -26,6 +26,7 @@ from .chat import fail
 from .chat_app_direct_media import MissingDirectMessage
 from .chat_app_directory import AVAILABLE, GroupAccess, SendDenied, disabled, retry_send
 from .chat_app_ids import group_address, projected_group_id, user_id
+from .chat_media_metadata import image_display
 from .federation_direct_chat import conversation_id
 from .federation_tombstones import require_remote_user
 from .storage import connection
@@ -258,7 +259,11 @@ class AppMessages:
                 if kind == "attachment":
                     attachment = media
                 else:
-                    part = {"type": "image", "media_id": media["media_id"]}
+                    part = {
+                        "type": "image",
+                        "media_id": media["media_id"],
+                        **image_display(media),
+                    }
                     if segment.markdown_source:
                         part["markdown_source"] = segment.markdown_source
                     contents.append(part)
@@ -551,25 +556,22 @@ class AppMessages:
 
     def _remote_draft(self, viewer, body, outgoing_media):
         if isinstance(body, AppSendAttachment):
-            metadata = outgoing_media(body.media_id)
             return (
                 "[附件]",
                 [],
                 GroupPresentation(
-                    kind="attachment", segments=[{"type": "media", "media": metadata}]
+                    kind="attachment", segments=[outgoing_media(body.media_id)]
                 ),
             )
         segments = []
         mentions = {}
         for part in body.content:
             if part.type == "image":
-                media = outgoing_media(part.media_id)
+                segment = outgoing_media(part.media_id)
                 segments.append(
-                    {
-                        "type": "media",
-                        "media": media,
-                        "markdown_source": part.markdown_source,
-                    }
+                    segment.model_copy(
+                        update={"markdown_source": part.markdown_source}
+                    ).model_dump()
                 )
                 continue
             if part.type == "mention":

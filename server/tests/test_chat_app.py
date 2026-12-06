@@ -29,6 +29,7 @@ from test_federation_directory import (
     _pair,
 )
 from test_federation_recovery import _until
+from test_media import picture
 from test_profile_cover import encode, numbered_cover, upload
 
 from bb_server.app import create_app
@@ -510,15 +511,126 @@ def test_application_reads_selected_contact_profiles_at_each_home(tmp_path):
         )
 
 
-def _upload(api, auth, conversation, data, filename, mime):
+def _upload(api, auth, conversation, data, filename, mime, *, cover=None):
     response = api.post(
         PREFIX + "/media",
         headers=auth,
-        data={"conversation_id": conversation["id"]},
+        data={
+            "conversation_id": conversation["id"],
+            **({"cover_media_id": cover} if cover else {}),
+        },
         files={"file": (filename, data, mime)},
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize("transport", ["direct", "group-home", "group-staged"])
+def test_cold_peer_reads_image_and_cover_metadata_without_source(tmp_path, transport):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, routes, _, life):
+        ah, bh, outsider = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        group = transport != "direct"
+        sender, auth = bp, bh
+        if group:
+            _, source, receiver = _joined(a, b, ap, bp, ah, bh)
+            if transport == "group-staged":
+                sender, auth, source = ap, ah, receiver
+        else:
+            receiver = source = next(
+                item["conversation"]
+                for item in _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"]
+                if item["conversation"] is not None
+            )
+            _send(ap, ah, receiver, "open-cold-direct")
+        raw, cover_raw = picture((31, 53)), picture((54, 27))
+        photo = _upload(sender, auth, source, raw, "photo.png", "image/png")
+        cover = _upload(sender, auth, source, cover_raw, "cover.png", "image/png")
+        video = _upload(
+            sender,
+            auth,
+            source,
+            b"0000ftyp" + b"cold video",
+            "clip.mp4",
+            "video/mp4",
+            cover=cover["media_id"],
+        )
+        photo_message = _send(
+            sender,
+            auth,
+            source,
+            "cold-photo",
+            content=[{"type": "image", "media_id": photo["media_id"]}],
+        )
+        video_message = _chat(
+            sender,
+            auth,
+            "/messages/attachments",
+            {
+                "conversation": source,
+                "client_nonce": "cold-clip",
+                "media_id": video["media_id"],
+            },
+        )
+        ids = {photo_message["id"], video_message["id"]}
+        assert ids <= {item["id"] for item in _history(ap, ah, receiver)["items"]}
+
+        port = routes.pop(DOMAINS[1])
+        try:
+            life[0].close()
+            ap = life[0].enter_context(a.business())
+            found = {item["id"]: item for item in _history(ap, ah, receiver)["items"]}
+            (inline,) = found[photo_message["id"]]["content"]
+            attachment = found[video_message["id"]]["attachment"]
+            assert inline == {
+                "type": "image",
+                "media_id": inline["media_id"],
+                "filename": "photo.png",
+                "byte_size": len(raw),
+                "width": 31,
+                "height": 53,
+            }
+            assert "width" not in attachment and "height" not in attachment
+            mids = (inline["media_id"], attachment["cover_media_id"])
+            for mid, uploaded in zip(mids, (photo, cover), strict=True):
+                url = f"{PREFIX}/media/{mid}"
+                result = ap.get(url + "/metadata", headers=ah)
+                assert result.status_code == 200, result.text
+                assert result.json() == {**uploaded, "media_id": mid}
+                assert ap.get(url + "/metadata", headers=outsider).status_code == 404
+                cold = ap.get(url, headers=ah)
+                assert cold.status_code == 503, cold.text
+                if not group:
+                    assert cold.json()["error"]["code"] == "sender_server_offline"
+            table = "chat_app_group_media" if group else "chat_app_dm_media"
+            with connection(a.database) as db:
+                assert [
+                    tuple(row)
+                    for row in db.execute(
+                        f"SELECT bytes FROM {table} WHERE id IN (?,?)", mids
+                    )
+                ] == [(None,), (None,)]
+        finally:
+            routes[DOMAINS[1]] = port
+        assert ap.get(f"{PREFIX}/media/{mids[0]}", headers=ah).content == raw
+        assert ap.get(f"{PREFIX}/media/{mids[1]}", headers=ah).content == cover_raw
+        source_api = ap if transport == "group-staged" else bp
+        for message_id, mid in zip(
+            (photo_message["id"], video_message["id"]), mids, strict=True
+        ):
+            _chat(
+                source_api,
+                auth,
+                f"/messages/{message_id}/recall",
+                {"conversation": source},
+            )
+            recalled = _until(
+                lambda message_id=message_id: _chat(ap, ah, f"/messages/{message_id}"),
+                lambda data: data.get("status") == "recalled",
+            )
+            assert not recalled.get("content") and not recalled.get("attachment")
+            assert (
+                ap.get(f"{PREFIX}/media/{mid}/metadata", headers=ah).status_code == 404
+            )
 
 
 def test_application_media_survives_restart_and_syncs_deletion(tmp_path):

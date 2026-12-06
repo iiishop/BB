@@ -7,10 +7,15 @@ from uuid import uuid4
 from bb_auth_contract import ContractError
 from bb_auth_contract.chat import Media
 from bb_auth_contract.federation_chat import DirectMessage
-from bb_auth_contract.federation_media import MAX_BYTES, PeerDirectMedia
+from bb_auth_contract.federation_media import (
+    MAX_BYTES,
+    FederationMediaSegment,
+    PeerDirectMedia,
+)
 
 from .chat import fail, validated_upload
 from .chat_app_ids import opaque_id
+from .chat_media_metadata import projected_metadata, segment_cover
 from .chat_recall_attempts import hidden
 from .federation_media import check_chunk
 from .storage import connection
@@ -60,11 +65,12 @@ class DirectAppMedia:
         return opaque_id(message.conversation_id, message.id + "/" + source)[:32]
 
     def project(self, viewer, item, media):
-        result = media.model_dump()
-        mid = self._id(item, media.media_id)
-        cover = media.cover_media_id
-        result["media_id"] = mid
-        result["cover_media_id"] = self._id(item, cover) if cover else None
+        cover = segment_cover(
+            media, item.presentation.segments if item.presentation else ()
+        )
+        result, display_cover = projected_metadata(
+            media, cover, lambda source: self._id(item, source)
+        )
         with connection(self.path, write=True) as db:
             if hidden(db, viewer.account, "dm:" + item.conversation_id, item.id):
                 raise MissingDirectMessage()
@@ -76,14 +82,23 @@ class DirectAppMedia:
             ).fetchone():
                 raise MissingDirectMessage()
             for id, source, metadata in (
-                (mid, media.media_id, json.dumps(result)),
-                (result["cover_media_id"], cover, None),
+                (result["media_id"], media.media_id, result),
+                (result["cover_media_id"], media.cover_media_id, display_cover),
             ):
                 if id:
                     db.execute(
-                        """INSERT OR IGNORE INTO chat_app_dm_media
-                           (id,session_id,message_id,source_id,metadata) VALUES (?,?,?,?,?)""",
-                        (id, item.conversation_id, item.id, source, metadata),
+                        """INSERT INTO chat_app_dm_media
+                           (id,session_id,message_id,source_id,metadata) VALUES (?,?,?,?,?)
+                           ON CONFLICT(id,session_id) DO UPDATE SET metadata=excluded.metadata
+                           WHERE chat_app_dm_media.metadata IS NULL
+                             AND excluded.metadata IS NOT NULL""",
+                        (
+                            id,
+                            item.conversation_id,
+                            item.id,
+                            source,
+                            json.dumps(metadata) if metadata is not None else None,
+                        ),
                     )
         return result
 
@@ -156,7 +171,7 @@ class DirectAppMedia:
         return row
 
     def upload(self, viewer, file, sid, cover_media_id):
-        kind, mime, filename, data = validated_upload(file)
+        kind, mime, filename, data, width, height = validated_upload(file)
         if (kind == "video") != bool(cover_media_id):
             fail(422, "validation_error")
         metadata = Media(
@@ -166,6 +181,8 @@ class DirectAppMedia:
             mime_type=mime,
             byte_size=len(data),
             cover_media_id=cover_media_id,
+            width=width,
+            height=height,
         )
         with connection(self.path, write=True) as db:
             if cover_media_id:
@@ -193,4 +210,12 @@ class DirectAppMedia:
                 db, viewer.account, "dm:" + sid, row["message_id"]
             ):
                 fail(404, "not_found")
-            return Media.model_validate_json(row["metadata"])
+            media = Media.model_validate_json(row["metadata"])
+            cover = None
+            if media.cover_media_id:
+                saved = self._upload_row(db, viewer, sid, media.cover_media_id)
+                cover = Media.model_validate_json(saved["metadata"])
+            # Old uploads serialize exactly as before when a send is retried.
+            return FederationMediaSegment(
+                media=media, cover=cover if cover and cover.width is not None else None
+            )

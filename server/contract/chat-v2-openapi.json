@@ -9894,7 +9894,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -9905,7 +9905,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -10409,7 +10409,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -10420,7 +10420,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -10573,40 +10573,6 @@
         "title": "GroupRenamed",
         "type": "object"
       },
-      "Image": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "image",
-            "title": "Type",
-            "type": "string"
-          },
-          "media_id": {
-            "title": "Media Id",
-            "type": "string"
-          },
-          "markdown_source": {
-            "anyOf": [
-              {
-                "maxLength": 20000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Markdown Source"
-          }
-        },
-        "required": [
-          "type",
-          "media_id"
-        ],
-        "title": "Image",
-        "type": "object"
-      },
       "Media": {
         "additionalProperties": false,
         "properties": {
@@ -10648,6 +10614,32 @@
             ],
             "default": null,
             "title": "Cover Media Id"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
           }
         },
         "required": [
@@ -10733,7 +10725,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -10744,7 +10736,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -10910,6 +10902,91 @@
           "recalled_at"
         ],
         "title": "RecallInfo",
+        "type": "object"
+      },
+      "RenderedImage": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "image",
+            "title": "Type",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markdown Source"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Filename"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Byte Size"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          }
+        },
+        "required": [
+          "type",
+          "media_id"
+        ],
+        "title": "RenderedImage",
         "type": "object"
       },
       "RenderedMention": {
@@ -11166,7 +11243,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -11177,7 +11254,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -12344,7 +12421,7 @@
                 "items": {
                   "discriminator": {
                     "mapping": {
-                      "image": "#/components/schemas/Image",
+                      "image": "#/components/schemas/RenderedImage",
                       "mention": "#/components/schemas/RenderedMention",
                       "text": "#/components/schemas/RenderedText"
                     },
@@ -12355,7 +12432,7 @@
                       "$ref": "#/components/schemas/RenderedText"
                     },
                     {
-                      "$ref": "#/components/schemas/Image"
+                      "$ref": "#/components/schemas/RenderedImage"
                     },
                     {
                       "$ref": "#/components/schemas/RenderedMention"
@@ -15226,7 +15303,7 @@
             "items": {
               "discriminator": {
                 "mapping": {
-                  "image": "#/components/schemas/Image",
+                  "image": "#/components/schemas/RenderedImage",
                   "mention": "#/components/schemas/RenderedMention",
                   "text": "#/components/schemas/RenderedText"
                 },
@@ -15237,7 +15314,7 @@
                   "$ref": "#/components/schemas/RenderedText"
                 },
                 {
-                  "$ref": "#/components/schemas/Image"
+                  "$ref": "#/components/schemas/RenderedImage"
                 },
                 {
                   "$ref": "#/components/schemas/RenderedMention"
