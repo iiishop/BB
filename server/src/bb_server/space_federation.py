@@ -293,10 +293,9 @@ class FederatedSpace:
                          UNION ALL
                          SELECT published_at,instance_id,post_id FROM space_federation_index
                            WHERE index_seq<=? AND active_space_source(instance_id,generation)
-                             AND (public=1 OR ?)
                        ) WHERE (published_at,instance_id,post_id)<(?,?,?)
                        ORDER BY published_at DESC,instance_id DESC,post_id DESC LIMIT ?""",
-                    (local, local_head, index_head, fresh, *before, batch_size),
+                    (local, local_head, index_head, *before, batch_size),
                 ).fetchall()
             by_source = {}
             for row in rows:
@@ -309,12 +308,12 @@ class FederatedSpace:
                 before = tuple(row)
                 cards = results[row["instance_id"]]
                 card = cards.get(row["post_id"]) if cards is not None else None
-                # A fresh Square can show the approved followers-only card.
-                # Continuations use the current public remote index.
+                # A fresh Square can show locked remote previews. Continuations
+                # use the source's current authorization for each remote post.
                 if card is None or (
                     not fresh
                     and row["instance_id"] != local
-                    and card.visibility != "public"
+                    and card.access != "readable"
                 ):
                     continue
                 if len(items) == query.limit:

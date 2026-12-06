@@ -222,25 +222,107 @@ def test_unread_snapshot_posts_survive_revision_and_public_restoration(tmp_path)
         assert tail["next_cursor"] is None
 
 
+def test_followed_author_feed_is_independent_of_page_size(tmp_path):
+    with app_nodes(tmp_path) as (_, (a, b), _, _, _, _, _):
+        reader, writer = _login(a, ACCOUNT), _login(b, ACCOUNT)
+        home = (ACCOUNT, writer)
+        old = publish(b, home, "first")
+        (card,) = space_call(a, reader, "list_posts")["items"]
+        author = card["author"]["user"]
+        space_call(
+            a,
+            reader,
+            "set_follow",
+            author=author,
+            following=True,
+            operation_id="follow-first",
+        )
+        call(
+            b,
+            home,
+            "update_post_visibility",
+            post_id=old,
+            expected_version=1,
+            visibility="followers",
+        )
+        newest = publish(b, home, "second")
+        full = space_call(a, reader, "list_posts", limit=2)
+        assert [(row["post"]["post_id"], row["text"]) for row in full["items"]] == [
+            (newest, "second"),
+            (old, "first"),
+        ]
+        first = space_call(a, reader, "list_posts", limit=1)
+        assert first["items"] == full["items"][:1]
+        assert first["next_cursor"]
+        tail = space_call(a, reader, "list_posts", limit=1, cursor=first["next_cursor"])
+        assert tail == {
+            "items": full["items"][1:],
+            "next_cursor": None,
+            "partial": False,
+        }
+
+        space_call(
+            a,
+            reader,
+            "set_follow",
+            author=author,
+            following=False,
+            operation_id="unfollow-between-pages",
+        )
+        after_unfollow = space_call(
+            a, reader, "list_posts", limit=1, cursor=first["next_cursor"]
+        )
+        assert after_unfollow == {"items": [], "next_cursor": None, "partial": False}
+
+        unfollowed = space_call(a, reader, "list_posts", limit=1)
+        assert unfollowed["next_cursor"]
+        space_call(
+            a,
+            reader,
+            "set_follow",
+            author=author,
+            following=True,
+            operation_id="refollow-between-pages",
+        )
+        assert (
+            space_call(
+                a, reader, "list_posts", limit=1, cursor=unfollowed["next_cursor"]
+            )
+            == tail
+        )
+
+
 def test_square_continuation_fills_page_after_removal_and_visibility_loss(tmp_path):
     with app_nodes(tmp_path) as (_, (a, b), _, _, _, _, _):
         ah, bh = _login(a, ACCOUNT), _login(b, ACCOUNT)
         author = (ACCOUNT, bh)
-        oldest, older, removed, restricted, newest = [
-            publish(b, author, text)
-            for text in ("oldest", "older", "deleted", "restricted", "top")
+        oldest, older, removed = [
+            publish(b, author, text) for text in ("oldest", "older", "deleted")
         ]
+        # Enough locked cards to consume an entire batch on continuation.
+        restricted = [publish(b, author, f"restricted {i}") for i in range(11)]
+        newest = publish(b, author, "top")
         first = space_call(a, ah, "list_posts", limit=1)
         assert first["items"][0]["post"]["post_id"] == newest
         call(b, author, "delete_post", post_id=removed)
-        call(
-            b,
-            author,
-            "update_post_visibility",
-            post_id=restricted,
-            expected_version=1,
-            visibility="followers",
-        )
+        for post_id in restricted:
+            call(
+                b,
+                author,
+                "update_post_visibility",
+                post_id=post_id,
+                expected_version=1,
+                visibility="followers",
+            )
         tail = space_call(a, ah, "list_posts", limit=2, cursor=first["next_cursor"])
         assert [item["post"]["post_id"] for item in tail["items"]] == [older, oldest]
         assert not tail["partial"] and tail["next_cursor"] is None
+        middle = space_call(a, ah, "list_posts", limit=1, cursor=first["next_cursor"])
+        assert middle["items"] == tail["items"][:1]
+        assert not middle["partial"] and middle["next_cursor"]
+        last = space_call(a, ah, "list_posts", limit=1, cursor=middle["next_cursor"])
+        assert last == {
+            "items": tail["items"][1:],
+            "next_cursor": None,
+            "partial": False,
+        }
