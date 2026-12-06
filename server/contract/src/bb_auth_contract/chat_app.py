@@ -2,21 +2,71 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from . import chat, chat_alerts, chat_query, conversation, group
 from .chat_association import AssociatedGroupMessage, AssociatedMessage
-from .conversation import AppConversationId, AppConversationRef
+from .conversation import AppConversationId, AppConversationRef, GroupConversationRef
+from .federation_directory import GroupRef, Origin, UserRef
 from .profile import ProfileResponse
 from .wire import Wire
 
 PREFIX = "/chat/app"
+FEDERATION_CAPABILITIES = (
+    "directory_refs",
+    "space_federation",
+    "group_media_resume",
+    "federation_events",
+)
 APP_CONVERSATION_PATTERN = conversation.APP_CONVERSATION_PATTERN
 UserId = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class UserIdentity(Wire):
     user_id: UserId
+
+
+class DirectoryNumber(Wire):
+    kind: Literal["user", "group"]
+    number: chat.Account
+
+
+class DirectoryCandidate(Wire):
+    ref: UserRef | GroupRef
+    number: chat.Account
+    name: str
+    conversation: AppConversationRef | None
+    origin: Origin
+    source_label: str
+    short_instance_id: str
+    stale: bool
+
+
+class DirectoryResolution(Wire):
+    candidates: list[DirectoryCandidate]
+    multiple: bool
+    incomplete: bool
+    unavailable: list[Origin]
+
+
+class DirectoryRef(Wire):
+    target_ref: UserRef | GroupRef
+
+
+class DirectoryAddress(Wire):
+    conversation: AppConversationRef
+    user_id: UserId | None
+
+
+class ApplicationCapabilities(Wire):
+    capabilities: list[
+        Literal[
+            "directory_refs",
+            "space_federation",
+            "group_media_resume",
+            "federation_events",
+        ]
+    ]
 
 
 class AppUserProfile(ProfileResponse):
@@ -99,6 +149,7 @@ class AppMessageContext(chat_query.MessageContext):
 class AppGroupConversation(chat_query.GroupConversation):
     last_message: Message | None
     send_capability: SendCapability
+    group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AppDirectConversation(chat_query.DirectConversation):
@@ -108,6 +159,7 @@ class AppDirectConversation(chat_query.DirectConversation):
     avatar_url: str
     avatar_version: str
     send_capability: SendCapability
+    peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AppConversationPage(Wire):
@@ -117,6 +169,7 @@ class AppConversationPage(Wire):
 
 class AppDirectoryUser(group.DirectoryUser, UserIdentity):
     conversation: AppConversationRef | None
+    user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AppContactPreview(chat.Preview):
@@ -126,6 +179,7 @@ class AppContactPreview(chat.Preview):
 class AppContact(chat.User, UserIdentity):
     conversation: AppConversationRef | None
     last_message: AppContactPreview | None
+    user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class CursorQuery(Wire):
@@ -135,6 +189,7 @@ class CursorQuery(Wire):
 
 class AppUserSearch(CursorQuery):
     query: Annotated[str, Field(min_length=1, max_length=24)]
+    include_refs: bool = False
 
 
 class AppDirectoryPage(Wire):
@@ -156,11 +211,20 @@ class AppGroupSearchResult(Wire):
 
 
 class AppGroupMembers(group.GroupTarget, CursorQuery):
+    conversation: GroupConversationRef | None = None
+    group_ref: GroupRef | None = None
     include_counts: bool = False
+    include_refs: bool = False
+
+    @model_validator(mode="after")
+    def one_group(self):
+        if (self.conversation is None) == (self.group_ref is None):
+            raise ValueError("select one conversation or group_ref")
+        return self
 
 
 class AppGroupMember(group.GroupMember, UserIdentity):
-    pass
+    user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AppGroupMemberPage(Wire):
@@ -192,6 +256,12 @@ POST = {
     "/users/search": ("search_users", AppUserSearch, AppDirectoryPage),
     "/groups/search": ("search_groups", group.GroupNumberRequest, AppGroupSearchResult),
     "/groups/profile": ("profile", group.GroupTarget, AppGroupProfile),
+    "/directory/resolve-number": (
+        "resolve_number",
+        DirectoryNumber,
+        DirectoryResolution,
+    ),
+    "/directory/resolve-ref": ("resolve_ref", DirectoryRef, DirectoryAddress),
     "/groups/members": ("members", AppGroupMembers, AppGroupMemberPage),
     "/groups/invite": ("invite", AppGroupInvite, group.GroupRequests),
     "/groups/apply": ("apply", group.GroupTarget, group.GroupRequests),

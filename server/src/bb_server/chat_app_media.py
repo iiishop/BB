@@ -13,6 +13,7 @@ from bb_auth_contract.federation_chat import FederatedGroupMessage
 from bb_auth_contract.federation_directory import GroupRef
 from bb_auth_contract.federation_media import (
     CHUNK_BYTES,
+    GroupMediaManifest,
     GroupMediaQuery,
     GroupMediaStage,
 )
@@ -401,7 +402,30 @@ class AppMedia:
         return metadata
 
     def _stage(self, viewer, ref, revision, generation, metadata, data):
-        for offset in range(0, len(data), CHUNK_BYTES):
+        def call(action, body):
+            if generation == "local":
+                handler = getattr(self.chat.group, "media_" + action)
+                return handler(viewer.user.instance_id, body, generation)
+            return self.chat._call(
+                ref.instance_id, "group-media-" + action, body, generation=generation
+            )
+
+        manifest = GroupMediaManifest(
+            group=ref,
+            viewer=viewer.user,
+            membership_revision=revision,
+            media=metadata,
+            content_sha256=hashlib.sha256(data).hexdigest(),
+        )
+        progress = call("status", manifest)
+        start = progress.next_offset
+        if start > len(data) or (start != len(data) and start % CHUNK_BYTES):
+            fail(502, "media_unavailable")
+        if progress.verified:
+            if start != len(data):
+                fail(502, "media_unavailable")
+            return
+        for offset in range(start, len(data), CHUNK_BYTES):
             chunk = data[offset : offset + CHUNK_BYTES]
             body = GroupMediaStage(
                 group=ref,
@@ -411,13 +435,11 @@ class AppMedia:
                 offset=offset,
                 base64=base64.b64encode(chunk).decode("ascii"),
                 sha256=hashlib.sha256(chunk).hexdigest(),
+                content_sha256=manifest.content_sha256,
             )
-            result = (
-                self.chat.group.media_stage(viewer.user.instance_id, body, generation)
-                if generation == "local"
-                else self.chat._call(
-                    ref.instance_id, "group-media-stage", body, generation=generation
-                )
-            )
+            result = call("stage", body)
             if result.next_offset != offset + len(chunk):
                 fail(502, "media_unavailable")
+        completed = call("complete", manifest)
+        if not completed.verified or completed.next_offset != len(data):
+            fail(502, "media_unavailable")

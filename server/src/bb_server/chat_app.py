@@ -8,6 +8,7 @@ from bb_auth_contract.chat import Account, Media, OpaqueId, RecallReceipt
 from bb_auth_contract.chat_alerts import AlertCounts, AlertPage
 from bb_auth_contract.chat_app import (
     APP_CONVERSATION_PATTERN,
+    FEDERATION_CAPABILITIES,
     POST,
     PREFIX,
     AppAlertQuery,
@@ -16,6 +17,7 @@ from bb_auth_contract.chat_app import (
     AppConversationId,
     AppConversationPage,
     AppHistoryPage,
+    ApplicationCapabilities,
     AppMarkAlertsSeen,
     AppMessageContext,
     AppRecallMessage,
@@ -65,6 +67,14 @@ def install(app, current_session, no_query, directory, notices, native_media):
 
     association = Depends(association_format)
 
+    @app.get(
+        PREFIX + "/capabilities",
+        response_model=ApplicationCapabilities,
+        responses=errors,
+    )
+    def capabilities(identity=auth):
+        return {"capabilities": list(FEDERATION_CAPABILITIES)}
+
     @app.get(PREFIX + "/me", response_model=UserIdentity, responses=errors)
     def me(identity=auth):
         viewer = directory.viewer(identity["account"])
@@ -77,12 +87,15 @@ def install(app, current_session, no_query, directory, notices, native_media):
     def conversations(
         after_id: str = Query("", pattern=APP_CONVERSATION_PATTERN[:-1] + "?$"),
         limit: int = Query(50, ge=1, le=100),
+        include_refs: bool = False,
         identity=auth,
         associated=association,
     ):
         account = identity["account"]
         notices.refresh_pending(account)
-        return messages.conversations(account, after_id, limit, associated)
+        return messages.conversations(
+            account, after_id, limit, associated, include_refs=include_refs
+        )
 
     @app.get(
         PREFIX + "/conversations/{conversation_id}/messages",
@@ -110,9 +123,12 @@ def install(app, current_session, no_query, directory, notices, native_media):
     def contacts(
         cursor: OpaqueId | None = None,
         limit: int = Query(50, ge=1, le=100),
+        include_refs: bool = False,
         identity=auth,
     ):
-        return messages.contacts(identity["account"], cursor, limit)
+        return messages.contacts(
+            identity["account"], cursor, limit, include_refs=include_refs
+        )
 
     @app.post(PREFIX + "/messages", response_model=Message, responses=send_errors)
     def send(body: AppSendMessage, identity=auth, associated=association):

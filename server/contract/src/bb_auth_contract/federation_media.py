@@ -10,6 +10,7 @@ from .federation_directory import FederatedGroupTarget, UserRef
 
 CHUNK_BYTES = 256 * 1024
 MAX_BYTES = 32 * 1024 * 1024
+ContentSHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class FederationTextSegment(FederationModel):
@@ -66,10 +67,25 @@ class GroupMediaStage(FederatedGroupTarget):
     offset: Annotated[int, Field(ge=0, le=MAX_BYTES)]
     base64: Annotated[str, Field(min_length=1, max_length=((CHUNK_BYTES + 2) // 3) * 4)]
     sha256: Hex32
+    content_sha256: ContentSHA256 | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class GroupMediaStaged(FederationModel):
     next_offset: Annotated[int, Field(ge=1, le=MAX_BYTES)]
+
+
+class GroupMediaManifest(FederatedGroupTarget):
+    viewer: UserRef
+    membership_revision: Annotated[int, Field(ge=1)]
+    media: Media
+    content_sha256: ContentSHA256
+
+
+class GroupMediaProgress(FederationModel):
+    next_offset: Annotated[int, Field(ge=0, le=MAX_BYTES)]
+    verified: bool
 
 
 class PeerDirectMedia(FederationModel):

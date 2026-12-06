@@ -22,6 +22,7 @@ from bb_auth_contract.group import GroupInvite, GroupRemove
 from . import avatars, chat_queries, chat_store, groups
 from .chat import fail
 from .chat_app_ids import group_address, user_id
+from .chat_app_numbers import resolve
 from .federation_direct_chat import conversation_id
 from .federation_tombstones import require_remote_user
 from .storage import connection
@@ -92,6 +93,35 @@ class AppDirectory:
 
     def viewer(self, account):
         return self.chat._viewer(self.chat._local(), account)
+
+    def resolve_number(self, account, query):
+        return resolve(self, account, query, direct_address)
+
+    def resolve_ref(self, account, query):
+        viewer = self.viewer(account)
+        local = viewer.user.instance_id
+        ref = query.target_ref
+        if isinstance(ref, UserRef):
+            if ref.instance_id == local:
+                card = self.remote.data.user(local, ref)
+                if card is None:
+                    fail(404, "not_found")
+            else:
+                with connection(self.path) as db:
+                    require_remote_user(db, ref)
+                card = self.remote.lookup_user(self.chat._peer(ref.instance_id), ref)
+            conversation = direct_address(viewer, card)
+            if conversation is None:
+                fail(422, "validation_error")
+            self.remember_people([card])
+            return {"conversation": conversation, "user_id": user_id(ref)}
+        profile = self.remote.profile(account, FederatedGroupTarget(group=ref))
+        return {
+            "conversation": chat_store.group_ref(
+                self.remember_group(local, ref, profile)
+            ),
+            "user_id": None,
+        }
 
     def remember_people(self, cards):
         values = [
@@ -223,6 +253,7 @@ class AppDirectory:
                 {
                     **self.display_card(card, local),
                     "user_id": user_id(card.user),
+                    **({"user_ref": card.user} if body.include_refs else {}),
                     "conversation": direct_address(viewer, card),
                 }
                 for card in selected
@@ -424,7 +455,7 @@ class AppDirectory:
 
     def members(self, account, body):
         viewer = self.viewer(account)
-        ref = self.resolve_group(viewer, body.conversation.id)
+        ref = body.group_ref or self.resolve_group(viewer, body.conversation.id)
         after = self.selected_user(viewer, body.cursor).user if body.cursor else None
         rows = []
         counts = None
@@ -440,7 +471,16 @@ class AppDirectory:
                 rows
             ) <= body.limit:
                 rows.append(
-                    {**data, "user_id": user_id(member.user), "role": member.role}
+                    {
+                        **data,
+                        "user_id": user_id(member.user),
+                        "role": member.role,
+                        **(
+                            {"user_ref": member.user}
+                            if body.include_refs or body.group_ref
+                            else {}
+                        ),
+                    }
                 )
             if counts is None and len(rows) > body.limit:
                 break

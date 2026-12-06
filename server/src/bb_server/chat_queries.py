@@ -7,6 +7,7 @@ from bb_auth_contract import ContractError
 from bb_auth_contract.conversation import direct_id
 
 from .avatars import default_version
+from .chat_app_ids import projected_group_id
 from .chat_store import authorize, group_ref, missing
 from .storage import connection
 
@@ -253,7 +254,22 @@ def latest_direct_message(db, account, peer):
     return json.loads(row[0]) if row else None
 
 
-def event_head(db, account, *, include_groups, include_notice_changes=False):
+def _space_sources(db, pairs):
+    if pairs is not None:
+        db.create_function(
+            "active_event_source",
+            2,
+            lambda i, g: int(i in pairs and (g is None or pairs[i] == g)),
+            deterministic=True,
+        )
+        db.create_function(
+            "federated_group_address", 2, projected_group_id, deterministic=True
+        )
+
+
+def event_head(
+    db, account, *, include_groups, include_notice_changes=False, pairs=None
+):
     original = db.execute(
         "SELECT COALESCE(MAX(event_id),0) FROM events WHERE account=?"
         " AND (notification_changed=0 OR ?)"
@@ -278,11 +294,30 @@ def event_head(db, account, *, include_groups, include_notice_changes=False):
         if include_groups
         else 0
     )
-    return max(original, recalled, recall_attempt, announcement)
+    remote_head = 0
+    if pairs is not None:
+        _space_sources(db, pairs)
+        remote_head = db.execute(
+            """SELECT max(
+                 (SELECT coalesce(max(event_id),0) FROM space_federation_events WHERE active_event_source(instance_id,generation)),
+                 (SELECT coalesce(max(event_id),0) FROM profile_federation_events WHERE active_event_source(instance_id,generation)),
+                 (SELECT coalesce(max(event_id),0) FROM federation_account_events WHERE account=?),
+                 (SELECT coalesce(max(event_id),0) FROM federation_message_events e
+                  JOIN users u ON u.federation_id=e.viewer_id WHERE u.account=?))""",
+            (account, account),
+        ).fetchone()[0]
+    return max(original, recalled, recall_attempt, announcement, remote_head)
 
 
 def event_page(
-    path, account, after, limit, *, include_groups=False, include_notice_changes=False
+    path,
+    account,
+    after,
+    limit,
+    *,
+    include_groups=False,
+    include_notice_changes=False,
+    pairs=None,
 ):
     group_filter = (
         """
@@ -307,29 +342,71 @@ def event_page(
     announcement_union = (
         """
         UNION ALL
-        SELECT event_id,occurred_at,NULL,0,announcement_id,NULL,NULL,conversation_id,NULL,NULL,0,action,NULL
+        SELECT event_id,occurred_at,NULL,0,announcement_id,NULL,NULL,conversation_id,NULL,NULL,0,action,NULL,NULL
         FROM chat_announcement_events WHERE account=? AND event_id>?
     """
         if include_groups
         else ""
     )
+    federation_union = (
+        """
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,
+          json_object('type',CASE WHEN public THEN 'space.changed' ELSE 'space.access_revoked' END,
+                      'resource',json_object('instance_id',instance_id,'post_id',post_id),'revision',revision)
+        FROM space_federation_events WHERE event_id>? AND active_event_source(instance_id,generation)
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,
+          json_object('type',kind,'resource',json_object('instance_id',instance_id,'user_id',user_id),'revision',source_seq)
+        FROM profile_federation_events WHERE event_id>? AND active_event_source(instance_id,generation)
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,payload
+        FROM federation_account_events WHERE account=? AND event_id>?
+        UNION ALL
+        SELECT e.event_id,e.occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,
+          json_object('type','federation.message_available','message_id',e.message_id,
+            'position',e.position,'membership_revision',e.membership_revision,
+            'conversation',CASE WHEN e.group_id IS NULL THEN json_object('type','direct','id','dm:'||e.session_id)
+              ELSE json_object('type','group','id',federated_group_address(e.instance_id,e.group_id)) END,
+            'target_ref',CASE WHEN e.group_id IS NULL THEN json_object('instance_id',e.instance_id,'user_id',e.peer_user_id)
+              ELSE json_object('instance_id',e.instance_id,'group_id',e.group_id) END)
+        FROM federation_message_events e JOIN users u ON u.federation_id=e.viewer_id
+        WHERE u.account=? AND e.event_id>? AND (
+          (e.group_id IS NULL AND active_event_source(e.instance_id,NULL) AND EXISTS(
+            SELECT 1 FROM federation_direct_messages d WHERE (d.session_id,d.id)=(e.session_id,e.message_id)
+              AND d.confirmed=1 AND json_extract(d.payload,'$.recall') IS NULL))
+          OR
+          (e.group_id IS NOT NULL AND EXISTS(
+            SELECT 1 FROM federation_group_cache_grants g JOIN federation_group_cache c
+              USING(viewer_id,group_instance,group_id)
+            WHERE (g.viewer_id,g.group_instance,g.group_id)=(e.viewer_id,e.instance_id,e.group_id)
+              AND g.active AND g.revision=e.membership_revision AND c.position=e.position
+              AND active_event_source(g.group_instance,g.verified_generation) AND g.verified_generation IS NOT NULL
+              AND json_extract(c.payload,'$.recall') IS NULL))
+        )
+        """
+        if pairs is not None
+        else ""
+    )
     with connection(path) as db:
+        _space_sources(db, pairs)
         rows = db.execute(
             f"""SELECT e.event_id,e.occurred_at,e.notification_id,e.notification_changed,
                        e.message_id,e.position,e.peer,e.conversation_id,e.membership_revision,
-                       e.active,0 AS recalled,NULL AS announcement_action,NULL AS recall_error
+                       e.active,0 AS recalled,NULL AS announcement_action,NULL AS recall_error,NULL AS federation_payload
                 FROM events e {joins}
                 WHERE e.account=? AND e.event_id>? AND (e.notification_changed=0 OR ?)
                   AND (e.peer IS NOT NULL {group_filter})
                   AND NOT EXISTS(SELECT 1 FROM chat_recall_audit r
                                  WHERE r.conversation_id=e.conversation_id AND r.message_id=e.message_id)
                 UNION ALL
-                SELECT event_id,occurred_at,NULL,0,message_id,NULL,NULL,conversation_id,NULL,NULL,1,NULL,NULL
+                SELECT event_id,occurred_at,NULL,0,message_id,NULL,NULL,conversation_id,NULL,NULL,1,NULL,NULL,NULL
                 FROM chat_recall_events WHERE account=? AND event_id>? {recall_filter}
                 UNION ALL
-                SELECT event_id,occurred_at,NULL,0,message_id,NULL,NULL,conversation_id,NULL,NULL,2,NULL,error_code
+                SELECT event_id,occurred_at,NULL,0,message_id,NULL,NULL,conversation_id,NULL,NULL,2,NULL,error_code,NULL
                 FROM chat_recall_attempt_events WHERE account=? AND event_id>? {recall_filter}
                 {announcement_union}
+                {federation_union}
                 ORDER BY event_id LIMIT ?""",
             (
                 account,
@@ -340,6 +417,11 @@ def event_page(
                 account,
                 after,
                 *((account, after) if include_groups else ()),
+                *(
+                    (after, after, account, after, account, after)
+                    if pairs is not None
+                    else ()
+                ),
                 limit + 1,
             ),
         ).fetchall()
@@ -354,6 +436,7 @@ def event_page(
                     account,
                     include_groups=include_groups,
                     include_notice_changes=include_notice_changes,
+                    pairs=pairs,
                 ),
             )
     items = []
@@ -363,7 +446,9 @@ def event_page(
             "event_id": row["event_id"],
             "occurred_at": row["occurred_at"],
         }
-        if row["announcement_action"]:
+        if row["federation_payload"]:
+            item.update(json.loads(row["federation_payload"]))
+        elif row["announcement_action"]:
             item.update(
                 type="group.announcement_changed",
                 announcement_id=row["message_id"],

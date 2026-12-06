@@ -10,6 +10,12 @@ from bb_auth_contract.chat import Media
 from bb_auth_contract.federation_chat import PEER_PREFIX, DirectMessage
 from bb_auth_contract.federation_directory import UserRef
 from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
+from bb_server.app import create_app
+from bb_server.chat_app_direct_media import DirectAppMedia
+from bb_server.federation import Federation
+from bb_server.federation_direct_chat import DirectChat, conversation_id
+from bb_server.federation_lifecycle import _retire_user
+from bb_server.storage import connection
 from fastapi.testclient import TestClient
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import (
@@ -23,13 +29,6 @@ from test_federation_directory import (
 )
 from test_federation_recovery import _until
 from test_profile_cover import encode, numbered_cover, upload
-
-from bb_server.app import create_app
-from bb_server.chat_app_direct_media import DirectAppMedia
-from bb_server.federation import Federation
-from bb_server.federation_direct_chat import DirectChat, conversation_id
-from bb_server.federation_lifecycle import _retire_user
-from bb_server.storage import connection
 
 PREFIX = "/chat/app"
 
@@ -510,7 +509,7 @@ def _upload(api, auth, conversation, data, filename, mime):
 def test_application_media_survives_restart_and_syncs_deletion(tmp_path):
     from bb_auth_contract.federation_media import CHUNK_BYTES
 
-    with app_nodes(tmp_path) as (nodes, api, _, _, routes, _, life):
+    with app_nodes(tmp_path) as (nodes, api, _, _, routes, drops, life):
         a, b = nodes
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
@@ -524,11 +523,32 @@ def test_application_media_survives_restart_and_syncs_deletion(tmp_path):
             "client_nonce": "remote-attachment",
             "media_id": upload["media_id"],
         }
+        lost_receipt = (DOMAINS[1], PEER_PREFIX + "/group-media-complete")
+        drops.add(lost_receipt)
+        try:
+            _chat(ap, ah, "/messages/attachments", submitted, status=503)
+            with connection(b.database) as db:
+                staged = db.execute(
+                    "SELECT content_sha256,verified_sha256,message_id FROM chat_app_peer_uploads WHERE id=?",
+                    (upload["media_id"],),
+                ).fetchone()
+                assert (
+                    staged["verified_sha256"] == staged["content_sha256"]
+                    and staged["message_id"] is None
+                )
+        finally:
+            drops.discard(lost_receipt)
         item = _chat(ap, ah, "/messages/attachments", submitted)
         assert _chat(ap, ah, "/messages/attachments", submitted)["id"] == item["id"]
         received = _history(bp, bh, home)["items"][-1]
         assert received["attachment"]["filename"] == "from-a.bin"
         assert received["id"] == item["id"]
+        assert any(
+            event["type"] == "federation.message_available"
+            and event["conversation"] == remote
+            and event["message_id"] == item["id"]
+            for event in _request(ap, ah, "/events?include_federation=true")["items"]
+        )
         path = PREFIX + "/media/" + received["attachment"]["media_id"]
         assert bp.get(path, headers=bh).content == remote_bytes
         assert ap.get(path, headers=ah).content == remote_bytes
@@ -747,6 +767,19 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
         assert items[0]["body_format"] == "markdown"
         assert items[1]["reply_to"]["message_id"] == text["id"]
         assert items[1]["attachment"]["media_id"] == item["attachment"]["media_id"]
+        assert any(
+            event["type"] == "federation.message_available"
+            and event["conversation"] == ref
+            and event["message_id"] == item["id"]
+            for event in _request(ap, ah, "/events?include_federation=true")["items"]
+        )
+        unavailable = routes.pop(DOMAINS[1])
+        try:
+            cold = ap.get(source, headers=ah)
+            assert cold.status_code == 503
+            assert cold.json()["error"]["code"] == "sender_server_offline"
+        finally:
+            routes[DOMAINS[1]] = unavailable
         assert ap.get(source, headers=ah).content == raw
         assert bp.get(source, headers=bh).content == raw
         assert ap.get(source, headers=a2).status_code == 404

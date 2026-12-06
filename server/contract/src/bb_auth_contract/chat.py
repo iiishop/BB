@@ -385,17 +385,20 @@ class AnnouncementChangedEvent(Wire):
     action: Literal["publish", "update", "delete"]
 
 
+ChatReplayEvent = (
+    Event
+    | GroupMessageEvent
+    | ConversationAccessEvent
+    | NotificationEvent
+    | NotificationChangedEvent
+    | MessageRecalledEvent
+    | MessageRecallAttemptEvent
+    | AnnouncementChangedEvent
+)
+
+
 class EventPage(Wire):
-    items: list[
-        Event
-        | GroupMessageEvent
-        | ConversationAccessEvent
-        | NotificationEvent
-        | NotificationChangedEvent
-        | MessageRecalledEvent
-        | MessageRecallAttemptEvent
-        | AnnouncementChangedEvent
-    ]
+    items: list[ChatReplayEvent]
     next_event_id: int
     has_more: bool
 
@@ -464,6 +467,9 @@ LocalPart = Annotated[Text | LocalImage | InlineMention, Field(discriminator="ty
 class LocalBody(FormattedBody):
     content: list[LocalPart] = Field(min_length=1, max_length=100)
 
+    def group_target(self):
+        return self.conversation is not None and self.conversation.type == "group"
+
     @model_validator(mode="after")
     def part_formats(self):
         if self.body_format is None and any(
@@ -471,8 +477,7 @@ class LocalBody(FormattedBody):
             for part in self.content
         ):
             raise ValueError("image Markdown source requires Markdown body format")
-        conversation = self.conversation
-        if (conversation is None or conversation.type != "group") and any(
+        if not self.group_target() and any(
             isinstance(part, InlineMention) for part in self.content
         ):
             raise ValueError("mentions require a group conversation")

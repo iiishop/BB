@@ -70,7 +70,7 @@ def execute(path, directory, identity, action, body, clock):
     return result
 
 
-def install(app, path, directory, current_session, clock):
+def install(app, path, directory, current_session, clock, on_change):
     identity_dep = Depends(current_session)
     errors = {
         code: {"model": ErrorResponse}
@@ -83,7 +83,10 @@ def install(app, path, directory, current_session, clock):
 
     def endpoint(action, model):
         def call(payload: model, identity=identity_dep):
-            return execute(path, directory, identity, action, payload, clock)
+            result = execute(path, directory, identity, action, payload, clock)
+            if action in ("publish_draft", "delete_post", "update_post_visibility"):
+                on_change()
+            return result
 
         call.__name__ = "space_" + action
         return call

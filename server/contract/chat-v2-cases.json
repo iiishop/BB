@@ -3285,6 +3285,16 @@
         }
       }
     },
+    "sender_server_offline": {
+      "status": 503,
+      "body": {
+        "error": {
+          "code": "sender_server_offline",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
     "payload_too_large": {
       "status": 413,
       "body": {

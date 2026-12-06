@@ -47,6 +47,7 @@ from bb_auth_contract.conversation import (
     direct_id,
 )
 from bb_auth_contract.media import THUMB_MIME, MediaVariant
+from bb_auth_contract.space_federation import FederationEventPage
 from fastapi import (
     Depends,
     File,
@@ -372,7 +373,14 @@ def validated_upload(file):
 
 
 def install(
-    app, path, directory, group_avatar_directory, current_session, clock, local_identity
+    app,
+    path,
+    directory,
+    group_avatar_directory,
+    current_session,
+    clock,
+    local_identity,
+    federation_pairs,
 ):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
@@ -632,8 +640,10 @@ def install(
     def event_head(
         include_groups: bool = False,
         include_notice_changes: bool = False,
+        include_federation: bool = False,
         identity=identity_dep,
     ):
+        pairs = federation_pairs() if include_federation else None
         with connection(path) as db:
             return {
                 "event_id": chat_queries.event_head(
@@ -641,15 +651,19 @@ def install(
                     identity["account"],
                     include_groups=include_groups,
                     include_notice_changes=include_notice_changes,
+                    pairs=pairs,
                 )
             }
 
-    @app.get("/events", response_model=EventPage, responses=errors)
+    @app.get(
+        "/events", response_model=FederationEventPage | EventPage, responses=errors
+    )
     def replay(
         after_event_id: int = Query(0, ge=0),
         limit: int = Query(100, ge=1, le=500),
         include_groups: bool = False,
         include_notice_changes: bool = False,
+        include_federation: bool = False,
         identity=identity_dep,
     ):
         return chat_queries.event_page(
@@ -659,12 +673,17 @@ def install(
             limit,
             include_groups=include_groups,
             include_notice_changes=include_notice_changes,
+            pairs=federation_pairs() if include_federation else None,
         )
 
     @app.websocket("/events")
     async def events(socket: WebSocket):
         auth = socket.headers.get("authorization", "")
         params = sorted(socket.query_params.multi_items())
+        federation_opt_in = ("include_federation", "true")
+        include_federation = federation_opt_in in params
+        if include_federation:
+            params.remove(federation_opt_in)
         groups = [("include_groups", "true")]
         groups_and_changes = [*groups, ("include_notice_changes", "true")]
         if params not in ([], groups, groups_and_changes) or not auth.startswith(
@@ -693,6 +712,9 @@ def install(
                     500,
                     include_groups=bool(params),
                     include_notice_changes=params == groups_and_changes,
+                    pairs=await run_in_threadpool(federation_pairs)
+                    if include_federation
+                    else None,
                 )
                 for item in page["items"]:
                     await socket.send_json(item)

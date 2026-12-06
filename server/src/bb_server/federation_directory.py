@@ -11,6 +11,8 @@ from bb_auth_contract.federation_directory import (
     COVER_REPLY_LIMIT,
     PEER,
     PEER_PREFIX,
+    USER_AVATAR_BASE64_LIMIT,
+    DirectoryChangeScan,
     FederatedGroupInvite,
     FederatedGroupTarget,
     GroupAvatar,
@@ -27,6 +29,7 @@ from bb_auth_contract.federation_directory import (
     OriginUsers,
     PeerCall,
     PeerResult,
+    UserAvatarRead,
     UserPageQuery,
     UserProfileRead,
     UserSearch,
@@ -35,14 +38,20 @@ from bb_auth_contract.federation_directory import (
 from fastapi import Depends, Response
 
 from .chat import fail
+from .chat_store import next_event_id, timestamp
 from .covers import Display, cover_version
 from .federation_directory_store import DirectoryStore
 from .federation_peer import PeerExchange
 from .federation_store import wrong_identity
+from .storage import connection
 
 _DIRECTORY_REPLY_LIMIT = 32 * 1024
-_PROFILE_READS = {"user-profile", "user-cover"}
-_LARGE_REPLIES = {"group-avatar": AVATAR_REPLY_LIMIT, "user-cover": COVER_REPLY_LIMIT}
+_PROFILE_READS = {"user-profile", "user-cover", "user-avatar"}
+_LARGE_REPLIES = {
+    "group-avatar": AVATAR_REPLY_LIMIT,
+    "user-cover": COVER_REPLY_LIMIT,
+    "user-avatar": USER_AVATAR_BASE64_LIMIT + 2048,
+}
 
 
 class Directory:
@@ -251,6 +260,75 @@ class Directory:
         if len(data) > MAX_DISPLAY_BYTES or cover_version(data) != result.version:
             raise wrong_identity()
         return Display(data, result.mime_type, result.version, result.is_default)
+
+    def user_avatar(self, viewer, user, variant):
+        result = self._call(
+            self.federation.store.peer(user.instance_id),
+            "user-avatar",
+            UserAvatarRead(viewer=viewer, user=user, variant=variant),
+        )
+        if result is None:
+            fail(404, "not_found")
+        if result.user != user or result.variant != variant:
+            raise wrong_identity()
+        try:
+            return base64.b64decode(result.data, validate=True), result.mime_type
+        except ValueError:
+            raise wrong_identity() from None
+
+    def sync_profiles(self, pairs):
+        path = self.federation.database
+        for instance, generation in pairs.items():
+            scope = (instance, generation)
+            with connection(path) as db:
+                state = db.execute(
+                    "SELECT scanned_through FROM profile_federation_sources WHERE (instance_id,generation)=(?,?)",
+                    scope,
+                ).fetchone()
+            after = state["scanned_through"] if state else 0
+            try:
+                page = self.exchange.call(
+                    self.federation.store.peer(instance),
+                    "directory/profile-changes",
+                    DirectoryChangeScan(after=after),
+                    PEER["profile-changes"][1],
+                    _DIRECTORY_REPLY_LIMIT,
+                    generation=generation,
+                )
+            except ContractError:
+                continue
+            sequences = [item.seq for item in page.items]
+            if (
+                not sequences
+                or sequences[0] <= after
+                or sequences != sorted(set(sequences))
+                or sequences[-1] != page.scanned_through
+            ):
+                continue
+            with connection(path, write=True) as db:
+                current = db.execute(
+                    "SELECT scanned_through FROM profile_federation_sources WHERE (instance_id,generation)=(?,?)",
+                    scope,
+                ).fetchone()
+                if (current["scanned_through"] if current else 0) != after:
+                    continue
+                for item in page.items:
+                    db.execute(
+                        "INSERT INTO profile_federation_events VALUES (?,?,?,?,?,?,?)",
+                        (
+                            next_event_id(db),
+                            *scope,
+                            item.seq,
+                            item.user_id,
+                            item.kind,
+                            timestamp(self.federation.clock),
+                        ),
+                    )
+                db.execute(
+                    """INSERT INTO profile_federation_sources VALUES (?,?,?)
+                       ON CONFLICT(instance_id,generation) DO UPDATE SET scanned_through=excluded.scanned_through""",
+                    (*scope, page.scanned_through),
+                )
 
     def apply(self, account, body):
         _, identity, _ = self.federation.store.local()

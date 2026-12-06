@@ -16,15 +16,23 @@ from .federation_media import check_chunk
 from .storage import connection
 
 
-def collect_chunks(fetch):
+def collect_chunks(fetch, *, unavailable="media_unavailable"):
     collected = bytearray()
     expected = None
     while True:
         try:
             chunk = fetch(len(collected))
         except ContractError as error:
-            if error.status in (403, 502, 503, 504):
-                fail(503, "media_unavailable")
+            if (
+                error.status in (502, 503, 504)
+                and error.body["error"]["code"] != "invalid_federation_media"
+            ):
+                code = (
+                    unavailable
+                    if error.body["error"]["code"] == "federation_https_unverified"
+                    else "media_unavailable"
+                )
+                fail(503, code)
             raise
         if chunk.media.byte_size > MAX_BYTES:
             fail(413, "payload_too_large")
@@ -122,7 +130,7 @@ class DirectAppMedia:
                 check_chunk(query, chunk)
                 return chunk
 
-            metadata, data = collect_chunks(fetch)
+            metadata, data = collect_chunks(fetch, unavailable="sender_server_offline")
         metadata["media_id"] = row["id"]
         cover = metadata["cover_media_id"]
         metadata["cover_media_id"] = self._id(item, cover) if cover else None

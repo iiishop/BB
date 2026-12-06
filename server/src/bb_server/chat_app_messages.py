@@ -923,7 +923,7 @@ class AppMessages:
             # Lifecycle sync can remove the session after the list query selects it.
             return None
 
-    def conversations(self, account, after, limit, association):
+    def conversations(self, account, after, limit, association, *, include_refs=False):
         viewer = self.directory.viewer(account)
         local = viewer.user.instance_id
         native = chat_queries.conversations(
@@ -974,8 +974,12 @@ class AppMessages:
                         avatar_url=display["avatar_url"],
                         avatar_version=display["avatar_version"],
                     )
+                    if include_refs:
+                        row["peer_ref"] = card.user
                 else:
                     ref = GroupRef(instance_id=local, group_id=address)
+                    if include_refs:
+                        row["group_ref"] = ref
                     page = self._native_group_history(
                         viewer, ref, None, row["latest_position"] + 1, 1, association
                     )
@@ -997,6 +1001,7 @@ class AppMessages:
                         "conversation": {"id": address, "type": "direct"},
                         "peer_account": account_number,
                         "peer_user_id": user_id(peer),
+                        **({"peer_ref": peer} if include_refs else {}),
                         "display_name": card.username if card else "未知用户",
                         "avatar_url": "",
                         "avatar_version": avatars.default_version(account_number),
@@ -1010,7 +1015,13 @@ class AppMessages:
                 ref = GroupRef(
                     instance_id=row["group_instance"], group_id=row["group_id"]
                 )
-                profile = self.directory.group_profile(viewer, ref)
+                try:
+                    profile = self.directory.group_profile(viewer, ref)
+                except ContractError as error:
+                    if error.status != 404:
+                        raise
+                    # Lifecycle sync may retire the group after the list scan.
+                    continue
                 last = None
                 if row["last"] and self.recovery._link_group(row) != "checking":
                     with connection(self.path) as db:
@@ -1036,6 +1047,7 @@ class AppMessages:
                         "conversation": profile["conversation"],
                         "display_name": profile["name"],
                         "group_number": profile["group_number"],
+                        **({"group_ref": ref} if include_refs else {}),
                         "avatar_url": profile["avatar_url"],
                         "avatar_version": profile["avatar_version"],
                         "last_message": last,
@@ -1053,7 +1065,7 @@ class AppMessages:
         # Advance past the scanned rows even when a retired chat was omitted.
         return {"items": result, "next_cursor": merged[limit - 1][0] if more else None}
 
-    def contacts(self, account, cursor, limit):
+    def contacts(self, account, cursor, limit, *, include_refs=False):
         viewer = self.directory.viewer(account)
         local = viewer.user.instance_id
         if cursor and not re.fullmatch(r"[1-9][0-9]{7}_[a-f0-9]{64}", cursor):
@@ -1119,6 +1131,7 @@ class AppMessages:
                 keyed[key] = {
                     **display,
                     "user_id": opaque,
+                    **({"user_ref": ref} if include_refs else {}),
                     "conversation": {"type": "direct", "id": id},
                     "last_contact_at": item["created_at"] if item else None,
                     "last_message": {

@@ -180,6 +180,28 @@ def test_explicit_group_uses_existing_guarded_chat_tools():
         v2.Send.model_validate(data)
 
 
+def test_wave_two_full_target_is_separate_from_owner_identity():
+    payload = copy.deepcopy(CASES["inputs"]["send_message"])
+    target_account = payload.pop("target_account")
+    identity = payload["expected_identity"]
+    ref = {"instance_id": "e" * 64, "user_id": "a" * 32}
+    send = v2.Send.model_validate({**payload, "target_ref": ref})
+    assert send.target_ref.model_dump() == ref
+    assert send.expected_identity.model_dump() == identity
+    with pytest.raises(ValidationError):
+        v2.Send.model_validate(
+            {**payload, "target_ref": ref, "target_account": target_account}
+        )
+    with pytest.raises(ValidationError):
+        v2.ProfileView.model_validate(
+            {"expected_identity": identity, "user_ref": ref, "account": target_account}
+        )
+    assert (
+        "features"
+        not in v2.Negotiated.model_validate(CASES["outputs"]["negotiate"]).model_dump()
+    )
+
+
 def test_v2_federated_direct_address_preserves_legacy_discovery_and_reads():
     identity = CASES["inputs"]["recall_message"]["expected_identity"]
     address = {"type": "direct", "id": "dm:" + "a" * 64}

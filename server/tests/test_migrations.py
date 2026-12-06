@@ -5,11 +5,10 @@ import time
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-
 from bb_server.app import create_app
 from bb_server.notices import publish_changes
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
+from fastapi.testclient import TestClient
 
 
 def migrate_through(path, monkeypatch, version):
@@ -31,6 +30,37 @@ def migrate_through(path, monkeypatch, version):
         migrate(path)
     with connection(path, write=True) as db:
         db.execute(f"PRAGMA user_version={version}")
+
+
+def test_wave_two_upgrade_replays_only_existing_public_posts(tmp_path, monkeypatch):
+    path = tmp_path / "wave-one.db"
+    migrate_through(path, monkeypatch, 24)
+    with connection(path, write=True) as db:
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Author','$argon2id$fixture')"
+        )
+        db.executemany(
+            """INSERT INTO space_posts (id,author,created_at,text,seq,visibility)
+               VALUES (?,'12345678','2026-01-01T00:00:00Z',?,?,?)""",
+            (
+                ("public", "public body", 1, "public"),
+                ("private", "private body", 2, "private"),
+            ),
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert [
+            tuple(row)
+            for row in db.execute(
+                "SELECT post_id,revision,public FROM space_federation_stream"
+            )
+        ] == [("public", 1, 1)]
+        assert (
+            db.execute("SELECT text FROM space_posts WHERE id='private'").fetchone()[0]
+            == "private body"
+        )
 
 
 def test_federation_chat_upgrade_preserves_v15_pending_request(tmp_path, monkeypatch):

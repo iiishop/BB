@@ -16,9 +16,8 @@ from bb_auth_contract.federation_directory import (
     LocatedGroup,
     UserSearchResult,
 )
-from test_federation import DOMAINS, Node, _endpoint, ingress
-
 from bb_server.storage import SCHEMA_VERSION, connection, migrate
+from test_federation import DOMAINS, Node, _endpoint, ingress
 
 ACCOUNT = "10000001"
 SECOND = "10000002"
@@ -119,6 +118,24 @@ def test_one_hop_directory_and_group_request_ownership(tmp_path):
             "group_id": _group(b, bp, bh, UNIQUE_FROM_A, "乙第二群"),
         }
         _group(c, cp, ch, UNIQUE_FROM_A, "丙第二群")
+
+        exact_path = "/chat/app/directory/resolve-number"
+        for kind, number in (("user", ACCOUNT), ("group", COLLIDING_GROUP)):
+            result = _post(ap, exact_path, {"kind": kind, "number": number}, ah)
+            assert result["multiple"] and not result["incomplete"]
+            assert {hit["ref"]["instance_id"] for hit in result["candidates"]} == {
+                aid,
+                bid,
+            }
+        dropped_port = routes.pop(DOMAINS[1])
+        try:
+            result = _post(ap, exact_path, {"kind": "user", "number": ACCOUNT}, ah)
+            assert result["multiple"] and result["incomplete"]
+            stale = [hit for hit in result["candidates"] if hit["stale"]]
+            assert len(stale) == 1 and stale[0]["ref"]["instance_id"] == bid
+            assert stale[0]["conversation"] is None
+        finally:
+            routes[DOMAINS[1]] = dropped_port
 
         assert (
             ap.post(

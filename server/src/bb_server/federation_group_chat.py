@@ -1,5 +1,6 @@
 """Group-home authority and the viewer-scoped cache at a participant's home."""
 
+import hashlib
 import json
 from uuid import uuid4
 
@@ -23,7 +24,15 @@ from .chat_app_alerts import record_copied_group_alert, record_home_group_alerts
 from .chat_app_ids import group_address
 from .federation import payload_digest
 from .federation_directory_store import group_request, record_group_request
-from .federation_media import read_chunk, stage_group_chunk, validate_presentation
+from .federation_media import (
+    CHUNK_BYTES,
+    decode_group_chunk,
+    manifest_row,
+    progress,
+    read_chunk,
+    stage_group_chunk,
+    validate_presentation,
+)
 from .federation_tombstones import (
     require_local_user,
     require_remote_group,
@@ -499,11 +508,48 @@ class GroupChat:
             return item
 
     def media_stage(self, local, body, generation):
+        data = decode_group_chunk(body)
         with connection(self.path, write=True) as db:
-            grant = _require_grant(db, local, body.group.group_id, body.viewer)
-            if grant.revision != body.membership_revision:
-                fail(409, "group_grant_changed")
-            return stage_group_chunk(db, body, generation, self.clock())
+            self._require_media_grant(db, local, body)
+            return stage_group_chunk(db, body, data, generation, self.clock())
+
+    @staticmethod
+    def _require_media_grant(db, local, body):
+        grant = _require_grant(db, local, body.group.group_id, body.viewer)
+        if grant.revision != body.membership_revision:
+            fail(409, "group_grant_changed")
+
+    def media_status(self, local, body, generation):
+        with connection(self.path) as db:
+            self._require_media_grant(db, local, body)
+            return progress(manifest_row(db, body, generation))
+
+    def media_complete(self, local, body, generation):
+        digest = hashlib.sha256()
+        with connection(self.path) as db:
+            self._require_media_grant(db, local, body)
+            row = manifest_row(db, body, generation)
+            if row is None or row["received"] != body.media.byte_size:
+                fail(409, "upload_incomplete")
+            if row["verified_sha256"]:
+                return progress(row)
+            with db.blobopen(
+                "chat_app_peer_uploads", "bytes", row["rowid"], readonly=True
+            ) as blob:
+                while chunk := blob.read(CHUNK_BYTES):
+                    digest.update(chunk)
+        if digest.hexdigest() != body.content_sha256:
+            fail(422, "upload_checksum_mismatch")
+        with connection(self.path, write=True) as db:
+            self._require_media_grant(db, local, body)
+            current = manifest_row(db, body, generation)
+            if current is None or current["upload_revision"] != row["upload_revision"]:
+                fail(409, "upload_changed")
+            db.execute(
+                "UPDATE chat_app_peer_uploads SET verified_sha256=? WHERE rowid=?",
+                (body.content_sha256, current["rowid"]),
+            )
+            return progress(manifest_row(db, body, generation))
 
     def history(self, local, body):
         group_id = body.group.group_id
@@ -653,21 +699,28 @@ class GroupChat:
                 )
             ):
                 fail(409, "stale_group_grant")
+            generation_changed = (
+                prior
+                and prior["verified_generation"] is not None
+                and generation is not None
+                and prior["verified_generation"] != generation
+            )
             if prior and (
                 prior["revision"] != grant.revision
                 or prior["visible_after"] != grant.visible_after
                 or not grant.active
+                or generation_changed
             ):
                 db.execute(
                     "DELETE FROM chat_app_alerts WHERE viewer_id=? AND conversation_id=?",
                     (viewer.user_id, group_address(viewer.instance_id, group)),
                 )
-                if prior["active"] != grant.active:
+                if prior["active"] != grant.active or generation_changed:
                     db.execute(
                         "DELETE FROM chat_app_group_archive WHERE (viewer_id,group_instance,group_id)=(?,?,?)",
                         scope,
                     )
-                if prior["active"] and not grant.active:
+                if prior["active"] and not grant.active and not generation_changed:
                     # The application may show exactly the viewer's previously
                     # authenticated copy. The old live grant is still revoked below.
                     db.execute(
@@ -693,7 +746,12 @@ class GroupChat:
                 )
             cursor = grant.visible_after
             verified = generation
-            if prior and prior["revision"] == grant.revision and grant.active:
+            if (
+                prior
+                and prior["revision"] == grant.revision
+                and grant.active
+                and not generation_changed
+            ):
                 cursor = (
                     prior["sync_after"] if prior["sync_after"] is not None else cursor
                 )
