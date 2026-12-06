@@ -179,7 +179,7 @@ export class Notifications {
     if (this.filterActiveGroups(items, revisions).length !== items.length)
       throw new Error("BB group access changed during model admission");
     if (items.some(item => this.bridge.invalidatesPreview?.(item)))
-      throw new Error("BB recall changed a preview during model admission");
+      throw new Error("BB invalidated a preview during model admission");
   }
   async noticeCounts() {
     // Account totals come from one read of the authoritative notice list.

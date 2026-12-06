@@ -10,6 +10,9 @@ const recallEvents = new Set([
   "message.recall_pending", "message.recalled", "message.recall_failed",
 ]);
 
+const messageKey = (conversation, messageId) =>
+  JSON.stringify([conversation.type, conversation.id, messageId]);
+
 export class Bridge {
   constructor(ctx, agent, client, root, checkpoint = async () => {}) {
     Object.assign(this, { ctx, agent, client, root, checkpoint });
@@ -21,7 +24,7 @@ export class Bridge {
     this.observers = Promise.resolve();
     this.closed = false;
     this.waiters = new Map();
-    this.recallInvalidations = new Map();
+    this.previewInvalidations = new Map();
     this.appliedInvalidations = new Set();
     this.eventCursor = 0;
     this.resumeNotifications = false;
@@ -62,7 +65,7 @@ export class Bridge {
       !/^[a-f0-9]{64}$/.test(scope.home_instance_id) ||
       !scope.conversation?.id || !/^[a-f0-9]{64}$/.test(scope.target_ref?.instance_id) ||
       (scope.conversation.type === "group"
-        ? scope.target_ref.group_id !== scope.conversation.id || !Number.isSafeInteger(scope.membership_revision)
+        ? !/^group:[a-f0-9]{32}$/.test(scope.target_ref.group_id) || !Number.isSafeInteger(scope.membership_revision)
         : scope.conversation.type !== "direct" || !scope.target_ref.user_id || scope.membership_revision !== null) ||
       (selector.conversation && (scope.conversation.id !== selector.conversation.id ||
         scope.conversation.type !== selector.conversation.type)) ||
@@ -876,34 +879,53 @@ export class Bridge {
     });
   }
   invalidatesPreview(item) {
-    return this.recallInvalidations.get(item.conversation.id)?.has(item.last_message?.message_id);
+    const id = item.last_message?.message_id;
+    const sources = this.previewInvalidations.get(messageKey(item.conversation, id));
+    // A direct conversation addresses both participants and either can host
+    // the attachment. Group media is hosted by the group Ref's instance.
+    const group = item.group_ref;
+    if (!group) return Boolean(sources?.size);
+    if (sources?.has(null) || sources?.has(group.instance_id)) return true;
+    const authority = {type: "group", id: group.group_id};
+    return Boolean(this.previewInvalidations.get(messageKey(authority, id))?.has(group.instance_id));
   }
   async applyRecallEvent(event) {
     if (!this.owns(event)) return;
-    const id = event.conversation.id;
-    const messages = this.recallInvalidations.get(id) ?? new Set();
-    const eventKey = JSON.stringify([event.event_id, event.type, id, event.message_id]);
-    if (this.appliedInvalidations.has(eventKey)) return;
-    const peer = legacyPeer(event, this.client.identity.account);
+    const media = event.type === "media.revoked";
+    const {conversation, message_id, instance_id} = (media ? event.resource : event) ?? {};
+    if (!conversation || !message_id || (media && !/^[a-f0-9]{64}$/.test(instance_id))) return;
+    const source = media ? instance_id : null;
+    const key = messageKey(conversation, message_id);
+    const eventKey = JSON.stringify([event.event_id, event.type, key, source]);
+    const peer = legacyPeer({conversation}, this.client.identity.account);
     await this.serial(async () => {
       await this.check();
+      if (this.appliedInvalidations.has(eventKey)) return;
+      // Even a rejected recall invalidates an old preview. A fresh authorized
+      // query can return the restored body after that failure.
+      const sources = this.previewInvalidations.get(key) ?? new Set();
+      sources.add(source);
+      this.previewInvalidations.set(key, sources);
       for (const row of this.journal.list()) {
-        if ((row.scope ? row.scope.conversation.id !== id : row.peer !== peer) ||
-            row.messageId !== event.message_id ||
+        if (row.messageId !== message_id ||
             !["claimed", "prepared"].includes(row.state) || row.callId ||
-            row.session !== this.agent.session.id ||
+            row.session !== this.agent.session.id) continue;
+        const address = row.scope?.conversation;
+        const group = address?.type === "group" ? row.scope.target_ref : null;
+        if (source && group && source !== group.instance_id) continue;
+        const matches = address
+          ? (address.type === conversation.type && address.id === conversation.id) ||
+            (source && group && conversation.type === "group" && group.group_id === conversation.id)
+          : row.peer === peer;
+        if (!matches ||
             ![...this.agent.inbox.nextStep, ...this.agent.inbox.nextTurn].some(m => m.id === row.nativeId))
           continue;
         this.agent.inbox.remove(row.nativeId);
         await this.flush();
         await this.journal.put({ ...row, state: "awaiting_read", nativeId: undefined });
       }
+      this.appliedInvalidations.add(eventKey);
     });
-    // Even a rejected recall invalidates an old preview. A fresh authorized
-    // query can return the restored body after that failure.
-    messages.add(event.message_id);
-    this.recallInvalidations.set(id, messages);
-    this.appliedInvalidations.add(eventKey);
   }
   async applyAccessEvent(event) {
     if (!this.owns(event)) return;
@@ -951,9 +973,8 @@ export class Bridge {
         ...federationOptions(this.client),
       });
       for (const { event, cursor } of page.items) {
-        if (recallEvents.has(event.type)) await this.applyRecallEvent(event);
-        else if (event.type === "media.revoked" && event.resource?.conversation && event.resource.message_id)
-          await this.applyRecallEvent({...event, ...event.resource});
+        if (recallEvents.has(event.type) || event.type === "media.revoked")
+          await this.applyRecallEvent(event);
         else if (event.type === "conversation.access_changed" && this.federated)
           await this.applyAccessEvent(event);
         else if (event.type.startsWith("download.")) downloads.push({event, cursor});

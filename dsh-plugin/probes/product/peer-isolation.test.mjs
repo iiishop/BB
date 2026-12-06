@@ -135,6 +135,89 @@ test("recall events filter exact scoped previews without advancing consumption",
   assert.equal(bridge.journal.list().length, 0);
 });
 
+for (const address of ["projected", "authority"]) {
+  test(`media revocation at the ${address} address only removes its group's preview and pending input`, async t => {
+    const {bridge, agent} = await fixture(t);
+    bridge.client.features = ["federation_events", "directory_refs"];
+    const identity = bridge.client.identity;
+    const conversation = {type: "group", id: "group:" + "1".repeat(32)};
+    const groupId = address === "authority" ? "group:" + "9".repeat(32) : conversation.id;
+    const first = {instance_id: "b".repeat(64), group_id: groupId};
+    const second = {instance_id: "c".repeat(64), group_id: groupId};
+    const messageId = "same-message";
+    const preview = group_ref => ({
+      conversation,
+      group_ref,
+      membership_revision: 1,
+      last_message: {message_id: messageId},
+    });
+    const firstPreview = preview(first);
+    const secondPreview = preview(second);
+    const revoke = (group, origin_identity = identity) => ({
+      event_id: "revoke-1", type: "media.revoked", version: 2, revision: 1, origin_identity,
+      resource: {
+        instance_id: group.instance_id,
+        conversation: {...conversation, id: address === "authority" ? group.group_id : conversation.id},
+        message_id: messageId,
+        media_id: "same-media",
+      },
+    });
+    const feed = [revoke(first), revoke(second, {...identity, binding_revision: 2}), revoke(first)];
+    bridge.client.call = async (path, args) => {
+      if (path === "chat/consumption") {
+        return {consumed_through: 0, consumption_key: {
+          identity, home_instance_id: "a".repeat(64), conversation,
+          target_ref: args.target_ref, membership_revision: 1,
+        }};
+      }
+      if (path === "chat/list_conversations") return {items: [firstPreview, secondPreview], next_cursor: null};
+      if (path === "events/subscribe") return {};
+      assert.equal(path, "events/read");
+      return {items: feed.slice(args.after_cursor).map((event, i) => ({
+        event, cursor: args.after_cursor + i + 1,
+      })), next_cursor: feed.length, has_more: false};
+    };
+    const removed = [];
+    agent.inbox.remove = id => {
+      removed.push(id);
+      agent.inbox.nextTurn = agent.inbox.nextTurn.filter(entry => entry.id !== id);
+    };
+    const message = item(b);
+    Object.assign(message.message, {id: messageId, conversation});
+    const pendingB = await bridge.claim(message, {targetRef: first});
+    const pendingC = await bridge.claim(message, {targetRef: second});
+    const allPreviews = [firstPreview, secondPreview];
+    const revisions = await bridge.notifications.activeGroupRevisions(allPreviews);
+    let expectedPreviews = [secondPreview];
+    bridge.notifications.tick = async () => {
+      assert.deepEqual(bridge.notifications.currentPreviews(allPreviews, revisions), expectedPreviews);
+    };
+    await bridge.tick();
+    await bridge.tick();
+    assert.equal(bridge.invalidatesPreview(firstPreview), true);
+    assert.equal(bridge.invalidatesPreview(secondPreview), false);
+    assert.deepEqual(removed, [pendingB.nativeId]);
+    assert.deepEqual(agent.inbox.nextTurn.map(entry => entry.id), [pendingC.nativeId]);
+    assert.equal(bridge.journal.get(pendingB.key).state, "awaiting_read");
+    assert.equal(bridge.journal.get(pendingC.key).state, "prepared");
+    const notice = {id: "bb-notice-test", content: [{type: "text", text: JSON.stringify({
+      type: "conversation_notification", account, consumer_id: identity.consumer_id,
+      conversations: allPreviews,
+    })}]};
+    const modelStep = await bridge.notifications.prepareModelStep({kind: "enter", messages: [notice]});
+    assert.deepEqual(JSON.parse(modelStep.messages[0].content[0].text).conversations, [secondPreview]);
+    await assert.rejects(bridge.notifications.beforeModel({messages: [notice]}), /invalidated a preview/);
+    await bridge.notifications.beforeModel({messages: modelStep.messages});
+
+    // The same event ID on the other source has an independent effect.
+    feed.push(revoke(second));
+    expectedPreviews = [];
+    await bridge.tick();
+    assert.deepEqual(removed, [pendingB.nativeId, pendingC.nativeId]);
+    assert.equal(bridge.journal.get(pendingC.key).state, "awaiting_read");
+  });
+}
+
 for (const failure of [
   { status: 409, code: "stale_identity" },
   { status: 409, code: "stale_binding" },
