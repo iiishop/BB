@@ -155,7 +155,7 @@ Future<void> main(List<String> args) async {
   }
 
   if (restored) {
-    unawaited(chat.downloads.resumePending());
+    unawaited(chat.resumeForCurrentSession());
   }
 
   final LocalAuthServer server = LocalAuthServer(

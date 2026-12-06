@@ -510,6 +510,7 @@ class _ChatComposerState extends State<ChatComposer> {
             : _mentionController.members.length + 1,
         initialQuery: _mentionController.activeQuery?.query ?? '',
         profile: widget.profile,
+        chat: widget.chat,
       );
       if (!mounted) {
         return;
@@ -1250,7 +1251,6 @@ class _ChatComposerState extends State<ChatComposer> {
       ...result.attachments,
     ];
     final Set<String> succeededIds = <String>{};
-    final Set<String> failedIds = <String>{};
     final List<ChatMessage> sent = <ChatMessage>[];
     final List<SendOutcome> failed = <SendOutcome>[];
     final List<SentOperation> operations = <SentOperation>[];
@@ -1266,7 +1266,6 @@ class _ChatComposerState extends State<ChatComposer> {
         if (mounted && outcome.failure != null) {
           widget.onSendFailure?.call(outcome.failure!);
         }
-        failedIds.add(outcome.operationId);
         failed.add(outcome);
       }
     }
@@ -1274,7 +1273,7 @@ class _ChatComposerState extends State<ChatComposer> {
       _pending.removeWhere(
         (PendingSend pending) => succeededIds.contains(pending.operationId),
       );
-      _markPendingFailed(failedIds);
+      _markPendingFailed(failed);
       // Earlier failures stay retryable when a new message is sent.
       _failed.addAll(failed);
     });
@@ -1306,18 +1305,18 @@ class _ChatComposerState extends State<ChatComposer> {
     ];
     _change(() {
       _failed.addAll(failed);
-      _markPendingFailed(<String>{
-        for (final SendOutcome outcome in failed) outcome.operationId,
-      });
+      _markPendingFailed(failed);
     });
     _emitPending();
   }
 
-  void _markPendingFailed(Set<String> operationIds) {
-    for (int i = 0; i < _pending.length; i += 1) {
-      if (operationIds.contains(_pending[i].operationId)) {
-        _pending[i] = _pending[i].copyWith(state: SendFeedbackState.failed);
-      }
+  void _markPendingFailed(List<SendOutcome> outcomes) {
+    for (final outcome in outcomes) {
+      _setPendingState(
+        outcome.operationId,
+        SendFeedbackState.failed,
+        failure: outcome.failure,
+      );
     }
   }
 
@@ -1391,7 +1390,11 @@ class _ChatComposerState extends State<ChatComposer> {
                 )
               : outcome,
         );
-        _setPendingState(operationId, SendFeedbackState.failed);
+        _setPendingState(
+          operationId,
+          SendFeedbackState.failed,
+          failure: _failed.last.failure,
+        );
       });
       _emitPending();
       _snack(error is AuthFailure ? error.message : '重试失败，请稍后再试');
@@ -1403,7 +1406,11 @@ class _ChatComposerState extends State<ChatComposer> {
     if (retried == null) {
       _change(() {
         _failed.add(outcome);
-        _setPendingState(operationId, SendFeedbackState.failed);
+        _setPendingState(
+          operationId,
+          SendFeedbackState.failed,
+          failure: outcome.failure,
+        );
       });
       _emitPending();
       return;
@@ -1412,7 +1419,11 @@ class _ChatComposerState extends State<ChatComposer> {
     if (message == null) {
       _change(() {
         _failed.add(retried!);
-        _setPendingState(operationId, SendFeedbackState.failed);
+        _setPendingState(
+          operationId,
+          SendFeedbackState.failed,
+          failure: retried.failure,
+        );
       });
       _emitPending();
       _snack('重试失败，请稍后再试');
@@ -1484,10 +1495,27 @@ class _ChatComposerState extends State<ChatComposer> {
     }
   }
 
-  void _setPendingState(String operationId, SendFeedbackState state) {
+  void _setPendingState(
+    String operationId,
+    SendFeedbackState state, {
+    AuthFailure? failure,
+  }) {
     for (int i = 0; i < _pending.length; i += 1) {
       if (_pending[i].operationId == operationId) {
-        _pending[i] = _pending[i].copyWith(state: state);
+        final message = _pending[i].message;
+        _pending[i] = _pending[i].copyWith(
+          state: state,
+          waitingForNetwork:
+              (message.attachment != null ||
+                  message.parts.any((part) => part is ImagePart)) &&
+              const {
+                'network_error',
+                'upstream_timeout',
+                'upstream_unavailable',
+                'federation_https_unverified',
+                'federation_unavailable',
+              }.contains(failure?.code),
+        );
       }
     }
   }
@@ -1659,6 +1687,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   query: _mentionController.activeQuery?.query ?? '',
                   highlightedIndex: _mentionController.highlightedIndex,
                   profile: widget.profile,
+                  chat: widget.chat,
                   onSelect: _selectMentionMember,
                 ),
               ),
@@ -1850,6 +1879,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             highlightedIndex:
                                 _mentionController.highlightedIndex,
                             profile: widget.profile,
+                            chat: widget.chat,
                             onSelect: _selectMentionMember,
                           ),
                         ),

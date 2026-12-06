@@ -274,11 +274,16 @@ class EventFeed {
     var cursor = await ledger.sharedEventCursor(captured.account, consumer);
     for (;;) {
       requireCurrent();
-      final page = await deliveryRemote.request(captured.token, '/events', query: {
-        'include_groups': 'true',
-        'after_event_id': '$cursor',
-        'limit': '100',
-      });
+      final page = await deliveryRemote.request(
+        captured.token,
+        '/events',
+        query: {
+          'include_groups': 'true',
+          'include_federation': 'true',
+          'after_event_id': '$cursor',
+          'limit': '100',
+        },
+      );
       requireCurrent();
       final next = page['next_event_id'];
       final hasMore = page['has_more'];
@@ -293,6 +298,27 @@ class EventFeed {
         if (id is! int || id <= last || id > next) throw upstreamMalformed;
         last = id;
         final type = event['type'];
+        final federated = LocalEventType.tryParse(type);
+        if (federated?.federated == true) {
+          final scoped = ServerEvent.fromJson(event);
+          events.add(
+            LocalEvent(
+              eventId: 'server:$id',
+              account: captured.account,
+              consumerSession: consumer,
+              type: federated!,
+              conversation: scoped.conversation,
+              targetRef: scoped.targetRef,
+              position: scoped.position == 0 ? null : scoped.position,
+              messageId: scoped.messageId.isEmpty ? null : scoped.messageId,
+              membershipRevision: scoped.membershipRevision,
+              resource: scoped.resource,
+              resourceRevision: scoped.resourceRevision,
+              originIdentity: origin.toJson(),
+            ),
+          );
+          continue;
+        }
         final ref = event['conversation'];
         final group = ref is Map<String, dynamic> && ref['type'] == 'group'
             ? ref['id'] : null;
@@ -535,6 +561,7 @@ class EventFeed {
     required int afterCursor,
     int limit = 50,
     ExpectedIdentity? expectedIdentity,
+    bool includeFederation = false,
   }) async {
     final AuthIdentity captured = _captureReadIdentity(expectedIdentity);
     if (afterCursor < 0) {
@@ -551,6 +578,7 @@ class EventFeed {
       afterCursor: afterCursor,
       limit: limit,
       expectedIdentity: expectedIdentity,
+      includeFederation: includeFederation,
     );
     if (!session.isCurrent(captured)) {
       throw expectedIdentity == null ? unauthenticated : staleIdentity;
@@ -576,6 +604,7 @@ class EventFeed {
     required int afterCursor,
     required int limit,
     required ExpectedIdentity? expectedIdentity,
+    required bool includeFederation,
   }) async {
     await deliverPendingFor(captured.account);
     return ledger.readLocalEvents(
@@ -584,6 +613,7 @@ class EventFeed {
       afterCursor: afterCursor,
       limit: limit,
       expectedIdentity: expectedIdentity,
+      includeFederation: includeFederation,
       stillCurrent: expectedIdentity == null
           ? null
           : () => session.isCurrent(captured),
@@ -596,6 +626,7 @@ class EventFeed {
     int limit = 50,
     Duration timeout = const Duration(seconds: 60),
     ExpectedIdentity? expectedIdentity,
+    bool includeFederation = false,
   }) async {
     final AuthIdentity captured = _captureReadIdentity(expectedIdentity);
     if (afterCursor < 0) {
@@ -639,6 +670,7 @@ class EventFeed {
         afterCursor: afterCursor,
         limit: limit,
         expectedIdentity: expectedIdentity,
+        includeFederation: includeFederation,
       );
       if (!session.isCurrent(captured)) {
         if (expectedIdentity != null) throw staleIdentity;

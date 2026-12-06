@@ -2090,6 +2090,7 @@ class ChatLedger {
     required int afterCursor,
     int limit = 50,
     ExpectedIdentity? expectedIdentity,
+    bool includeFederation = false,
     bool Function()? stillCurrent,
   }) {
     return _locked(() async {
@@ -2116,13 +2117,13 @@ class ChatLedger {
             (LocalEventEntry a, LocalEventEntry b) =>
                 a.cursor.compareTo(b.cursor),
           );
-      final List<LocalEventEntry> page = all
-          .where((LocalEventEntry entry) => entry.cursor > afterCursor)
-          .take(limit)
-          .toList();
+      bool visible(LocalEventEntry entry) =>
+          entry.cursor > afterCursor &&
+          (includeFederation || !entry.event.type.federated);
+      final page = all.where(visible).take(limit).toList();
       final int nextCursor = page.isEmpty ? afterCursor : page.last.cursor;
       final bool hasMore = all.any(
-        (LocalEventEntry entry) => entry.cursor > nextCursor,
+        (LocalEventEntry entry) => visible(entry) && entry.cursor > nextCursor,
       );
       return LocalEventPage(
         items: List<LocalEventEntry>.unmodifiable(page),

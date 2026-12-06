@@ -22,6 +22,7 @@ import '../../services/profile_service.dart';
 import '../widgets/app_list_row.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
+import 'directory_name.dart';
 import 'conversation_order.dart';
 import 'mention_widgets.dart';
 import 'user_identity_row.dart';
@@ -34,6 +35,8 @@ const double _conversationAvatarSize = 40;
 
 typedef _ConversationRowDetails = ({
   String name,
+  String number,
+  FederationRef? source,
   String? identityLabel,
   String timeLabel,
   int unread,
@@ -825,6 +828,8 @@ class _UsersListViewState extends State<UsersListView> {
       final String id = entry.conversation.id;
       return (
         name: entry.displayName,
+        number: entry.groupNumber,
+        source: entry.groupRef,
         identityLabel: '群聊',
         timeLabel: formatContactTime(entry.lastActivityAt, now: now),
         unread: _unread[id] ?? 0,
@@ -843,7 +848,14 @@ class _UsersListViewState extends State<UsersListView> {
             : null);
     return (
       name: user.username,
-      identityLabel: user.account == self ? '本人' : null,
+      number: user.account,
+      source: user.userRef,
+      identityLabel:
+          (_selfUserId != null && user.userId != null
+              ? _selfUserId == user.userId
+              : user.account == self)
+          ? '本人'
+          : null,
       timeLabel: formatContactTime(user.lastContactAt, now: now),
       unread: _unread[user.identityKey] ?? 0,
       alerts: id == null
@@ -863,6 +875,7 @@ class _UsersListViewState extends State<UsersListView> {
         key: _rowKey(entry),
         group: entry,
         details: details,
+        chat: widget.chat,
         groups: widget.groups,
         selfAccount: widget.chat.selfAccount,
         selfUserId: _selfUserId,
@@ -879,6 +892,7 @@ class _UsersListViewState extends State<UsersListView> {
       user: user,
       presence: _presenceOf(user),
       details: details,
+      chat: widget.chat,
       profile: widget.profile,
       selfAccount: widget.chat.selfAccount,
       selfUserId: _selfUserId,
@@ -1122,6 +1136,7 @@ class _UserRow extends StatelessWidget {
     required this.user,
     required this.presence,
     required this.details,
+    required this.chat,
     required this.profile,
     required this.selfAccount,
     this.selfUserId,
@@ -1131,6 +1146,7 @@ class _UserRow extends StatelessWidget {
   });
 
   final ChatUser user;
+  final ChatService chat;
   final Presence presence;
   final _ConversationRowDetails details;
   final ProfileGateway profile;
@@ -1158,6 +1174,7 @@ class _UserRow extends StatelessWidget {
     return _ConversationRow(
       identity: user.account,
       details: details,
+      chat: chat,
       preview: previewText,
       current: current,
       compact: compact,
@@ -1178,6 +1195,7 @@ class _ConversationRow extends StatelessWidget {
   const _ConversationRow({
     required this.identity,
     required this.details,
+    required this.chat,
     required this.preview,
     required this.current,
     required this.compact,
@@ -1187,6 +1205,7 @@ class _ConversationRow extends StatelessWidget {
 
   final String identity;
   final _ConversationRowDetails details;
+  final ChatService chat;
   final String preview;
   final bool current;
   final bool compact;
@@ -1197,6 +1216,8 @@ class _ConversationRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (
       :name,
+      :number,
+      :source,
       :identityLabel,
       :timeLabel,
       :unread,
@@ -1225,10 +1246,12 @@ class _ConversationRow extends StatelessWidget {
               final bool stackMetadata =
                   constraints.maxWidth <
                   scaler.scale(text.titleSmall?.fontSize ?? 14) * 6;
-              final Widget title = Text(
-                name,
+              final Widget title = DirectoryName(
+                name: name,
+                number: number,
+                reference: source,
+                chat: chat,
                 maxLines: stackMetadata ? 2 : 1,
-                overflow: TextOverflow.ellipsis,
                 style: text.titleSmall?.copyWith(
                   fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w600,
                 ),
@@ -1472,6 +1495,7 @@ class _GroupRow extends StatefulWidget {
     super.key,
     required this.group,
     required this.details,
+    required this.chat,
     required this.selfAccount,
     this.selfUserId,
     required this.current,
@@ -1482,6 +1506,7 @@ class _GroupRow extends StatefulWidget {
 
   final GroupConversationItem group;
   final _ConversationRowDetails details;
+  final ChatService chat;
   final GroupService? groups;
   final String selfAccount;
   final String? selfUserId;
@@ -1586,6 +1611,7 @@ class _GroupRowState extends State<_GroupRow> {
     return _ConversationRow(
       identity: widget.group.conversation.id,
       details: widget.details,
+      chat: widget.chat,
       preview: _previewLabel(widget.group.lastMessage),
       current: widget.current,
       compact: widget.compact,

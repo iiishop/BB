@@ -7,9 +7,11 @@
 library;
 
 import 'conversation_models.dart';
+import 'federation_refs.dart';
 import 'send_capability.dart';
 
 export 'conversation_models.dart';
+export 'federation_refs.dart';
 
 /// Who may read a message pair. Accounts are the eight-digit social identity.
 const int chatMaxMessageBytes = 64 * 1024;
@@ -964,6 +966,7 @@ class ChatUser {
     required this.avatarVersion,
     required this.presence,
     this.userId,
+    this.userRef,
     this.conversation,
     this.lastContactAt,
     this.lastMessage,
@@ -971,6 +974,7 @@ class ChatUser {
 
   final String account;
   final String? userId;
+  final FederationRef? userRef;
   final ConversationRef? conversation;
   String get identityKey => userId ?? account;
   final String username;
@@ -1001,6 +1005,9 @@ class ChatUser {
     return ChatUser(
       account: account,
       userId: json['user_id'] as String?,
+      userRef: json['user_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['user_ref']),
       conversation: json['conversation'] == null
           ? null
           : ConversationRef.fromJson(json['conversation']),
@@ -1018,6 +1025,7 @@ class ChatUser {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'account': account,
     'user_id': ?userId,
+    if (userRef != null) 'user_ref': userRef!.toJson(),
     if (conversation != null) 'conversation': conversation!.toJson(),
     'username': username,
     'avatar_url': avatarUrl,
@@ -1339,6 +1347,7 @@ class DownloadTask {
     this.filename,
     this.originIdentity,
     this.privateCache,
+    this.sourceRef,
   });
 
   final String taskId;
@@ -1351,6 +1360,7 @@ class DownloadTask {
   final String? mediaId;
   final AttachmentKind? kind;
   final String? filename;
+  final MediaResourceRef? sourceRef;
 
   /// Null marks records written before the private cache partition.
   final bool? privateCache;
@@ -1378,6 +1388,7 @@ class DownloadTask {
       filename: filename,
       originIdentity: originIdentity,
       privateCache: privateCache,
+      sourceRef: sourceRef,
     );
   }
 
@@ -1394,6 +1405,7 @@ class DownloadTask {
     'filename': filename,
     'origin_identity': originIdentity,
     if (privateCache != null) 'private_cache': privateCache,
+    if (sourceRef != null) 'source_ref': sourceRef!.toJson(),
   };
 
   factory DownloadTask.fromJson(Object? json) {
@@ -1428,6 +1440,9 @@ class DownloadTask {
             )
           : null,
       privateCache: json['private_cache'] as bool?,
+      sourceRef: json['source_ref'] == null
+          ? null
+          : MediaResourceRef.fromJson(json['source_ref']),
       mediaId: json['media_id'] is String ? json['media_id'] as String : null,
       kind: AttachmentKind.tryParse(json['media_type']),
       filename: json['filename'] is String ? json['filename'] as String : null,
@@ -1455,7 +1470,14 @@ enum LocalEventType {
   conversationAccessChanged,
   notificationAvailable,
   downloadSucceeded,
-  downloadFailed;
+  downloadFailed,
+  federatedMessageAvailable,
+  profileChanged,
+  profileAccessRevoked,
+  spaceChanged,
+  spaceAccessRevoked,
+  spaceFollowChanged,
+  mediaRevoked;
 
   static LocalEventType? tryParse(Object? value) {
     return switch (value) {
@@ -1468,6 +1490,13 @@ enum LocalEventType {
       'notification.available' => notificationAvailable,
       'download.succeeded' => downloadSucceeded,
       'download.failed' => downloadFailed,
+      'federation.message_available' => federatedMessageAvailable,
+      'profile.changed' => profileChanged,
+      'profile.access_revoked' => profileAccessRevoked,
+      'space.changed' => spaceChanged,
+      'space.access_revoked' => spaceAccessRevoked,
+      'space.follow_changed' => spaceFollowChanged,
+      'media.revoked' => mediaRevoked,
       _ => null,
     };
   }
@@ -1482,6 +1511,24 @@ enum LocalEventType {
     notificationAvailable => 'notification.available',
     downloadSucceeded => 'download.succeeded',
     downloadFailed => 'download.failed',
+    federatedMessageAvailable => 'federation.message_available',
+    profileChanged => 'profile.changed',
+    profileAccessRevoked => 'profile.access_revoked',
+    spaceChanged => 'space.changed',
+    spaceAccessRevoked => 'space.access_revoked',
+    spaceFollowChanged => 'space.follow_changed',
+    mediaRevoked => 'media.revoked',
+  };
+
+  bool get federated => switch (this) {
+    federatedMessageAvailable ||
+    profileChanged ||
+    profileAccessRevoked ||
+    spaceChanged ||
+    spaceAccessRevoked ||
+    spaceFollowChanged ||
+    mediaRevoked => true,
+    _ => false,
   };
 }
 
@@ -1508,6 +1555,9 @@ class LocalEvent {
     this.conversation,
     this.announcementId,
     this.action,
+    this.targetRef,
+    this.resource,
+    this.resourceRevision,
   });
 
   final String eventId;
@@ -1532,6 +1582,9 @@ class LocalEvent {
   final ConversationRef? conversation;
   final String? announcementId;
   final String? action;
+  final FederationRef? targetRef;
+  final Map<String, dynamic>? resource;
+  final int? resourceRevision;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'version': localEventVersion,
@@ -1556,6 +1609,9 @@ class LocalEvent {
     if (actualPath != null) 'actual_path': actualPath,
     if (errorCode != null) 'error_code': errorCode,
     if (originIdentity != null) 'origin_identity': originIdentity,
+    if (targetRef != null) 'target_ref': targetRef!.toJson(),
+    'resource': ?resource,
+    'resource_revision': ?resourceRevision,
   };
 
   factory LocalEvent.fromJson(Object? json) {
@@ -1609,6 +1665,11 @@ class LocalEvent {
               json['origin_identity'] as Map<String, dynamic>,
             )
           : null,
+      targetRef: json['target_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['target_ref']),
+      resource: json['resource'] as Map<String, dynamic>?,
+      resourceRevision: json['resource_revision'] as int?,
     );
   }
 }

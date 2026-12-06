@@ -4,6 +4,8 @@ import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/ui/space/space_compose_page.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
+import 'package:bb_client/ui/space/space_gateway.dart';
+import 'package:bb_client/ui/space/space_image_viewer.dart';
 import 'package:bb_client/ui/space/space_lists_view.dart';
 import 'package:bb_client/ui/space/space_page.dart';
 import 'package:bb_client/ui/space/space_widgets.dart';
@@ -25,6 +27,51 @@ FakeSpaceGateway gatewayWith(List<SpacePost> posts) {
 }
 
 void main() {
+  testWidgets('locked square card exposes follow without post actions', (
+    tester,
+  ) async {
+    final loader = SpaceImageLoader(FakeSpaceGateway());
+    addTearDown(loader.dispose);
+    var followed = false;
+    const locked = SpaceLockedFeedPost(
+      postId: 'locked',
+      author: SpaceAuthor(account: '10000002', username: '林午', avatarUrl: ''),
+      createdAt: '2026-12-06T04:10:00Z',
+      canFollow: true,
+    );
+    void forbidden() => fail('locked cards cannot expose post actions');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 390,
+              child: SpacePostCard(
+                post: locked,
+                loader: loader,
+                feedStyle: true,
+                following: false,
+                onFollow: () => followed = true,
+                onOpen: forbidden,
+                onOpenReference: forbidden,
+                onLike: forbidden,
+                onComment: forbidden,
+                onRepost: forbidden,
+                onOpenImage: (_) => forbidden(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('林午'), findsOneWidget);
+    expect(find.text('仅粉丝可见'), findsOneWidget);
+    for (final reserved in ['body', 'like', 'comment', 'repost', 'visitors']) {
+      expect(find.byKey(Key('space-post-$reserved-locked')), findsNothing);
+    }
+    await tester.tap(find.byKey(const Key('space-post-follow-locked')));
+    expect(followed, isTrue);
+  });
   testWidgets('feed shows loading then contract-valid posts', (
     WidgetTester tester,
   ) async {

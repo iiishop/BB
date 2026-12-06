@@ -200,6 +200,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // A checkpoint per inspected page boundary, without retaining its bubbles.
   final Map<int, _TimeLabelSeed> _timeLabelSeeds = <int, _TimeLabelSeed>{};
   final Set<String> _busyMedia = <String>{};
+  final Set<String> _coldAttachments = <String>{};
   final List<MediaStreamHandle> _streamHandles = <MediaStreamHandle>[];
   final Map<String, Uint8List> _localPreviews = <String, Uint8List>{};
   final List<String> _localPreviewOrder = <String>[];
@@ -732,6 +733,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     if (_recallEvents.length > 256) _recallEvents.remove(_recallEvents.first);
+    if (event.type == 'federation.message_available') {
+      unawaited(_pollNew());
+      return;
+    }
     if (_isGroup &&
         (event.type == 'group.announcement_changed' || event.isAccessChanged)) {
       if (event.type == 'group.announcement_changed' &&
@@ -2928,10 +2933,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_busyMedia.contains(attachment.mediaId)) {
       return;
     }
+    final epoch = _pageEpoch;
     _setBusy(attachment.mediaId, true);
     try {
-      final String operationId =
-          'ui-dl-${cachePathToken('$_scopeId|${attachment.mediaId}')}';
+      final String operationId = _coldAttachments.contains(message.id)
+          ? newOperationId('ui-dl')
+          : 'ui-dl-${cachePathToken('$_scopeId|${attachment.mediaId}')}';
       Future<DownloadTask> start(String id) => widget.chat.downloads.start(
         operationId: id,
         consumerSession: _consumerSession,
@@ -2952,12 +2959,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         done = await _waitForDownload(await start('ui-dl-$retryId'));
       }
       if (done.status == DownloadStatus.succeeded) {
+        if (mounted && epoch == _pageEpoch) {
+          setState(() => _coldAttachments.remove(message.id));
+        }
         _snack('已下载到 ${done.actualPath}');
+      } else if (done.errorCode == 'sender_server_offline') {
+        if (mounted && epoch == _pageEpoch) {
+          setState(() => _coldAttachments.add(message.id));
+        }
       } else {
         _snack('下载失败（${done.errorCode ?? '未知原因'}）');
       }
     } on AuthFailure catch (failure) {
-      _snack(failure.message);
+      if (failure.code == 'sender_server_offline' &&
+          mounted &&
+          epoch == _pageEpoch) {
+        setState(() => _coldAttachments.add(message.id));
+      } else {
+        _snack(failure.message);
+      }
     } catch (_) {
       _snack('下载失败');
     } finally {
@@ -3227,6 +3247,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         );
       }
     } on AuthFailure catch (failure) {
+      if (failure.code == 'sender_server_offline' &&
+          mounted &&
+          pageEpoch == _pageEpoch) {
+        setState(() => _coldAttachments.add(message.id));
+        return;
+      }
       showFailure('无法打开$label。${failure.message}');
     } on PlatformException catch (error) {
       if (error.code == 'no_attachment_handler') {
@@ -3481,6 +3507,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       resizeToAvoidBottomInset: false,
       appBar: ChatHeader(
         displayName: _displayName,
+        chat: widget.chat,
+        sourceRef: widget.group?.groupRef ?? widget._peer?.userRef,
+        peerNumber: widget._peer?.account,
         toolbarHeight: ChatHeader.heightFor(context),
         isGroup: _isGroup,
         avatarBytes: _isGroup
@@ -3927,6 +3956,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 attachment != null &&
                 _busyMedia.contains(attachment.mediaId),
             sendState: displayedSendState,
+            waitingForNetwork: entry.pending?.waitingForNetwork ?? false,
+            senderOffline: _coldAttachments.contains(message.id),
             statusUnconfirmed: statusUnconfirmed,
             onRetry:
                 _canSend && entry.pending?.state == SendFeedbackState.failed

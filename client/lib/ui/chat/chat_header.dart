@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../models/group_models.dart';
+import '../../services/chat_service.dart';
 import '../widgets/profile_avatar.dart';
+import 'directory_name.dart';
 
 /// Shared conversation header used by both pushed mobile routes and the
 /// embedded desktop/foldable split pane.
@@ -29,6 +31,9 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     this.embedded = false,
     this.toolbarHeight = headerHeight,
     this.leading,
+    this.chat,
+    this.sourceRef,
+    this.peerNumber,
   });
 
   static const double headerHeight = 72;
@@ -55,6 +60,9 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final bool embedded;
   final double toolbarHeight;
   final Widget? leading;
+  final ChatService? chat;
+  final FederationRef? sourceRef;
+  final String? peerNumber;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
@@ -109,26 +117,40 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
           ),
           const SizedBox(width: AppSpacing.smPlus),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        displayName,
-                        key: headerNameKey,
-                        style: text.headlineSmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (isGroup) ...<Widget>[
-                      const SizedBox(width: AppSpacing.sm),
+            child: DirectoryName(
+              name: displayName,
+              number: groupNumber ?? peerNumber ?? '',
+              reference: sourceRef,
+              chat: chat,
+              maxPillWidth: 88,
+              nameKey: headerNameKey,
+              style: text.headlineSmall,
+              layout: (title, collision) => Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      Flexible(child: title),
+                      if (isGroup && !collision) ...<Widget>[
+                        const SizedBox(width: AppSpacing.sm),
+                        Flexible(
+                          child: GroupCountBadge(
+                            key: headerGroupCountKey,
+                            counts: groupCounts,
+                            loading: groupCountsLoading,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.micro),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Flexible(
                         child: GroupCountBadge(
                           key: headerGroupCountKey,
@@ -137,28 +159,9 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                         ),
                       ),
                     ],
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.micro),
-                if (isGroup)
-                  Text(
-                    '群号 ${groupNumber ?? ''}',
-                    key: headerStatusKey,
-                    style: text.labelMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  )
-                else
-                  Text(
-                    peerPresence == Presence.online ? '在线' : '离线',
-                    key: headerStatusKey,
-                    style: text.labelMedium?.copyWith(
-                      color: peerPresence == Presence.online
-                          ? AppColors.accent
-                          : AppColors.inkMuted,
-                    ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/auth_models.dart';
 import '../../models/space_models.dart';
+import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/space_download_log.dart';
 import 'space_detail_controller.dart';
 import 'space_follow_store.dart';
@@ -761,9 +762,53 @@ class SpaceController extends ChangeNotifier {
     return <SpacePost>[
       for (final SpacePost post in items)
         if (!_tombstones.contains(post.postId) &&
-            !_revokedPosts.contains(post.postId))
+            (!_revokedPosts.contains(post.postId) ||
+                post is SpaceLockedFeedPost))
           _scrubIncoming(post),
     ];
+  }
+
+  Future<void> applyFederationEvent(
+    SpaceServiceGateway service,
+    ServerEvent event,
+  ) async {
+    final resource = event.resource;
+    if (resource == null || _disposed) return;
+    final instance = resource['instance_id'] as String;
+    if (event.type == 'space.follow_changed') {
+      final author = spaceFederatedKey(instance, resource['user_id'] as String);
+      final relationship = await service.getFollow(author);
+      final affected = {
+        for (final list in _allPostLists)
+          for (final post in list)
+            if (post.author.account == author && post.visibility == 'followers')
+              post.postId,
+      };
+      for (final postId in affected) {
+        if (relationship.following) {
+          await _refreshPostSnapshots(postId);
+        } else {
+          service.discardFederatedPost(postId);
+          await _handlePostAccessRevoked(postId);
+        }
+      }
+      await followStore?.ensureLoaded(author, force: true);
+    } else {
+      final post = resource['post_id'] as String;
+      final key = spaceFederatedKey(instance, post);
+      service.discardFederatedPost(key);
+      if (event.type == 'space.access_revoked') {
+        await _handlePostAccessRevoked(key);
+      } else {
+        try {
+          await _refreshPostSnapshots(key);
+        } on AuthFailure catch (failure) {
+          if (failure.status != 404) rethrow;
+          await _handlePostAccessRevoked(key);
+        }
+      }
+    }
+    if (!_disposed) await _loadFeedFirst(explicit: true);
   }
 
   /// Every mutable post snapshot the controller can restore or show: the

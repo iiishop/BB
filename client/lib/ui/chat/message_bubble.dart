@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
+import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
@@ -138,6 +139,8 @@ class MessageBubble extends StatelessWidget {
     this.sendState,
     this.onRetry,
     this.statusUnconfirmed = false,
+    this.waitingForNetwork = false,
+    this.senderOffline = false,
     this.showAvatar = true,
     this.isRunEnd = true,
     this.showSenderName = false,
@@ -148,6 +151,8 @@ class MessageBubble extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final bool waitingForNetwork;
+  final bool senderOffline;
   final String selfAccount;
   final String? selfUserId;
   final String? senderAvatarKey;
@@ -348,6 +353,7 @@ class MessageBubble extends StatelessWidget {
                 mine: mine,
                 busy: busy,
                 interactive: interactive,
+                senderOffline: senderOffline,
                 textColor: textColor,
                 mutedColor: mutedColor,
                 localMediaPreview: localMediaPreview,
@@ -369,6 +375,8 @@ class MessageBubble extends StatelessWidget {
                   sending: sending,
                   failed: failed,
                   unconfirmed: unconfirmed,
+                  onRetry: waitingForNetwork ? onRetry : null,
+                  waitingForNetwork: waitingForNetwork,
                   mutedColor: mutedColor,
                 ),
               ),
@@ -1762,12 +1770,16 @@ class _StatusSlot extends StatelessWidget {
     required this.failed,
     required this.unconfirmed,
     required this.mutedColor,
+    this.waitingForNetwork = false,
+    this.onRetry,
   });
 
   final bool sending;
   final bool failed;
   final bool unconfirmed;
   final Color mutedColor;
+  final bool waitingForNetwork;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1791,6 +1803,19 @@ class _StatusSlot extends StatelessWidget {
           Flexible(
             child: Text('发送中…', style: labelStyle?.copyWith(color: mutedColor)),
           ),
+        ],
+      );
+    } else if (failed && waitingForNetwork) {
+      child = Wrap(
+        key: MessageBubble.failedKey,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '待发送 · 等待网络',
+            style: labelStyle?.copyWith(color: AppColors.warning),
+          ),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: const Text('重试')),
         ],
       );
     } else if (failed) {
@@ -1851,6 +1876,7 @@ class _AttachmentCard extends StatelessWidget {
     required this.mine,
     required this.busy,
     required this.interactive,
+    required this.senderOffline,
     required this.textColor,
     required this.mutedColor,
     this.localMediaPreview,
@@ -1868,6 +1894,7 @@ class _AttachmentCard extends StatelessWidget {
   final bool mine;
   final bool busy;
   final bool interactive;
+  final bool senderOffline;
   final Color textColor;
   final Color mutedColor;
   final Uint8List? Function(String mediaId)? localMediaPreview;
@@ -2038,23 +2065,26 @@ class _AttachmentCard extends StatelessWidget {
         // click. Other attachments keep the visible download/save shortcuts.
         if (interactive && !video) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            spacing: AppSpacing.xs,
-            children: <Widget>[
-              _TinyAction(
-                icon: Icons.download_rounded,
-                label: busy ? '下载中…' : '下载',
-                color: mutedColor,
-                onTap: busy ? null : onDownload,
-              ),
-              _TinyAction(
-                icon: Icons.save_alt_rounded,
-                label: '另存为',
-                color: mutedColor,
-                onTap: busy ? null : onSaveAs,
-              ),
-            ],
-          ),
+          if (senderOffline)
+            _OfflineMediaStatus(onRetry: busy ? null : onDownload)
+          else
+            Wrap(
+              spacing: AppSpacing.xs,
+              children: <Widget>[
+                _TinyAction(
+                  icon: Icons.download_rounded,
+                  label: busy ? '下载中…' : '下载',
+                  color: mutedColor,
+                  onTap: busy ? null : onDownload,
+                ),
+                _TinyAction(
+                  icon: Icons.save_alt_rounded,
+                  label: '另存为',
+                  color: mutedColor,
+                  onTap: busy ? null : onSaveAs,
+                ),
+              ],
+            ),
         ],
       ],
     );
@@ -2097,6 +2127,45 @@ class _TinyAction extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+bool _senderIsOffline(Object? error) =>
+    error is AuthFailure && error.code == 'sender_server_offline';
+
+class _OfflineMediaStatus extends StatelessWidget {
+  const _OfflineMediaStatus({required this.onRetry, this.width, this.height});
+
+  final VoidCallback? onRetry;
+  final double? width;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '暂不可下载（发件服务器离线）',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColors.inkMutedOnTint),
+        ),
+        if (onRetry != null)
+          TextButton(onPressed: onRetry, child: const Text('重试')),
+      ],
+    );
+    if (height == null) return content;
+    return Container(
+      width: width,
+      height: height,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: AppColors.accentSoft,
+        borderRadius: BorderRadius.circular(AppRadius.media),
+      ),
+      child: SingleChildScrollView(child: content),
     );
   }
 }
@@ -2160,6 +2229,8 @@ abstract class _ChatImageState<T extends _ChatImage> extends State<T> {
   }
 
   Future<Uint8List> _previewFuture() => _preview ??= _access.loadListPreview();
+
+  void _retryPreview() => setState(() => _preview = null);
 
   @override
   void dispose() {
@@ -2235,6 +2306,13 @@ class _MediaImageState extends _ChatImageState<_MediaImage> {
           );
         }
         if (snapshot.hasError) {
+          if (_senderIsOffline(snapshot.error)) {
+            return _OfflineMediaStatus(
+              onRetry: _retryPreview,
+              width: w,
+              height: h,
+            );
+          }
           return _placeholder(w, h, Icons.image_not_supported_outlined);
         }
         return Container(
@@ -2543,6 +2621,12 @@ class _BodyPhotoState extends _ChatImageState<_BodyPhoto> {
                         Icons.broken_image_outlined,
                       ),
             ),
+          );
+        } else if (!invalidated && _senderIsOffline(snapshot.error)) {
+          content = _OfflineMediaStatus(
+            onRetry: _retryPreview,
+            width: width,
+            height: height,
           );
         } else if (invalidated || snapshot.hasError) {
           content = _photoPlaceholder(

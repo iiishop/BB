@@ -271,6 +271,7 @@ class GroupMember {
     required this.presence,
     required this.role,
     this.userId,
+    this.userRef,
     this.conversation,
   });
 
@@ -281,6 +282,7 @@ class GroupMember {
   final Presence presence;
   final GroupRole role;
   final String? userId;
+  final FederationRef? userRef;
   final ConversationRef? conversation;
   String get identityKey => userId ?? account;
 
@@ -302,6 +304,9 @@ class GroupMember {
       presence: base.presence,
       role: role,
       userId: json['user_id'] as String?,
+      userRef: json['user_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['user_ref']),
       conversation: json['conversation'] == null
           ? null
           : ConversationRef.fromJson(json['conversation']),

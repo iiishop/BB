@@ -42,10 +42,14 @@ class SpaceService {
       consumer,
     ]);
     final id = body['operation_id'] as String?;
+    final federated = action.startsWith('federation/');
     if (action == 'get_operation') {
       final plan = await chat.ledger.spaceOperation(scope, id!);
       await fence();
-      if (plan == null) throw spaceFailure(404, 'not_found');
+      if (plan == null ||
+          (plan['action'] as String).startsWith('federation/')) {
+        throw spaceFailure(404, 'not_found');
+      }
       final result = await api.call(action, body, token: captured.token);
       await chat.ledger.commitSpaceOperation(scope, id, result);
       await fence();
@@ -62,7 +66,7 @@ class SpaceService {
         digest,
       );
       await fence();
-      if (previous != null) {
+      if (previous != null && !federated) {
         // Reconcile first. An explicit same-ID retry remains idempotent even if
         // an earlier request is still in flight; never generate a replacement ID.
         try {
@@ -81,7 +85,15 @@ class SpaceService {
     // Captured token belongs to the accepted account even if login switches
     // during IO. Persist only its receipt before fencing the outward response.
     final result = await api.call(action, body, token: captured.token);
-    if (id != null) await chat.ledger.commitSpaceOperation(scope, id, result);
+    if (id != null) {
+      // Federated mutations are retried at the same endpoint with the same
+      // operation ID. Their bodies can contain private content.
+      await chat.ledger.commitSpaceOperation(
+        scope,
+        id,
+        federated ? {'action': action, 'operation_id': id} : result,
+      );
+    }
     await fence();
     return result;
   }

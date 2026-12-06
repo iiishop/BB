@@ -759,6 +759,7 @@ class FakeDownloads extends DownloadManager {
     Attachment? attachment,
     Future<Uint8List> Function()? loadOriginal,
     void Function()? requireAccess,
+    MediaResourceRef? sourceRef,
   }) async {
     starts.add(mediaId);
     for (final DownloadTask prior in tasks.values) {

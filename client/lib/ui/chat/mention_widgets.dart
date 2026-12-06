@@ -11,6 +11,8 @@ import '../../models/group_models.dart';
 import '../../models/mention_models.dart';
 import '../../services/group_mention_controller.dart';
 import '../../services/profile_service.dart';
+import '../../services/chat_service.dart';
+import 'directory_name.dart';
 import 'user_identity_row.dart';
 
 /// L1 single-line unread alert banner for conversation list rows.
@@ -485,6 +487,7 @@ class MentionMemberPickerOverlay extends StatefulWidget {
     required this.highlightedIndex,
     required this.onSelect,
     this.profile,
+    this.chat,
   });
 
   final List<GroupMember> candidates;
@@ -494,6 +497,7 @@ class MentionMemberPickerOverlay extends StatefulWidget {
   final int highlightedIndex;
   final ValueChanged<GroupMember> onSelect;
   final ProfileGateway? profile;
+  final ChatService? chat;
 
   static const Key panelKey = Key('mention-desktop-picker');
   static const Key listKey = Key('mention-desktop-picker-list');
@@ -633,6 +637,7 @@ class _MentionMemberPickerOverlayState
                         active: index == widget.highlightedIndex,
                         showEnterHint: true,
                         profile: widget.profile,
+                        chat: widget.chat,
                         onTap: () => widget.onSelect(member),
                       );
                     },
@@ -677,6 +682,7 @@ Future<GroupMember?> showMentionMemberSheet({
   required int Function() totalGroupMemberCount,
   required String initialQuery,
   ProfileGateway? profile,
+  ChatService? chat,
 }) {
   final NavigatorState navigator = Navigator.of(context);
   final MaterialLocalizations localizations = MaterialLocalizations.of(context);
@@ -695,6 +701,7 @@ Future<GroupMember?> showMentionMemberSheet({
         totalGroupMemberCount: totalGroupMemberCount,
         initialQuery: initialQuery,
         profile: profile,
+        chat: chat,
       ),
     ),
   );
@@ -741,12 +748,14 @@ class _MentionMemberSheet extends StatefulWidget {
     required this.totalGroupMemberCount,
     required this.initialQuery,
     this.profile,
+    this.chat,
   });
 
   final GroupMentionComposerController mentionController;
   final int Function() totalGroupMemberCount;
   final String initialQuery;
   final ProfileGateway? profile;
+  final ChatService? chat;
 
   @override
   State<_MentionMemberSheet> createState() => _MentionMemberSheetState();
@@ -913,6 +922,7 @@ class _MentionMemberSheetState extends State<_MentionMemberSheet> {
                             active: false,
                             showEnterHint: false,
                             profile: widget.profile,
+                            chat: widget.chat,
                             onTap: () => Navigator.of(context).pop(member),
                           );
                         },
@@ -946,6 +956,7 @@ class _MentionCandidateTile extends StatelessWidget {
     required this.showEnterHint,
     required this.onTap,
     this.profile,
+    this.chat,
   });
 
   final GroupMember member;
@@ -954,12 +965,15 @@ class _MentionCandidateTile extends StatelessWidget {
   final bool showEnterHint;
   final VoidCallback onTap;
   final ProfileGateway? profile;
+  final ChatService? chat;
 
   @override
   Widget build(BuildContext context) {
     final bool online = member.presence == Presence.online;
     final ChatUser user = ChatUser(
       account: member.account,
+      userId: member.userId,
+      userRef: member.userRef,
       username: member.username,
       avatarUrl: member.avatarUrl,
       avatarVersion: member.avatarVersion,
@@ -1018,9 +1032,16 @@ class _MentionCandidateTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    _HighlightedUsername(
-                      username: member.username,
-                      query: query,
+                    DirectoryName(
+                      name: member.username,
+                      number: member.account,
+                      reference: member.userRef,
+                      style: const TextStyle(fontSize: AppFontSize.body),
+                      chat: chat,
+                      textContent: _HighlightedUsername(
+                        username: member.username,
+                        query: query,
+                      ),
                     ),
                     const SizedBox(height: 1),
                     Text(

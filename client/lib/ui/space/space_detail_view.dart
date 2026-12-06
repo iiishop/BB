@@ -581,7 +581,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(post.author.username, style: text.titleMedium),
+                  SpaceAuthorName(
+                    author: post.author,
+                    gateway: widget.images.gateway,
+                    style: text.titleMedium,
+                  ),
                   Text(spaceExactTime(post.createdAt), style: text.labelMedium),
                 ],
               ),

@@ -7,9 +7,11 @@ import '../../app.dart';
 import '../../models/chat_models.dart';
 import '../../services/profile_service.dart';
 import '../../services/avatar_reads.dart';
+import '../../services/chat_service.dart';
 import '../widgets/app_list_row.dart';
 import '../widgets/profile_avatar.dart';
 import 'chat_format.dart';
+import 'directory_name.dart';
 
 /// Identity only: directory and member lists never inherit chat previews,
 /// ordering, unread counts or view acknowledgements from UsersListView.
@@ -22,6 +24,7 @@ class UserIdentityRow extends StatelessWidget {
     this.selected,
     this.onSelected,
     this.trailing,
+    this.chat,
   });
 
   final ChatUser user;
@@ -30,6 +33,7 @@ class UserIdentityRow extends StatelessWidget {
   final bool? selected;
   final ValueChanged<bool>? onSelected;
   final Widget? trailing;
+  final ChatService? chat;
 
   static Key rowKey(String account) => ValueKey('identity-row-$account');
 
@@ -71,10 +75,12 @@ class UserIdentityRow extends StatelessWidget {
           main: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                user.username,
+              DirectoryName(
+                name: user.username,
+                number: user.account,
+                reference: user.userRef,
+                chat: chat,
                 maxLines: 2,
-                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               DefaultTextStyle.merge(

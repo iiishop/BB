@@ -6,6 +6,7 @@ import '../widgets/app_status.dart';
 
 import '../../app.dart';
 import '../../models/space_models.dart';
+import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/profile_service.dart';
 import '../home_navigation.dart';
 import 'space_avatars.dart';
@@ -94,6 +95,7 @@ class _SpacePageState extends State<SpacePage> {
   final Map<SpaceFeedScope, double> _scopeOffsets = <SpaceFeedScope, double>{};
   PageStorageBucket _feedStorage = PageStorageBucket();
   SpaceAvatarStore? _avatars;
+  StreamSubscription<void>? _federationEvents;
 
   @override
   void initState() {
@@ -111,6 +113,18 @@ class _SpacePageState extends State<SpacePage> {
       autoPoll: widget.autoPoll,
     );
     _space.addListener(_onChanged);
+    if (widget.gateway case final SpaceServiceGateway gateway) {
+      _federationEvents = gateway.service.chat.chatChanges
+          .where((event) => event.type.startsWith('space.'))
+          .asyncMap((ServerEvent event) async {
+            try {
+              await _space.applyFederationEvent(gateway, event);
+            } catch (_) {
+              // The persisted server replay and the regular refresh retry.
+            }
+          })
+          .listen((_) {});
+    }
     widget.followStore.addListener(_onChanged);
     _feedScroll.addListener(_onScroll);
     unawaited(_space.start());
@@ -130,6 +144,7 @@ class _SpacePageState extends State<SpacePage> {
 
   @override
   void dispose() {
+    unawaited(_federationEvents?.cancel());
     _space.removeListener(_onChanged);
     widget.followStore.removeListener(_onChanged);
     _feedScroll.dispose();

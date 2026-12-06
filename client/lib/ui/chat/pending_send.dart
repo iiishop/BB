@@ -18,6 +18,7 @@ class PendingSend {
     required this.message,
     required this.state,
     this.imageBytes = const <String, Uint8List>{},
+    this.waitingForNetwork = false,
   });
 
   /// Stable id reused for every retry (`seed-b`, `seed-aN`).
@@ -28,16 +29,18 @@ class PendingSend {
   final ChatMessage message;
 
   final SendFeedbackState state;
+  final bool waitingForNetwork;
 
   /// Local bytes for body images and video covers that have not been uploaded.
   final Map<String, Uint8List> imageBytes;
 
-  PendingSend copyWith({SendFeedbackState? state}) {
+  PendingSend copyWith({SendFeedbackState? state, bool? waitingForNetwork}) {
     return PendingSend(
       operationId: operationId,
       message: message,
       state: state ?? this.state,
       imageBytes: imageBytes,
+      waitingForNetwork: waitingForNetwork ?? this.waitingForNetwork,
     );
   }
 }

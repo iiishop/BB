@@ -38,6 +38,7 @@ class DownloadManager {
     required this.ledger,
     required this.cacheRoot,
     required this.onEvent,
+    this.fetchScoped,
   });
 
   final ChatApiClient api;
@@ -45,6 +46,7 @@ class DownloadManager {
   final ChatLedger ledger;
   final Directory cacheRoot;
   final Future<void> Function(LocalEvent event) onEvent;
+  final Future<Uint8List> Function(AuthIdentity, MediaResourceRef)? fetchScoped;
 
   final Map<String, Future<void>> _active = <String, Future<void>>{};
   Future<void> _tail = Future<void>.value();
@@ -72,6 +74,7 @@ class DownloadManager {
     Attachment? attachment,
     Future<Uint8List> Function()? loadOriginal,
     void Function()? requireAccess,
+    MediaResourceRef? sourceRef,
   }) async {
     if (!_operationIdPattern.hasMatch(operationId)) {
       throw _validation('operation_id 只能包含 A-Z a-z 0-9 _ -，长度 1–128');
@@ -94,6 +97,9 @@ class DownloadManager {
       if (prior == null) throw upstreamMalformed;
       if (prior.mediaId != null && prior.mediaId != mediaId) {
         throw _conflict('operation_id 已用于另一份附件');
+      }
+      if (prior.sourceRef != sourceRef) {
+        throw _conflict('operation_id 已用于另一份附件引用');
       }
       if (prior.consumerSession != consumerSession) {
         throw _conflict('operation_id 已绑定另一个会话');
@@ -131,7 +137,12 @@ class DownloadManager {
             'attachment-${_short(mediaId)}',
       );
       final privateCache = directory == null || directory.trim().isEmpty;
-      final targetDirectory = await _resolveDirectory(directory, kind, account);
+      final targetDirectory = await _resolveDirectory(
+        directory,
+        kind,
+        account,
+        sourceRef,
+      );
       if (!session.isCurrent(captured)) throw staleIdentity;
       requireAccess?.call();
       final planned = await _reserve(targetDirectory, filename);
@@ -146,6 +157,7 @@ class DownloadManager {
         filename: filename,
         originIdentity: expectedIdentity?.toJson(),
         privateCache: privateCache,
+        sourceRef: sourceRef,
       );
       // Once reserved, record ownership even if logout began during reserve.
       // Cleanup has to distinguish this accepted work from a disposable file.
@@ -298,7 +310,10 @@ class DownloadManager {
       }
       if (!session.isCurrent(identity)) return;
       requireAccess?.call();
-      final bytes = loadOriginal == null
+      final source = task.sourceRef;
+      final bytes = source != null
+          ? await (fetchScoped ?? (throw upstreamMalformed))(identity, source)
+          : loadOriginal == null
           ? (await api.fetchMedia(
               token: identity.token,
               mediaId: task.mediaId ?? '',
@@ -1065,8 +1080,9 @@ class DownloadManager {
   Future<Directory> _resolveDirectory(
     String? directory,
     AttachmentKind kind,
-    String account,
-  ) async {
+    String account, [
+    MediaResourceRef? sourceRef,
+  ]) async {
     Directory target;
     if (directory == null || directory.trim().isEmpty) {
       final scope = PrivateCacheScope.of(api.baseUri, account);
@@ -1074,6 +1090,10 @@ class DownloadManager {
       target = Directory.fromUri(
         scope.directory(cacheRoot).uri.resolve('${kind.cacheDirectory}/'),
       );
+      if (sourceRef != null) {
+        final key = cachePathToken(jsonEncode(sourceRef.toJson()));
+        target = Directory.fromUri(target.uri.resolve('$key/'));
+      }
     } else {
       final String raw = directory.trim();
       if (raw.contains('\u0000') || _hasTraversal(raw)) {

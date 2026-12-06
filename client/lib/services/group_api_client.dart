@@ -124,7 +124,7 @@ class GroupApiClient {
     int limit = 50,
     bool includeCounts = false,
   }) async {
-    final Map<String, dynamic> json = await _postJson(
+    Future<Map<String, dynamic>> load({required bool includeRefs}) => _postJson(
       '$_groupPath/members',
       token: token,
       payload: <String, dynamic>{
@@ -135,9 +135,17 @@ class GroupApiClient {
           'after_account': afterAccount,
         'limit': limit,
         if (includeCounts) 'include_counts': true,
+        if (includeRefs) 'include_refs': true,
       },
     );
-    return _parse(() => GroupMemberPage.fromJson(json));
+    try {
+      final json = await load(includeRefs: application);
+      return await _parse(() => GroupMemberPage.fromJson(json));
+    } on AuthFailure catch (failure) {
+      if (!application || failure.status != 422) rethrow;
+      final legacy = await load(includeRefs: false);
+      return _parse(() => GroupMemberPage.fromJson(legacy));
+    }
   }
 
   Future<GroupRequestsResult> inviteToGroup({
