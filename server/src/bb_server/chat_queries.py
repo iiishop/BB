@@ -450,7 +450,7 @@ def event_page(
 
 
 def _call_events(db, account, after, limit, scope):
-    actor, session, now, may_receive = scope
+    actor, session, now, may_receive, origin_for = scope
     if actor is None:
         return []
     rows = db.execute(
@@ -464,22 +464,36 @@ def _call_events(db, account, after, limit, scope):
     )
     items = []
     for row in rows:
-        if actor not in call_state.participants(row) or not may_receive(row):
+        caller, callee = call_state.participants(row)
+        if actor not in (caller, callee) or not may_receive(row):
             continue
         if (
             row["type"] == "call.incoming"
-            and row["caller_instance"] == actor.instance_id
+            and caller.instance_id == actor.instance_id
+            and not call_state.online(db, row, caller, "caller", now)
         ):
-            caller = call_state.participants(row)[0]
-            if not call_state.online(db, row, caller, "caller", now):
+            continue
+
+        peer = callee if actor == caller else caller
+        peer_account = None
+        if peer.instance_id == actor.instance_id:
+            peer_account = call_state.account(db, peer.user_id)
+            if peer_account is None:
+                # A retired local peer no longer has an addressable conversation.
                 continue
+            cid = direct_id(account, peer_account)
+        else:
+            # Both the authority and replica validate this canonical pair ID.
+            cid = "dm:" + row["pair_id"]
         items.append(
             {
                 "version": 1,
                 "event_id": row["event_id"],
                 "type": row["type"],
                 "occurred_at": row["occurred_at"],
-                "call": call_state.status(row, actor, session).model_dump(),
+                "conversation": {"type": "direct", "id": cid},
+                "peer_account": peer_account,
+                "call": call_state.status(row, actor, session, origin_for).model_dump(),
             }
         )
         if len(items) > limit:

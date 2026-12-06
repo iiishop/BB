@@ -39,6 +39,11 @@ class UserRef(FederationModel):
     user_id: LocalUserId
 
 
+class Origin(FederationModel):
+    instance_id: Hex32
+    domain: Domain | None
+
+
 class InstanceIdentity(FederationModel):
     instance_id: Hex32
     public_key: Hex32

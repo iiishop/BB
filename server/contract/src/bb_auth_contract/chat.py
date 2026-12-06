@@ -5,10 +5,14 @@ from typing import Annotated, Literal
 from pydantic import Field, model_serializer, model_validator
 
 from .calls import CallEvent
-from .conversation import AppConversationRef, ConversationRef, GroupConversationRef
+from .conversation import (
+    Account,
+    AppConversationRef,
+    ConversationRef,
+    GroupConversationRef,
+)
 from .wire import Wire
 
-Account = Annotated[str, Field(pattern=r"^[1-9][0-9]{7}$")]
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 OpaqueId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")]
 BodyFormat = Literal["markdown"]

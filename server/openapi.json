@@ -24933,6 +24933,22 @@
       },
       "CallEvent": {
         "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/LocalConversationRef"
+          },
+          "peer_account": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{7}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peer Account",
+            "description": "Server-resolved local peer account. Null on cross-server calls."
+          },
           "version": {
             "type": "integer",
             "const": 1,
@@ -24964,6 +24980,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "conversation",
           "event_id",
           "type",
           "occurred_at",
@@ -25606,6 +25623,16 @@
           "callee": {
             "$ref": "#/components/schemas/UserRef"
           },
+          "peer_user_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Peer User Id"
+          },
+          "peer_origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -25689,6 +25716,8 @@
           "call_id",
           "caller",
           "callee",
+          "peer_user_id",
+          "peer_origin",
           "state",
           "state_version",
           "ice_generation",
@@ -30260,6 +30289,30 @@
           "action"
         ],
         "title": "ListAnnouncements"
+      },
+      "LocalConversationRef": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "group"
+            ],
+            "title": "Type",
+            "default": "direct"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LocalConversationRef"
       },
       "LocatedGroup": {
         "properties": {

@@ -64,7 +64,7 @@ class VoiceCalls:
         self.exchange = directory.exchange
         self.clock = self.federation.clock
         self.path = self.federation.database
-        self.store = CallStore(self.path, self.clock)
+        self.store = CallStore(self.path, self.clock, self.federation.store)
         self.admin_path = Path(admin_database) if admin_database else None
         self.credentials = {}
 
@@ -192,6 +192,7 @@ class VoiceCalls:
         local = self.local()
         actor = self.actor(local, identity)
         generations = {}
+        origins = {}
 
         def authorized(row):
             remote = next(
@@ -208,7 +209,18 @@ class VoiceCalls:
                 generations[remote] = self.generation(remote, required=False)
             return generations[remote] == row["pair_generation"]
 
-        return actor, session_id(identity["digest"]), self.clock(), authorized
+        def origin_for(peer):
+            if peer not in origins:
+                origins[peer] = self.federation.store.origin(local, peer)
+            return origins[peer]
+
+        return (
+            actor,
+            session_id(identity["digest"]),
+            self.clock(),
+            authorized,
+            origin_for,
+        )
 
     def actor(self, local, identity):
         from bb_auth_contract.federation_directory import UserRef

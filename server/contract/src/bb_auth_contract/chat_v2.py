@@ -20,7 +20,7 @@ from . import (
 )
 from . import chat as v1
 from . import chat_query as query
-from .conversation import AppConversationRef, GroupConversationRef
+from .conversation import AppConversationRef, GroupConversationRef, LocalConversationRef  # noqa: F401 - preserve the existing export
 
 VERSION = "dea467-local-v2"
 Opaque = Annotated[
@@ -155,10 +155,6 @@ class ListDirectReplies(Protected, replies.DirectRepliesQuery):
 
 class SendReply(Protected, replies.SendReply):
     pass
-
-
-class LocalConversationRef(AppConversationRef):
-    type: Literal["direct", "group"] = "direct"
 
 
 class Peer(Protected):
@@ -495,7 +491,7 @@ class DownloadFailed(EventBase):
     error_code: Opaque
 
 
-class VoiceCallEvent(EventBase):
+class VoiceCallEvent(EventBase, calls.CallEventAddress):
     type: Literal["call.incoming", "call.changed"]
     call: calls.CallStatus
 
@@ -541,11 +537,40 @@ class EventWait(EventPage):
 
 
 class VoiceEventsRead(EventsRead):
+    """A supplied selector defines this pull even with other active subscriptions.
+
+    Advance the cursor past unmatched calls. Preserve consumer events such as
+    download.* regardless of the call selector.
+    """
+
     include_calls: Literal[True]
+    peer_account: v1.Account | None = Field(
+        default=None,
+        description="Match only same-server voice events for this local peer account.",
+    )
+    conversation: LocalConversationRef | None = Field(
+        default=None,
+        description="Match the exact direct conversation ID, local or cross-server.",
+    )
+
+    @model_validator(mode="after")
+    def voice_selection(self):
+        viewer = self.expected_identity.account
+        if self.peer_account is not None and self.conversation is not None:
+            raise ValueError("select at most one peer account or conversation")
+        if self.peer_account == viewer:
+            raise ValueError("self conversation is unsupported")
+        if self.conversation is not None:
+            if self.conversation.type != "direct":
+                raise ValueError("voice selection requires a direct conversation")
+            accounts = self.conversation.id.split(":")[1:]
+            if len(accounts) == 2 and viewer not in accounts:
+                raise ValueError("conversation does not belong to the current account")
+        return self
 
 
-class VoiceEventsWait(EventsWait):
-    include_calls: Literal[True]
+class VoiceEventsWait(VoiceEventsRead, EventsWait):
+    """Continue the same wait after advancing past a page of only unmatched calls."""
 
 
 class VoiceEventEntry(EventEntry):

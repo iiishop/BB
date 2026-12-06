@@ -4,7 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .federation import UserRef
+from .conversation import Account, LocalConversationRef
+from .federation import Hex32, Origin, UserRef
 from .wire import Wire
 
 PREFIX = "/chat/app/calls"
@@ -114,6 +115,8 @@ class CallStatus(Wire):
     call_id: CallId
     caller: UserRef
     callee: UserRef
+    peer_user_id: Hex32
+    peer_origin: Origin
     state: CallState
     state_version: Version
     ice_generation: Generation
@@ -154,7 +157,29 @@ class CallSignalPage(Wire):
     next_cursor: Generation
 
 
-class CallEvent(Wire):
+class CallEventAddress(Wire):
+    conversation: LocalConversationRef
+    peer_account: Account | None = Field(
+        default=None,
+        description="Server-resolved local peer account. Null on cross-server calls.",
+    )
+
+    @model_validator(mode="after")
+    def direct_address(self):
+        if self.conversation.type != "direct":
+            raise ValueError("voice events require a direct conversation")
+        accounts = self.conversation.id.split(":")[1:]
+        if len(accounts) == 1:
+            if self.peer_account is not None:
+                raise ValueError("cross-server voice events have no local peer account")
+        elif self.peer_account not in accounts:
+            raise ValueError(
+                "local voice events require the peer account from the conversation"
+            )
+        return self
+
+
+class CallEvent(CallEventAddress):
     version: Literal[1] = 1
     event_id: Version
     type: Literal["call.incoming", "call.changed"]
