@@ -23,7 +23,7 @@ from bb_auth_contract.federation_media import GroupPresentation
 from . import avatars, chat, chat_queries, chat_recall, chat_store
 from . import chat_recall_attempts as recall_attempts
 from .chat import fail
-from .chat_app_direct_media import MissingDirectMessage
+from .chat_app_direct_media import DirectMessageRecalled, MissingDirectMessage
 from .chat_app_directory import AVAILABLE, GroupAccess, SendDenied, disabled, retry_send
 from .chat_app_ids import group_address, projected_group_id, user_id
 from .chat_media_metadata import image_display
@@ -161,18 +161,22 @@ class AppMessages:
             if not item.recall
             else (item.recall, {})
         )
+        if info is None:
+            try:
+                out.update(
+                    self._render_parts(
+                        presentation.segments if presentation else (),
+                        presentation.kind if presentation else "text",
+                        item.text,
+                        lambda media: self.media.direct.project(viewer, item, media),
+                        viewer,
+                    )
+                )
+            except DirectMessageRecalled as recalled:
+                info, fields = recalled.info, recalled.fields
         out.update(fields)
-        if info:
+        if info is not None:
             return {**out, "kind": "body", "status": "recalled", "recall": info}
-        out.update(
-            self._render_parts(
-                presentation.segments if presentation else (),
-                presentation.kind if presentation else "text",
-                item.text,
-                lambda media: self.media.direct.project(viewer, item, media),
-                viewer,
-            )
-        )
         if presentation and presentation.body_format:
             out["body_format"] = presentation.body_format
         if item.reply_to:

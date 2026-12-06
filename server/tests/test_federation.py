@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import sqlite3
 import ssl
 import sys
@@ -134,18 +135,22 @@ def ingress(tmp_path):
                 )
                 response = connection.getresponse()
                 payload = response.read()
-                if (domain, self.path) in dropped_replies:
-                    self.send_error(503)
-                    return
-                self.send_response(response.status)
-                for header in ("Content-Type", "Cache-Control"):
-                    if value := response.getheader(header):
-                        self.send_header(header, value)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+            except (ConnectionError, TimeoutError, http.client.IncompleteRead):
+                # A routed test listener can stop or restart mid-forward.
+                self.send_error(503)
+                return
             finally:
                 connection.close()
+            if (domain, self.path) in dropped_replies:
+                self.send_error(503)
+                return
+            self.send_response(response.status)
+            for header in ("Content-Type", "Cache-Control"):
+                if value := response.getheader(header):
+                    self.send_header(header, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
         do_GET = do_POST = forward
 
@@ -162,6 +167,25 @@ def ingress(tmp_path):
             listener.shutdown()
             run.join(timeout=5)
             assert not run.is_alive()
+
+
+def test_ingress_returns_unavailable_while_routed_listener_is_stopped(tmp_path):
+    with ingress(tmp_path) as (port, ca, routes, _), socket.socket() as stopped:
+        stopped.bind(("127.0.0.1", 0))
+        domain = DOMAINS[0]
+        routes[domain] = stopped.getsockname()[1]
+        context = ssl.create_default_context(cafile=ca)
+        with (
+            socket.create_connection(("127.0.0.1", port), timeout=2) as raw,
+            context.wrap_socket(raw, server_hostname=domain) as secured,
+        ):
+            client = http.client.HTTPConnection(domain)
+            try:
+                client.sock = secured
+                client.request("GET", "/probe")
+                assert client.getresponse().status == 503
+            finally:
+                client.close()
 
 
 class Node:

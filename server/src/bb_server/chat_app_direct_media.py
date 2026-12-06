@@ -5,7 +5,7 @@ import json
 from uuid import uuid4
 
 from bb_auth_contract import ContractError
-from bb_auth_contract.chat import Media
+from bb_auth_contract.chat import Media, RecallInfo
 from bb_auth_contract.federation_chat import DirectMessage
 from bb_auth_contract.federation_media import (
     MAX_BYTES,
@@ -16,7 +16,7 @@ from bb_auth_contract.federation_media import (
 from .chat import fail, validated_upload
 from .chat_app_ids import opaque_id
 from .chat_media_metadata import projected_metadata, segment_cover
-from .chat_recall_attempts import hidden
+from .chat_recall_attempts import hidden, projected_in_snapshot
 from .federation_media import check_chunk
 from .storage import connection
 
@@ -54,6 +54,14 @@ class MissingDirectMessage(ContractError):
         super().__init__(404, "not_found", "not_found")
 
 
+class DirectMessageRecalled(Exception):
+    """A recall became visible after the caller selected the message."""
+
+    def __init__(self, info: RecallInfo, fields: dict[str, str]):
+        self.info = info
+        self.fields = fields
+
+
 class DirectAppMedia:
     def __init__(self, directory):
         self.chat = directory.chat
@@ -72,15 +80,24 @@ class DirectAppMedia:
             media, cover, lambda source: self._id(item, source)
         )
         with connection(self.path, write=True) as db:
-            if hidden(db, viewer.account, "dm:" + item.conversation_id, item.id):
+            row = db.execute(
+                """SELECT json_extract(m.payload,'$.recall') AS recall
+                   FROM federation_direct_messages m JOIN federation_direct_sessions s
+                   ON s.id=m.session_id WHERE m.session_id=? AND m.id=?
+                   AND m.confirmed=1 AND s.local_user_id=?""",
+                (item.conversation_id, item.id, viewer.user.user_id),
+            ).fetchone()
+            if row is None:
                 raise MissingDirectMessage()
-            if not db.execute(
-                """SELECT 1 FROM federation_direct_messages m JOIN federation_direct_sessions s
-                   ON s.id=m.session_id WHERE m.id=? AND m.confirmed=1 AND s.local_user_id=?
-                   AND json_extract(m.payload,'$.recall') IS NULL""",
-                (item.id, viewer.user.user_id),
-            ).fetchone():
-                raise MissingDirectMessage()
+            if row["recall"] is not None:
+                raise DirectMessageRecalled(
+                    RecallInfo.model_validate_json(row["recall"]), {}
+                )
+            info, fields = projected_in_snapshot(
+                db, viewer.account, "dm:" + item.conversation_id, item.id
+            )
+            if info is not None:
+                raise DirectMessageRecalled(info, fields)
             for id, source, metadata in (
                 (result["media_id"], media.media_id, result),
                 (result["cover_media_id"], media.cover_media_id, display_cover),

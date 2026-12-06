@@ -43,7 +43,7 @@ from bb_server.federation import Federation
 from bb_server.federation_direct_chat import DirectChat, conversation_id
 from bb_server.federation_group_chat import GroupChat
 from bb_server.federation_lifecycle import _dissolve_remote, _retire_user
-from bb_server.federation_recall import apply_group_change
+from bb_server.federation_recall import apply_direct_change, apply_group_change
 from bb_server.storage import connection
 
 PREFIX = "/chat/app"
@@ -940,6 +940,93 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
         )
 
 
+def _seed_direct_attachment(path, viewer, peer):
+    message = DirectMessage(
+        id=uuid4().hex,
+        conversation_id=conversation_id(viewer, peer),
+        position=1,
+        created_at="2026-01-01T00:00:00Z",
+        sender=peer,
+        recipient=viewer,
+        text="[文件]",
+        presentation=GroupPresentation(
+            kind="attachment",
+            segments=[
+                FederationMediaSegment(
+                    media=Media(
+                        media_id=uuid4().hex,
+                        media_type="other",
+                        filename="remote.bin",
+                        mime_type="application/octet-stream",
+                        byte_size=32,
+                        cover_media_id=None,
+                    ),
+                ),
+            ],
+        ),
+    )
+    DirectChat(path, time).copy(viewer.instance_id, message)
+    return message
+
+
+def test_application_direct_lookup_projects_recall_during_media_projection(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path)) as api:
+        account = _request(
+            api,
+            {},
+            "/auth/register",
+            {"username": "Viewer", "password": PASSWORD},
+            status=201,
+        )["account"]
+        auth = _login(api, account)
+        local = Federation(path, time).store.local()[1].instance_id
+        with connection(path) as db:
+            viewer_id = db.execute(
+                "SELECT federation_id FROM users WHERE account=?", (account,)
+            ).fetchone()[0]
+        viewer = UserRef(instance_id=local, user_id=viewer_id)
+        peer = UserRef(instance_id="a" * 64, user_id=uuid4().hex)
+        item = _seed_direct_attachment(path, viewer, peer)
+        address = f"/messages/{item.id}"
+        visible = _chat(api, auth, address)
+        media_path = PREFIX + "/media/" + visible["attachment"]["media_id"]
+        assert api.get(media_path + "/metadata", headers=auth).status_code == 200
+        change = RecallChange(
+            message_id=item.id,
+            position=item.position,
+            recall=RecallInfo(
+                recalled_by=visible["sender_id"],
+                recalled_by_name="Peer",
+                recalled_at="2026-01-02T00:00:00Z",
+            ),
+        )
+        project = DirectAppMedia.project
+
+        def recall_during_projection(self, owner, message, media):
+            assert message.id == item.id and message.recall is None
+            with connection(path, write=True) as db:
+                apply_direct_change(db, local, item.conversation_id, change)
+            return project(self, owner, message, media)
+
+        monkeypatch.setattr(DirectAppMedia, "project", recall_during_projection)
+        recalled = _chat(api, auth, address)
+        assert recalled["id"] == item.id and recalled["position"] == item.position
+        assert recalled["status"] == "recalled"
+        assert recalled["recall"] == change.recall.model_dump()
+        assert recalled["content"] is recalled["attachment"] is None
+        assert not recalled.get("reply_to")
+        ref = {"id": "dm:" + item.conversation_id, "type": "direct"}
+        assert _history(api, auth, ref)["items"] == [recalled]
+        assert api.get(media_path + "/metadata", headers=auth).status_code == 404
+        with connection(path) as db:
+            assert (
+                db.execute("SELECT count(*) FROM chat_app_dm_media").fetchone()[0] == 0
+            )
+
+
 @pytest.mark.parametrize("route", ["/conversations", "/users"])
 def test_application_list_survives_peer_retirement_during_media_projection(
     tmp_path, monkeypatch, route
@@ -974,34 +1061,8 @@ def test_application_list_survives_peer_retirement_during_media_projection(
             ).fetchone()[0]
         viewer = UserRef(instance_id=local, user_id=local_user)
         peer = UserRef(instance_id="a" * 64, user_id=uuid4().hex)
-        session = conversation_id(viewer, peer)
-        DirectChat(path, time).copy(
-            local,
-            DirectMessage(
-                id=uuid4().hex,
-                conversation_id=session,
-                position=1,
-                created_at="2026-01-01T00:00:00Z",
-                sender=peer,
-                recipient=viewer,
-                text="[文件]",
-                presentation=GroupPresentation(
-                    kind="attachment",
-                    segments=[
-                        FederationMediaSegment(
-                            media=Media(
-                                media_id=uuid4().hex,
-                                media_type="other",
-                                filename="remote.bin",
-                                mime_type="application/octet-stream",
-                                byte_size=32,
-                                cover_media_id=None,
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-        )
+        message = _seed_direct_attachment(path, viewer, peer)
+        session = message.conversation_id
         retired = {"id": "dm:" + session, "type": "direct"}
         before = _chat(api, auth, route)["items"]
         assert any(row["conversation"] == retired for row in before)
