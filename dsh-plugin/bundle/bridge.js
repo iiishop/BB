@@ -4,26 +4,16 @@ import { History } from "./history.js";
 import { Operations } from "./operations.js";
 import { digest, Journal } from "./store.js";
 import { VoiceEvents } from "./voice.js";
+import { ClientFailure, federationOptions } from "./client.js";
+import { legacyPeer, queryTarget, refKey, rowTarget, scopeKey } from "./conversation.js";
 
 const recallEvents = new Set([
   "message.recall_pending", "message.recalled", "message.recall_failed",
 ]);
 const isConsumerEvent = row => row.kind === "download" || row.kind === "voice";
 
-// Metadata only. Messages, display receipts and watermarks stay authoritative in BB.
-function targetKey({account, target_account, conversation}, self) {
-  if (conversation?.type === "group") return conversation.id;
-  if (conversation?.type === "direct") {
-    const members = conversation.id.split(":").slice(1);
-    return members.length === 1 ? conversation.id : members.find(member => member !== self);
-  }
-  return account ?? target_account;
-}
-function queryTarget(peer) {
-  if (peer?.startsWith("group:")) return {conversation: {type: "group", id: peer}};
-  if (peer?.startsWith("dm:")) return {conversation: {type: "direct", id: peer}};
-  return {account: peer};
-}
+const messageKey = (conversation, messageId) =>
+  JSON.stringify([conversation.type, conversation.id, messageId]);
 
 export class Bridge {
   constructor(ctx, agent, client, root, checkpoint = async () => {}) {
@@ -37,7 +27,9 @@ export class Bridge {
     this.observers = Promise.resolve();
     this.closed = false;
     this.waiters = new Map();
-    this.recallInvalidations = new Map();
+    this.previewInvalidations = new Map();
+    this.appliedInvalidations = new Set();
+    this.eventCursor = 0;
     this.resumeNotifications = false;
     this.errors = [];
   }
@@ -54,18 +46,60 @@ export class Bridge {
     if (this.closed) throw new Error("Bridge stopped");
     await this.client.check();
   }
+  owns(event) {
+    return Object.entries(this.client.identity).every(([key, value]) => event.origin_identity?.[key] === value);
+  }
+  get federated() {
+    return federationOptions(this.client).federation === true;
+  }
+  async resolvePeer(number) {
+    const result = await this.client.call("chat/list_users", {number, federation: true});
+    const [candidate] = result.candidates;
+    if (result.multiple || result.incomplete || result.candidates.length !== 1 ||
+        !candidate?.ref?.user_id || candidate.stale || candidate.number !== number)
+      return null;
+    return candidate.ref;
+  }
+  async consumption(selector) {
+    const cursor = await this.client.call("chat/consumption", selector);
+    const scope = cursor.consumption_key;
+    if (this.federated && (
+      !scope || !this.owns({origin_identity: scope.identity}) ||
+      !/^[a-f0-9]{64}$/.test(scope.home_instance_id) ||
+      !scope.conversation?.id || !/^[a-f0-9]{64}$/.test(scope.target_ref?.instance_id) ||
+      (scope.conversation.type === "group"
+        ? !/^group:[a-f0-9]{32}$/.test(scope.target_ref.group_id) || !Number.isSafeInteger(scope.membership_revision)
+        : scope.conversation.type !== "direct" || !scope.target_ref.user_id || scope.membership_revision !== null) ||
+      (selector.conversation && (scope.conversation.id !== selector.conversation.id ||
+        scope.conversation.type !== selector.conversation.type)) ||
+      (selector.target_ref && refKey(scope.target_ref) !== refKey(selector.target_ref))
+    )) throw new Error("Invalid BB consumption scope");
+    return cursor;
+  }
+  async currentConsumption(row) {
+    try {
+      const cursor = await this.consumption(rowTarget(row));
+      if (!row.scope || (cursor.consumption_key &&
+          scopeKey(row.scope) === scopeKey(cursor.consumption_key))) return cursor;
+    } catch (error) {
+      if (!row.scope || error.status !== 404) throw error;
+    }
+    return null;
+  }
   waiting(peer) {
     return [...this.waiters.values()].includes(peer);
   }
-  inputBlocked(peer) {
+  inputBlocked(peer, scope) {
+    const legacy = scope && legacyPeer({conversation: scope.conversation}, this.client.identity.account);
     return (
-      this.operations.blocks(peer) ||
+      this.operations.blocks(peer, {scope}) ||
       this.journal
         .list()
         .some(
           (row) =>
             !isConsumerEvent(row) &&
-            row.peer === peer &&
+            (row.peer === peer || (scope && !row.scope && row.peer === legacy &&
+              (legacy === scope.conversation.id || scope.target_ref.instance_id === scope.home_instance_id))) &&
             ["uncertain", "dispatching"].includes(row.state),
         )
     );
@@ -118,6 +152,9 @@ export class Bridge {
             return;
           }
           const freshCalls = candidates.filter(row => row.kind === "voice" && row.state === "prepared");
+          for (const row of candidates)
+            if (row.scope && !await self.currentConsumption(row))
+              throw new ClientFailure("conversation_access_changed");
           for (const row of candidates) {
             const m = options.messages.find((m) => m.id === row.nativeId);
             if (
@@ -196,11 +233,19 @@ export class Bridge {
             return next();
           await self.serial(async () => {
             await self.check();
-            const target = targetKey(exec.arguments, self.client.identity.account);
-            if (!target) return;
+            const args = exec.arguments;
+            const peer = legacyPeer(args, self.client.identity.account);
+            const ref = args.target_ref ?? (self.federated && args.account
+              ? await self.resolvePeer(args.account) : null);
+            if (self.federated && args.account && !ref) return; // MCP returns the candidates.
+            if (!peer && !ref) return;
+            const selector = ref ? {target_ref: ref}
+              : args.conversation ? {conversation: args.conversation} : queryTarget(peer);
+            const cursor = await self.consumption(selector);
+            const target = cursor.consumption_key ? scopeKey(cursor.consumption_key) : peer;
             if (
               self.waiting(target) ||
-              self.inputBlocked(target) ||
+              self.inputBlocked(target, cursor.consumption_key) ||
               self.journal
                 .list()
                 .some(
@@ -210,7 +255,6 @@ export class Bridge {
                 )
             )
               throw new Error("BB input already active; await its settlement");
-            const cursor = await self.client.call("chat/consumption", queryTarget(target));
             if (exec.arguments.seen_position < cursor.consumed_through)
               throw new Error("BB wait cursor precedes consumption");
             self.waiters.set(exec.callId, target);
@@ -253,6 +297,7 @@ export class Bridge {
                   const claimed = await self.claim(item, {
                     callId: exec.callId,
                     conversation: page.conversation ?? exec.arguments.conversation,
+                    targetRef: page.target_ref ?? exec.arguments.target_ref,
                     projectionImageCount: items.reduce(
                       (n, i) =>
                         n + i.blocks.filter((b) => b.type === "image").length,
@@ -334,6 +379,9 @@ export class Bridge {
             " operation_id may be omitted: the bridge durably generates it before execution.",
           execute: async (args, exec) => {
             await this.flush();
+            let targetRef;
+            if (this.federated && args.target_account && !args.conversation && !args.target_ref)
+              targetRef = await this.resolvePeer(args.target_account);
             const plan = await this.serial(() =>
               this.operations.prepare(
                 { ...exec, arguments: args },
@@ -347,18 +395,21 @@ export class Bridge {
                       r.peer,
                   )
                   .map((r) => r.peer),
+                targetRef,
               ),
             );
-            const value = await definition.execute(
-              { ...args, operation_id: plan.operation_id },
-              exec,
-            );
+            const payload = {...args, operation_id: plan.operation_id};
+            if (targetRef) {
+              delete payload.target_account;
+              payload.target_ref = targetRef;
+            }
+            const value = await definition.execute(payload, exec);
             await this.checkpoint("operation-result", {
               tool: exec.name,
               result: value.structuredContent,
             });
             await this.serial(() =>
-              this.operations.query(plan, value.structuredContent),
+              this.operations.query(plan, value.structuredContent, {isError: value.isError ?? false}),
             );
             return {
               ...value,
@@ -410,18 +461,34 @@ export class Bridge {
       ),
     ];
   }
-  async claim(item, { callId, conversation, projectionImageCount } = {}) {
+  async claim(item, { callId, conversation, targetRef, projectionImageCount } = {}) {
     return this.serial(async () => {
       await this.check();
       if (!item.presentation)
         throw new Error("BB message has no complete presentation receipt");
       const m = item.message,
         identity = this.client.identity;
-      const peer = targetKey({
-        conversation: m.conversation ?? conversation,
+      if (conversation && m.conversation && conversation.id !== m.conversation.id)
+        throw new Error("BB message conversation mismatch");
+      conversation ??= m.conversation;
+      const legacy = legacyPeer({
+        conversation,
         account: m.sender_account === identity.account ? m.target_account : m.sender_account,
       }, identity.account);
-      if ((!callId && this.waiting(peer)) || this.inputBlocked(peer)) return;
+      // A bare-ID result without an address may be displayed, but cannot
+      // identify a federated stream for consumption.
+      if (this.federated && !conversation && !targetRef) return;
+      const cursor = this.federated
+        ? await this.consumption(targetRef ? {target_ref: targetRef} : {conversation})
+        : null;
+      const scope = cursor?.consumption_key;
+      if (scope && conversation && conversation.id !== scope.conversation.id)
+        throw new Error("BB message conversation mismatch");
+      const peer = scope ? scopeKey(scope) : legacy;
+      if ((cursor && cursor.consumed_through >= m.position) ||
+          (!callId && this.waiting(peer)) ||
+          (this.waiters.has(callId) && this.waiters.get(callId) !== peer) ||
+          this.inputBlocked(peer, scope)) return;
       const key = digest([identity.account, identity.consumer_id, peer, m.id]);
       const prior = this.journal.get(key);
       if (prior) {
@@ -465,6 +532,7 @@ export class Bridge {
         account: identity.account,
         consumer: identity.consumer_id,
         peer,
+        ...(scope ? {scope} : {}),
         position: m.position,
         messageId: m.id,
         receiptId: item.presentation.receipt_id,
@@ -497,7 +565,7 @@ export class Bridge {
   // callback or flush failed after followup.
   async resumeDelivery(row, item, { replacePending = false } = {}) {
     if (!["claimed", "prepared"].includes(row.state)) return row;
-    if (!isConsumerEvent(row) && this.inputBlocked(row.peer)) return row;
+    if (!isConsumerEvent(row) && this.inputBlocked(row.peer, row.scope)) return row;
     await this.check();
     if (
       row.session !== this.agent.session.id ||
@@ -590,8 +658,8 @@ export class Bridge {
       if (row.state === "completed") return;
       if (
         !isConsumerEvent(row) &&
-        (this.inputBlocked(row.peer) ||
-          this.operations.blocks(row.peer, { settlement: true }))
+        (this.inputBlocked(row.peer, row.scope) ||
+          this.operations.blocks(row.peer, { settlement: true, scope: row.scope }))
       )
         return;
       const facts = this.agent.session.snapshotEvents();
@@ -614,6 +682,10 @@ export class Bridge {
       await this.flush();
       await this.checkpoint("turn-success");
       if (!isConsumerEvent(row)) {
+        const expired = () => this.journal.put({
+          ...row, state: "completed", settlement: "conversation_access_changed",
+        });
+        if (row.scope && !await this.currentConsumption(row)) return expired();
         try {
           await this.client.call("chat/confirm_presentation", {
             attempt_id: row.attempt,
@@ -623,18 +695,19 @@ export class Bridge {
         } catch (error) {
           // Membership-scoped proof cannot be used again, even after rejoining.
           // Close the local work item without advancing any BB watermark.
-          if (!row.peer?.startsWith("group:") || error.status !== 404 ||
+          if (!(row.scope?.conversation.type === "group" || row.peer?.startsWith("group:")) || error.status !== 404 ||
               error.code !== "group_receipt_expired") throw error;
           await this.journal.put({ ...row, state: "completed", settlement: error.code });
           return;
         }
         await this.checkpoint("confirmed");
         await this.check();
-        const cursor = await this.client.call("chat/consumption", queryTarget(row.peer));
+        const cursor = await this.currentConsumption(row);
+        if (!cursor) return expired();
         if (cursor.consumed_through < row.position) {
           try {
             await this.client.call("chat/ack_messages", {
-              ...queryTarget(row.peer),
+              ...rowTarget(row),
               through_position: row.position,
             });
           } catch (error) {
@@ -655,7 +728,7 @@ export class Bridge {
   }
   async findItem(row) {
     const page = await this.client.call("chat/read_messages", {
-      ...queryTarget(row.peer),
+      ...rowTarget(row),
       after_position: row.position - 1,
       limit: 1,
     });
@@ -821,33 +894,68 @@ export class Bridge {
     });
   }
   invalidatesPreview(item) {
-    return this.recallInvalidations.get(item.conversation.id)?.has(item.last_message?.message_id);
+    const id = item.last_message?.message_id;
+    const sources = this.previewInvalidations.get(messageKey(item.conversation, id));
+    // A direct conversation addresses both participants and either can host
+    // the attachment. Group media is hosted by the group Ref's instance.
+    const group = item.group_ref;
+    if (!group) return Boolean(sources?.size);
+    if (sources?.has(null) || sources?.has(group.instance_id)) return true;
+    const authority = {type: "group", id: group.group_id};
+    return Boolean(this.previewInvalidations.get(messageKey(authority, id))?.has(group.instance_id));
   }
   async applyRecallEvent(event) {
-    const identity = this.client.identity;
-    if (!Object.keys(identity).every(key => event.origin_identity?.[key] === identity[key]))
-      return;
-    const id = event.conversation.id;
-    const messages = this.recallInvalidations.get(id) ?? new Set();
-    if (messages.has(event.message_id)) return;
-    const peer = targetKey(event, identity.account);
+    if (!this.owns(event)) return;
+    const media = event.type === "media.revoked";
+    const {conversation, message_id, instance_id} = (media ? event.resource : event) ?? {};
+    if (!conversation || !message_id || (media && !/^[a-f0-9]{64}$/.test(instance_id))) return;
+    const source = media ? instance_id : null;
+    const key = messageKey(conversation, message_id);
+    const eventKey = JSON.stringify([event.event_id, event.type, key, source]);
+    const peer = legacyPeer({conversation}, this.client.identity.account);
     await this.serial(async () => {
       await this.check();
+      if (this.appliedInvalidations.has(eventKey)) return;
+      // Even a rejected recall invalidates an old preview. A fresh authorized
+      // query can return the restored body after that failure.
+      const sources = this.previewInvalidations.get(key) ?? new Set();
+      sources.add(source);
+      this.previewInvalidations.set(key, sources);
       for (const row of this.journal.list()) {
-        if (row.peer !== peer || row.messageId !== event.message_id ||
+        if (row.messageId !== message_id ||
             !["claimed", "prepared"].includes(row.state) || row.callId ||
-            row.session !== this.agent.session.id ||
+            row.session !== this.agent.session.id) continue;
+        const address = row.scope?.conversation;
+        const group = address?.type === "group" ? row.scope.target_ref : null;
+        if (source && group && source !== group.instance_id) continue;
+        const matches = address
+          ? (address.type === conversation.type && address.id === conversation.id) ||
+            (source && group && conversation.type === "group" && group.group_id === conversation.id)
+          : row.peer === peer;
+        if (!matches ||
             ![...this.agent.inbox.nextStep, ...this.agent.inbox.nextTurn].some(m => m.id === row.nativeId))
           continue;
         this.agent.inbox.remove(row.nativeId);
         await this.flush();
         await this.journal.put({ ...row, state: "awaiting_read", nativeId: undefined });
       }
+      this.appliedInvalidations.add(eventKey);
     });
-    // Even a rejected recall invalidates an old preview. A fresh authorized
-    // query can return the restored body after that failure.
-    messages.add(event.message_id);
-    this.recallInvalidations.set(id, messages);
+  }
+  async applyAccessEvent(event) {
+    if (!this.owns(event)) return;
+    await this.serial(async () => {
+      await this.check();
+      for (const row of this.journal.list()) {
+        if (row.scope?.conversation.id !== event.conversation.id ||
+            !["claimed", "prepared", "awaiting_read"].includes(row.state) ||
+            row.session !== this.agent.session.id ||
+            await this.currentConsumption(row)) continue;
+        if (row.nativeId) this.agent.inbox.remove(row.nativeId);
+        await this.flush();
+        await this.journal.put({...row, state: "completed", settlement: "conversation_access_changed"});
+      }
+    });
   }
   async tick(peer) {
     await this.check();
@@ -868,22 +976,33 @@ export class Bridge {
         );
       if (completed) await this.settle(row);
     }
-    await this.client.call("events/subscribe", peer ? { peer_account: peer } : { discover: true });
+    const ref = this.federated && peer ? await this.resolvePeer(peer) : null;
+    this.peerFilter = ref ? {number: peer, ref} : null;
+    await this.client.call("events/subscribe", ref ? {target_ref: ref}
+      : peer && !this.federated ? {peer_account: peer} : {discover: true});
     const downloads = [];
     const calls = [];
-    let after_cursor = 0;
+    let after_cursor = this.federated ? this.eventCursor : 0;
     for (;;) {
-      const page = await this.voice.read(after_cursor, peer);
+      const page = await this.voice.read(
+        after_cursor,
+        peer,
+        federationOptions(this.client),
+      );
       for (const { event, cursor } of page.items) {
-        if (recallEvents.has(event.type)) await this.applyRecallEvent(event);
+        if (recallEvents.has(event.type) || event.type === "media.revoked")
+          await this.applyRecallEvent(event);
+        else if (event.type === "conversation.access_changed" && this.federated)
+          await this.applyAccessEvent(event);
         else if (event.type.startsWith("download.")) downloads.push({ event, cursor });
         else if (event.type === "call.incoming" || event.type === "call.changed") {
           calls.push({ event, cursor });
         }
       }
-      if (!page.has_more) break;
-      if (page.next_cursor <= after_cursor) throw new Error("BB event cursor did not advance");
+      if (page.next_cursor < after_cursor || (page.has_more && page.next_cursor === after_cursor))
+        throw new Error("BB event cursor did not advance");
       after_cursor = page.next_cursor;
+      if (!page.has_more) break;
     }
     let notificationFailure;
     try {
@@ -891,7 +1010,8 @@ export class Bridge {
         await this.notifications.resumePending();
         this.resumeNotifications = false;
       }
-      await this.notifications.tick(peer);
+      // An unresolved filter never falls back to another account with that number.
+      if (!peer || !this.federated || ref) await this.notifications.tick(peer);
     } catch (error) {
       if (!["upstream_unavailable", "upstream_timeout", "network_error"].includes(error.code))
         throw error;
@@ -899,6 +1019,7 @@ export class Bridge {
     }
     for (const { event, cursor } of downloads) await this.claimDownload(event, cursor);
     for (const { event, cursor } of calls) await this.voice.claim(event, cursor, peer);
+    if (this.federated) this.eventCursor = after_cursor;
     if (notificationFailure) throw notificationFailure;
   }
   async poll(peer) {

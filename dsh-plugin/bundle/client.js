@@ -9,6 +9,9 @@ export class ClientFailure extends Error {
     this.status = status;
   }
 }
+export const federationOptions = (client, feature = "federation_events") =>
+  client.features?.includes(feature) ? {federation: true} : {};
+
 export class Client {
   constructor(origin, root) {
     const u = new URL(origin);
@@ -52,11 +55,20 @@ export class Client {
   }
   async bind(sessionId) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    const negotiation = await this.raw("/v2/protocol/negotiate", {
-      supported_versions: [2],
-    });
+    const versions = {supported_versions: [2]};
+    let negotiation;
+    try {
+      negotiation = await this.raw("/v2/protocol/negotiate", {
+        ...versions,
+        want_features: ["directory_refs", "space_federation", "group_media_resume", "federation_events"],
+      });
+    } catch (error) {
+      if (error.status !== 422 || error.code !== "validation_error") throw error;
+      negotiation = await this.raw("/v2/protocol/negotiate", versions);
+    }
     if (negotiation.selected_version !== 2)
       throw new ClientFailure("unsupported_version", 426);
+    this.features = negotiation.features ?? [];
     const { auth } = await this.raw("/v2/status", {});
     if (!auth) throw new ClientFailure("unauthenticated", 401);
     // A native conversation is never relabelled as another BB account.
@@ -95,6 +107,7 @@ export class Client {
     await writeJson(this.stateFile, {
       owner_key: this.owner,
       identity: this.identity,
+      features: this.features,
     });
     return this.identity;
   }

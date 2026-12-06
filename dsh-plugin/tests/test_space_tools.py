@@ -7,7 +7,7 @@ import sys
 
 import httpx
 import pytest
-from bb_auth_contract import ContractError, space
+from bb_auth_contract import ContractError, space, space_federation
 from bb_auth_contract import chat_v2 as v2
 from mcp.types import CallToolRequest, CallToolRequestParams, ListToolsRequest
 
@@ -50,6 +50,10 @@ PROFILE_SPACE_ACTIONS = {
     "list_profile_months",
 }
 VISIBILITY_SPACE_ACTIONS = {"update_post_visibility"}
+FEDERATED_SPACE_ACTIONS = {
+    "create_comment", "get_follow", "get_image", "get_post", "list_comments",
+    "list_posts", "repost", "set_follow", "set_like",
+}
 HTTP_ONLY_SPACE_ACTIONS = ("read_events",)
 
 IDENTITY = {
@@ -181,13 +185,18 @@ async def test_discovery_exact_contract_and_no_internal_replay():
     assert set(tools) == {
         "space_" + action
         for action in (LEGACY_SPACE_ACTIONS | PROFILE_SPACE_ACTIONS | VISIBILITY_SPACE_ACTIONS)
-    }
+    } | {"space_federated_" + action for action in FEDERATED_SPACE_ACTIONS}
     assert tools["space_get_follow"].annotations.readOnlyHint is True
     assert tools["space_set_follow"].annotations.readOnlyHint is False
     assert tools["space_set_follow"].annotations.idempotentHint is True
     assert tools["space_update_post_visibility"].annotations.readOnlyHint is False
     assert set(TOOL_SCHEMAS) == set(tools)
     for name, model in SPACE_TOOLS.items():
+        if name.startswith("space_federated_"):
+            action = name.removeprefix("space_federated_")
+            assert model is space_federation.CLIENT[action][0]
+            assert tools[name].inputSchema == model.model_json_schema()
+            continue
         assert model is space.REQUESTS[name.removeprefix("space_")]
         if name == "space_add_image":
             properties = tools[name].inputSchema["properties"]
