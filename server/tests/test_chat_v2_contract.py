@@ -39,6 +39,26 @@ def test_generated_contract_is_current_and_all_refs_resolve():
     assert len(document["paths"]) == len(v2.OPERATIONS)
 
 
+@pytest.mark.parametrize("name", v2.VOICE_BUSINESS)
+def test_voice_overlay_keeps_existing_route_and_consumer_contracts(name):
+    document = exporter.schema()
+    path, request, response, _, owner = v2.VOICE_BUSINESS[name]
+    operation = document["x-bb-voice"]["paths"][path]["post"]
+    assert owner and operation["security"] == [{"consumerOwner": []}]
+    if path in document["paths"]:
+        assert document["paths"][path]["post"]["operationId"] in (
+            "events_read",
+            "events_wait",
+        )
+    body = CASES["voice"]["inputs"][name]
+    request.model_validate(body)
+    response.model_validate(CASES["voice"]["outputs"][name])
+    with pytest.raises(ValidationError):
+        request.model_validate(
+            {key: value for key, value in body.items() if key != "expected_identity"}
+        )
+
+
 @pytest.mark.parametrize("name", v2.OPERATIONS)
 def test_each_request_and_response_fixture(name):
     _, request, response, _, owner = v2.OPERATIONS[name]

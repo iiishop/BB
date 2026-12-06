@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
+import pytest
 from bb_auth_contract.calls import PREFIX
 from fastapi.testclient import TestClient
 from test_admin import HEADERS, change, client_for, login
@@ -303,7 +304,10 @@ def test_turn_uses_current_selected_sessions_and_refresh_window(tmp_path):
         assert renewed["turn"]["refresh_at"] == renewed["turn"]["expires_at"] - 120
 
 
-def test_real_direct_pair_glare_cross_server_record_and_single_turn(tmp_path):
+@pytest.mark.parametrize("issuer_is_authority", [True, False])
+def test_real_direct_pair_glare_cross_server_record_and_single_turn(
+    tmp_path, issuer_is_authority
+):
     with ingress(tmp_path) as (port, ca, routes, _), ExitStack() as stack:
         nodes = Node.cluster(tmp_path, ("a", "b", "c"), port, ca)
         routes.update({domain: node.port for domain, node in zip(DOMAINS, nodes)})
@@ -331,10 +335,15 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(tmp_path):
             status=403,
         )
         assert disallowed["error"]["code"] == "peer_required"
-        a_config = settings("one-sided-synthetic-secret")
-        b_config = {**settings("unused"), "turn_enabled": False, "turn_urls": []}
-        del b_config["shared_secret"]
-        for node, admin, config in ((a, aa, a_config), (b, ba, b_config)):
+        relay_config = settings("one-sided-synthetic-secret")
+        disabled_config = {**settings("unused"), "turn_enabled": False, "turn_urls": []}
+        del disabled_config["shared_secret"]
+        a_is_authority = ar["instance_id"] < br["instance_id"]
+        if a_is_authority == issuer_is_authority:
+            configurations = (relay_config, disabled_config)
+        else:
+            configurations = (disabled_config, relay_config)
+        for node, admin, config in zip((a, b), (aa, ba), configurations, strict=True):
             saved = admin.put("/admin/api/call-ice", headers=node.headers, json=config)
             assert saved.status_code == 200, saved.text
 
@@ -359,9 +368,54 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(tmp_path):
         active = command(callee_api, callee_auth, caller_ref, ring, "accept")["call"]
         a_ice = request(ap, ah, "ice", {"peer": br, "call_id": ring["call_id"]})
         b_ice = request(bp, bh, "ice", {"peer": ar, "call_id": ring["call_id"]})
-        assert a_ice["turn"]["urls"] == b_ice["turn"]["urls"] == a_config["turn_urls"]
+        assert (
+            a_ice["turn"]["urls"] == b_ice["turn"]["urls"] == relay_config["turn_urls"]
+        )
         assert a_ice["turn"]["username"] != b_ice["turn"]["username"]
         assert "one-sided-synthetic-secret" not in str((a_ice, b_ice))
+        offer = audio_sdp("synthetic-federated-offer")
+        command(caller_api, caller_auth, callee_ref, active, "offer", sdp=offer)
+        polled = request(
+            callee_api,
+            callee_auth,
+            "signals",
+            {
+                "peer": caller_ref,
+                "call_id": active["call_id"],
+                "state_version": active["state_version"],
+                "ice_generation": active["ice_generation"],
+                "expires_at": active["expires_at"],
+            },
+        )
+        assert [signal["sdp"] for signal in polled["items"]] == [offer]
+        answer = audio_sdp("synthetic-federated-answer")
+        command(callee_api, callee_auth, caller_ref, active, "answer", sdp=answer)
+        polled = request(
+            caller_api,
+            caller_auth,
+            "signals",
+            {
+                "peer": callee_ref,
+                "call_id": active["call_id"],
+                "state_version": active["state_version"],
+                "ice_generation": active["ice_generation"],
+                "expires_at": active["expires_at"],
+            },
+        )
+        assert [signal["sdp"] for signal in polled["items"]] == [answer]
+        command(
+            caller_api, caller_auth, callee_ref, active, "renew", media_connected=True
+        )
+        active = command(
+            callee_api, callee_auth, caller_ref, active, "renew", media_connected=True
+        )["call"]
+        assert active["state"] == "active"
+        authority = a if ar["instance_id"] < br["instance_id"] else b
+        with connection(authority.database) as db:
+            row = db.execute(
+                "SELECT id,replica FROM audio_calls WHERE id=?", (active["call_id"],)
+            ).fetchone()
+            assert row and not row["replica"]
         ended = command(caller_api, caller_auth, callee_ref, active, "hangup")["call"]
         assert ended["state"] == "ended"
         for api, headers in ((ap, ah), (bp, bh)):
@@ -371,7 +425,7 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(tmp_path):
             assert response.status_code == 200, response.text
             entries = response.json()["items"]
             assert len(entries) == 1
-            assert entries[0]["last_message"]["call_record"]["reason"] == "cancelled"
+            assert entries[0]["last_message"]["call_record"]["reason"] == "completed"
         for node in (a, b):
             with connection(node.database) as db:
                 assert (

@@ -49,31 +49,36 @@ def schema(*, include_groups=True):
         return {"$ref": f"#/components/schemas/{name}"}
 
     error = model(v2.ErrorEnvelope)
-    paths = {}
-    for name, (path, request, response, status, owner) in operations.items():
-        paths[path] = {
-            "post": {
-                "operationId": name,
-                "security": [{"consumerOwner": []}] if owner else [],
-                "requestBody": {
-                    "required": True,
-                    "content": {"application/json": {"schema": model(request)}},
-                },
-                "responses": {
-                    str(status): {
-                        "description": "Success",
-                        "content": {"application/json": {"schema": model(response)}},
+    def operations_paths(operations, errors):
+        paths = {}
+        for name, (path, request, response, status, owner) in operations.items():
+            paths[path] = {
+                "post": {
+                    "operationId": name,
+                    "security": [{"consumerOwner": []}] if owner else [],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": model(request)}},
                     },
-                    **{
-                        str(code): {
-                            "description": "See x-bb-errors; no input or capability echo",
-                            "content": {"application/json": {"schema": error}},
-                        }
-                        for code in sorted({e[0] for e in errors.values()})
+                    "responses": {
+                        str(status): {
+                            "description": "Success",
+                            "content": {"application/json": {"schema": model(response)}},
+                        },
+                        **{
+                            str(code): {
+                                "description": "See x-bb-errors; no input or capability echo",
+                                "content": {"application/json": {"schema": error}},
+                            }
+                            for code in sorted({e[0] for e in errors.values()})
+                        },
                     },
-                },
+                }
             }
-        }
+        return paths
+
+    paths = operations_paths(operations, errors)
+    voice_paths = operations_paths(v2.VOICE_BUSINESS, errors | v2.VOICE_ERRORS)
     return {
         "openapi": "3.1.0",
         "info": {"title": "BB local client guarded chat", "version": v2.VERSION},
@@ -95,6 +100,14 @@ def schema(*, include_groups=True):
             name: {"status": code, "recovery": recovery}
             for name, (code, recovery) in errors.items()
         },
+        "x-bb-voice": {
+            "protocol": v2.calls.PROTOCOL,
+            "paths": voice_paths,
+            "errors": {
+                name: {"status": code, "recovery": recovery}
+                for name, (code, recovery) in v2.VOICE_ERRORS.items()
+            },
+        },
         "x-bb-contract": "https://multica.ai/deardeer/docs/a7d6102a-46e5-496c-9c95-25c5dc4bbf55",
         "x-bb-local-business-policy": "Only protected /v2 business routes; no unguarded fallback or legacy alias migration.",
         "x-bb-auth-bootstrap": ["/auth/register", "/auth/login"],
@@ -102,10 +115,7 @@ def schema(*, include_groups=True):
     }
 
 
-def fixtures():
-    old = json.loads((ROOT / "chat-cases.json").read_text())
-    conversation_id = "group:" + "a" * 32
-    inputs = {}
+def voice_fixtures():
     caller = {"instance_id": "1" * 64, "user_id": "a" * 32}
     callee = {"instance_id": "2" * 64, "user_id": "b" * 32}
     call_target = {"peer": caller, "call_id": "c" * 32}
@@ -131,6 +141,48 @@ def fixtures():
             "accepted_here": True,
         },
     }
+    event = {
+        "event_id": "voice-event-one", "type": "call.incoming", "version": 2,
+        "origin_identity": IDENTITY, "call": call_status,
+    }
+    event_page = {"items": [{"cursor": 1, "event": event}], "next_cursor": 1, "has_more": False}
+    inputs = {
+        "read_voice_call": call_target,
+        "control_voice_call": {
+            **call_target,
+            "operation_id": call_operation["operation_id"],
+            "action": "accept",
+            "state_version": 1,
+            "ice_generation": 0,
+            "expires_at": call_status["expires_at"],
+        },
+        "read_voice_call_operation": {"peer": caller, "operation_id": call_operation["operation_id"]},
+        "voice_events_read": {"include_calls": True},
+        "voice_events_wait": {"include_calls": True},
+    }
+    results = {
+        "read_voice_call": call_status,
+        "control_voice_call": call_operation,
+        "read_voice_call_operation": call_operation,
+        "voice_events_read": event_page,
+        "voice_events_wait": {**event_page, "reason": "events"},
+    }
+    return {
+        "inputs": {
+            name: request.model_validate({**inputs[name], "expected_identity": IDENTITY}).model_dump()
+            for name, (_, request, _, _, _) in v2.VOICE_BUSINESS.items()
+        },
+        "outputs": {
+            name: response.model_validate({"identity": IDENTITY, "result": results[name]}).model_dump()
+            for name, (_, _, response, _, _) in v2.VOICE_BUSINESS.items()
+        },
+    }
+
+
+def fixtures():
+    old = json.loads((ROOT / "chat-cases.json").read_text())
+    conversation_id = "group:" + "a" * 32
+    inputs = {}
     for name in v2.BUSINESS:
         value = copy.deepcopy(
             (
@@ -174,19 +226,6 @@ def fixtures():
                             {"type": "mention", "account": "10000003"},
                             {"type": "text", "text": " 回一下"},
                         ],
-                    },
-                    "read_voice_call": call_target,
-                    "control_voice_call": {
-                        **call_target,
-                        "operation_id": call_operation["operation_id"],
-                        "action": "accept",
-                        "state_version": 1,
-                        "ice_generation": 0,
-                        "expires_at": call_status["expires_at"],
-                    },
-                    "read_voice_call_operation": {
-                        "peer": caller,
-                        "operation_id": call_operation["operation_id"],
                     },
                     "get_message": {"message_id": "m1"},
                     "recall_message": {
@@ -477,9 +516,6 @@ def fixtures():
             "conversation": {"type": "direct", "id": "dm:10000001:10000002"},
             "discover": False,
         },
-        "read_voice_call": call_status,
-        "control_voice_call": call_operation,
-        "read_voice_call_operation": call_operation,
         "events_read": event_page,
         "events_wait": {**event_page, "reason": "events"},
     }
@@ -779,6 +815,7 @@ def fixtures():
             {"path": path, "status": 404} for path in RETIRED_ROUTES
         ],
         "synthetic_only": True,
+        "voice": voice_fixtures(),
         "owner_header": {"name": v2.OWNER_HEADER, "value": "A" * 43},
         "inputs": {
             n: v2.OPERATIONS[n][1]

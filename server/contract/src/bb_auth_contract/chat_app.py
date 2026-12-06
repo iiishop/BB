@@ -89,17 +89,18 @@ class AppCallRecordMessage(AppDirectMessage):
     call_record: CallRecord
 
 
-Message = AppDirectMessage | AppGroupMessage | AppSystemMessage | AppCallRecordMessage
+Message = AppDirectMessage | AppGroupMessage | AppSystemMessage
+HistoryMessage = Message | AppCallRecordMessage
 
 
 class AppHistoryPage(chat.MessagePage):
-    items: list[Message]
+    items: list[HistoryMessage]
     send_capability: SendCapability
 
 
 class AppMessageContext(chat_query.MessageContext):
     conversation: AppConversationRef | None = None
-    items: list[Message]
+    items: list[HistoryMessage]
 
 
 class AppGroupConversation(chat_query.GroupConversation):

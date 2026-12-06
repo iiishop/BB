@@ -422,7 +422,6 @@ class NotificationPage(v1.Wire):
 class EventsRead(Protected):
     after_cursor: Position = 0
     limit: int = Field(default=50, ge=1, le=100)
-    include_calls: bool = False
 
 
 class EventsWait(EventsRead):
@@ -523,7 +522,6 @@ LocalEvent = (
     | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed
-    | VoiceCallEvent
 )
 
 
@@ -540,6 +538,26 @@ class EventPage(v1.Wire):
 
 class EventWait(EventPage):
     reason: Literal["events", "timeout", "cancelled", "disconnected"]
+
+
+class VoiceEventsRead(EventsRead):
+    include_calls: Literal[True]
+
+
+class VoiceEventsWait(EventsWait):
+    include_calls: Literal[True]
+
+
+class VoiceEventEntry(EventEntry):
+    event: LocalEvent | VoiceCallEvent
+
+
+class VoiceEventPage(EventPage):
+    items: list[VoiceEventEntry]
+
+
+class VoiceEventWait(EventWait):
+    items: list[VoiceEventEntry]
 
 
 class WaitResult(LocalReadResult):
@@ -981,33 +999,46 @@ BUSINESS.update(
         ),
     }
 )
-BUSINESS.update(
-    {
-        "read_voice_call": (
-            "/v2/calls/status",
-            ReadVoiceCall,
-            Reply[calls.CallStatus],
-            200,
-            True,
-        ),
-        "control_voice_call": (
-            "/v2/calls/control",
-            ControlVoiceCall,
-            Reply[calls.CallOperation],
-            200,
-            True,
-        ),
-        "read_voice_call_operation": (
-            "/v2/calls/operation",
-            ReadVoiceCallOperation,
-            Reply[calls.CallOperation],
-            200,
-            True,
-        ),
-    }
-)
+# Exported as an opt-in overlay until the local client implements voice.
+VOICE_BUSINESS = {
+    "read_voice_call": (
+        "/v2/calls/status",
+        ReadVoiceCall,
+        Reply[calls.CallStatus],
+        200,
+        True,
+    ),
+    "control_voice_call": (
+        "/v2/calls/control",
+        ControlVoiceCall,
+        Reply[calls.CallOperation],
+        200,
+        True,
+    ),
+    "read_voice_call_operation": (
+        "/v2/calls/operation",
+        ReadVoiceCallOperation,
+        Reply[calls.CallOperation],
+        200,
+        True,
+    ),
+    "voice_events_read": (
+        "/v2/events/read",
+        VoiceEventsRead,
+        Reply[VoiceEventPage],
+        200,
+        True,
+    ),
+    "voice_events_wait": (
+        "/v2/events/wait",
+        VoiceEventsWait,
+        Reply[VoiceEventWait],
+        200,
+        True,
+    ),
+}
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
-ERRORS = {
+VOICE_ERRORS = {
     "call_protocol_unsupported": (
         426,
         "Voice calls are unavailable on the peer instance.",
@@ -1033,6 +1064,9 @@ ERRORS = {
         "Reuse only the original intent with this operation ID.",
     ),
     "pairing_changed": (409, "The direct pair generation changed."),
+}
+
+ERRORS = {
     "validation_error": (
         422,
         "Fix the request; never echo input values or unknown field names.",

@@ -22,6 +22,7 @@ from bb_auth_contract.chat_app import (
     AppSendAttachment,
     AppSendMessage,
     AppUserPage,
+    HistoryMessage,
     Message,
     SendUnavailable,
     UserIdentity,
@@ -143,7 +144,9 @@ def install(app, current_session, no_query, directory, notices, native_media):
         return messages.send(identity["account"], body, associated)
 
     @app.get(
-        PREFIX + "/messages/{message_id}", response_model=Message, responses=errors
+        PREFIX + "/messages/{message_id}",
+        response_model=HistoryMessage,
+        responses=errors,
     )
     def message(
         message_id: MessageId,

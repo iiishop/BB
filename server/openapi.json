@@ -18128,9 +18128,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/AppSystemMessage"
-                    },
-                    {
-                      "$ref": "#/components/schemas/AppCallRecordMessage"
                     }
                   ],
                   "title": "Response Send Chat App Messages Post"
@@ -18271,9 +18268,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/AppSystemMessage"
-                    },
-                    {
-                      "$ref": "#/components/schemas/AppCallRecordMessage"
                     }
                   ],
                   "title": "Response Attach Chat App Messages Attachments Post"
@@ -22557,9 +22551,6 @@
               },
               {
                 "$ref": "#/components/schemas/AppSystemMessage"
-              },
-              {
-                "$ref": "#/components/schemas/AppCallRecordMessage"
               },
               {
                 "type": "null"
