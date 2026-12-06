@@ -116,6 +116,8 @@ class DirectChat:
             return message, not outgoing
 
     def copy(self, local, message):
+        from . import chat_recall, federation_recall
+
         sender, recipient = message.sender, message.recipient
         sid = conversation_id(sender, recipient)
         if sid != message.conversation_id or message.position == 0:
@@ -130,9 +132,26 @@ class DirectChat:
                 (sid, message.position),
             ).fetchone()
             if prior:
-                if DirectMessage.model_validate_json(prior["payload"]) != message:
+                saved = DirectMessage.model_validate_json(prior["payload"])
+                if saved == message or (saved.recall and saved.id == message.id):
+                    return
+                if message.recall and saved.id == message.id:
+                    original = (
+                        prior["payload"]
+                        if message.sender.instance_id == local
+                        else None
+                    )
+                    federation_recall.redact_direct(
+                        db, local, saved, message.recall, original=original
+                    )
+                else:
                     fail(409, "conflict")
                 return
+            if prior_recall := chat_recall.audited(db, "dm:" + sid, message.id):
+                info = chat_recall.RecallInfo.model_validate_json(
+                    prior_recall["recall"]
+                )
+                message = federation_recall.direct_tombstone(message, info)
             self._validate_presentation(message.presentation)
             if sender.instance_id == local:
                 self._check_uploads(db, home.user_id, sid, message.presentation)
@@ -148,7 +167,9 @@ class DirectChat:
                     message.model_dump_json(),
                 ),
             )
-            if sender.instance_id == local:
+            if message.recall:
+                federation_recall.redact_direct(db, local, message, message.recall)
+            elif sender.instance_id == local:
                 self._link_uploads(db, home.user_id, message)
             else:
                 record_direct_alert(db, home, message)

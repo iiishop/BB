@@ -19,6 +19,7 @@ MAX_TEXT = 20000
 Id = Opaque
 Cursor = Annotated[str, Field(min_length=1, max_length=2048)]
 Text = Annotated[str, Field(max_length=MAX_TEXT)]
+Visibility = Literal["public", "followers", "private"]
 
 
 class Empty(Wire):
@@ -99,12 +100,14 @@ class GetPost(PostKey):
 class CreateDraft(Mutation):
     text: Text = ""
     reference_id: Id | None = None
+    visibility: Visibility = "public"
 
 
 class UpdateDraft(Mutation, DraftKey):
     expected_version: Revision
     text: Text
     reference_id: Id | None = None
+    visibility: Visibility | None = None
     # Full ordered replacement. No nine-image product cap.
     image_ids: list[Id]
 
@@ -127,6 +130,11 @@ class AddImage(DraftMutation):
 
 class DeletePost(Mutation, PostKey):
     pass
+
+
+class UpdatePostVisibility(Mutation, PostKey):
+    expected_version: Revision
+    visibility: Visibility
 
 
 class SetLike(DeletePost):
@@ -216,6 +224,7 @@ class Image(Wire):
 class Reference(Wire):
     post_id: Id
     deleted: bool
+    visibility_restricted: bool = False
     author: Author | None = None
     text: str | None = None
     image: Image | None = None
@@ -251,6 +260,8 @@ class Branch(Wire):
 
 class Post(Wire):
     post_id: Id
+    visibility: Visibility = "public"
+    version: Revision = 1
     author: Author
     author_following: bool = False
     created_at: str
@@ -273,6 +284,7 @@ class Post(Wire):
 class Draft(Wire):
     draft_id: Id
     version: Revision
+    visibility: Visibility = "public"
     state: Literal["draft", "published", "deleted"]
     text: str
     reference_id: Id | None
@@ -341,6 +353,7 @@ class Event(Wire):
     type: Literal[
         "post.changed",
         "post.deleted",
+        "post.access_revoked",
         "comment.deleted",
         "notification.changed",
         "read.changed",
@@ -377,6 +390,7 @@ REQUESTS = {
     "publish_draft": DraftMutation,
     "delete_draft": DraftMutation,
     "delete_post": DeletePost,
+    "update_post_visibility": UpdatePostVisibility,
     "set_like": SetLike,
     "create_comment": CreateComment,
     "delete_comment": DeleteComment,

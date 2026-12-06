@@ -147,7 +147,7 @@ def _reply_position(db, group_id, message_id):
 
 
 def _legacy_segments(db, payload):
-    if payload["kind"] == "system":
+    if payload["kind"] == "system" or payload.get("recall"):
         return None
     if payload["kind"] == "attachment":
         content = [{"type": "image", "media_id": payload["attachment"]["media_id"]}]
@@ -185,7 +185,9 @@ def _legacy_message(db, local, row):
     payload = json.loads(row["payload"])
     kind = payload["kind"]
     text = (
-        payload["text"]
+        ""
+        if payload.get("recall")
+        else payload["text"]
         if kind == "system"
         else "[附件]"
         if kind == "attachment"
@@ -206,6 +208,8 @@ def _legacy_message(db, local, row):
         reply_to=(payload.get("reply_to") or {}).get("message_id"),
         body_format=payload.get("body_format"),
         segments=_legacy_segments(db, payload),
+        recall=payload.get("recall"),
+        announcement_id=(payload.get("system") or {}).get("announcement_id"),
     )
 
 
@@ -618,6 +622,11 @@ class GroupChat:
         synced_from=None,
         name=None,
     ):
+        from bb_auth_contract.chat import RecallInfo
+        from bb_auth_contract.federation_chat import RecallChange
+
+        from .federation_recall import apply_group_change, group_tombstone
+
         scope = (viewer.user_id, group.instance_id, group.group_id)
         positions = [item.position for item in items]
         if positions != sorted(set(positions)) or any(
@@ -677,6 +686,11 @@ class GroupChat:
                     "DELETE FROM federation_group_cache WHERE viewer_id=? AND group_instance=? AND group_id=?",
                     scope,
                 )
+                db.execute(
+                    """UPDATE federation_group_cache_grants SET recall_after=0,announcement_after=0
+                       WHERE (viewer_id,group_instance,group_id)=(?,?,?)""",
+                    scope,
+                )
             cursor = grant.visible_after
             verified = generation
             if prior and prior["revision"] == grant.revision and grant.active:
@@ -709,12 +723,45 @@ class GroupChat:
                 ),
             )
             inserted = []
+            projected = []
             for item in items:
+                if not item.recall:
+                    # A history response started before a recall can arrive after
+                    # the recall page committed. Never rehydrate the old body.
+                    cached_recall = db.execute(
+                        """SELECT a.recall FROM chat_recall_events e JOIN chat_recall_audit a
+                           USING(conversation_id,message_id) JOIN users u ON u.account=e.account
+                           WHERE u.federation_id=? AND e.conversation_id=? AND e.message_id=?""",
+                        (
+                            viewer.user_id,
+                            group_address(viewer.instance_id, group),
+                            item.id,
+                        ),
+                    ).fetchone()
+                    if cached_recall:
+                        item = group_tombstone(
+                            item, RecallInfo.model_validate_json(cached_recall[0])
+                        )
                 if db.execute(
                     """INSERT INTO federation_group_cache VALUES (?,?,?,?,?)
                        ON CONFLICT(viewer_id,group_instance,group_id,position) DO NOTHING""",
                     (*scope, item.position, item.model_dump_json()),
                 ).rowcount:
                     inserted.append(item)
+                if item.recall:
+                    apply_group_change(
+                        db,
+                        viewer,
+                        group,
+                        RecallChange(
+                            message_id=item.id,
+                            position=item.position,
+                            recall=item.recall,
+                        ),
+                        generation=generation,
+                    )
+                projected.append(item)
             for item in inserted:
-                record_copied_group_alert(db, viewer, group, item)
+                if not item.recall:
+                    record_copied_group_alert(db, viewer, group, item)
+            return projected

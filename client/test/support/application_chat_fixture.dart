@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bb_client/models/auth_models.dart';
+import 'package:bb_client/models/conversation_models.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
@@ -211,6 +212,20 @@ class ApplicationChatFixture extends HttpTransport {
     void Function(int received, int? total)? onProgress,
   }) async {
     final String path = url.path;
+    if (method == 'POST' && path == '/chat/app/groups/announcements') {
+      final request = jsonDecode(utf8.decode(body!)) as Map<String, dynamic>;
+      final command = request['command'] as Map<String, dynamic>;
+      final conversation = ConversationRef.fromJson(
+        request['conversation'],
+        requireGroup: true,
+      );
+      if (command['action'] != 'list' ||
+          command['limit'] != 1 ||
+          !const {appLocalGroup, appOtherGroup}.contains(conversation.id)) {
+        throw StateError('Unexpected announcement list request');
+      }
+      return _json({'type': 'page', 'items': [], 'next_cursor': null});
+    }
     if (method == 'POST' && path == '/chat/app/media') {
       mediaUploads.add(utf8.decode(body!, allowMalformed: true));
       return _json(attachment);

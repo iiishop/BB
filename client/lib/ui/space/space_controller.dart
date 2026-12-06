@@ -75,7 +75,7 @@ class SpaceController extends ChangeNotifier {
     SpaceImageLoader? images,
     SpaceDownloadLog? downloads,
     this.onSessionExpired,
-    this.pollInterval = const Duration(seconds: 20),
+    this.pollInterval = const Duration(seconds: 2),
     this.autoPoll = true,
   }) : images = images ?? SpaceImageLoader(gateway),
        downloads = downloads ?? SpaceDownloadLog(scopeKey: gateway.scopeKey);
@@ -161,6 +161,7 @@ class SpaceController extends ChangeNotifier {
   /// Posts whose deletion was already observed. Late responses captured before
   /// that point must not reinsert them or restore their reference snapshots.
   final Set<String> _tombstones = <String>{};
+  final _revokedPosts = <String>{};
 
   /// Comments whose deletion was already observed. Every public snapshot that
   /// embeds a comment (feed preview, pending page, notification snippet, detail
@@ -508,6 +509,8 @@ class SpaceController extends ChangeNotifier {
   }) {
     return SpacePost(
       postId: target.postId,
+      visibility: target.visibility,
+      version: target.version,
       author: target.author,
       authorFollowing: target.authorFollowing,
       createdAt: target.createdAt,
@@ -544,6 +547,22 @@ class SpaceController extends ChangeNotifier {
     }
   }
 
+  Future<void> updateVisibility(SpacePost post, String visibility) async {
+    if (!post.canDelete || post.visibility == visibility) return;
+    try {
+      await gateway.updatePostVisibility(
+        post,
+        visibility,
+        operationId:
+            'space-visibility-${post.postId}-${post.version}-$visibility',
+      );
+      await _refreshPostSnapshots(post.postId);
+    } catch (failure) {
+      feedError = spaceErrorText(failure);
+      _notify();
+    }
+  }
+
   Future<SpaceDetailController?> openPost(
     String postId, {
     String? focusCommentId,
@@ -563,6 +582,7 @@ class SpaceController extends ChangeNotifier {
         onSessionExpired: onSessionExpired,
         onPostDeleted: _handlePostDeleted,
         isTombstoned: _isTombstoned,
+        isAccessRevoked: _revokedPosts.contains,
         isDeletedComment: _isDeletedComment,
         onCommentDeleted: _handleCommentDeleted,
         onPostObserved: (SpacePost post) {
@@ -614,6 +634,7 @@ class SpaceController extends ChangeNotifier {
   }
 
   Future<void> _handlePostDeleted(String postId) async {
+    if (_revokedPosts.contains(postId)) return;
     _tombstones.add(postId);
     // Invalidate the owned image bytes before removing the last snapshot that
     // still knows which images belong to this post.
@@ -630,6 +651,40 @@ class SpaceController extends ChangeNotifier {
     await Future.wait([eviction, references]);
   }
 
+  Future<void> _handlePostAccessRevoked(String postId) async {
+    _revokedPosts.add(postId);
+    final eviction = images.revokePostAccess(postId);
+    for (final list in _allPostLists) {
+      list.removeWhere((post) => post.postId == postId);
+    }
+    final references = _scrubReferencesTo(postId, restricted: true);
+    _details[postId]?.onAccessRevoked();
+    _scrubCommentCaches();
+    if (posts.isEmpty && phase == SpacePhase.ready) phase = SpacePhase.empty;
+    _notify();
+    await Future.wait([eviction, references]);
+  }
+
+  Future<void> _refreshPostSnapshots(String postId) async {
+    final known =
+        _revokedPosts.contains(postId) ||
+        _tombstones.contains(postId) ||
+        _allPostLists.any((list) => list.any((post) => post.postId == postId));
+    if (!known && !_details.containsKey(postId)) return;
+    final post = await gateway.getPost(postId);
+    if (_disposed) return;
+    _revokedPosts.remove(postId);
+    _tombstones.remove(postId);
+    images.allowPostImages(post);
+    final admitted = _scrubIncoming(post);
+    for (final list in _allPostLists) {
+      final i = list.indexWhere((row) => row.postId == postId);
+      if (i >= 0) list[i] = admitted;
+    }
+    _details[postId]?.onRestoredAccess(admitted);
+    _notify();
+  }
+
   bool _isTombstoned(String postId) => _tombstones.contains(postId);
 
   bool _isDeletedComment(String commentId) =>
@@ -640,6 +695,12 @@ class SpaceController extends ChangeNotifier {
     final SpaceReference? reference = result.reference;
     if (reference != null && _tombstones.contains(reference.postId)) {
       result = spacePostWithScrubbedReference(result, reference.postId);
+    } else if (reference != null && _revokedPosts.contains(reference.postId)) {
+      result = spacePostWithScrubbedReference(
+        result,
+        reference.postId,
+        restricted: true,
+      );
     }
     result = spacePostWithScrubbedComments(result, _isDeletedComment);
     images.observePost(result);
@@ -651,7 +712,9 @@ class SpaceController extends ChangeNotifier {
   /// referenced comment is deleted. A surviving repost target keeps the
   /// notification usable even if the quoted source post is gone.
   SpaceNotification _scrubNotification(SpaceNotification notification) {
-    final bool postDeleted = _tombstones.contains(notification.targetPostId);
+    final bool postDeleted =
+        _tombstones.contains(notification.targetPostId) ||
+        _revokedPosts.contains(notification.targetPostId);
     final String? commentId = notification.commentId;
     final bool commentDeleted =
         commentId != null && _deletedComments.contains(commentId);
@@ -697,7 +760,9 @@ class SpaceController extends ChangeNotifier {
   List<SpacePost> _admitIncoming(Iterable<SpacePost> items) {
     return <SpacePost>[
       for (final SpacePost post in items)
-        if (!_tombstones.contains(post.postId)) _scrubIncoming(post),
+        if (!_tombstones.contains(post.postId) &&
+            !_revokedPosts.contains(post.postId))
+          _scrubIncoming(post),
     ];
   }
 
@@ -716,7 +781,10 @@ class SpaceController extends ChangeNotifier {
   /// A deleted post can still be embedded as a reference card in other loaded
   /// posts and open details. Reduce every cached snapshot to the deleted
   /// placeholder and drop the source image from the shared cache.
-  Future<void> _scrubReferencesTo(String postId) async {
+  Future<void> _scrubReferencesTo(
+    String postId, {
+    bool restricted = false,
+  }) async {
     final evictions = <Future<void>>[];
     void scrub(List<SpacePost> list) {
       for (int i = 0; i < list.length; i++) {
@@ -729,7 +797,11 @@ class SpaceController extends ChangeNotifier {
         if (image != null) {
           evictions.add(images.invalidateImage(image.imageId));
         }
-        list[i] = spacePostWithScrubbedReference(post, postId);
+        list[i] = spacePostWithScrubbedReference(
+          post,
+          postId,
+          restricted: restricted,
+        );
       }
     }
 
@@ -744,7 +816,7 @@ class SpaceController extends ChangeNotifier {
           evictions.add(images.invalidateImage(image.imageId));
         }
       }
-      controller.onReferenceDeletedEvent(postId);
+      controller.onReferenceDeletedEvent(postId, restricted: restricted);
     }
     await Future.wait(evictions);
   }
@@ -867,6 +939,7 @@ class SpaceController extends ChangeNotifier {
       return;
     }
     _seenFollowRevision = follows.revision;
+    unawaited(pollEventsOnce());
     _scopeCache.remove(SpaceFeedScope.following);
     if (scope == SpaceFeedScope.following) {
       // Completion and relationship validity are separate: the loaded list is
@@ -1161,15 +1234,25 @@ class SpaceController extends ChangeNotifier {
       case 'post.deleted':
         final String? postId = event.postId;
         if (postId != null) {
+          _revokedPosts.remove(postId);
           final eviction = _handlePostDeleted(postId);
           _details[postId]?.onDeletedEvent();
           await eviction;
         }
         break;
+      case 'post.access_revoked':
+        if (event.postId case final String postId) {
+          await _handlePostAccessRevoked(postId);
+        }
+        break;
       case 'post.changed':
         final String? postId = event.postId;
         if (postId != null) {
-          _details[postId]?.onChangedEvent();
+          try {
+            await _refreshPostSnapshots(postId);
+          } on AuthFailure catch (failure) {
+            if (failure.status != 404) rethrow;
+          }
         }
         break;
       case 'comment.deleted':

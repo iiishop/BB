@@ -4,17 +4,23 @@ import { History } from "./history.js";
 import { Operations } from "./operations.js";
 import { digest, Journal } from "./store.js";
 
+const recallEvents = new Set([
+  "message.recall_pending", "message.recalled", "message.recall_failed",
+]);
+
 // Metadata only. Messages, display receipts and watermarks stay authoritative in BB.
 function targetKey({account, target_account, conversation}, self) {
   if (conversation?.type === "group") return conversation.id;
-  if (conversation?.type === "direct")
-    return conversation.id.split(":").slice(1).find(member => member !== self);
+  if (conversation?.type === "direct") {
+    const members = conversation.id.split(":").slice(1);
+    return members.length === 1 ? conversation.id : members.find(member => member !== self);
+  }
   return account ?? target_account;
 }
 function queryTarget(peer) {
-  return peer?.startsWith("group:")
-    ? {conversation: {type: "group", id: peer}}
-    : {account: peer};
+  if (peer?.startsWith("group:")) return {conversation: {type: "group", id: peer}};
+  if (peer?.startsWith("dm:")) return {conversation: {type: "direct", id: peer}};
+  return {account: peer};
 }
 
 export class Bridge {
@@ -28,6 +34,8 @@ export class Bridge {
     this.observers = Promise.resolve();
     this.closed = false;
     this.waiters = new Map();
+    this.recallInvalidations = new Map();
+    this.resumeNotifications = false;
     this.errors = [];
   }
   serial(fn) {
@@ -235,6 +243,7 @@ export class Bridge {
                 if (item.presentation) {
                   const claimed = await self.claim(item, {
                     callId: exec.callId,
+                    conversation: page.conversation ?? exec.arguments.conversation,
                     projectionImageCount: items.reduce(
                       (n, i) =>
                         n + i.blocks.filter((b) => b.type === "image").length,
@@ -391,15 +400,17 @@ export class Bridge {
       ),
     ];
   }
-  async claim(item, { callId, projectionImageCount } = {}) {
+  async claim(item, { callId, conversation, projectionImageCount } = {}) {
     return this.serial(async () => {
       await this.check();
       if (!item.presentation)
         throw new Error("BB message has no complete presentation receipt");
       const m = item.message,
         identity = this.client.identity;
-      const peer = m.conversation?.type === "group" ? m.conversation.id :
-        m.sender_account === identity.account ? m.target_account : m.sender_account;
+      const peer = targetKey({
+        conversation: m.conversation ?? conversation,
+        account: m.sender_account === identity.account ? m.target_account : m.sender_account,
+      }, identity.account);
       if ((!callId && this.waiting(peer)) || this.inputBlocked(peer)) return;
       const key = digest([identity.account, identity.consumer_id, peer, m.id]);
       const prior = this.journal.get(key);
@@ -427,6 +438,8 @@ export class Bridge {
             session: this.agent.session.id,
             sessionCreatedAt: this.agent.session.header.createdAt,
             receiptId: item.presentation.receipt_id,
+            messageDigest: digest(m),
+            imageCount: item.blocks.filter((b) => b.type === "image").length,
             claimTurn: this.turn,
             projectionImageCount,
             nativeId: undefined,
@@ -739,7 +752,7 @@ export class Bridge {
         this.resumeDelivery(row, item, { replacePending: true }),
       );
     }
-    await this.notifications.resumePending();
+    this.resumeNotifications = true;
   }
   async claimDownload(event, cursor) {
     const identity = this.client.identity;
@@ -792,6 +805,35 @@ export class Bridge {
       await this.resumeDelivery(row, { message: row.event, blocks: [] });
     });
   }
+  invalidatesPreview(item) {
+    return this.recallInvalidations.get(item.conversation.id)?.has(item.last_message?.message_id);
+  }
+  async applyRecallEvent(event) {
+    const identity = this.client.identity;
+    if (!Object.keys(identity).every(key => event.origin_identity?.[key] === identity[key]))
+      return;
+    const id = event.conversation.id;
+    const messages = this.recallInvalidations.get(id) ?? new Set();
+    if (messages.has(event.message_id)) return;
+    const peer = targetKey(event, identity.account);
+    await this.serial(async () => {
+      await this.check();
+      for (const row of this.journal.list()) {
+        if (row.peer !== peer || row.messageId !== event.message_id ||
+            !["claimed", "prepared"].includes(row.state) || row.callId ||
+            row.session !== this.agent.session.id ||
+            ![...this.agent.inbox.nextStep, ...this.agent.inbox.nextTurn].some(m => m.id === row.nativeId))
+          continue;
+        this.agent.inbox.remove(row.nativeId);
+        await this.flush();
+        await this.journal.put({ ...row, state: "awaiting_read", nativeId: undefined });
+      }
+    });
+    // Even a rejected recall invalidates an old preview. A fresh authorized
+    // query can return the restored body after that failure.
+    messages.add(event.message_id);
+    this.recallInvalidations.set(id, messages);
+  }
   async tick(peer) {
     await this.check();
     // Queries may present a later position before an earlier one. Retain its
@@ -811,26 +853,34 @@ export class Bridge {
       if (completed) await this.settle(row);
     }
     await this.client.call("events/subscribe", peer ? { peer_account: peer } : { discover: true });
-    let notificationFailure;
-    try {
-      await this.notifications.tick(peer);
-    } catch (error) {
-      if (!["upstream_unavailable", "upstream_timeout", "network_error"].includes(error.code))
-        throw error;
-      notificationFailure = error;
-    }
+    const downloads = [];
     let after_cursor = 0;
     for (;;) {
       const page = await this.client.call("events/read", {
         after_cursor,
         limit: 100,
       });
-      for (const { event, cursor } of page.items)
-        if (event.type.startsWith("download."))
-          await this.claimDownload(event, cursor);
+      for (const { event, cursor } of page.items) {
+        if (recallEvents.has(event.type)) await this.applyRecallEvent(event);
+        else if (event.type.startsWith("download.")) downloads.push({ event, cursor });
+      }
       if (!page.has_more) break;
+      if (page.next_cursor <= after_cursor) throw new Error("BB event cursor did not advance");
       after_cursor = page.next_cursor;
     }
+    let notificationFailure;
+    try {
+      if (this.resumeNotifications) {
+        await this.notifications.resumePending();
+        this.resumeNotifications = false;
+      }
+      await this.notifications.tick(peer);
+    } catch (error) {
+      if (!["upstream_unavailable", "upstream_timeout", "network_error"].includes(error.code))
+        throw error;
+      notificationFailure = error;
+    }
+    for (const { event, cursor } of downloads) await this.claimDownload(event, cursor);
     if (notificationFailure) throw notificationFailure;
   }
   async poll(peer) {

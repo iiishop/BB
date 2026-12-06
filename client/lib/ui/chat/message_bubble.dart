@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -126,6 +125,9 @@ class MessageBubble extends StatelessWidget {
     this.onMentionTap,
     this.duplicateMentionNames = const <String, String>{},
     this.onReply,
+    this.onRecall,
+    this.canRecall,
+    this.recallDeadline,
     this.onTapQuote,
     this.highlightKind,
     this.composingReplyTarget = false,
@@ -163,6 +165,9 @@ class MessageBubble extends StatelessWidget {
   /// Enters reply composition targeting this message (right-click, long-press,
   /// or mobile left-swipe).
   final VoidCallback? onReply;
+  final VoidCallback? onRecall;
+  final bool Function()? canRecall;
+  final DateTime? recallDeadline;
 
   /// Invoked when the user taps the quoted original block (`replyTo`) inside
   /// this bubble. Receives the original message id.
@@ -412,9 +417,11 @@ class MessageBubble extends StatelessWidget {
 
     final Widget tailedBubble = _BubbleActionSurface(
       message: message,
-      authorLabel: mine ? '我' : _resolvedSenderLabel(),
       onTap: failed ? onRetry : null,
       onReply: interactive ? onReply : null,
+      onRecall: interactive ? onRecall : null,
+      canRecall: canRecall,
+      recallDeadline: recallDeadline,
       onDownload: interactive ? onDownload : null,
       onPlay:
           interactive &&
@@ -585,8 +592,10 @@ class MessageBubble extends StatelessWidget {
           ),
         _BubbleActionSurface(
           message: message,
-          authorLabel: mine ? '我' : _resolvedSenderLabel(),
           onReply: interactive ? onReply : null,
+          onRecall: interactive ? onRecall : null,
+          canRecall: canRecall,
+          recallDeadline: recallDeadline,
           child: Stack(
             children: [
               Column(
@@ -967,6 +976,27 @@ class _BubbleReplyQuote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (quote.recalled) {
+      return Padding(
+        key: quoteKey,
+        padding: const EdgeInsets.only(bottom: 5),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            color: AppColors.paper,
+            border: Border(
+              left: BorderSide(color: AppColors.chatTime, width: 2.5),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            child: Text(
+              '引用消息已撤回',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
+        ),
+      );
+    }
     final String author = replyQuoteAuthorLabel(
       quote,
       selfAccount,
@@ -1049,16 +1079,17 @@ class _BubbleReplyQuote extends StatelessWidget {
   }
 }
 
-/// Interactive wrapper for a chat bubble supporting desktop right-click menu
-/// (with Esc focus restoration), mobile bottom action sheet on long-press,
-/// and horizontal left-swipe to reply.
+/// Anchors the action menu to the bubble for pointer, touch and keyboard input,
+/// and preserves the horizontal reply gesture.
 class _BubbleActionSurface extends StatefulWidget {
   const _BubbleActionSurface({
     required this.message,
-    required this.authorLabel,
     required this.child,
     this.onTap,
     this.onReply,
+    this.onRecall,
+    this.canRecall,
+    this.recallDeadline,
     this.onDownload,
     this.onPlay,
     this.onSaveAs,
@@ -1067,10 +1098,12 @@ class _BubbleActionSurface extends StatefulWidget {
   });
 
   final ChatMessage message;
-  final String authorLabel;
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onReply;
+  final VoidCallback? onRecall;
+  final bool Function()? canRecall;
+  final DateTime? recallDeadline;
   final VoidCallback? onDownload;
   final VoidCallback? onPlay;
   final VoidCallback? onSaveAs;
@@ -1158,13 +1191,6 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     _replySwipePointer = null;
   }
 
-  bool _useMobileSheet(BuildContext context) {
-    final bool compactViewport = MediaQuery.sizeOf(context).width < 600;
-    final bool touchPlatform =
-        !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    return compactViewport || touchPlatform;
-  }
-
   String? get _copyText => copyableMessageBodyText(widget.message);
 
   bool get _hasAnyMenuAction =>
@@ -1172,7 +1198,8 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
       _copyText != null ||
       widget.onDownload != null ||
       widget.onPlay != null ||
-      widget.onSaveAs != null;
+      widget.onSaveAs != null ||
+      (widget.onRecall != null && widget.canRecall?.call() == true);
 
   Future<void> _copyWholeText() async {
     final String? text = _copyText;
@@ -1212,267 +1239,285 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         widget.onPlay?.call();
       case 'save':
         widget.onSaveAs?.call();
+      case 'recall':
+        if (widget.canRecall?.call() == true) widget.onRecall?.call();
     }
   }
 
-  void _showDesktopMenu(BuildContext context, Offset position) {
-    if (!_hasAnyMenuAction || _desktopMenuOpen) {
-      return;
-    }
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final String? copyText = _copyText;
-    final Offset anchor = overlay.globalToLocal(position);
-    _desktopMenuOpen = true;
-    showMenu<String>(
-      context: context,
-      position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
-      color: AppColors.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.media),
-      ),
-      menuPadding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      requestFocus: true,
-      items: <PopupMenuEntry<String>>[
-        if (widget.onReply != null)
-          PopupMenuItem<String>(
-            key: MessageBubble.replyActionKey,
-            value: 'reply',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: const <Widget>[
-                Icon(
-                  Icons.reply_rounded,
-                  size: 18,
-                  color: AppColors.accentDeep,
-                ),
-                SizedBox(width: 8),
-                Text('回复'),
-              ],
-            ),
-          ),
-        if (copyText != null)
-          PopupMenuItem<String>(
-            key: MessageBubble.copyActionKey,
-            value: 'copy',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: const <Widget>[
-                Icon(Icons.copy_rounded, size: 17, color: AppColors.inkMuted),
-                SizedBox(width: 8),
-                Text('复制整条'),
-              ],
-            ),
-          ),
-        if (widget.onDownload != null)
-          const PopupMenuItem<String>(value: 'download', child: Text('下载')),
-        if (widget.onPlay != null)
-          const PopupMenuItem<String>(value: 'play', child: Text('播放')),
-        if (widget.onSaveAs != null)
-          const PopupMenuItem<String>(value: 'save', child: Text('另存为')),
-      ],
-    ).then((String? value) {
-      _desktopMenuOpen = false;
-      _handleAction(value, returnFocusOnDismiss: true);
-    });
-  }
+  Future<void> _showMessageMenu(
+    BuildContext context, {
+    Offset? globalAnchor,
+  }) async {
+    if (!_hasAnyMenuAction || _desktopMenuOpen) return;
+    final navigator = Navigator.of(context);
+    const arrowHeight = 14.0;
+    _BubbleMenuGeometry? measure() {
+      if (!context.mounted || !navigator.mounted) return null;
+      final overlay = navigator.overlay?.context.findRenderObject();
+      final bubble = context.findRenderObject();
+      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+      if (overlay is! RenderBox ||
+          !overlay.attached ||
+          !overlay.hasSize ||
+          bubble is! RenderBox ||
+          !bubble.attached ||
+          !bubble.hasSize) {
+        return null;
+      }
+      Rect bounds(RenderBox box) => MatrixUtils.transformRect(
+        box.getTransformTo(overlay),
+        Offset.zero & box.size,
+      );
+      final overlayBounds = Offset.zero & overlay.size;
+      final view =
+          viewport is RenderBox && viewport.attached && viewport.hasSize
+          ? bounds(viewport).intersect(overlayBounds)
+          : overlayBounds;
+      final safeView = view.deflate(8);
+      final target = bounds(bubble).intersect(view);
+      if (target.isEmpty ||
+          safeView.width <= 0 ||
+          safeView.height <= arrowHeight) {
+        return null;
+      }
 
-  Future<void> _showMobileSheet(BuildContext context) async {
-    if (!_hasAnyMenuAction) {
-      return;
+      final pointer = globalAnchor == null
+          ? target.center
+          : overlay.globalToLocal(globalAnchor);
+      return (
+        safeView: safeView,
+        target: target,
+        anchor: Offset(
+          pointer.dx
+              .clamp(target.left, target.right)
+              .clamp(safeView.left, safeView.right),
+          pointer.dy
+              .clamp(target.top, target.bottom)
+              .clamp(safeView.top, safeView.bottom),
+        ),
+      );
     }
-    final String? copyText = _copyText;
-    final String preview = messageQuotePreview(widget.message);
-    final NavigatorState navigator = Navigator.of(context);
-    final MaterialLocalizations localizations = MaterialLocalizations.of(
-      context,
+
+    final initialGeometry = measure();
+    if (initialGeometry == null) return;
+
+    final actions = <({String value, String label, IconData icon, Key? key})>[
+      if (widget.onReply != null)
+        (
+          value: 'reply',
+          label: '回复',
+          icon: Icons.reply_rounded,
+          key: MessageBubble.replyActionKey,
+        ),
+      if (_copyText != null)
+        (
+          value: 'copy',
+          label: '复制整条',
+          icon: Icons.copy_rounded,
+          key: MessageBubble.copyActionKey,
+        ),
+      if (widget.onDownload != null)
+        (
+          value: 'download',
+          label: '下载',
+          icon: Icons.download_rounded,
+          key: null,
+        ),
+      if (widget.onPlay != null)
+        (value: 'play', label: '播放', icon: Icons.play_arrow_rounded, key: null),
+      if (widget.onSaveAs != null)
+        (value: 'save', label: '另存为', icon: Icons.save_alt_rounded, key: null),
+    ];
+    final recallRemaining = widget.recallDeadline?.difference(DateTime.now());
+    final recall = ValueNotifier(
+      widget.onRecall != null &&
+          widget.canRecall?.call() == true &&
+          (recallRemaining == null || recallRemaining > Duration.zero),
     );
-    final _MessageActionSheetRoute route = _MessageActionSheetRoute(
-      capturedThemes: InheritedTheme.capture(
-        from: context,
-        to: navigator.context,
-      ),
-      reduced: AppMotion.isReduced(context),
-      barrierLabel: localizations.scrimLabel,
-      barrierOnTapHint: localizations.scrimOnTapHint(
-        localizations.bottomSheetLabel,
-      ),
-      builder: (BuildContext sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AppColors.navShelf,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.navShelfBorder),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        widget.authorLabel,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.accentDeep,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          preview,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            height: 1.4,
-                            color: AppColors.inkMuted,
+    if (actions.isEmpty && !recall.value) {
+      recall.dispose();
+      return;
+    }
+
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final columns = math.min(3, actions.length);
+    final rowHeight = 56.0 + math.max(0, textScale - 1) * 22;
+    final gridHeight = actions.isEmpty
+        ? 0.0
+        : (actions.length / columns).ceil() * rowHeight;
+    final recallHeight = 48.0 + math.max(0, textScale - 1) * 14;
+    final reduced = AppMotion.isReduced(context);
+    final preferredWidth = math.max(
+      112.0,
+      76.0 * columns * math.min(textScale, 1.25),
+    );
+    _desktopMenuOpen = true;
+    try {
+      late final _BubbleMenuRoute route;
+      route = _BubbleMenuRoute(
+        reduced: reduced,
+        recall: recall,
+        recallRemaining: recallRemaining,
+        dismissWhenRecallExpires: actions.isEmpty,
+        barrierDismissible: true,
+        barrierColor: Colors.transparent,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
+        transitionBuilder: (context, animation, _, child) {
+          final progress = animation.drive(CurveTween(curve: AppMotion.out));
+          return FadeTransition(opacity: progress, child: child);
+        },
+        pageBuilder: (routeContext, _, _) => _BubbleMenuViewport(
+          initial: initialGeometry,
+          measure: measure,
+          onTargetLost: () {
+            if (route.isActive) navigator.removeRoute(route);
+          },
+          builder: (context, geometry) => ValueListenableBuilder<bool>(
+            valueListenable: recall,
+            builder: (context, showRecall, _) {
+              final (:safeView, :target, :anchor) = geometry;
+              final width = math.min(safeView.width, preferredWidth);
+              final maxHeight = safeView.height - arrowHeight;
+              if (!showRecall && actions.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              final actionHeight =
+                  gridHeight +
+                  (showRecall ? recallHeight + (actions.isEmpty ? 0 : 1) : 0);
+              final height = math.min(maxHeight, actionHeight) + arrowHeight;
+              final aboveFits = target.top - safeView.top >= height;
+              final belowFits = safeView.bottom - target.bottom >= height;
+              final usePointer = !aboveFits && !belowFits;
+              final origin = usePointer ? anchor : target.center;
+              final above =
+                  aboveFits || (usePointer && origin.dy >= safeView.center.dy);
+              final left = (origin.dx - width / 2)
+                  .clamp(safeView.left, safeView.right - width)
+                  .toDouble();
+              final top =
+                  (above
+                          ? (usePointer ? origin.dy : target.top) - height
+                          : (usePointer ? origin.dy : target.bottom))
+                      .clamp(safeView.top, safeView.bottom - height)
+                      .toDouble();
+              final arrow = ((origin.dx - left) / width * 2 - 1).clamp(
+                -0.9,
+                0.9,
+              );
+              return Stack(
+                children: [
+                  Positioned(
+                    left: left,
+                    top: top,
+                    width: width,
+                    child: Column(
+                      children: [
+                        if (!above)
+                          Align(
+                            alignment: Alignment(arrow, 0),
+                            child: const Icon(
+                              Icons.arrow_drop_up,
+                              size: arrowHeight,
+                              color: AppColors.surface,
+                            ),
+                          ),
+                        Material(
+                          color: AppColors.surface,
+                          elevation: 2,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            side: const BorderSide(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.media,
+                            ),
+                          ),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: maxHeight),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (actions.isNotEmpty)
+                                    Wrap(
+                                      children: [
+                                        for (final item in actions)
+                                          SizedBox(
+                                            width: width / columns - 1,
+                                            height: rowHeight,
+                                            child: InkWell(
+                                              key: item.key,
+                                              onTap: () =>
+                                                  Navigator.of(routeContext)
+                                                      .pop(item.value),
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(item.icon, size: 18),
+                                                  const SizedBox(
+                                                    height: AppSpacing.xs,
+                                                  ),
+                                                  Text(
+                                                    item.label,
+                                                    textAlign: TextAlign.center,
+                                                    style: Theme.of(
+                                                      routeContext,
+                                                    ).textTheme.labelMedium,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  if (showRecall && actions.isNotEmpty)
+                                    const Divider(height: 1),
+                                  if (showRecall)
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: recallHeight,
+                                      child: TextButton.icon(
+                                        onPressed: () =>
+                                            Navigator.of(routeContext)
+                                                .pop('recall'),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: AppColors.danger,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.undo_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('撤回'),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (widget.onReply != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Material(
-                    color: AppColors.accentSoft,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      key: MessageBubble.replyActionKey,
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => Navigator.of(sheetContext).pop('reply'),
-                      child: const SizedBox(
-                        height: 46,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                Icons.reply_rounded,
-                                size: 18,
-                                color: AppColors.accentDeep,
-                              ),
-                              SizedBox(width: 10),
-                              Text(
-                                '回复',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.accentDeep,
-                                ),
-                              ),
-                            ],
+                        if (above)
+                          Align(
+                            alignment: Alignment(arrow, 0),
+                            child: const Icon(
+                              Icons.arrow_drop_down,
+                              size: arrowHeight,
+                              color: AppColors.surface,
+                            ),
                           ),
-                        ),
-                      ),
+                      ],
                     ),
                   ),
-                ),
-              if (copyText != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Material(
-                    color: AppColors.navShelf,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      key: MessageBubble.copyActionKey,
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => Navigator.of(sheetContext).pop('copy'),
-                      child: const SizedBox(
-                        height: 46,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                Icons.copy_rounded,
-                                size: 18,
-                                color: AppColors.inkMuted,
-                              ),
-                              SizedBox(width: 10),
-                              Text(
-                                '复制整条',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.ink,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (widget.onDownload != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.download_rounded),
-                  title: const Text('下载'),
-                  onTap: () => Navigator.of(sheetContext).pop('download'),
-                ),
-              if (widget.onPlay != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.play_arrow_rounded),
-                  title: const Text('播放'),
-                  onTap: () => Navigator.of(sheetContext).pop('play'),
-                ),
-              if (widget.onSaveAs != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.save_alt_rounded),
-                  title: const Text('另存为'),
-                  onTap: () => Navigator.of(sheetContext).pop('save'),
-                ),
-              const SizedBox(height: 2),
-              OutlinedButton(
-                key: MessageBubble.sheetCancelKey,
-                onPressed: () => Navigator.of(sheetContext).pop(),
-                child: const Text('取消'),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
-      ),
-    );
-    final String? action = await navigator.push(route);
-    _handleAction(action, returnFocusOnDismiss: false);
-  }
-
-  void _onLongPressStart(BuildContext context, LongPressStartDetails details) {
-    if (_useMobileSheet(context)) {
-      unawaited(_showMobileSheet(context));
-    } else {
-      _showDesktopMenu(context, details.globalPosition);
+      );
+      final action = await navigator.push(route);
+      _handleAction(action, returnFocusOnDismiss: true);
+    } finally {
+      _desktopMenuOpen = false;
     }
   }
 
@@ -1489,11 +1534,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             !_hasAnyMenuAction) {
           return KeyEventResult.ignored;
         }
-        final RenderBox box = context.findRenderObject()! as RenderBox;
-        _showDesktopMenu(
-          context,
-          box.localToGlobal(box.size.center(Offset.zero)),
-        );
+        unawaited(_showMessageMenu(context));
         return KeyEventResult.handled;
       },
       child: Listener(
@@ -1517,7 +1558,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             _secondaryDownPosition = null;
             if (downPos != null &&
                 (event.position - downPos).distance <= 18.0) {
-              _showDesktopMenu(context, event.position);
+              unawaited(
+                _showMessageMenu(context, globalAnchor: event.position),
+              );
             }
           }
         },
@@ -1531,8 +1574,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          onLongPressStart: (LongPressStartDetails details) =>
-              _onLongPressStart(context, details),
+          onLongPressStart: (LongPressStartDetails details) => unawaited(
+            _showMessageMenu(context, globalAnchor: details.globalPosition),
+          ),
           onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
@@ -1623,61 +1667,91 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }
 }
 
-class _MessageActionSheetRoute extends ModalBottomSheetRoute<String> {
-  _MessageActionSheetRoute({
-    required super.builder,
-    required super.capturedThemes,
-    required super.barrierLabel,
-    required super.barrierOnTapHint,
+typedef _BubbleMenuGeometry = ({Rect safeView, Rect target, Offset anchor});
+
+class _BubbleMenuViewport extends StatefulWidget {
+  const _BubbleMenuViewport({
+    required this.initial,
+    required this.measure,
+    required this.onTargetLost,
+    required this.builder,
+  });
+
+  final _BubbleMenuGeometry initial;
+  final _BubbleMenuGeometry? Function() measure;
+  final VoidCallback onTargetLost;
+  final Widget Function(BuildContext, _BubbleMenuGeometry) builder;
+
+  @override
+  State<_BubbleMenuViewport> createState() => _BubbleMenuViewportState();
+}
+
+class _BubbleMenuViewportState extends State<_BubbleMenuViewport> {
+  late _BubbleMenuGeometry _geometry = widget.initial;
+  Size? _size;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final size = constraints.biggest;
+      if (size != _size) {
+        _size = size;
+        // The transcript under this route must finish reflow before we read
+        // the bubble and viewport render boxes.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _size != size) return;
+          final geometry = widget.measure();
+          if (geometry == null) {
+            widget.onTargetLost();
+          } else if (geometry != _geometry) {
+            setState(() => _geometry = geometry);
+          }
+        });
+      }
+      return widget.builder(context, _geometry);
+    },
+  );
+}
+
+class _BubbleMenuRoute extends RawDialogRoute<String> {
+  _BubbleMenuRoute({
     required bool reduced,
-  }) : super(
-         sheetAnimationStyle: AnimationStyle(
-           duration: reduced ? AppMotion.instant : AppMotion.sheetEnter,
-           reverseDuration: reduced ? AppMotion.instant : AppMotion.sheetExit,
-           curve: AppMotion.drawer,
-           reverseCurve: AppMotion.drawer.flipped,
-         ),
-         isScrollControlled: false,
-         backgroundColor: AppColors.surface,
-         shape: const RoundedRectangleBorder(
-           borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-         ),
-         modalBarrierColor: AppColors.ink.withValues(alpha: 0.26),
-       );
-
-  static final ImageFilter _blur = ImageFilter.blur(sigmaX: 7, sigmaY: 7);
-
-  @override
-  ImageFilter get filter => _blur;
-
-  @override
-  Curve get barrierCurve => AppMotion.drawer;
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    final motion = controller!;
-    motion.duration = AppMotion.duration(context, AppMotion.sheetEnter);
-    motion.reverseDuration = AppMotion.duration(context, AppMotion.sheetExit);
-    if (AppMotion.isReduced(context) && motion.isAnimating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted &&
-            AppMotion.isReduced(context) &&
-            motion.isAnimating) {
-          motion.value = motion.status == AnimationStatus.reverse ? 0 : 1;
-        }
+    required ValueNotifier<bool> recall,
+    required Duration? recallRemaining,
+    required bool dismissWhenRecallExpires,
+    required super.pageBuilder,
+    required super.barrierColor,
+    required super.barrierLabel,
+    required super.barrierDismissible,
+    required super.transitionBuilder,
+  }) : _recall = recall,
+       reverseTransitionDuration = reduced
+           ? AppMotion.instant
+           : AppMotion.popoverExit,
+       super(
+         transitionDuration: reduced
+             ? AppMotion.instant
+             : AppMotion.popoverEnter,
+       ) {
+    if (recall.value && recallRemaining != null) {
+      _recallTimer = Timer(recallRemaining, () {
+        recall.value = false;
+        if (dismissWhenRecallExpires && isCurrent) navigator?.pop();
       });
     }
-    return super.buildTransitions(
-      context,
-      animation,
-      secondaryAnimation,
-      child,
-    );
+  }
+
+  final ValueNotifier<bool> _recall;
+  Timer? _recallTimer;
+
+  @override
+  final Duration reverseTransitionDuration;
+
+  @override
+  void dispose() {
+    _recallTimer?.cancel();
+    _recall.dispose();
+    super.dispose();
   }
 }
 

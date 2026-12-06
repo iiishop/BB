@@ -226,6 +226,8 @@ def submit(path, account, body, clock, association=False, *, local_id=None):
                 "sender_username": username,
                 "preview": preview(original),
             }
+            if original.get("status") == "recalled":
+                fields["reply_to"].update(preview="引用消息已撤回", recalled=True)
         if peer:
             chat_store.ensure_direct(db, account, peer, created_at)
             fields["target_account"] = peer
@@ -288,6 +290,8 @@ def submit(path, account, body, clock, association=False, *, local_id=None):
 
 
 def preview(message):
+    if message.get("status") == "recalled":
+        return "消息已撤回"
     if message["kind"] == "system":
         value = message["text"]
     elif message["kind"] == "body":

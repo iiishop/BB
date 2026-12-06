@@ -11,7 +11,7 @@ The application uses its existing BB Bearer token. Chat locality is private to t
 | POST /chat/app/messages | Existing `SendMessage` JSON, with the returned `conversation` address. Each selected inline mention or mention range may include its `user_id`. | Existing message shape. |
 | POST /chat/app/messages/attachments | Existing `SendAttachment` JSON with the returned `conversation`. | Existing message shape. |
 | GET /chat/app/messages/{message_id} | Message ID | Existing message shape. |
-| GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` | Existing message context shape. |
+| GET /chat/app/messages/{message_id}/context | Existing `before_limit`, `after_limit` and optional `conversation_id` to match the anchor | Existing message context shape. Federated direct context includes the full `conversation` reference. |
 | POST /chat/app/media | Same multipart fields as /media (`file`, `conversation_id` or `target_account`, optional `cover_media_id`). | Existing Media shape. |
 | GET /chat/app/media/{media_id} | Optional `variant` and Range, as on /media | Original or thumbnail bytes, with normal authenticated media handling. |
 | GET /chat/app/media/{media_id}/metadata | Media ID | Existing Media shape. |
@@ -31,6 +31,28 @@ Temporary connection failures leave the capability enabled. An unsuccessful atte
 History during temporary connection failures uses the last authorized local copy. The existing local history and access-revoked event semantics still apply. A removed member can read a frozen copy of previously authorized messages and media already downloaded by the server. A new membership epoch or group dissolution discards the frozen copy.
 
 The app reads and updates mention and reply alerts through `POST /chat/app/alerts/summary`, `POST /chat/app/alerts/list`, and `POST /chat/app/alerts/mark_seen`. Requests and responses match the existing corresponding alert endpoints and accept all application conversation IDs.
+
+## Recall
+
+`POST /chat/app/messages/{message_id}/recall` accepts the existing full `conversation` reference. The sender has 120 seconds from the authority's committed message timestamp. The current group owner can recall any user-authored message in that group. Retrying as the successful operator returns the same recall stamp. A different operator receives `message_already_recalled` if they are otherwise authorized.
+
+The business projection retains position and sender metadata and returns `status: "recalled"` and `recall`. It omits the original body, attachments and quoted preview. A reply that quotes a recalled message returns `reply_to.recalled: true` with the unavailable preview. `message.recalled` in the existing replay stream names the full conversation and message ID for cache invalidation. The recall response supplies `reedit_until` only for a still-eligible sender recalling their own text-only message. The caller may reuse the text it already has until that deadline.
+
+When a non-authoritative sender cannot reach the authority, a recall of the sender's own cached message can return `pending: true` with `reedit_until: null`. A pending direct recall hides the message for the sender. A pending group recall hides the message for local group members with an active grant verified for the same pairing generation and permission to read that message position. The hidden projection includes `recall_state: "pending"` and omits the body, quote previews and media. Frozen histories outside that grant retain their existing access rules.
+
+The server retries the request. The local event stream emits `message.recall_pending` and then `message.recalled` on confirmation or `message.recall_failed` on rejection, with the conversation and message ID for cache refresh. On rejection, the initiator's message carries `recall_state: "failed"` and `recall_error`. Other eligible local group members refresh the message and its references on the failure event. The original and media become available only where the viewer can still read that history. The failure event carries `error_code`.
+
+The separate management listener exposes a scoped recall list and a single-record lookup at `/admin/api/chat/recalls`. The authority and initiating instance may return their retained audit original on lookup. A synchronized receiver's record carries the recall metadata and `original: null`.
+
+## Group announcements
+
+`POST /chat/app/groups/announcements` accepts the full group `conversation` reference and a tagged `command`. Current members can use `list` and `get`. The current owner can use `publish`, `update` and `delete` with an operation ID. Results use the `page`, `announcement` or `deleted` discriminator. Lists sort by `created_at DESC, id DESC` and return the cursor for the next page. Edits retain the initial publish timestamp.
+
+Attach image IDs from the scoped group upload and fetch each variant at `GET /chat/app/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}`. This endpoint checks live membership and the current announcement reference on every request. Publish appends a `group.announcement_published` system item. The `group.announcement_changed` replay event identifies the announcement and mutation so consumers can refresh or remove their private copies.
+
+Guarded Agent clients can stage a PNG, JPEG or WebP using `POST /v2/groups/announcements/images/stage` and the standard expected identity and owner capability. The JSON carries `conversation`, `filename`, `mime_type` and raw padded standard `base64`. The image may be up to 32 MiB decoded. The returned `media_id` is ready for the announcement command's `image_ids`. Only the current group owner may stage an image. The server counterpart is `POST /chat/app/groups/announcements/images/stage`; it reuses group media staging without attaching a chat message.
+
+`POST /v2/groups/announcements/images/read` and its `/chat/app` counterpart take the full group reference, `announcement_id`, `media_id` and optional `variant` (`original` or `thumb`). The reply carries `mime_type` and `base64`. Each read checks current membership and the association on that announcement. The guarded `list_conversations` returns the opaque federated direct address unchanged. Clients pass the returned address to `read_messages`, `get_context` and `recall_message` instead of deriving it from display account numbers.
 
 ## Directory, groups and notices
 

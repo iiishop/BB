@@ -102,6 +102,7 @@ class MediaPreview {
 class ChatService {
   ChatService({
     required this.api,
+    this.applicationApi,
     required this.session,
     required this.ledger,
     required Directory cacheRoot,
@@ -140,6 +141,7 @@ class ChatService {
   }
 
   final ChatApiClient api;
+  final ChatApiClient? applicationApi;
   final AuthSession session;
   final ChatLedger ledger;
   final MediaDiskCache? mediaDisk;
@@ -179,6 +181,33 @@ class ChatService {
   late final EventFeed eventFeed;
   late DownloadManager downloads;
   late MediaStreamProxy mediaStreams;
+  final _chatChanges = StreamController<ServerEvent>.broadcast();
+  Stream<ServerEvent> get chatChanges => _chatChanges.stream;
+  final dismissedGroupAnnouncements = <String, String>{};
+
+  void publishChatChange(ServerEvent event) {
+    if (event.invalidatesMessageMedia || event.isRecallAttempt || event.isAccessChanged) {
+      _sharedConversationSnapshots.clear();
+    }
+    if (!_chatChanges.isClosed) _chatChanges.add(event);
+  }
+
+  Future<Map<String, dynamic>> recallMessage(
+    AuthIdentity captured, ConversationRef conversation, String messageId,
+  ) async {
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    final result = await api.recallMessage(
+      token: captured.token, conversation: conversation, messageId: messageId,
+    );
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    await invalidateMessageMedia(captured, conversation, messageId);
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    return result;
+  }
+
+  void allowRestoredMessage(ConversationRef conversation, String messageId) {
+    _deletedMediaMessages.remove((conversation.id, messageId));
+  }
 
   /// Unified conversation/message/context queries (shared v2 query routes will
   /// delegate here once Forge's schema lands).
@@ -223,6 +252,7 @@ class ChatService {
     groups.dispose();
     sharedConversations.dispose();
     await eventFeed.dispose();
+    await _chatChanges.close();
     await downloads.dispose(waitForTransfers: waitForDownloads);
     await mediaStreams.close();
   }
@@ -333,6 +363,10 @@ class ChatService {
     final ({AuthIdentity identity, ConsumerBinding binding}) context =
         await requireIdentity(expectedIdentity);
     if (!isGroupId(peerAccount)) {
+      if (opaqueDirectConversationIdPattern.hasMatch(peerAccount)) {
+        await projectedHistory(context.identity, peerAccount, limit: 1);
+        await requireIdentity(expectedIdentity);
+      }
       return ledger.consumedThrough(
         context.identity.account, peerAccount, consumerId: context.binding.consumerId);
     }
@@ -596,7 +630,24 @@ class ChatService {
       if (failure.status != 404) rethrow;
       members = {};
     }
-    if (members.isEmpty) return (await direct()).toJson();
+    final projected = <DirectConversationItem>[];
+    final application = applicationApi;
+    if (application != null) {
+      var afterId = '';
+      while (true) {
+        final page = await application.sharedConversations(
+          token: captured.token, afterId: afterId, limit: 100,
+        );
+        projected.addAll(page.items.whereType<DirectConversationItem>().where(
+          (row) => opaqueDirectConversationIdPattern.hasMatch(row.conversation.id),
+        ));
+        final next = page.nextCursor;
+        if (next == null) break;
+        if (next.compareTo(afterId) <= 0) throw upstreamMalformed;
+        afterId = next;
+      }
+    }
+    if (members.isEmpty && projected.isEmpty) return (await direct()).toJson();
     final rows = <Map<String, dynamic>>[];
     String? next;
     var after = '';
@@ -615,6 +666,14 @@ class ChatService {
       }
     } while (true);
     final displayed = await ledger.displayedMessageIds(expected.account);
+    if (projected.isNotEmpty) {
+      final selfId = await application!.applicationUserId(token: captured.token);
+      for (final item in projected) {
+        final row = await _summarizeProjectedDirect(captured, expected.consumerId,
+          displayed, selfId, item);
+        if (!unreadOnly || row['incoming_unread'] != 0) rows.add(row);
+      }
+    }
     for (final member in members.values) {
       try {
         final row = await summarizeGroup(captured, member, expected.consumerId, displayed);
@@ -638,6 +697,45 @@ class ChatService {
       identity: expected, order: order, unreadOnly: unreadOnly, rows: rows,
       expires: DateTime.now().add(const Duration(minutes: 5)),
     ), limit);
+  }
+
+  Future<Map<String, dynamic>> _summarizeProjectedDirect(
+    AuthIdentity captured, String consumer, Set<String> displayed, String selfId,
+    DirectConversationItem item,
+  ) async {
+    final address = item.conversation.id;
+    final consumed = await ledger.consumedThrough(captured.account, address,
+      consumerId: consumer);
+    var unread = 0;
+    var after = 0;
+    Map<String, dynamic>? preview;
+    while (true) {
+      final page = await projectedHistory(captured, address, afterPosition: after, limit: 100);
+      for (final message in page.items) {
+        if (message.isSystem || message.isRecalled || message.senderId == selfId ||
+            displayed.contains(message.id)) {
+          continue;
+        }
+        unread++;
+        preview = messagePreview(message);
+      }
+      if (!page.hasMore) break;
+      if (page.nextPosition <= after) throw upstreamMalformed;
+      after = page.nextPosition;
+    }
+    return {
+      'conversation': item.conversation.toJson(),
+      'peer_account': item.peerAccount,
+      'peer_user_id': ?item.peerUserId,
+      'display_name': item.displayName,
+      'last_message': messageToJson(item.lastMessage)..remove('conversation'),
+      'last_activity_at': item.lastActivityAt.toIso8601String(),
+      'latest_position': item.latestPosition,
+      'incoming_unread': unread,
+      'latest_unread': preview,
+      'consumed_through': consumed,
+      'unconsumed_positions': max(0, item.latestPosition - consumed),
+    };
   }
 
   Future<Map<String, dynamic>> _sharedConversationPage(
@@ -678,8 +776,10 @@ class ChatService {
     final result = <String, GroupConversationItem>{};
     var after = '';
     do {
-      final page = await sharedConversations.listSharedConversations(
-        captured: captured, afterId: after, limit: 100);
+      final page = applicationApi == null
+          ? await sharedConversations.listSharedConversations(captured: captured, afterId: after, limit: 100)
+          : await applicationApi!.sharedConversations(token: captured.token, afterId: after, limit: 100);
+      if (!session.isCurrent(captured)) throw staleIdentity;
       for (final row in page.items.whereType<GroupConversationItem>()) {
         final id = row.conversation.id;
         if (ids == null || ids.contains(id)) result[id] = row;
@@ -691,6 +791,20 @@ class ChatService {
       after = next;
     } while (true);
     return result;
+  }
+
+  Future<HistoryPage> projectedHistory(
+    AuthIdentity captured, String address, {
+    int? afterPosition, int? beforePosition, int limit = 50,
+  }) async {
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    final transport = applicationApi ?? api;
+    final page = await transport.conversationHistory(
+      token: captured.token, conversation: ConversationRef.parseId(address),
+      afterPosition: afterPosition, beforePosition: beforePosition, limit: limit,
+    );
+    if (!session.isCurrent(captured)) throw staleIdentity;
+    return HistoryPage(items: page.items, nextPosition: page.nextPosition, hasMore: page.hasMore);
   }
 
   Future<GroupConversationItem> requireGroup(AuthIdentity captured, String id) async {
@@ -729,11 +843,10 @@ class ChatService {
     var position = boundary;
     Map<String, dynamic>? preview;
     while (position < latest) {
-      final page = await sharedConversations.loadConversationHistory(captured: captured,
-        conversation: membership.conversation, afterPosition: position, limit: 100);
+      final page = await projectedHistory(captured, group, afterPosition: position, limit: 100);
       for (final message in page.items) {
         if (message.position > latest) break;
-        if (message.position <= boundary || message.isSystem ||
+        if (message.position <= boundary || message.isSystem || message.isRecalled ||
             message.senderAccount == captured.account || displayed.contains(message.id)) {
           continue;
         }
@@ -780,13 +893,13 @@ class ChatService {
     if (membershipRevision != null && revision != membershipRevision) {
       throw staleBinding('群成员身份已变化');
     }
-    final page = await sharedConversations.loadConversationHistory(captured: context.identity,
-      conversation: membership.conversation, afterPosition: after, beforePosition: before, limit: limit);
+    final page = await projectedHistory(context.identity, group,
+      afterPosition: after, beforePosition: before, limit: limit);
     final displayed = unreadOnly ? await ledger.displayedMessageIds(expected.account) : null;
     final items = <Map<String, dynamic>>[];
     for (final message in page.items) {
       if (displayed != null && (message.position <= historyThrough ||
-          message.isSystem || message.senderAccount == expected.account ||
+          message.isSystem || message.isRecalled || message.senderAccount == expected.account ||
           displayed.contains(message.id))) {
         continue;
       }
@@ -915,6 +1028,8 @@ class ChatService {
     final context = await requireIdentity(expectedIdentity);
     if (peerAccount != null && isGroupId(peerAccount)) {
       await requireGroup(context.identity, peerAccount);
+    } else if (peerAccount != null && opaqueDirectConversationIdPattern.hasMatch(peerAccount)) {
+      await projectedHistory(context.identity, peerAccount, limit: 1);
     }
     await eventFeed.subscribe(
       consumerSession: expectedIdentity.consumerId,
@@ -963,11 +1078,13 @@ class ChatService {
   Future<LocalEventPage> _scopeSharedEvents(
     ExpectedIdentity expected, AuthIdentity captured, LocalEventPage page,
   ) async {
-    final ids = page.items.map((entry) => entry.event.groupId).whereType<String>().toSet();
-    if (ids.isEmpty) return page;
+    final ids = page.items.map((entry) =>
+      entry.event.groupId ?? (entry.event.conversation?.isGroup == true
+        ? entry.event.conversation!.id : null)).whereType<String>().toSet();
+    if (ids.isEmpty && page.items.every((entry) => entry.event.conversation == null)) return page;
     final discover = await ledger.discoversConversations(expected.account, expected.consumerId);
+    final peers = discover ? null : (await ledger.subscriptions(expected.account))[expected.consumerId];
     if (!discover) {
-      final peers = (await ledger.subscriptions(expected.account))[expected.consumerId];
       ids.retainWhere((id) => peers?.contains(id) ?? false);
     }
     final current = await _activeGroups(captured, ids: ids);
@@ -976,6 +1093,13 @@ class ChatService {
       items: page.items.where((entry) {
         final event = entry.event;
         final group = event.groupId;
+        final conversation = event.conversation;
+        if (conversation?.isGroup == true) return current.containsKey(conversation!.id);
+        if (conversation?.isDirect == true) {
+          final direct = conversation!;
+          return discover || (peers?.contains(direct.id) ?? false) ||
+            (peers?.contains(direct.directPeerFor(expected.account)) ?? false);
+        }
         return group == null || (ids.contains(group) &&
             (event.type == LocalEventType.conversationAccessChanged ||
                 current[group]?.membershipRevision == event.membershipRevision));
@@ -2995,12 +3119,14 @@ class ChatService {
           reason: 'cancelled',
         );
       }
-      final MessagePage page = await api.conversation(
-        token: captured.token,
-        account: peerAccount,
-        afterPosition: seenPosition,
-        limit: 50,
-      );
+      final MessagePage page = opaqueDirectConversationIdPattern.hasMatch(peerAccount)
+          ? await (applicationApi ?? api).conversationHistory(token: captured.token,
+              conversation: ConversationRef.parseId(peerAccount), afterPosition: seenPosition,
+            )
+          : await api.conversation(
+              token: captured.token, account: peerAccount,
+              afterPosition: seenPosition, limit: 50,
+            );
       if (!session.isCurrent(captured)) {
         final bool loggedOut = session.identity == null;
         return VisibleMessagePage(
@@ -3121,7 +3247,9 @@ class ChatService {
     Set<String>? createdReceiptIds,
     GroupConversationItem? groupMembership,
   }) async {
-    if (groupMembership == null) {
+    if (opaqueDirectConversationIdPattern.hasMatch(peerAccount)) {
+      if (message.conversation?.id != peerAccount) throw upstreamMalformed;
+    } else if (groupMembership == null) {
       await ledger.observeMessageAssociations(captured.account, [message], peerAccount: peerAccount);
     } else if (message.conversation != groupMembership.conversation) {
       throw upstreamMalformed;
@@ -3131,8 +3259,15 @@ class ChatService {
     if (!captured.sameAs(session.identity)) {
       throw unauthenticated;
     }
+    if (message.isRecalled || message.recallState == 'pending') {
+      return QueryVisibleMessage(
+        item: VisibleMessage(message: message, blocks: const []),
+        missingMediaIds: const [],
+      );
+    }
     final List<VisibleBlock> blocks = <VisibleBlock>[];
     final List<String> missing = <String>[];
+    final transport = applicationApi ?? api;
     if (message.isSystem) {
       final text = message.systemText;
       if (text == null) throw upstreamMalformed;
@@ -3143,7 +3278,7 @@ class ChatService {
           blocks.add(VisibleTextBlock(part.text));
         } else if (part is ImagePart) {
           try {
-            final MediaResponse media = await api.fetchMedia(
+            final MediaResponse media = await transport.fetchMedia(
               token: captured.token,
               mediaId: part.mediaId,
             );
@@ -3170,7 +3305,7 @@ class ChatService {
       if (attachment.kind == AttachmentKind.video &&
           attachment.coverMediaId != null) {
         try {
-          final MediaResponse cover = await api.fetchMedia(
+          final MediaResponse cover = await transport.fetchMedia(
             token: captured.token,
             mediaId: attachment.coverMediaId!,
           );
@@ -3299,6 +3434,9 @@ class ChatService {
         await _captureBinding(consumerSession, create: false);
     final AuthIdentity captured = context.identity;
     _expectCurrentIdentity(expectedIdentity, context.binding, captured);
+    if (opaqueDirectConversationIdPattern.hasMatch(peerAccount)) {
+      await projectedHistory(captured, peerAccount, limit: 1);
+    }
     final member = isGroupId(peerAccount) ? await requireGroup(captured, peerAccount) : null;
     final key = member == null ? peerAccount :
         groupConsumptionKey(peerAccount, member.membershipRevision);
@@ -3336,6 +3474,7 @@ class ChatService {
   final _deletedMediaMessages = <(String, String)>{};
 
   void _clearMediaMemory() {
+    dismissedGroupAnnouncements.clear();
     _mediaCache.clear();
     _thumbnailCache.clear();
     _mediaMetadata.clear();

@@ -49,6 +49,7 @@ PROFILE_SPACE_ACTIONS = {
     "list_profile_posts",
     "list_profile_months",
 }
+VISIBILITY_SPACE_ACTIONS = {"update_post_visibility"}
 HTTP_ONLY_SPACE_ACTIONS = ("read_events",)
 
 IDENTITY = {
@@ -57,6 +58,101 @@ IDENTITY = {
     "consumer_id": "test-consumer",
     "binding_revision": 1,
 }
+
+
+async def test_visibility_change_uses_the_expected_post_version_and_bound_identity():
+    arguments = {
+        "operation_id": "visibility-1",
+        "post_id": "post-1",
+        "expected_version": 3,
+        "visibility": "followers",
+    }
+
+    def handle(request):
+        assert request.url.path == "/v2/space/update_post_visibility"
+        assert request.headers[v2.OWNER_HEADER] == "A" * 43
+        assert json.loads(request.content) == {
+            "expected_identity": IDENTITY,
+            **arguments,
+        }
+        space.LOCAL_REQUESTS["update_post_visibility"].model_validate_json(
+            request.content
+        )
+        return httpx.Response(
+            200,
+            json={
+                "identity": IDENTITY,
+                "result": {
+                    "operation_id": "visibility-1",
+                    "action": "update_post_visibility",
+                    "resource_id": "post-1",
+                },
+            },
+        )
+
+    client = GuardedTransport(
+        "http://127.0.0.1",
+        "A" * 43,
+        IDENTITY,
+        transport=httpx.MockTransport(handle),
+    )
+    result = await invoke_space(client, "space_update_post_visibility", arguments)
+    assert not result.isError
+    assert result.structuredContent["operation_id"] == "visibility-1"
+
+
+@pytest.mark.parametrize("restricted", [True, False])
+async def test_space_detail_uses_current_reference_visibility(restricted):
+    author = {"account": "10000002", "username": "author", "avatar_url": "/avatar"}
+    post = {
+        "post_id": "repost",
+        "author": author,
+        "created_at": "2026-01-01T00:00:00Z",
+        "text": "repost",
+        "images": [],
+        "liked": False,
+        "read": False,
+        "like_count": 0,
+        "comment_count": 0,
+        "root_count": 0,
+        "repost_count": 0,
+        "view_count": 0,
+        "can_delete": False,
+        "can_list_visitors": False,
+        "preview_comments": [],
+        "remaining_roots": 0,
+        "reference": {
+            "post_id": "original",
+            "deleted": False,
+            "visibility_restricted": restricted,
+            "author": author,
+            "text": "original body",
+        },
+    }
+
+    def handle(request):
+        assert request.url.path == "/v2/space/get_post"
+        request_model = space.LOCAL_REQUESTS["get_post"].model_validate_json(
+            request.content
+        )
+        assert request_model.expected_identity.model_dump() == IDENTITY
+        assert request_model.post_id == "repost"
+        return httpx.Response(200, json={"identity": IDENTITY, "result": post})
+
+    guarded = GuardedTransport(
+        "http://127.0.0.1",
+        "A" * 43,
+        IDENTITY,
+        transport=httpx.MockTransport(handle),
+    )
+    result = await invoke_space(
+        guarded, "space_get_post", {"post_id": "repost", "visit_id": None}
+    )
+    assert not result.isError
+    reference = result.structuredContent["reference"]
+    assert reference["visibility_restricted"] is restricted
+    assert reference["text"] == (None if restricted else "original body")
+    assert reference["author"] == (None if restricted else author)
 
 
 def active_binding(request):
@@ -82,13 +178,14 @@ async def test_discovery_exact_contract_and_no_internal_replay():
     )
     tools = {t.name: t for t in reply.root.tools if t.name.startswith("space_")}
     assert set(tools) == set(SPACE_TOOLS)
-    assert len(tools) == 28
     assert set(tools) == {
-        "space_" + action for action in (LEGACY_SPACE_ACTIONS | PROFILE_SPACE_ACTIONS)
+        "space_" + action
+        for action in (LEGACY_SPACE_ACTIONS | PROFILE_SPACE_ACTIONS | VISIBILITY_SPACE_ACTIONS)
     }
     assert tools["space_get_follow"].annotations.readOnlyHint is True
     assert tools["space_set_follow"].annotations.readOnlyHint is False
     assert tools["space_set_follow"].annotations.idempotentHint is True
+    assert tools["space_update_post_visibility"].annotations.readOnlyHint is False
     assert set(TOOL_SCHEMAS) == set(tools)
     for name, model in SPACE_TOOLS.items():
         assert model is space.REQUESTS[name.removeprefix("space_")]
@@ -195,7 +292,6 @@ async def check():
     reply = await create_server(LocalClient('http://127.0.0.1')).request_handlers[ListToolsRequest](
         ListToolsRequest(method='tools/list'))
     names = {t.name for t in reply.root.tools if t.name.startswith('space_')}
-    assert len(names) == 28
     assert names == set(SPACE_TOOLS) == set(TOOL_SCHEMAS)
     assert 'space_future_extension' not in names
     result = await invoke_space(NoDispatch(), 'space_future_extension', {})

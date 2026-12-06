@@ -101,6 +101,7 @@ class SpaceImageLoader extends ChangeNotifier {
   bool get _current => _session == null || _session.isCurrent(_identity);
   int get epoch => _state.epoch;
   bool imageInvalidated(String imageId) => _state.invalidated.contains(imageId);
+  Set<String> get revokedPosts => Set.unmodifiable(_state.revokedPosts);
 
   bool canDisplay(String imageId, int capturedEpoch) =>
       _current && capturedEpoch == epoch && !imageInvalidated(imageId);
@@ -220,6 +221,23 @@ class SpaceImageLoader extends ChangeNotifier {
         .toSet();
   }
 
+  void allowPostImages(SpacePost post) {
+    final ids = post.images.map((image) => image.imageId);
+    _state.invalidatedPosts.remove(post.postId);
+    if (ids.any(_state.invalidated.contains)) {
+      clear();
+      _state.invalidated.removeAll(ids);
+      _notifyLoaders();
+    }
+    observePost(post);
+    if (_state.revokedPosts.remove(post.postId)) _notifyLoaders();
+  }
+
+  Future<void> revokePostAccess(String postId) {
+    if (_state.revokedPosts.add(postId)) _notifyLoaders();
+    return invalidatePost(postId);
+  }
+
   Future<void> invalidatePost(String postId) {
     if (_state.invalidatedPosts.contains(postId)) return Future<void>.value();
     return _state.postInvalidations.putIfAbsent(postId, () async {
@@ -305,6 +323,7 @@ class _SpaceImageState {
   final inflight = <String, Future<Uint8List>>{};
   final invalidated = <String>{};
   final invalidatedPosts = <String>{};
+  final revokedPosts = <String>{};
   final postInvalidations = <String, Future<void>>{};
   final postImages = <String, Set<String>>{};
   final loaders = <WeakReference<SpaceImageLoader>>{};

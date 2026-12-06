@@ -31,17 +31,19 @@ export class History {
       .find((r) => r.key !== row.key && sameSession(r.bootstrap));
     if (previous) return { content: [] };
     const existing = sameSession(row.bootstrap) ? row.bootstrap : undefined;
+    const direct = row.peer.startsWith("dm:") ? {type: "direct", id: row.peer} : null;
     const consumed =
       existing?.consumed_through ??
-      (await b.client.call("chat/consumption", { account: row.peer }))
+      (await b.client.call("chat/consumption", direct ? { conversation: direct } : { account: row.peer }))
         .consumed_through;
     const page = await b.client.call("chat/get_context", {
       message_id: row.messageId,
+      ...(direct ? { conversation: direct } : {}),
       before_limit: HISTORY_BUDGET.messages,
       after_limit: 0,
     });
     if (
-      page.peer_account !== row.peer ||
+      (direct ? page.conversation?.id !== row.peer : page.peer_account !== row.peer) ||
       page.anchor_message_id !== row.messageId
     )
       throw new Error("Context anchor mismatch");
@@ -170,12 +172,13 @@ export class History {
         context: {
           tool: "get_context",
           message_id: row.messageId,
+          ...(direct ? { conversation: direct } : {}),
           before_limit: 49,
           after_limit: 0,
         },
         older: {
           tool: "read_messages",
-          account: row.peer,
+          ...(direct ? { conversation: direct } : { account: row.peer }),
           before_position: page.range.start_position,
           limit: 50,
         },

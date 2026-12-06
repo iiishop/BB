@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 
 const admin = 'http://127.0.0.1:9478';
 const business = 'http://127.0.0.1:9479';
@@ -76,6 +77,62 @@ test.beforeAll(async ({ playwright }) => {
   } finally {
     await context.dispose();
   }
+});
+
+test('chat audit displays a retained original and a receiver tombstone @chat-audit', async ({ page, request }) => {
+  const source = await register(request, '审计样例发送人');
+  const viewer = await register(request, '审计样例接收人');
+  const conversation = {
+    type: 'direct', id: 'dm:' + [source.account, viewer.account].sort().join(':'),
+  };
+  const sendAndRecall = async (nonce: string, text: string) => {
+    const headers = { Authorization: `Bearer ${source.token}` };
+    const sent = await request.post(business + '/chat/app/messages', {
+      headers, data: { conversation, client_nonce: nonce, content: [{ type: 'text', text }] },
+    });
+    expect(sent.ok(), await sent.text()).toBe(true);
+    const { id } = await sent.json();
+    const receipt = await request.post(business + `/chat/app/messages/${id}/recall`, {
+      headers, data: { conversation },
+    });
+    expect(receipt.ok(), await receipt.text()).toBe(true);
+    return id as string;
+  };
+  const original = '本机保留的审计样例正文';
+  const erased = '接收服已抹除的样例正文';
+  const retainedId = await sendAndRecall('audit-retained', original);
+  const redactedId = await sendAndRecall('audit-receiver', erased);
+  // Seed the receiver storage shape in the isolated fixture. Both management
+  // endpoints below still read the real database through the authenticated app.
+  execFileSync('uv', ['run', '--project', '../server', '--locked', 'python', '-c', [
+    'import sqlite3, sys',
+    'with sqlite3.connect(".evidence/profiles/business.db") as db:',
+    '    cursor = db.execute("UPDATE chat_recall_audit SET original_payload = NULL WHERE conversation_id = ? AND message_id = ?", sys.argv[1:])',
+    '    assert cursor.rowcount == 1',
+  ].join('\n'), conversation.id, redactedId]);
+
+  await page.goto('/admin/chat-audit');
+  await expect(page.getByRole('heading', { name: '管理员登录' })).toBeVisible();
+  await page.getByLabel('用户名').fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录' }).click();
+  await page.getByRole('link', { name: '聊天审计' }).click();
+  await page.getByLabel('会话 ID').fill(conversation.id);
+  await page.getByRole('button', { name: '查询' }).click();
+  await expect(page.getByRole('row', { name: new RegExp(retainedId) })).toContainText('已撤回');
+  await page.getByRole('button', { name: retainedId }).click();
+  const detail = page.getByRole('region', { name: '撤回详情' });
+  await expect(detail).toContainText(original);
+  await expect(detail).toContainText('审计样例发送人');
+  await expect(detail.locator('time')).toHaveAttribute('datetime', /T/);
+  await page.screenshot({ path: '.evidence/profiles/screens/chat-audit-retained.png' });
+  await page.getByRole('button', { name: redactedId }).click();
+  await expect(detail).toContainText('此服务器仅保留撤回记录，原文已抹除。');
+  await expect(detail).not.toContainText(original);
+  await expect(detail).not.toContainText(erased);
+  await page.screenshot({ path: '.evidence/profiles/screens/chat-audit-redacted.png' });
+  await detail.getByRole('button', { name: '关闭详情' }).click();
+  await expect(page.getByRole('button', { name: redactedId })).toBeFocused();
 });
 
 test('DEA-538 profile drawer, real avatars and independent readback @profile-edit', async ({ page, request }) => {

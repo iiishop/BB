@@ -32,7 +32,7 @@ const section = computed(() => {
   </div>
   <div v-else class="shell" :class="{
     'shell--federation': route.name === 'federation',
-    'shell--profiles': route.name === 'profiles',
+    'shell--profiles': route.name === 'profiles' || route.name === 'chat-audit',
   }">
     <AppSidebar />
     <main class="main">

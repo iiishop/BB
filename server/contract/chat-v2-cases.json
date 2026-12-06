@@ -301,7 +301,8 @@
         "auth_generation": "generation-A-1",
         "consumer_id": "consumer-A",
         "binding_revision": 1
-      }
+      },
+      "conversation": null
     },
     "list_users": {
       "after_account": "",
@@ -574,6 +575,120 @@
         "auth_generation": "generation-A-1",
         "consumer_id": "consumer-A",
         "binding_revision": 1
+      }
+    },
+    "recall_message": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "direct",
+        "id": "dm:10000001:10000002"
+      },
+      "message_id": "m1"
+    },
+    "read_group_announcements": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "action": "list",
+        "limit": 20,
+        "before": null
+      }
+    },
+    "publish_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "operation_id": "example-announcement-publish",
+        "markdown": "## Weekly update",
+        "image_ids": [],
+        "action": "publish"
+      }
+    },
+    "update_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "operation_id": "example-announcement-update",
+        "markdown": "## Weekly update (edited)",
+        "image_ids": [],
+        "action": "update",
+        "announcement_id": "announcement-example"
+      }
+    },
+    "stage_group_announcement_image": {
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "filename": "announcement.png",
+      "mime_type": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      }
+    },
+    "read_group_announcement_image": {
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "announcement_id": "announcement-example",
+      "media_id": "announcement-image",
+      "variant": "original",
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      }
+    },
+    "delete_group_announcement": {
+      "expected_identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "conversation": {
+        "type": "group",
+        "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "command": {
+        "action": "delete",
+        "announcement_id": "announcement-example",
+        "operation_id": "example-announcement-delete"
       }
     },
     "negotiate": {
@@ -949,7 +1064,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "last_activity_at": "2026-11-11T00:00:00Z",
             "conversation": {
@@ -983,7 +1101,10 @@
               }
             ],
             "attachment": null,
-            "target_account": "10000001"
+            "target_account": "10000001",
+            "sender_id": null,
+            "sender_username": null,
+            "target_user_id": null
           },
           "presentation": {
             "receipt_id": "example-receipt",
@@ -1033,7 +1154,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1255,7 +1379,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1296,7 +1423,10 @@
                 }
               ],
               "attachment": null,
-              "target_account": "10000001"
+              "target_account": "10000001",
+              "sender_id": null,
+              "sender_username": null,
+              "target_user_id": null
             },
             "presentation": {
               "receipt_id": "example-receipt",
@@ -1515,6 +1645,94 @@
         "next_cursor": 1,
         "has_more": false,
         "reason": "events"
+      }
+    },
+    "recall_message": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "message_id": "m1",
+        "recall": {
+          "recalled_by": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recalled_by_name": "Example",
+          "recalled_at": "2026-01-01T00:00:00Z"
+        },
+        "reedit_until": "2026-01-01T00:01:00Z"
+      }
+    },
+    "read_group_announcements": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "page",
+        "items": [],
+        "next_cursor": null
+      }
+    },
+    "stage_group_announcement_image": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "media_id": "announcement-image",
+        "media_type": "image",
+        "filename": "announcement.png",
+        "mime_type": "image/png",
+        "byte_size": 69,
+        "cover_media_id": null
+      }
+    },
+    "read_group_announcement_image": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "mime_type": "image/png",
+        "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+      }
+    },
+    "publish_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "announcement",
+        "announcement": {
+          "id": "announcement-example",
+          "markdown": "## Weekly update",
+          "created_at": "2026-01-01T00:00:00Z",
+          "updated_at": "2026-01-01T00:00:00Z",
+          "images": []
+        }
+      }
+    },
+    "delete_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "deleted",
+        "announcement_id": "announcement-example"
       }
     },
     "create_group": {
@@ -1787,6 +2005,24 @@
         "link": {
           "type": "group",
           "id": "10000002"
+        }
+      }
+    },
+    "update_group_announcement": {
+      "identity": {
+        "account": "10000001",
+        "auth_generation": "generation-A-1",
+        "consumer_id": "consumer-A",
+        "binding_revision": 1
+      },
+      "result": {
+        "type": "announcement",
+        "announcement": {
+          "id": "announcement-example",
+          "markdown": "## Weekly update (edited)",
+          "created_at": "2026-01-01T00:00:00Z",
+          "updated_at": "2026-01-01T01:00:00Z",
+          "images": []
         }
       }
     },
@@ -2215,6 +2451,102 @@
             "text": " 回一下"
           }
         ]
+      }
+    },
+    {
+      "id": "recall_message-missing-identity",
+      "operation": "recall_message",
+      "input": {
+        "conversation": {
+          "type": "direct",
+          "id": "dm:10000001:10000002"
+        },
+        "message_id": "m1"
+      }
+    },
+    {
+      "id": "read_group_announcements-missing-identity",
+      "operation": "read_group_announcements",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "list"
+        }
+      }
+    },
+    {
+      "id": "publish_group_announcement-missing-identity",
+      "operation": "publish_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "publish",
+          "operation_id": "example-announcement-publish",
+          "markdown": "## Weekly update"
+        }
+      }
+    },
+    {
+      "id": "update_group_announcement-missing-identity",
+      "operation": "update_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "update",
+          "announcement_id": "announcement-example",
+          "operation_id": "example-announcement-update",
+          "markdown": "## Weekly update (edited)"
+        }
+      }
+    },
+    {
+      "id": "stage_group_announcement_image-missing-identity",
+      "operation": "stage_group_announcement_image",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "filename": "announcement.png",
+        "mime_type": "image/png",
+        "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+      }
+    },
+    {
+      "id": "read_group_announcement_image-missing-identity",
+      "operation": "read_group_announcement_image",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "announcement_id": "announcement-example",
+        "media_id": "announcement-image",
+        "variant": "original"
+      }
+    },
+    {
+      "id": "delete_group_announcement-missing-identity",
+      "operation": "delete_group_announcement",
+      "input": {
+        "conversation": {
+          "type": "group",
+          "id": "group:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "command": {
+          "action": "delete",
+          "announcement_id": "announcement-example",
+          "operation_id": "example-announcement-delete"
+        }
       }
     },
     {
@@ -2863,6 +3195,16 @@
         }
       }
     },
+    "forbidden": {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "forbidden",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
     "stale_identity": {
       "status": 409,
       "body": {
@@ -2963,21 +3305,31 @@
         }
       }
     },
-    "group_receipt_expired": {
-      "status": 404,
+    "message_already_recalled": {
+      "status": 409,
       "body": {
         "error": {
-          "code": "group_receipt_expired",
+          "code": "message_already_recalled",
           "message": "Synthetic contract error",
           "fields": []
         }
       }
     },
-    "forbidden": {
-      "status": 403,
+    "recall_window_elapsed": {
+      "status": 409,
       "body": {
         "error": {
-          "code": "forbidden",
+          "code": "recall_window_elapsed",
+          "message": "Synthetic contract error",
+          "fields": []
+        }
+      }
+    },
+    "group_receipt_expired": {
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "group_receipt_expired",
           "message": "Synthetic contract error",
           "fields": []
         }

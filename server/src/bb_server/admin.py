@@ -26,6 +26,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
+from bb_server import admin_chat_audit
 from bb_server.admin_metrics import SAMPLE_INTERVAL_SECONDS, HomeMetricsSampler
 from bb_server.admin_profiles import (
     GROUPS,
@@ -398,6 +399,9 @@ def create_admin_app(
         store,
         business_profiles,
         business_access=business_access,
+    )
+    admin_chat_audit.install(
+        app, business_database_path or business_database, business_access
     )
     register_public_routes(
         app,

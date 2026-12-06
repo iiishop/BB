@@ -547,6 +547,9 @@ class _SpacePageState extends State<SpacePage> {
                   onOpenImage: (int imageIndex) =>
                       _openViewer(post, imageIndex),
                   onDelete: post.canDelete ? () => _confirmDelete(post) : null,
+                  onVisibilityChanged: post.canDelete
+                      ? (value) => _space.updateVisibility(post, value)
+                      : null,
                   onOpenVisitors: () => _space.openPost(post.postId),
                   onOpenAuthor: () => _openAuthor(post),
                 ),

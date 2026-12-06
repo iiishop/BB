@@ -57,6 +57,14 @@ class ChatComposerController {
     _state?._clearReplyTarget();
   }
 
+  void reedit(String text) {
+    final state = _state;
+    if (state == null || !state.mounted || !state.widget.enabled) return;
+    state._insertAtSelection(text);
+    state._focus.requestFocus();
+    state._persistDraft();
+  }
+
   VoidCallback? prepareAvatarMention(ChatMessage message) =>
       _state?._prepareAvatarMention(message);
 

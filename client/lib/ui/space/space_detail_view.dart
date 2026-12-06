@@ -19,6 +19,7 @@ import 'space_layout.dart';
 import 'space_local_store.dart';
 import 'space_people_sheets.dart';
 import 'space_widgets.dart';
+import 'space_visibility.dart';
 
 /// One post's full surface: body, images, direct reference, comments and the
 /// independent read/visit facts. It never loads a recursive comment tree.
@@ -587,6 +588,14 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
             ),
             if (!widget.followStore.isSelf(post.author.account))
               _followButton(post),
+            if (post.visibility != 'public')
+              SpaceVisibilityBadge(value: post.visibility),
+            if (post.canDelete)
+              SpaceVisibilityMenu(
+                value: post.visibility,
+                iconOnly: true,
+                onChanged: (value) => unawaited(detail.updateVisibility(value)),
+              ),
             if (post.canDelete)
               IconButton(
                 key: SpaceDetailView.deletePostKey,

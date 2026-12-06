@@ -43,6 +43,7 @@ class FakeChatBackend {
   int failNextSendStatus = 0;
   bool timeOutNextUpload = false;
   final List<Map<String, dynamic>> bodySendRequests = [];
+  final messageProjectionOverrides = <String, Map<String, dynamic>>{};
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -536,6 +537,7 @@ class FakeChatBackend {
       'body_format': ?message.bodyFormat,
       'content': message.kind == 'body' ? message.content : null,
       'attachment': message.attachment,
+      ...?messageProjectionOverrides[message.id],
     };
   }
 

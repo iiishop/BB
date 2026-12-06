@@ -3,10 +3,20 @@
 import logging
 import os
 import re
+import sqlite3
 
 from .storage import connection
+from .storage_errors import storage_failure
 
 logger = logging.getLogger(__name__)
+
+
+def collect_committed(path, directory):
+    """A committed mutation remains successful if physical cleanup needs retry."""
+    try:
+        collect(path, directory)
+    except (sqlite3.Error, OSError) as error:
+        storage_failure(error, route="chat_media_gc")
 
 
 def release(db):

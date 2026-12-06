@@ -18,6 +18,7 @@ interface Schema {
     format?: string;
     pattern?: string;
     items?: { enum?: string[] };
+    anyOf?: { type?: string }[];
   }>;
 }
 
@@ -54,6 +55,28 @@ function sorted(values: Iterable<string>): string[] {
 }
 
 describe('management wire contract (server/contract/admin-openapi.json)', () => {
+  it('uses cookie-guarded recall list and detail, including a nullable original', () => {
+    const list = contract.paths['/admin/api/chat/recalls']?.get;
+    const detail = contract.paths['/admin/api/chat/recalls/{conversation_id}/{message_id}']?.get;
+    expect(list?.security).toEqual([{ AdminCookie: [] }]);
+    expect(detail?.security).toEqual(list?.security);
+    expect(list?.parameters?.map(({ name, in: location }) => [name, location])).toEqual([
+      ['conversation_id', 'query'], ['before', 'query'], ['limit', 'query'],
+    ]);
+    expect(detail?.parameters?.map(({ name, in: location }) => [name, location])).toEqual([
+      ['conversation_id', 'path'], ['message_id', 'path'],
+    ]);
+    expect(list?.responses?.['200']?.content?.['application/json']?.schema?.$ref).toBe(
+      '#/components/schemas/AdminChatRecallPage',
+    );
+    expect(detail?.responses?.['200']?.content?.['application/json']?.schema?.$ref).toBe(
+      '#/components/schemas/AdminChatRecall',
+    );
+    expect(schema('AdminChatRecall').properties?.original?.anyOf?.map(({ type }) => type)).toEqual(['object', 'null']);
+    expect(schema('AdminChatRecall').properties?.status?.const).toBe('recalled');
+    expect(schema('RecallInfo').required).toEqual(['recalled_by', 'recalled_by_name', 'recalled_at']);
+  });
+
   it('keeps the paths and implementation stages the UI consumes', () => {
     const operations = Object.entries(contract.paths).flatMap(([path, methods]) =>
       Object.entries(methods).map(([method, operation]) => ({

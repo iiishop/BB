@@ -7,10 +7,19 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import ConfigDict, Field, model_validator
 
+from . import (
+    announcements,
+    chat_alerts,
+    chat_app,
+    cover,
+    group,
+    mentions,
+    profile,
+    replies,
+)
 from . import chat as v1
-from . import chat_alerts, cover, group, mentions, profile, replies
 from . import chat_query as query
-from .conversation import GroupConversationRef
+from .conversation import AppConversationRef, GroupConversationRef
 
 VERSION = "dea467-local-v2"
 Opaque = Annotated[
@@ -147,9 +156,13 @@ class SendReply(Protected, replies.SendReply):
     pass
 
 
+class LocalConversationRef(AppConversationRef):
+    type: Literal["direct", "group"] = "direct"
+
+
 class Peer(Protected):
     account: v1.Account | None = None  # Legacy peer selector.
-    conversation: query.ConversationRef | None = None
+    conversation: LocalConversationRef | None = None
 
     @model_validator(mode="after")
     def one_conversation(self):
@@ -164,6 +177,18 @@ class Read(Peer, query.HistoryQuery):
 
 class Conversations(Protected, query.ConsumerConversationQuery):
     pass
+
+
+class DirectConversationDiscovery(query.ConsumerConversation):
+    conversation: LocalConversationRef
+    last_message: chat_app.AppDirectMessage
+    peer_user_id: chat_app.UserId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class ConversationDiscoveryPage(query.ConsumerConversationPage):
+    items: list[DirectConversationDiscovery | query.ConsumerGroupConversation]
 
 
 class ListMentionGroups(Protected, chat_alerts.AlertSummaryQuery):
@@ -183,7 +208,24 @@ class GetMessage(Protected, query.MessageQuery):
 
 
 class GetContext(Protected, query.ContextQuery):
-    pass
+    conversation: LocalConversationRef | None = None
+
+
+class LocalVisibleMessage(v1.VisibleMessage):
+    message: chat_app.Message
+
+
+class LocalVisibleQueryMessage(query.VisibleQueryMessage):
+    item: LocalVisibleMessage
+
+
+class LocalVisibleContext(query.VisibleContext):
+    conversation: LocalConversationRef | None = None
+    items: list[LocalVisibleMessage] = Field(min_length=1, max_length=99)
+
+
+class LocalReadResult(v1.ReadResult):
+    items: list[LocalVisibleMessage]
 
 
 class Wait(Peer):
@@ -263,7 +305,7 @@ class Download(v1.Wire):
 
 class Subscribe(Protected):
     peer_account: v1.Account | None = None
-    conversation: query.ConversationRef | None = None
+    conversation: LocalConversationRef | None = None
     discover: bool = False
 
     @model_validator(mode="after")
@@ -284,6 +326,7 @@ class Subscribe(Protected):
         if (
             self.conversation
             and self.conversation.type == "direct"
+            and self.conversation.id.count(":") == 2
             and self.expected_identity.account
             not in self.conversation.id.split(":")[1:]
         ):
@@ -293,7 +336,7 @@ class Subscribe(Protected):
 
 class Subscription(v1.Wire):
     peer_account: v1.Account | None
-    conversation: query.ConversationRef | None
+    conversation: LocalConversationRef | None
     discover: bool
 
 
@@ -317,7 +360,7 @@ class NotificationChanges(Protected):
 
 
 class NotificationSummary(v1.Wire):
-    conversation: query.ConversationRef
+    conversation: LocalConversationRef
     peer_account: v1.Account
     display_name: str
     new_count: int = Field(ge=1)
@@ -391,7 +434,7 @@ class EventBase(v1.Wire):
 
 
 class MessageEvent(EventBase):
-    conversation: query.ConversationRef
+    conversation: LocalConversationRef
     type: Literal["message.available"]
     peer_account: v1.Account
     position: int = Field(ge=1, le=9007199254740991)
@@ -417,6 +460,26 @@ class BusinessNoticeEvent(EventBase):
     notification_id: group.OpaqueId
 
 
+class MessageRecalledEvent(EventBase):
+    type: Literal["message.recalled"]
+    conversation: LocalConversationRef
+    message_id: v1.OpaqueId
+
+
+class MessageRecallAttemptEvent(EventBase):
+    type: Literal["message.recall_pending", "message.recall_failed"]
+    conversation: LocalConversationRef
+    message_id: v1.OpaqueId
+    error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class AnnouncementChangedEvent(EventBase):
+    type: Literal["group.announcement_changed"]
+    conversation: GroupConversationRef
+    announcement_id: v1.OpaqueId
+    action: Literal["publish", "update", "delete"]
+
+
 class DownloadSucceeded(EventBase):
     type: Literal["download.succeeded"]
     task_id: Opaque
@@ -436,6 +499,9 @@ LocalEvent = (
     | GroupMessageEvent
     | AccessChangedEvent
     | BusinessNoticeEvent
+    | MessageRecalledEvent
+    | MessageRecallAttemptEvent
+    | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed
 )
@@ -456,7 +522,7 @@ class EventWait(EventPage):
     reason: Literal["events", "timeout", "cancelled", "disconnected"]
 
 
-class WaitResult(v1.ReadResult):
+class WaitResult(LocalReadResult):
     reason: Literal["messages", "timeout", "cancelled", "disconnected"]
 
 
@@ -466,6 +532,48 @@ T = TypeVar("T")
 class Reply(v1.Wire, Generic[T]):
     identity: ExpectedIdentity
     result: T
+
+
+class RecallMessage(Protected):
+    conversation: LocalConversationRef
+    message_id: v1.OpaqueId
+
+
+class ReadGroupAnnouncements(Protected):
+    conversation: GroupConversationRef
+    command: Annotated[
+        announcements.ListAnnouncements | announcements.GetAnnouncement,
+        Field(discriminator="action"),
+    ]
+
+
+class GroupAnnouncementsReply(
+    Reply[announcements.AnnouncementsPage | announcements.AnnouncementDetail]
+):
+    pass
+
+
+class PublishGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.PublishAnnouncement
+
+
+class UpdateGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.UpdateAnnouncement
+
+
+class DeleteGroupAnnouncement(Protected):
+    conversation: GroupConversationRef
+    command: announcements.DeleteAnnouncement
+
+
+class StageGroupAnnouncementImage(Protected, announcements.AnnouncementImageUpload):
+    pass
+
+
+class ReadGroupAnnouncementImage(Protected, announcements.AnnouncementImageRead):
+    pass
 
 
 class Error(v1.Wire):
@@ -567,21 +675,21 @@ BUSINESS = {
     "list_conversations": (
         "/v2/chat/list_conversations",
         Conversations,
-        Reply[query.ConsumerConversationPage],
+        Reply[ConversationDiscoveryPage],
         200,
         True,
     ),
     "get_message": (
         "/v2/chat/get_message",
         GetMessage,
-        Reply[query.VisibleQueryMessage],
+        Reply[LocalVisibleQueryMessage],
         200,
         True,
     ),
     "get_context": (
         "/v2/chat/get_context",
         GetContext,
-        Reply[query.VisibleContext],
+        Reply[LocalVisibleContext],
         200,
         True,
     ),
@@ -609,7 +717,13 @@ BUSINESS = {
         200,
         True,
     ),
-    "read_messages": ("/v2/chat/read_messages", Read, Reply[v1.ReadResult], 200, True),
+    "read_messages": (
+        "/v2/chat/read_messages",
+        Read,
+        Reply[LocalReadResult],
+        200,
+        True,
+    ),
     "wait_messages": ("/v2/chat/wait_messages", Wait, Reply[WaitResult], 200, True),
     "ack_messages": ("/v2/chat/ack_messages", Ack, Reply[v1.AckResult], 200, True),
     "get_consumption": ("/v2/chat/consumption", Peer, Reply[Consumption], 200, True),
@@ -794,6 +908,59 @@ GROUP_BUSINESS = {
         True,
     ),
 }
+BUSINESS.update(
+    {
+        "recall_message": (
+            "/v2/chat/recall_message",
+            RecallMessage,
+            Reply[v1.RecallReceipt],
+            200,
+            True,
+        ),
+        "read_group_announcements": (
+            "/v2/groups/announcements",
+            ReadGroupAnnouncements,
+            GroupAnnouncementsReply,
+            200,
+            True,
+        ),
+        "publish_group_announcement": (
+            "/v2/groups/announcements/publish",
+            PublishGroupAnnouncement,
+            Reply[announcements.AnnouncementDetail],
+            200,
+            True,
+        ),
+        "update_group_announcement": (
+            "/v2/groups/announcements/update",
+            UpdateGroupAnnouncement,
+            Reply[announcements.AnnouncementDetail],
+            200,
+            True,
+        ),
+        "stage_group_announcement_image": (
+            "/v2" + announcements.IMAGE_STAGE_PATH,
+            StageGroupAnnouncementImage,
+            Reply[v1.Media],
+            200,
+            True,
+        ),
+        "read_group_announcement_image": (
+            "/v2/groups/announcements/images/read",
+            ReadGroupAnnouncementImage,
+            Reply[announcements.AnnouncementImageData],
+            200,
+            True,
+        ),
+        "delete_group_announcement": (
+            "/v2/groups/announcements/delete",
+            DeleteGroupAnnouncement,
+            Reply[announcements.AnnouncementRemoved],
+            200,
+            True,
+        ),
+    }
+)
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
 ERRORS = {
     "validation_error": (
@@ -802,6 +969,7 @@ ERRORS = {
     ),
     "unsupported_version": (426, "No shared version; never fall back to unguarded v1."),
     "unauthenticated": (401, "Use existing login MCP; no token in this protocol."),
+    "forbidden": (403, "Role lacks permission; refresh the resource."),
     "stale_identity": (
         409,
         "Refresh auth state; reconcile old operations under original account.",
@@ -836,8 +1004,15 @@ ERRORS = {
 }
 
 GROUP_ERRORS = {
-    "group_receipt_expired": (404, "Group membership for this presentation receipt ended; retire it without ACK."),
-    "forbidden": (403, "Role lacks permission; refresh the resource."),
+    "message_already_recalled": (409, "Refresh the message projection."),
+    "recall_window_elapsed": (
+        409,
+        "The sender's recall window expired at the conversation authority.",
+    ),
+    "group_receipt_expired": (
+        404,
+        "Group membership for this presentation receipt ended; retire it without ACK.",
+    ),
     "action_unavailable": (
         409,
         "Resolve current notification state before taking another action.",

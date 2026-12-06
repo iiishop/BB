@@ -311,3 +311,20 @@ export function isTerminalTask(task: AdminTask): boolean {
 export function isNonTerminalTask(task: AdminTask): boolean {
   return task.stage !== 'finished';
 }
+export interface AdminChatRecallSummary {
+  conversation_id: string;
+  message_id: string;
+  position: number;
+  status: 'recalled';
+  recall: { recalled_by: string; recalled_by_name: string; recalled_at: string };
+  has_original: boolean;
+}
+
+export interface AdminChatRecall extends AdminChatRecallSummary {
+  original: Record<string, unknown> | null;
+}
+
+export interface AdminChatRecallPage {
+  items: AdminChatRecallSummary[];
+  next_before: number | null;
+}

@@ -2124,13 +2124,21 @@ class SharedConversationService {
     }
     if (event.isNoticeEvent) durableChat?.groups.applyNoticeEvent(event);
     final conversation = event.conversation;
-    if (event.invalidatesMessageMedia && conversation != null) {
+    if ((event.invalidatesMessageMedia || event.type == 'message.recall_pending') &&
+        conversation != null) {
+      durableChat?.publishChatChange(event);
       await durableChat?.invalidateMessageMedia(
         identity,
         conversation,
         event.messageId,
       );
       return ServerEventDisposition.directMessage;
+    }
+    if (event.type == 'message.recall_failed' && conversation != null) {
+      durableChat?.allowRestoredMessage(conversation, event.messageId);
+    }
+    if (event.isRecallAttempt || event.type == 'group.announcement_changed') {
+      durableChat?.publishChatChange(event);
     }
     if (event.isNotificationAvailable) {
       return ServerEventDisposition.notificationAvailable;
@@ -2153,6 +2161,7 @@ class SharedConversationService {
       if (!applied) {
         return ServerEventDisposition.staleAccessEvent;
       }
+      durableChat?.publishChatChange(event);
       return (event.active ?? false)
           ? ServerEventDisposition.groupAccessGranted
           : ServerEventDisposition.groupAccessRevoked;

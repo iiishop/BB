@@ -123,6 +123,43 @@ def test_group_operations_share_the_remote_business_contract():
         assert document["paths"][path]["post"]["security"] == [{"consumerOwner": []}]
 
 
+@pytest.mark.parametrize("action", ["publish", "update", "delete"])
+def test_announcement_write_requires_bound_consumer_and_matching_action(action):
+    name = f"{action}_group_announcement"
+    path, request, _, _, _ = v2.OPERATIONS[name]
+    data = copy.deepcopy(CASES["inputs"][name])
+    data["command"]["action"] = "list"
+    with pytest.raises(ValidationError):
+        request.model_validate(data)
+
+    for snapshot in ("chat-v2-openapi.json", "chat-v2-group-openapi.json"):
+        document = json.loads((ROOT / snapshot).read_text())
+        operation = document["paths"][path]["post"]
+        assert operation["security"] == [{"consumerOwner": []}]
+        assert "403" in operation["responses"]
+        assert document["x-bb-errors"]["forbidden"]["status"] == 403
+
+
+def test_recall_attempt_wire_fields_extend_confirmed_receipts_and_events():
+    receipt = copy.deepcopy(CASES["outputs"]["recall_message"])
+    receipt["result"].update(reedit_until=None, pending=True)
+    assert v2.OPERATIONS["recall_message"][2].model_validate(receipt).result.pending
+    event = copy.deepcopy(
+        CASES["outputs"]["events_read"]["result"]["items"][0]["event"]
+    )
+    for key in ("peer_account", "position"):
+        del event[key]
+    event.update(
+        type="message.recall_failed",
+        message_id="message-1",
+        error_code="recall_window_elapsed",
+    )
+    assert (
+        TypeAdapter(v2.LocalEvent).validate_python(event).error_code
+        == "recall_window_elapsed"
+    )
+
+
 def test_explicit_group_uses_existing_guarded_chat_tools():
     conversation = {"type": "group", "id": "group:" + "a" * 32}
     expected_identity = CASES["inputs"]["send_message"]["expected_identity"]
@@ -141,3 +178,31 @@ def test_explicit_group_uses_existing_guarded_chat_tools():
     data["conversation"]["id"] = expected_identity["account"]
     with pytest.raises(ValidationError):
         v2.Send.model_validate(data)
+
+
+def test_v2_federated_direct_address_preserves_legacy_discovery_and_reads():
+    identity = CASES["inputs"]["recall_message"]["expected_identity"]
+    address = {"type": "direct", "id": "dm:" + "a" * 64}
+    for name in ("recall_message", "read_messages", "get_context", "events_subscribe"):
+        _, model, _, _, _ = v2.OPERATIONS[name]
+        payload = {
+            **CASES["inputs"][name],
+            "expected_identity": identity,
+            "conversation": address,
+        }
+        payload.pop("account", None)
+        payload.pop("peer_account", None)
+        payload.pop("discover", None)
+        assert model.model_validate(payload).conversation.id == address["id"]
+        for invalid in ("dm:" + "a" * 63, "dm:" + "A" * 64, "dm:10000002:10000001"):
+            with pytest.raises(ValidationError):
+                model.model_validate(
+                    {**payload, "conversation": {"type": "direct", "id": invalid}}
+                )
+    legacy = v2.Read.model_validate(
+        {
+            "expected_identity": identity,
+            "conversation": {"id": "dm:10000001:10000002"},
+        }
+    )
+    assert legacy.conversation.type == "direct"

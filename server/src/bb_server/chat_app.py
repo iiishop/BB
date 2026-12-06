@@ -3,8 +3,8 @@
 import base64
 from typing import Annotated
 
-from bb_auth_contract import ErrorResponse
-from bb_auth_contract.chat import Account, Media, OpaqueId
+from bb_auth_contract import ErrorResponse, announcements
+from bb_auth_contract.chat import Account, Media, OpaqueId, RecallReceipt
 from bb_auth_contract.chat_alerts import AlertCounts, AlertPage
 from bb_auth_contract.chat_app import (
     APP_CONVERSATION_PATTERN,
@@ -18,6 +18,7 @@ from bb_auth_contract.chat_app import (
     AppHistoryPage,
     AppMarkAlertsSeen,
     AppMessageContext,
+    AppRecallMessage,
     AppSendAttachment,
     AppSendMessage,
     AppUserPage,
@@ -33,11 +34,14 @@ from bb_auth_contract.group import PROFILE_REVISION_HEADER, PROFILE_REVISION_PAT
 from bb_auth_contract.media import MediaVariant
 from fastapi import Depends, File, Form, Header, Query, Request, Response, UploadFile
 
+from . import chat_announcements, chat_recall, federation_recall
 from .chat_app_alerts import AppAlerts
 from .chat_app_directory import SendDenied
 from .chat_app_ids import user_id
 from .chat_app_media import AppMedia
 from .chat_app_messages import AppMessages, is_projected_direct
+from .chat_media_gc import collect_committed
+from .storage import connection
 
 
 def install(app, current_session, no_query, directory, notices, native_media):
@@ -126,6 +130,124 @@ def install(app, current_session, no_query, directory, notices, native_media):
     def message(message_id: MessageId, identity=auth, associated=association):
         return messages.message(identity["account"], message_id, associated)
 
+    @app.post(
+        PREFIX + "/messages/{message_id}/recall",
+        response_model=RecallReceipt,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def recall_message(
+        message_id: MessageId, body: AppRecallMessage, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        cid = body.conversation.id
+        response.headers["Cache-Control"] = "no-store"
+        if body.conversation.type == "group":
+            return federation_recall.client_group_recall(
+                messages.chat,
+                actor,
+                directory.resolve_group(actor, cid),
+                message_id,
+            )
+        if is_projected_direct(cid):
+            return federation_recall.client_direct_recall(
+                messages.chat,
+                actor,
+                messages.direct_peer(actor, cid),
+                message_id,
+            )
+        with connection(messages.path, write=True) as db:
+            result = chat_recall.local_direct(
+                db, actor, cid, message_id, messages.clock
+            )
+        collect_committed(messages.path, messages.chat.group.media_root)
+        return result
+
+    @app.post(
+        PREFIX + "/groups/announcements",
+        response_model=announcements.Result,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def group_announcements(
+        body: announcements.AppAnnouncementRequest, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, body.conversation.id)
+        response.headers["Cache-Control"] = "no-store"
+        return chat_announcements.client_command(
+            messages.chat, media, actor, group, body.command
+        )
+
+    @app.post(
+        PREFIX + announcements.IMAGE_STAGE_PATH,
+        response_model=Media,
+        responses={**errors, 413: {"model": ErrorResponse}},
+        dependencies=[Depends(no_query)],
+    )
+    def stage_announcement_image(
+        body: announcements.AnnouncementImageUpload, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, body.conversation.id)
+        response.headers["Cache-Control"] = "private, no-store"
+        return chat_announcements.stage_image(messages.chat, media, actor, group, body)
+
+    @app.post(
+        PREFIX + "/groups/announcements/images/read",
+        response_model=announcements.AnnouncementImageData,
+        responses=errors,
+        dependencies=[Depends(no_query)],
+    )
+    def read_announcement_image(
+        body: announcements.AnnouncementImageRead, response: Response, identity=auth
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, body.conversation.id)
+        mime, data = chat_announcements.client_image_data(
+            messages.chat,
+            actor,
+            group,
+            body.announcement_id,
+            body.media_id,
+            body.variant,
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"mime_type": mime, "base64": base64.b64encode(data).decode("ascii")}
+
+    @app.get(
+        PREFIX
+        + "/groups/{conversation_id}/announcements/{announcement_id}/images/{media_id}",
+        response_class=Response,
+        responses={
+            **errors,
+            200: {
+                "content": {
+                    mime: {"schema": {"type": "string", "format": "binary"}}
+                    for mime in (
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp",
+                        "image/gif",
+                        "image/bmp",
+                    )
+                }
+            },
+        },
+    )
+    def announcement_image(
+        conversation_id: GroupConversationId,
+        announcement_id: OpaqueId,
+        media_id: OpaqueId,
+        variant: MediaVariant = "original",
+        identity=auth,
+    ):
+        actor = directory.viewer(identity["account"])
+        group = directory.resolve_group(actor, conversation_id)
+        return chat_announcements.client_image(
+            messages.chat, actor, group, announcement_id, media_id, variant
+        )
+
     @app.get(
         PREFIX + "/messages/{message_id}/context",
         response_model=AppMessageContext,
@@ -135,11 +257,17 @@ def install(app, current_session, no_query, directory, notices, native_media):
         message_id: MessageId,
         before_limit: int = Query(10, ge=0, le=49),
         after_limit: int = Query(10, ge=0, le=49),
+        conversation_id: AppConversationId | None = None,
         identity=auth,
         associated=association,
     ):
         return messages.context(
-            identity["account"], message_id, before_limit, after_limit, associated
+            identity["account"],
+            message_id,
+            before_limit,
+            after_limit,
+            associated,
+            expected_conversation=conversation_id,
         )
 
     @app.post(

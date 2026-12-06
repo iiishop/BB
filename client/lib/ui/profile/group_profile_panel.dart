@@ -36,6 +36,7 @@ class GroupProfilePanel extends StatefulWidget {
     this.membersLoading = false,
     this.membersError,
     this.profileGateway,
+    this.announcementSummary,
     this.onApply,
     this.onInvite,
     this.onEdit,
@@ -60,6 +61,7 @@ class GroupProfilePanel extends StatefulWidget {
   final bool membersLoading;
   final String? membersError;
   final ProfileGateway? profileGateway;
+  final Widget? announcementSummary;
   final VoidCallback? onApply;
   final VoidCallback? onInvite;
   final VoidCallback? onEdit;
@@ -193,6 +195,7 @@ class _GroupProfilePanelState extends State<GroupProfilePanel> {
                   reducedMotion: reducedMotion,
                   onCopyNumber: _copyNumber,
                 ),
+                ?widget.announcementSummary,
                 if (widget.dissolved)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),

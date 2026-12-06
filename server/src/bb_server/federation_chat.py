@@ -1,6 +1,6 @@
 """Client and direct-peer endpoints for authorized federation chat."""
 
-from bb_auth_contract import ContractError, ErrorResponse
+from bb_auth_contract import ContractError, ErrorResponse, announcements
 from bb_auth_contract.federation import Signed
 from bb_auth_contract.federation_chat import (
     CLIENT as CHAT_CLIENT,
@@ -13,7 +13,10 @@ from bb_auth_contract.federation_chat import (
     REPLY_LIMIT,
     ChatDenial,
     ChatPeerAnswer,
+    DirectHistoryPage,
     DirectResult,
+    FederatedGroupMessage,
+    GroupHistoryPage,
     GroupViewer,
     PeerDirectSend,
     PeerEnrollmentDecision,
@@ -41,7 +44,10 @@ from bb_auth_contract.federation_recovery import (
 )
 from fastapi import Depends, Response
 
+from . import chat_announcements, federation_recall
 from .chat import fail
+from .chat_app_ids import group_address
+from .chat_recall_attempts import SignedRecallDenial, hidden, pair_generation
 from .federation_direct_chat import DirectChat, conversation_id
 from .federation_directory_store import DirectoryStore
 from .federation_group_chat import GroupChat
@@ -52,7 +58,7 @@ from .federation_tombstones import require_remote_group, require_remote_user
 from .storage import connection
 
 _AUTHORIZED_ERRORS = {403, 404, 409, 416, 422}
-PEER = CHAT_PEER | RECOVERY_PEER | LIFECYCLE_PEER
+PEER = CHAT_PEER | RECOVERY_PEER | LIFECYCLE_PEER | announcements.PEER
 CLIENT = CHAT_CLIENT | LIFECYCLE_CLIENT
 
 
@@ -88,6 +94,10 @@ class FederationChat:
             generation=generation,
         )
         if answer.error:
+            if operation in ("direct-recall", "group-recall"):
+                raise SignedRecallDenial(
+                    answer.error.status, answer.error.code, answer.error.code
+                )
             fail(answer.error.status, answer.error.code)
         return answer.body
 
@@ -156,7 +166,11 @@ class FederationChat:
         if (
             message.author != viewer
             or message.position == 0
-            or message.kind != (body.presentation.kind if body.presentation else "text")
+            or (
+                not message.recall
+                and message.kind
+                != (body.presentation.kind if body.presentation else "text")
+            )
         ):
             raise wrong_identity()
         return message
@@ -174,9 +188,10 @@ class FederationChat:
         if generation is not None:
             if self.federation.store.generation(target) != generation:
                 fail(409, "pairing_changed")
-            self.group.cache(
+            items = self.group.cache(
                 viewer, body.group, page.grant, page.items, generation=generation
             )
+            page = page.model_copy(update={"items": items})
         if not page.grant.active:
             fail(404, "not_found")
         return page
@@ -203,6 +218,17 @@ class FederationChat:
     def group_media(self, account, body):
         local = self._local()
         viewer = self._viewer(local, account).user
+        with connection(self.federation.database) as db:
+            if hidden(
+                db,
+                account,
+                group_address(local, body.group),
+                body.message_id,
+                pair_generation(self.federation.store, body.group.instance_id)
+                if local != body.group.instance_id
+                else None,
+            ):
+                fail(404, "not_found")
         request = PeerGroupMedia(**body.model_dump(), viewer=viewer)
         try:
             chunk = self._group_call(local, "group-media", request)
@@ -270,9 +296,14 @@ class FederationChat:
         if (
             message.sender != body.sender
             or message.recipient != body.recipient
-            or message.text != body.text
-            or message.reply_to != body.reply_to
-            or message.presentation != body.presentation
+            or (
+                not message.recall
+                and (
+                    message.text != body.text
+                    or message.reply_to != body.reply_to
+                    or message.presentation != body.presentation
+                )
+            )
             or message.position == 0
             or message.conversation_id != conversation_id(body.sender, body.recipient)
         ):
@@ -332,6 +363,18 @@ class FederationChat:
     def _perform(self, operation, local, sender, body, generation):
         if operation == "lifecycle":
             return self.lifecycle.page(sender, body)
+        if operation == "direct-recall":
+            if body.actor.user.instance_id != sender or body.peer.instance_id != local:
+                raise wrong_identity()
+            return federation_recall.direct_commit(
+                self.federation.database, local, body, self.federation.clock
+            )
+        if operation == "direct-recalls":
+            if body.viewer.instance_id != sender:
+                raise wrong_identity()
+            return federation_recall.direct_changes(
+                self.federation.database, local, body
+            )
         if operation == "direct-media":
             if body.viewer.instance_id != sender:
                 raise wrong_identity()
@@ -364,6 +407,33 @@ class FederationChat:
             return self.group.decide(local, body, owner=body.actor.user, card=card)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "group-recall":
+            return federation_recall.group_commit(
+                self.federation.database,
+                self.group.media_root,
+                local,
+                body,
+                self.federation.clock,
+            )
+        if operation == "group-recalls":
+            return federation_recall.group_changes(
+                self.federation.database, local, body
+            )
+        if operation == "group-announcements":
+            return chat_announcements.execute(
+                self.federation.database,
+                self.group.media_root,
+                local,
+                body,
+                generation,
+                self.federation.clock,
+            )
+        if operation == "group-announcement-image":
+            return chat_announcements.image_chunk(
+                self.federation.database, self.group.media_root, local, body
+            )
+        if operation == "group-announcement-changes":
+            return chat_announcements.changes(self.federation.database, local, body)
         if operation == "group-invitation-access":
             return self.group.invitation_access(local, body)
         if operation == "group-invite":
@@ -440,7 +510,41 @@ def install(app, service, current_session, no_query):
     def client_handler(name, body_type):
         def endpoint(body: body_type, response: Response, identity=auth):
             response.headers["Cache-Control"] = "no-store"
-            return getattr(service, name)(identity["account"], body)
+            account = identity["account"]
+            result = getattr(service, name)(account, body)
+            project = federation_recall.client_projection
+            path = service.federation.database
+            if isinstance(result, DirectResult):
+                return DirectResult(
+                    message=project(
+                        path,
+                        account,
+                        "dm:" + result.message.conversation_id,
+                        result.message,
+                    )
+                )
+            generation = None
+            if isinstance(result, (GroupHistoryPage, FederatedGroupMessage)):
+                local = service._local()
+                cid = group_address(local, body.group)
+                if body.group.instance_id != local:
+                    generation = pair_generation(
+                        service.federation.store, body.group.instance_id
+                    )
+                if isinstance(result, FederatedGroupMessage):
+                    return project(path, account, cid, result, generation)
+            elif isinstance(result, DirectHistoryPage):
+                cid = "dm:" + result.conversation_id
+            else:
+                return result
+            return result.model_copy(
+                update={
+                    "items": [
+                        project(path, account, cid, item, generation)
+                        for item in result.items
+                    ]
+                }
+            )
 
         endpoint.__name__ = "federated_" + name
         return endpoint
@@ -470,7 +574,7 @@ def install(app, service, current_session, no_query):
     for operation, (input_type, output_type) in PEER.items():
         responses = (
             errors | {416: {"model": ErrorResponse}}
-            if operation == "group-media"
+            if operation in ("group-media", "group-announcement-image")
             else errors
         )
         app.add_api_route(

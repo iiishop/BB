@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -20,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/application_chat_fixture.dart';
 import 'support/fake_chat_service.dart';
 import 'support/fake_profile_gateway.dart';
 
@@ -74,6 +73,14 @@ ChatMessage _groupMsg(
     parts: <MessagePart>[TextPart(text)],
     replyTo: replyTo,
   );
+}
+
+class _GroupOwnerFixture extends ApplicationChatFixture {
+  @override
+  Map<String, dynamic> group(String id) => {
+    ...super.group(id),
+    'role': 'owner',
+  };
 }
 
 class _InMemoryAlertApiClient extends ChatApiClient {
@@ -410,6 +417,241 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('long bubble offers copy inside the transcript on both inputs', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final text = List.generate(80, (i) => '正文 ${i + 1}').join('\n');
+    final chat = FakeChatService(
+      self: _alice,
+      users: [_bob],
+      conversations: {
+        _bob.account: [_dmMsg(1, sender: _bob.account, text: text)],
+      },
+    );
+    addTearDown(chat.dispose);
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bubble = find.byKey(const ValueKey('chat-bubble-m-1@1'));
+    final viewport = tester.getRect(
+      find.ancestor(of: bubble, matching: find.byType(Scrollable)).first,
+    );
+    final clipped = tester.getRect(bubble).intersect(viewport);
+    expect(tester.getSize(bubble).height, greaterThan(viewport.height));
+    expect(clipped.height, greaterThan(viewport.height - 30));
+
+    final copy = find.byKey(MessageBubble.copyActionKey);
+    final anchor = tester.getRect(find.text(text)).intersect(viewport).center;
+    for (final longPress in [false, true]) {
+      if (longPress) {
+        await tester.longPressAt(anchor);
+      } else {
+        await tester.tapAt(anchor, buttons: kSecondaryMouseButton);
+      }
+      await tester.pumpAndSettle();
+      expect(
+        copy,
+        findsOneWidget,
+        reason: longPress ? 'long press' : 'right click',
+      );
+      expect(viewport.contains(tester.getTopLeft(copy)), isTrue);
+      expect(viewport.contains(tester.getBottomRight(copy)), isTrue);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, text);
+      copied = null;
+    }
+  });
+
+  for (final lineCount in [1, 80]) {
+    testWidgets('open menu follows a $lineCount-line bubble after resizing', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final text = List.generate(lineCount, (i) => '正文 ${i + 1}').join('\n');
+      final chat = FakeChatService(
+        self: _alice,
+        users: [_bob],
+        conversations: {
+          _bob.account: [_dmMsg(1, sender: _alice.account, text: text)],
+        },
+      );
+      addTearDown(chat.dispose);
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final showChat = ValueNotifier(true);
+      addTearDown(showChat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: ValueListenableBuilder(
+            valueListenable: showChat,
+            child: ChatPage(
+              peer: _bob,
+              chat: chat,
+              profile: FakeProfileGateway(),
+            ),
+            builder: (_, showChat, child) =>
+                showChat ? child! : const Scaffold(body: Text('聊天已关闭')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bubbleText = find.text(text);
+      final transcript = find
+          .ancestor(of: bubbleText, matching: find.byType(Scrollable))
+          .first;
+      final copy = find.byKey(MessageBubble.copyActionKey);
+      final wideAnchor = tester
+          .getRect(bubbleText)
+          .intersect(tester.getRect(transcript))
+          .center;
+      await tester.tapAt(wideAnchor, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(copy.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(copy).dx, greaterThan(390));
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+
+      final narrowView = tester.getRect(transcript);
+      expect(copy, findsOneWidget);
+      expect(narrowView.contains(tester.getTopLeft(copy)), isTrue);
+      expect(narrowView.contains(tester.getBottomRight(copy)), isTrue);
+      expect(copy.hitTestable(), findsOneWidget);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, text);
+      expect(copy, findsNothing);
+
+      final narrowAnchor = tester
+          .getRect(bubbleText)
+          .intersect(narrowView)
+          .center;
+      await tester.tapAt(narrowAnchor, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(copy.hitTestable(), findsOneWidget);
+      showChat.value = false;
+      tester.view.physicalSize = const Size(400, 820);
+      await tester.pumpAndSettle();
+      expect(copy, findsNothing);
+      expect(find.text('聊天已关闭').hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets('recall disappears while a two-minute menu stays open', (
+    WidgetTester tester,
+  ) async {
+    const original = '两分钟内可撤回';
+    final chat = FakeChatService(
+      self: _alice,
+      users: [_bob],
+      conversations: {
+        _bob.account: [
+          ChatMessage(
+            id: 'window',
+            position: 1,
+            senderAccount: _alice.account,
+            targetAccount: _bob.account,
+            createdAt: DateTime.now().subtract(const Duration(seconds: 116)),
+            kind: ChatMessageKind.body,
+            parts: const [TextPart(original)],
+          ),
+        ],
+      },
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.text(original)),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('撤回'), findsNothing);
+    expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
+    expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(MessageBubble.copyActionKey), findsNothing);
+  });
+
+  testWidgets('group owner keeps recall for an old peer message', (
+    WidgetTester tester,
+  ) async {
+    final fixture = _GroupOwnerFixture();
+    addTearDown(fixture.chat.dispose);
+    final group = GroupConversationItem.fromJson(fixture.group(appOtherGroup));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(
+          group: group,
+          chat: fixture.chat,
+          groups: fixture.groups,
+          shared: fixture.shared,
+          profile: FakeProfileGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.text('今晚七点见')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('撤回'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('撤回'), findsOneWidget);
+    expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'desktop right-click menu offers 回复 & 复制整条, Esc closes and restores bubble focus, copy excludes quote header',
     (WidgetTester tester) async {
@@ -613,7 +855,7 @@ void main() {
   );
 
   testWidgets(
-    'mobile phone long-press action sheet & left-swipe threshold work on own and peer messages without narrow overflow',
+    'mobile long press anchors the menu to the bubble and preserves left swipe',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(360, 760);
       tester.view.devicePixelRatio = 1;
@@ -644,7 +886,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Long-press peer message -> compact bottom sheet with 回复, 复制整条, 取消.
+      // Long press uses the same anchored menu as a pointer.
       final Finder peerBubble = find.byKey(
         const ValueKey<String>('chat-bubble-m-1@1'),
       );
@@ -655,39 +897,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
       expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
-      expect(find.byKey(MessageBubble.sheetCancelKey), findsOneWidget);
-
-      final Finder backdrop = find.byType(BackdropFilter);
-      expect(backdrop, findsOneWidget);
-      final BackdropFilter filter = tester.widget<BackdropFilter>(backdrop);
-      expect(filter.enabled, isTrue);
-      expect(filter.filter, ImageFilter.blur(sigmaX: 7, sigmaY: 7));
-      final AnimatedModalBarrier barrier = tester.widget<AnimatedModalBarrier>(
-        find.descendant(
-          of: backdrop,
-          matching: find.byType(AnimatedModalBarrier),
-        ),
-      );
-      expect(barrier.color.value, AppColors.ink.withValues(alpha: 0.26));
+      final bubble = tester.getRect(peerBubble);
+      final actions = tester.getRect(find.byKey(MessageBubble.replyActionKey));
       expect(
-        find.descendant(
-          of: backdrop,
-          matching: find.byKey(MessageBubble.replyActionKey),
-        ),
-        findsNothing,
+        actions.bottom <= bubble.top || actions.top >= bubble.bottom,
+        isTrue,
       );
-
-      await tester.tap(find.byKey(MessageBubble.sheetCancelKey));
+      expect(find.byType(BackdropFilter), findsNothing);
+      await tester.tapAt(const Offset(12, 12));
       await tester.pumpAndSettle();
-      expect(backdrop, findsNothing);
+      expect(find.byKey(MessageBubble.replyActionKey), findsNothing);
       expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
 
       await tester.longPress(peerBubble);
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(100, 100));
       await tester.pumpAndSettle();
-      expect(backdrop, findsNothing);
-      expect(find.byKey(MessageBubble.sheetCancelKey), findsNothing);
+      expect(find.byKey(MessageBubble.copyActionKey), findsNothing);
 
       // Left-swipe -30px on own message -> springs back without entering reply.
       await tester.timedDrag(

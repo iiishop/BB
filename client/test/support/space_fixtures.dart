@@ -93,6 +93,8 @@ SpacePost spacePost({
 }) {
   final SpacePost post = SpacePost(
     postId: postId,
+    visibility: 'public',
+    version: 1,
     author: author ?? spaceAuthor(),
     authorFollowing: authorFollowing,
     createdAt: createdAt,
@@ -124,6 +126,7 @@ SpaceReference spaceReference({
 }) => SpaceReference(
   postId: postId,
   deleted: deleted,
+  visibilityRestricted: false,
   author: author ?? spaceAuthor(account: spacePeerAccount, username: 'bob'),
   text: text,
   image: image,
@@ -273,6 +276,7 @@ SpaceDraft spaceDraft({
   String draftId = 'draft-1',
   int version = 1,
   String state = 'draft',
+  String visibility = 'public',
   String text = '',
   String? referenceId,
   List<SpaceImage> images = const <SpaceImage>[],
@@ -281,6 +285,7 @@ SpaceDraft spaceDraft({
 }) {
   final SpaceDraft draft = SpaceDraft(
     draftId: draftId,
+    visibility: visibility,
     version: version,
     state: state,
     text: text,

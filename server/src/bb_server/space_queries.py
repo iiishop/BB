@@ -11,11 +11,28 @@ def fail(status, code):
     raise ContractError(status, code, code)
 
 
-def live_post(db, post_id):
+def visible(alias):
+    """SQL authorization for the caller, supplied twice as a bound parameter."""
+    return (
+        f"({alias}.visibility='public' OR {alias}.author=? OR "
+        f"({alias}.visibility='followers' AND EXISTS(SELECT 1 FROM space_follows f "
+        f"WHERE f.account=? AND f.target_account={alias}.author)))"
+    )
+
+
+def can_view(db, row, account):
+    return (
+        row["visibility"] == "public"
+        or row["author"] == account
+        or (row["visibility"] == "followers" and following(db, account, row["author"]))
+    )
+
+
+def live_post(db, post_id, account):
     row = db.execute(
         "SELECT * FROM space_posts WHERE id=? AND deleted=0", (post_id,)
     ).fetchone()
-    if row is None:
+    if row is None or not can_view(db, row, account):
         fail(404, "not_found")
     return row
 
@@ -85,6 +102,7 @@ def draft(db, row):
     return {
         "draft_id": row["id"],
         "version": row["version"],
+        "visibility": row["visibility"],
         "state": row["state"],
         "text": row["text"],
         "reference_id": row["reference_id"],
@@ -112,7 +130,7 @@ def comment(db, row, account):
     }
 
 
-def reference(db, post_id):
+def reference(db, post_id, account):
     if post_id is None:
         return None
     row = db.execute("SELECT * FROM space_posts WHERE id=?", (post_id,)).fetchone()
@@ -124,6 +142,8 @@ def reference(db, post_id):
         "image": None,
     }
     if row and not row["deleted"]:
+        if not can_view(db, row, account):
+            return {**result, "visibility_restricted": True}
         first = db.execute(
             "SELECT * FROM space_images WHERE post_id=? ORDER BY position,id LIMIT 1",
             (post_id,),
@@ -174,12 +194,14 @@ def post(db, row, account):
     root_count = count(db, "space_comments", pid, "AND reply_to_id IS NULL")
     return {
         "post_id": pid,
+        "visibility": row["visibility"],
+        "version": row["version"],
         "author": author(db, row["author"]),
         "author_following": following(db, account, row["author"]),
         "created_at": row["created_at"],
         "text": row["text"],
         "images": images(db, "post_id", pid),
-        "reference": reference(db, row["reference_id"]),
+        "reference": reference(db, row["reference_id"], account),
         "liked": bool(
             db.execute(
                 "SELECT 1 FROM space_likes WHERE post_id=? AND account=? AND active=1",
@@ -196,8 +218,9 @@ def post(db, row, account):
         "comment_count": count(db, "space_comments", pid, "AND deleted=0"),
         "root_count": root_count,
         "repost_count": db.execute(
-            "SELECT count(*) FROM space_posts WHERE reference_id=? AND deleted=0",
-            (pid,),
+            "SELECT count(*) FROM space_posts WHERE reference_id=? AND deleted=0 "
+            "AND " + visible("space_posts"),
+            (pid, account, account),
         ).fetchone()[0],
         "view_count": views(db, pid),
         "can_delete": row["author"] == account,
@@ -273,7 +296,16 @@ def notification(db, row):
     target = db.execute(
         "SELECT * FROM space_posts WHERE id=? AND deleted=0", (row["target_post_id"],)
     ).fetchone()
-    accessible = target is not None
+    account = row["recipient"]
+    source = db.execute(
+        "SELECT * FROM space_posts WHERE id=?", (row["post_id"],)
+    ).fetchone()
+    restricted = (target is not None and not can_view(db, target, account)) or (
+        source is not None
+        and not source["deleted"]
+        and not can_view(db, source, account)
+    )
+    accessible = target is not None and not restricted
     snippet = None
     actors = [author(db, row["actor"])]
     total = 1
@@ -309,8 +341,8 @@ def notification(db, row):
         "unread": row["ack_version"] < row["version"],
         "accessible": accessible,
         "deleted": not accessible,
-        "actors": actors,
-        "actor_count": total,
+        "actors": [] if restricted else actors,
+        "actor_count": 0 if restricted else total,
         "snippet": snippet,
         "created_at": row["created_at"],
     }
@@ -356,7 +388,7 @@ def comment_context(db, account, body):
     ).fetchone()
     if target is None:
         fail(404, "not_found")
-    live_post(db, target["post_id"])
+    live_post(db, target["post_id"], account)
     root = db.execute(
         "SELECT * FROM space_comments WHERE id=?", (target["root_id"],)
     ).fetchone()
@@ -423,7 +455,10 @@ def post_page(db, account, action, body):
         upper = int(key[2])
     else:
         upper = db.execute("SELECT coalesce(max(seq),0) FROM space_posts").fetchone()[0]
-    query, params = "SELECT * FROM space_posts WHERE deleted=0 AND seq<=?", [upper]
+    query = "SELECT * FROM space_posts WHERE deleted=0 AND seq<=? AND " + visible(
+        "space_posts"
+    )
+    params = [upper, account, account]
     target = body.target_account if profile else body.author
     if target:
         query += " AND author=?"
@@ -466,8 +501,10 @@ def read(db, account, action, body):
         return {
             "contract": "dea481-space-v1",
             "unread_posts": db.execute(
-                "SELECT count(*) FROM space_posts p WHERE deleted=0 AND NOT EXISTS(SELECT 1 FROM space_reads r WHERE r.post_id=p.id AND r.account=?)",
-                (account,),
+                "SELECT count(*) FROM space_posts p WHERE deleted=0 AND "
+                + visible("p")
+                + " AND NOT EXISTS(SELECT 1 FROM space_reads r WHERE r.post_id=p.id AND r.account=?)",
+                (account, account, account),
             ).fetchone()[0],
             "unread_notifications": db.execute(
                 "SELECT count(*) FROM ("
@@ -481,15 +518,22 @@ def read(db, account, action, body):
             ).fetchone()[0],
         }
     if action == "get_post":
-        return post(db, live_post(db, body.post_id), account)
+        return post(db, live_post(db, body.post_id, account), account)
     if action in ("list_posts", "list_profile_posts"):
         return post_page(db, account, action, body)
     if action == "list_profile_months":
         require_account(db, body.target_account)
         rows = db.execute(
             "SELECT DISTINCT strftime('%Y-%m',created_at,?) AS month "
-            "FROM space_posts WHERE deleted=0 AND author=? ORDER BY month DESC",
-            (f"{body.timezone_offset_minutes:+d} minutes", body.target_account),
+            "FROM space_posts WHERE deleted=0 AND author=? AND "
+            + visible("space_posts")
+            + " ORDER BY month DESC",
+            (
+                f"{body.timezone_offset_minutes:+d} minutes",
+                body.target_account,
+                account,
+                account,
+            ),
         )
         return {
             "items": [{"year": int(r[0][:4]), "month": int(r[0][5:])} for r in rows]
@@ -533,7 +577,7 @@ def read(db, account, action, body):
         return {"status": "succeeded", **dict(row)}
     if action == "read_events":
         return event_page(db, account, body.after_event_id, body.limit)
-    row = live_post(db, body.post_id)
+    row = live_post(db, body.post_id, account)
     if action == "get_view_summary":
         return {"post_id": body.post_id, "view_count": views(db, body.post_id)}
     if action == "list_visitors":

@@ -14,6 +14,7 @@ import 'space_image_viewer.dart';
 import 'space_layout.dart';
 import 'space_local_store.dart';
 import 'space_widgets.dart';
+import 'space_visibility.dart';
 
 Future<PickedSpaceImage?> defaultSpaceImagePicker() async {
   final PickedMedia? media = await MediaActions.pick(MediaPickKind.image);
@@ -74,15 +75,21 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       picker: widget.picker ?? defaultSpaceImagePicker,
     );
     _compose.addListener(_onChanged);
+    widget.images.addListener(_accessChanged);
+    _accessChanged();
     unawaited(_compose.start());
   }
 
   @override
   void dispose() {
+    widget.images.removeListener(_accessChanged);
     _compose.removeListener(_onChanged);
     _compose.dispose();
     super.dispose();
   }
+
+  void _accessChanged() =>
+      _compose.applyReferenceAccess(widget.images.revokedPosts);
 
   void _onChanged() {
     if (mounted) {
@@ -195,6 +202,11 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _statusBanner(text),
+                  if (_compose.referenceRevoked)
+                    const SpaceInlineBanner(
+                      message: '原帖收紧了可见范围',
+                      icon: Icons.lock_outline_rounded,
+                    ),
                   if (_compose.reference != null)
                     SpaceReferenceCard(
                       reference: _referenceOf(_compose.reference!),
@@ -234,6 +246,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
   SpaceReference _referenceOf(SpacePost post) => SpaceReference(
     postId: post.postId,
     deleted: false,
+    visibilityRestricted: false,
     author: post.author,
     text: post.text,
     image: post.images.isEmpty ? null : post.images.first,
@@ -309,7 +322,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
   }
 
   Widget _editor(TextTheme text) {
-    return TextField(
+    final editor = TextField(
       key: SpaceComposePage.textKey,
       controller: _compose.text,
       onChanged: (_) => _compose.onTextChanged(),
@@ -319,13 +332,23 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
       textInputAction: TextInputAction.newline,
       style: text.bodyLarge,
       decoration: InputDecoration(
-        hintText: '这一刻想说什么？发布后不能编辑，只能删除。',
+        hintText: '这一刻想说什么？发布后正文不能再修改；可见范围可以随时调整。',
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
         filled: false,
         counterStyle: text.labelMedium,
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        editor,
+        SpaceVisibilityMenu(
+          value: _compose.visibility,
+          onChanged: _compose.publishing ? null : _compose.changeVisibility,
+        ),
+      ],
     );
   }
 

@@ -68,7 +68,14 @@ def test_v4_upgrade_rollback_retains_posts_chat_and_accounts(tmp_path, monkeypat
             == before["users"]
         )
         assert (
-            db.execute("SELECT * FROM space_posts").fetchall() == before["space_posts"]
+            db.execute(
+                "SELECT id,author,created_at,text,reference_id,deleted,seq FROM space_posts"
+            ).fetchall()
+            == before["space_posts"]
+        )
+        assert db.execute("SELECT visibility,version FROM space_posts").fetchone() == (
+            "public",
+            1,
         )
         assert db.execute("SELECT * FROM space_follows").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError):

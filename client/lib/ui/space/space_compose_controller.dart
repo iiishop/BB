@@ -86,13 +86,18 @@ class SpaceComposeController extends ChangeNotifier {
   String? publishError;
   String? publishedPostId;
   SpacePost? reference;
+  bool referenceRevoked = false;
 
   String? _id;
   int? _version;
   String _serverText = '';
+  String _serverVisibility = 'public';
+  String visibility = 'public';
   List<SpaceImage> _images = <SpaceImage>[];
+
   /// Server image order (facts), kept apart from the local [_order].
   List<String> _serverOrder = <String>[];
+
   /// Server version the local unsynced buffer is based on. A save may never
   /// replay that buffer against a newer version adopted from another client.
   int? _baselineVersion;
@@ -139,6 +144,7 @@ class SpaceComposeController extends ChangeNotifier {
       !_publishing &&
       _version != null &&
       !_reconciling &&
+      !referenceRevoked &&
       phase != DraftSavePhase.conflict &&
       !pending.any((PendingDraftImage p) => p.error != null) &&
       (text.text.trim().isNotEmpty ||
@@ -186,8 +192,8 @@ class SpaceComposeController extends ChangeNotifier {
     _reconciling = true;
     phase = DraftSavePhase.creating;
     error = null;
-    reference ??= referencePost;
-    if (referenceId != null && reference == null) {
+    if (!referenceRevoked) reference ??= referencePost;
+    if (!referenceRevoked && referenceId != null && reference == null) {
       unawaited(_loadReference());
     }
     final String intent = _localKey ?? draftId ?? 'new:${referenceId ?? ''}';
@@ -201,6 +207,7 @@ class SpaceComposeController extends ChangeNotifier {
       _order = local.imageIds;
       if (local.dirty) {
         _images = local.images;
+        visibility = local.visibility ?? visibility;
         if (text.text != local.text) text.text = local.text;
       }
     }
@@ -232,6 +239,7 @@ class SpaceComposeController extends ChangeNotifier {
       _id = draft.draftId;
       _version = draft.version;
       _serverText = draft.text;
+      _serverVisibility = draft.visibility;
       _images = List<SpaceImage>.of(draft.images);
       _serverOrder = draft.images.map((SpaceImage i) => i.imageId).toList();
       // Edits made while the read was pending are newer than the opening buffer.
@@ -242,6 +250,9 @@ class SpaceComposeController extends ChangeNotifier {
       }
       _localKey = draft.draftId;
       final bool hasLocalEdit = buffered?.dirty == true;
+      visibility = hasLocalEdit
+          ? buffered!.visibility ?? draft.visibility
+          : draft.visibility;
       final String settledText = hasLocalEdit ? buffered!.text : draft.text;
       if (text.text != settledText) text.text = settledText;
       _order = hasLocalEdit
@@ -251,6 +262,7 @@ class SpaceComposeController extends ChangeNotifier {
       final bool contentMatchesServer =
           !hasLocalEdit ||
           (buffered!.text == draft.text &&
+              visibility == draft.visibility &&
               listEquals(buffered.imageIds, _serverOrder));
       if (contentMatchesServer) {
         _baselineVersion = draft.version;
@@ -290,13 +302,25 @@ class SpaceComposeController extends ChangeNotifier {
   Future<void> _loadReference() async {
     try {
       final post = await gateway.getPost(referenceId!, visitId: null);
-      if (!_disposed) {
+      if (!_disposed && !referenceRevoked) {
         reference = post;
         _notify();
       }
     } catch (_) {
       // A deleted source is reported when publishing the private draft.
     }
+  }
+
+  void applyReferenceAccess(Set<String> revoked) {
+    final id = referenceId;
+    if (id == null || referenceRevoked == revoked.contains(id)) return;
+    referenceRevoked = revoked.contains(id);
+    if (referenceRevoked) {
+      reference = null;
+    } else {
+      unawaited(_loadReference());
+    }
+    _notify();
   }
 
   /// Resumes a locally dirty image order without resurrecting images the user
@@ -358,6 +382,12 @@ class SpaceComposeController extends ChangeNotifier {
     _scheduleSave();
   }
 
+  void changeVisibility(String value) {
+    if (_publishing || visibility == value) return;
+    visibility = value;
+    onTextChanged();
+  }
+
   void _scheduleSave() {
     _debounce?.cancel();
     if (_discarded || !_hasEditableBaseline) {
@@ -385,6 +415,7 @@ class SpaceComposeController extends ChangeNotifier {
   /// request is in flight cannot change what gets published.
   Future<void> saveNow({
     String? snapshotText,
+    String? snapshotVisibility,
     List<String>? snapshotOrder,
   }) async {
     final String? id = _id;
@@ -403,12 +434,13 @@ class SpaceComposeController extends ChangeNotifier {
     // Snapshot the exact payload this request sends. The response describes
     // that snapshot, never whatever the user typed while it was in flight.
     final String savedText = snapshotText ?? text.text;
-    final List<String> savedOrder =
-        snapshotOrder ?? List<String>.of(_order);
+    final String savedVisibility = snapshotVisibility ?? visibility;
+    final List<String> savedOrder = snapshotOrder ?? List<String>.of(_order);
     final String signature = jsonEncode(<Object?>[
       id,
       version,
       savedText,
+      savedVisibility,
       savedOrder,
     ]);
     if (_saveSignature != signature) {
@@ -423,6 +455,7 @@ class SpaceComposeController extends ChangeNotifier {
         expectedVersion: version,
         text: savedText,
         referenceId: referenceId,
+        visibility: savedVisibility,
         imageIds: savedOrder,
       );
       final int receiptVersion = operation.resourceVersion ?? version;
@@ -441,9 +474,12 @@ class SpaceComposeController extends ChangeNotifier {
         return;
       }
       final bool localChanged =
-          text.text != savedText || !listEquals(_order, savedOrder);
+          text.text != savedText ||
+          visibility != savedVisibility ||
+          !listEquals(_order, savedOrder);
       if (confirmed == null) {
         _serverText = savedText;
+        _serverVisibility = savedVisibility;
         _serverOrder = List<String>.of(savedOrder);
         if (localChanged) {
           _version = receiptVersion;
@@ -462,6 +498,7 @@ class SpaceComposeController extends ChangeNotifier {
         }
       } else {
         _serverText = confirmed.text;
+        _serverVisibility = confirmed.visibility;
         _serverOrder = confirmed.images
             .map((SpaceImage i) => i.imageId)
             .toList();
@@ -471,13 +508,15 @@ class SpaceComposeController extends ChangeNotifier {
           _order = List<String>.of(_serverOrder);
           _images = List<SpaceImage>.of(confirmed.images);
           text.text = confirmed.text;
+          visibility = confirmed.visibility;
           phase = DraftSavePhase.saved;
           error = null;
           _saveOpId = null;
           _saveSignature = null;
           _persist(dirty: false);
         } else if (confirmed.version == receiptVersion &&
-            confirmed.text == savedText) {
+            confirmed.text == savedText &&
+            confirmed.visibility == savedVisibility) {
           // Only local input (text or image membership/order) advanced while
           // the request was in flight. Keep the local intent untouched — an
           // older receipt must not restore a removed image — and save the
@@ -533,6 +572,8 @@ class SpaceComposeController extends ChangeNotifier {
       _version = draft.version;
       _baselineVersion = draft.version;
       _serverText = draft.text;
+      _serverVisibility = draft.visibility;
+      visibility = draft.visibility;
       _images = List<SpaceImage>.of(draft.images);
       _serverOrder = draft.images.map((SpaceImage i) => i.imageId).toList();
       _order = List<String>.of(_serverOrder);
@@ -560,6 +601,7 @@ class SpaceComposeController extends ChangeNotifier {
         text: text.text,
         imageIds: List<String>.of(_order),
         serverText: _serverText,
+        visibility: visibility,
         serverImageIds: List<String>.of(_serverOrder),
         dirty: dirty,
         images: _images,
@@ -654,11 +696,15 @@ class SpaceComposeController extends ChangeNotifier {
 
     _baselineVersion = draft.version;
     _serverText = draft.text;
+    _serverVisibility = draft.visibility;
     _order = listEquals(_order, item.localOrderAtAdmission)
         ? List<String>.of(serverNow)
         : _mergeUploadOrder(_order, item.serverOrderAtAdmission, draft.images);
     _images = _imagesForOrder(draft.images, _order);
-    final dirty = text.text != draft.text || !listEquals(_order, serverNow);
+    final dirty =
+        text.text != draft.text ||
+        visibility != draft.visibility ||
+        !listEquals(_order, serverNow);
     phase = dirty ? DraftSavePhase.dirty : DraftSavePhase.saved;
     error = null;
     _persist(dirty: dirty);
@@ -758,6 +804,7 @@ class SpaceComposeController extends ChangeNotifier {
   Future<bool> publish() async {
     if (!canPublish || _disposed || _discarded) return false;
     final String snapshotText = text.text;
+    final String snapshotVisibility = visibility;
     final List<String> snapshotOrder = List<String>.of(_order);
     _publishing = true;
     // A scheduled autosave would race this request for `expectedVersion`.
@@ -776,15 +823,18 @@ class SpaceComposeController extends ChangeNotifier {
       }
       await _settleSave();
       if (_serverText != snapshotText ||
+          _serverVisibility != snapshotVisibility ||
           !listEquals(_serverOrder, snapshotOrder)) {
         await saveNow(
           snapshotText: snapshotText,
+          snapshotVisibility: snapshotVisibility,
           snapshotOrder: snapshotOrder,
         );
       }
       final int? version = _version;
       final bool synced =
           _serverText == snapshotText &&
+          _serverVisibility == snapshotVisibility &&
           listEquals(_serverOrder, snapshotOrder);
       if (version == null || !_hasEditableBaseline || !synced) {
         // The save failed or another writer moved the draft. Surface the phase

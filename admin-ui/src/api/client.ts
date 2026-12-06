@@ -1,6 +1,8 @@
 import type {
   ActionPlan,
   AdminAvatarEdit,
+  AdminChatRecall,
+  AdminChatRecallPage,
   AdminGroup,
   AdminGroupMember,
   AdminProfilePage,
@@ -360,6 +362,16 @@ export function createAdminApi(
 
   return {
     ...admin,
+    listChatRecalls: (conversationId: string, before: number | null, signal: AbortSignal) => {
+      const query = new URLSearchParams({ conversation_id: conversationId });
+      if (before !== null) query.set('before', String(before));
+      return request<AdminChatRecallPage>(`/chat/recalls?${query}`, { signal });
+    },
+    getChatRecall: (conversationId: string, messageId: string, signal: AbortSignal) =>
+      request<AdminChatRecall>(
+        `/chat/recalls/${encodeURIComponent(conversationId)}/${encodeURIComponent(messageId)}`,
+        { signal },
+      ),
     listUsers: (query: ProfileQuery) =>
       request<AdminProfilePage<AdminUser>>(profilePagePath('/users', query), query),
     listGroups: (query: ProfileQuery) =>

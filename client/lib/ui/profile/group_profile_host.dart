@@ -14,6 +14,7 @@ import '../../services/avatar_reads.dart';
 import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
+import '../chat/group_announcements.dart';
 import '../chat/user_directory_picker.dart';
 import '../chat/user_identity_row.dart';
 import '../notifications/notification_center.dart';
@@ -1902,6 +1903,18 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
       membersLoading: _membersLoading,
       membersError: _membersError,
       profileGateway: widget.profile,
+      announcementSummary:
+          widget.chat != null &&
+              widget.chat!.api.application &&
+              !group.isDissolved &&
+              group.role != null
+          ? GroupAnnouncementSummary(
+              key: ValueKey(group.conversation.id),
+              chat: widget.chat!,
+              conversation: group.conversation,
+              owner: group.role == GroupRole.owner,
+            )
+          : null,
       onApply: _busy ? null : _apply,
       onMembers: _busy ? null : _openMembers,
       onInvite: _busy ? null : _invite,

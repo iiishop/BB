@@ -108,6 +108,10 @@ export class Notifications {
     return items.filter(item => item.conversation.type !== "group" ||
       revisions.get(item.conversation.id) === item.membership_revision);
   }
+  currentPreviews(items, revisions) {
+    return this.filterActiveGroups(items, revisions)
+      .filter(item => !this.bridge.invalidatesPreview?.(item));
+  }
   owned(message) {
     if (!message.id?.startsWith("bb-notice-")) return null;
     try {
@@ -118,7 +122,7 @@ export class Notifications {
     } catch { return null; }
   }
   project(message, value, revisions) {
-    const current = this.filterActiveGroups(value.conversations, revisions);
+    const current = this.currentPreviews(value.conversations, revisions);
     if (current.length === value.conversations.length) return message;
     value.conversations = current;
     delete value.omitted_groups;
@@ -132,7 +136,8 @@ export class Notifications {
       event.type === "user/message" && nodes.has(event.seq) && this.owned(event.data));
     const groups = [...projected.map(event => event.data), ...decision.messages]
       .flatMap(message => this.owned(message)?.conversations ?? []);
-    if (!groups.some(item => item.conversation.type === "group")) return decision;
+    if (!groups.some(item => item.conversation.type === "group" ||
+        this.bridge.invalidatesPreview?.(item))) return decision;
     const revisions = await this.activeGroupRevisions(groups);
     await this.bridge.check();
     // DSH freezes the request surface before calling llm/stream. Use the
@@ -162,6 +167,8 @@ export class Notifications {
     await this.bridge.check();
     if (this.filterActiveGroups(items, revisions).length !== items.length)
       throw new Error("BB group access changed during model admission");
+    if (items.some(item => this.bridge.invalidatesPreview?.(item)))
+      throw new Error("BB recall changed a preview during model admission");
   }
   async noticeCounts() {
     // Account totals come from one read of the authoritative notice list.
@@ -191,7 +198,7 @@ export class Notifications {
         const peer = this.currentPeer();
         if (peer)
           value.conversations = value.conversations.filter(c => c.peer_account === peer);
-        const current = this.filterActiveGroups(value.conversations, revisions);
+        const current = this.currentPreviews(value.conversations, revisions);
         if (current.length !== value.conversations.length) delete value.omitted_groups;
         value.conversations = current;
         if (value.business_notices)
@@ -297,6 +304,7 @@ export class Notifications {
       for (const item of page.items) {
         const scope = this.currentPeer(peer);
         if (scope && item.peer_account !== scope) continue;
+        if (b.invalidatesPreview?.(item)) continue;
         const existing = batch.items[item.conversation.id];
         const old = existing?.membership_revision === item.membership_revision ? existing : undefined;
         batch.items[item.conversation.id] = {
@@ -338,7 +346,7 @@ export class Notifications {
         ? {...batch.businessNotices, ...await this.noticeCounts()} : undefined;
       const current = await b.client.call("notifications/get");
       this.filterBatch(batch, peer);
-      batch.items = Object.fromEntries(this.filterActiveGroups(Object.values(batch.items), revisions)
+      batch.items = Object.fromEntries(this.currentPreviews(Object.values(batch.items), revisions)
         .map(item => [item.conversation.id, item]));
       if (!current.enabled || current.revision !== batch.revision) {
         await this.save({ ...this.state, batch: null });

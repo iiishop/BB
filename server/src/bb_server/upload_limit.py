@@ -1,4 +1,5 @@
 from bb_auth_contract import ContractError
+from bb_auth_contract.announcements import IMAGE_STAGE_PATH, MAX_IMAGE_BASE64
 from bb_auth_contract.chat_app import PREFIX as CHAT_APP_PREFIX
 from bb_auth_contract.cover import MAX_COVER_BYTES, UPLOAD_PATH
 from bb_auth_contract.deletion import SELF_DELETE_PATH
@@ -14,7 +15,15 @@ from bb_auth_contract.profile import MAX_AVATAR_BYTES
 from starlette.responses import JSONResponse
 
 _APP_CHAT_UPLOAD = CHAT_APP_PREFIX + "/media"
+_ANNOUNCEMENT_IMAGE_STAGE = CHAT_APP_PREFIX + IMAGE_STAGE_PATH
+# Budget the encoded image plus bounded JSON metadata. The media upload still
+# enforces the decoded size and validates the image.
+_ANNOUNCEMENT_IMAGE_STAGE_BODY = MAX_IMAGE_BASE64 + 64 * 1024
 _PEER_MEDIA_STAGE = CHAT_PEER_PREFIX + "/group-media-stage"
+_ANNOUNCEMENT_COMMANDS = {
+    CHAT_APP_PREFIX + "/groups/announcements",
+    CHAT_PEER_PREFIX + "/group-announcements",
+}
 _PEER_PRESENTATION = {
     CHAT_PEER_PREFIX + "/" + method
     for method in ("group-send", "group-queued-send", "direct-send", "direct-replica")
@@ -56,8 +65,12 @@ class UploadLimit:
             limit = 16 * 1024
         elif scope["path"] == _APP_CHAT_UPLOAD:
             limit = 32 * 1024 * 1024 + 64 * 1024
+        elif scope["path"] == _ANNOUNCEMENT_IMAGE_STAGE:
+            limit = _ANNOUNCEMENT_IMAGE_STAGE_BODY
         elif scope["path"] == _PEER_MEDIA_STAGE:
             limit = ((CHUNK_BYTES + 2) // 3) * 4 + 16 * 1024
+        elif scope["path"] in _ANNOUNCEMENT_COMMANDS:
+            limit = 128 * 1024
         elif scope["path"] in _PEER_PRESENTATION or scope["path"].startswith(
             CHAT_APP_PREFIX + "/messages"
         ):
