@@ -390,7 +390,7 @@ class _SpacePageState extends State<SpacePage> {
       children: <Widget>[
         SpaceSectionHeader(
           title: 'BB 空间',
-          subtitle: '本服务器所有人的说说，按发布时间倒序。',
+          subtitle: '说说按发布时间倒序。',
           feedStyle: true,
           unreadNotifications: _space.unreadNotifications,
           draftCount: _space.drafts.length,
