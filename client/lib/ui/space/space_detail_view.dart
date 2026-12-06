@@ -14,6 +14,7 @@ import 'space_detail_controller.dart';
 import 'space_follow_button.dart';
 import 'space_follow_store.dart';
 import 'space_format.dart';
+import 'space_gateway.dart';
 import 'space_image_viewer.dart';
 import 'space_layout.dart';
 import 'space_local_store.dart';
@@ -581,7 +582,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(post.author.username, style: text.titleMedium),
+                  SpaceAuthorName(
+                    author: post.author,
+                    gateway: widget.images.gateway,
+                    style: text.titleMedium,
+                  ),
                   Text(spaceExactTime(post.createdAt), style: text.labelMedium),
                 ],
               ),
@@ -620,6 +625,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
           SpaceReferenceCard(
             reference: post.reference!,
             onOpen: () => widget.onOpenReference(post.reference!.postId),
+            gateway: widget.images.gateway,
           ),
         ],
         const SizedBox(height: AppSpacing.md),
@@ -905,6 +911,11 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
   Widget _commentTile(SpaceComment comment, {required bool isRoot}) {
     final TextTheme text = Theme.of(context).textTheme;
     final bool focus = _detail.highlightedCommentId == comment.commentId;
+    final gateway = widget.images.gateway;
+    final authorStyle = text.bodySmall?.copyWith(
+      color: AppColors.accentDeep,
+      fontWeight: FontWeight.w700,
+    );
     final Widget tile = Padding(
       key: focus ? _focusKey : Key('space-comment-${comment.commentId}'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
@@ -919,13 +930,21 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
                 child: Text.rich(
                   TextSpan(
                     children: <InlineSpan>[
-                      TextSpan(
-                        text: comment.author.username,
-                        style: text.bodySmall?.copyWith(
-                          color: AppColors.accentDeep,
-                          fontWeight: FontWeight.w700,
+                      if (gateway is SpaceServiceGateway)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: SpaceAuthorName(
+                            author: comment.author,
+                            gateway: gateway,
+                            maxLines: 1,
+                            style: authorStyle,
+                          ),
+                        )
+                      else
+                        TextSpan(
+                          text: comment.author.username,
+                          style: authorStyle,
                         ),
-                      ),
                       if (comment.author.account ==
                           _detail.post?.author.account)
                         WidgetSpan(

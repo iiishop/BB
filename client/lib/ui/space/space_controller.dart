@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/auth_models.dart';
 import '../../models/space_models.dart';
+import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/space_download_log.dart';
 import 'space_detail_controller.dart';
 import 'space_follow_store.dart';
@@ -162,6 +163,10 @@ class SpaceController extends ChangeNotifier {
   /// that point must not reinsert them or restore their reference snapshots.
   final Set<String> _tombstones = <String>{};
   final _revokedPosts = <String>{};
+  final _pendingFederationChecks = <String>{};
+  // Source post ID to referrers still awaiting their own authorized read.
+  final _pendingReferrerChecks = <String, Set<String>>{};
+  final _federationChecks = <String, Object>{};
 
   /// Comments whose deletion was already observed. Every public snapshot that
   /// embeds a comment (feed preview, pending page, notification snippet, detail
@@ -334,6 +339,8 @@ class SpaceController extends ChangeNotifier {
     try {
       if (_eventsReady) {
         await pollEventsOnce();
+      } else {
+        await _retryFederatedAccessChecks();
       }
       await Future.wait<void>(<Future<void>>[
         _loadFeedFirst(explicit: explicit),
@@ -666,22 +673,32 @@ class SpaceController extends ChangeNotifier {
   }
 
   Future<void> _refreshPostSnapshots(String postId) async {
-    final known =
-        _revokedPosts.contains(postId) ||
-        _tombstones.contains(postId) ||
-        _allPostLists.any((list) => list.any((post) => post.postId == postId));
-    if (!known && !_details.containsKey(postId)) return;
+    if (!_hasPostSnapshot(postId)) return;
     final post = await gateway.getPost(postId);
     if (_disposed) return;
-    _revokedPosts.remove(postId);
-    _tombstones.remove(postId);
+    _restorePostSnapshot(post);
+  }
+
+  bool _hasPostSnapshot(String postId) =>
+      _revokedPosts.contains(postId) ||
+      _tombstones.contains(postId) ||
+      _details.containsKey(postId) ||
+      _allPostLists.any((list) => list.any((post) => post.postId == postId));
+
+  void _restorePostSnapshot(SpacePost post) {
+    _revokedPosts.remove(post.postId);
+    _tombstones.remove(post.postId);
     images.allowPostImages(post);
+    _replacePostSnapshot(post);
+  }
+
+  void _replacePostSnapshot(SpacePost post) {
     final admitted = _scrubIncoming(post);
     for (final list in _allPostLists) {
-      final i = list.indexWhere((row) => row.postId == postId);
+      final i = list.indexWhere((row) => row.postId == post.postId);
       if (i >= 0) list[i] = admitted;
     }
-    _details[postId]?.onRestoredAccess(admitted);
+    _details[post.postId]?.onRestoredAccess(admitted);
     _notify();
   }
 
@@ -761,9 +778,186 @@ class SpaceController extends ChangeNotifier {
     return <SpacePost>[
       for (final SpacePost post in items)
         if (!_tombstones.contains(post.postId) &&
-            !_revokedPosts.contains(post.postId))
+            (!_revokedPosts.contains(post.postId) ||
+                post is SpaceLockedFeedPost))
           _scrubIncoming(post),
     ];
+  }
+
+  Future<void> applyFederationEvent(
+    SpaceServiceGateway service,
+    ServerEvent event,
+  ) async {
+    final resource = event.resource;
+    if (resource == null || _disposed) return;
+    final instance = resource['instance_id'] as String;
+    if (event.type == 'space.follow_changed') {
+      final author = spaceFederatedKey(instance, resource['user_id'] as String);
+      final relationship = await service.getFollow(author);
+      final affected = {
+        for (final list in _allPostLists)
+          for (final post in list)
+            if (post.author.account == author && post.visibility == 'followers')
+              post.postId,
+        for (final detail in _details.values)
+          if (detail.post case final post?)
+            if (post.author.account == author && post.visibility == 'followers')
+              post.postId,
+      };
+      for (final postId in affected) {
+        await _reconcileFederatedAccess(
+          service,
+          postId,
+          restrictive: !relationship.following,
+        );
+      }
+      await followStore?.ensureLoaded(author, force: true);
+    } else {
+      final post = resource['post_id'] as String;
+      final key = spaceFederatedKey(instance, post);
+      await _reconcileFederatedAccess(
+        service,
+        key,
+        restrictive: event.type == 'space.access_revoked',
+      );
+    }
+    if (!_disposed) await _loadFeedFirst(explicit: true);
+  }
+
+  Set<String> _referrersTo(String postId, {bool restrictedOnly = false}) {
+    bool refersToSource(SpaceReference? reference) =>
+        reference != null &&
+        reference.postId == postId &&
+        (!restrictedOnly || reference.visibilityRestricted);
+
+    return {
+      for (final list in _allPostLists)
+        for (final post in list)
+          if (refersToSource(post.reference)) post.postId,
+      for (final detail in _details.values)
+        if (detail.post case final post?)
+          if (refersToSource(post.reference)) post.postId,
+    };
+  }
+
+  Future<void> _reconcileFederatedAccess(
+    SpaceServiceGateway service,
+    String postId, {
+    required bool restrictive,
+  }) async {
+    service.discardFederatedPost(postId);
+    if (_disposed ||
+        (!_hasPostSnapshot(postId) &&
+            !_pendingReferrerChecks.containsKey(postId) &&
+            _referrersTo(postId).isEmpty)) {
+      return;
+    }
+
+    final check = Object();
+    _federationChecks[postId] = check;
+    bool isCurrent() =>
+        !_disposed && identical(_federationChecks[postId], check);
+    final wasPending = _pendingFederationChecks.remove(postId);
+    try {
+      final SpacePost post;
+      try {
+        // A source visibility event is shared by all peers. The viewer's own
+        // authorized read decides whether the content may stay on screen.
+        post = await service.getPost(postId);
+      } on AuthFailure catch (failure) {
+        if (!isCurrent()) return;
+        if (failure.status != 403 && failure.status != 404) {
+          if ((!restrictive &&
+                  !wasPending &&
+                  !_revokedPosts.contains(postId)) ||
+              !isSpaceOffline(failure)) {
+            rethrow;
+          }
+          _pendingFederationChecks.add(postId);
+        }
+        await _handlePostAccessRevoked(postId);
+        return;
+      }
+      if (!isCurrent()) return;
+      if (post is SpaceLockedFeedPost) {
+        await _handlePostAccessRevoked(postId);
+        return;
+      }
+      final wasRevoked = _revokedPosts.contains(postId);
+      if (wasRevoked) await images.invalidatePost(postId);
+      if (!isCurrent()) return;
+      final pending = _pendingReferrerChecks[postId];
+      final referrers = _referrersTo(postId, restrictedOnly: !wasRevoked);
+      if (pending != null) referrers.addAll(pending);
+      if (referrers.isNotEmpty) _pendingReferrerChecks[postId] = referrers;
+      _restorePostSnapshot(post);
+      await _retryReferrers(service, postId, sourceCheck: check);
+    } finally {
+      if (identical(_federationChecks[postId], check)) {
+        _federationChecks.remove(postId);
+      }
+    }
+  }
+
+  Future<void> _retryReferrers(
+    SpaceServiceGateway service,
+    String sourceId, {
+    Object? sourceCheck,
+  }) async {
+    final pending = _pendingReferrerChecks[sourceId];
+    if (pending == null) return;
+
+    bool isCurrent() =>
+        !_disposed &&
+        identical(_federationChecks[sourceId], sourceCheck) &&
+        identical(_pendingReferrerChecks[sourceId], pending) &&
+        !_revokedPosts.contains(sourceId) &&
+        !_tombstones.contains(sourceId);
+
+    for (final referrer in pending.toList()) {
+      if (!isCurrent()) return;
+      if (!pending.contains(referrer)) continue;
+      if (!_hasPostSnapshot(referrer)) {
+        pending.remove(referrer);
+        continue;
+      }
+      try {
+        final post = await service.getPost(referrer);
+        if (!isCurrent()) return;
+        if (pending.remove(referrer) &&
+            post is! SpaceLockedFeedPost &&
+            !_revokedPosts.contains(referrer) &&
+            !_tombstones.contains(referrer)) {
+          _replacePostSnapshot(post);
+        }
+      } on AuthFailure catch (failure) {
+        if (!isCurrent()) return;
+        if (isSpaceOffline(failure)) continue;
+        pending.remove(referrer);
+        if (failure.status != 403 && failure.status != 404) rethrow;
+      }
+    }
+    if (isCurrent() && pending.isEmpty) {
+      _pendingReferrerChecks.remove(sourceId);
+    }
+  }
+
+  Future<bool> _retryFederatedAccessChecks() async {
+    final service = gateway;
+    if (service is! SpaceServiceGateway) return false;
+    final pending = _pendingFederationChecks.toList();
+    final referrerSources = _pendingReferrerChecks.keys
+        .where((id) => !_pendingFederationChecks.contains(id))
+        .toList();
+    for (final postId in pending) {
+      if (_disposed) return false;
+      if (!_pendingFederationChecks.contains(postId)) continue;
+      await _reconcileFederatedAccess(service, postId, restrictive: true);
+    }
+    for (final sourceId in referrerSources) {
+      await _retryReferrers(service, sourceId);
+    }
+    return pending.any((postId) => !_pendingFederationChecks.contains(postId));
   }
 
   /// Every mutable post snapshot the controller can restore or show: the
@@ -785,6 +979,14 @@ class SpaceController extends ChangeNotifier {
     String postId, {
     bool restricted = false,
   }) async {
+    // A later restriction or deletion invalidates any read in flight for
+    // either side of the reference.
+    _pendingReferrerChecks.remove(postId);
+    for (final pending in _pendingReferrerChecks.values) {
+      pending.remove(postId);
+    }
+    _pendingReferrerChecks.removeWhere((_, pending) => pending.isEmpty);
+
     final evictions = <Future<void>>[];
     void scrub(List<SpacePost> list) {
       for (int i = 0; i < list.length; i++) {
@@ -1198,6 +1400,9 @@ class SpaceController extends ChangeNotifier {
     }
     _polling = true;
     try {
+      if (await _retryFederatedAccessChecks()) {
+        await _loadFeedFirst(explicit: true);
+      }
       for (int page = 0; page < 20; page++) {
         final SpaceEventPage events = await gateway.readEvents(
           afterEventId: _eventCursor ?? 0,

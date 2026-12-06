@@ -2094,6 +2094,7 @@ class ChatLedger {
     bool includeCalls = false,
     VoiceEventSelector? callSelector,
     ExpectedIdentity? expectedIdentity,
+    bool includeFederation = false,
     bool Function()? stillCurrent,
   }) {
     return _locked(() async {
@@ -2138,6 +2139,9 @@ class ChatLedger {
       for (final entry in all) {
         if (entry.cursor <= afterCursor) continue;
         final event = entry.event;
+        if (!includeFederation && event.type.federated) {
+          continue;
+        }
         final call = event.call;
         if (event.type.isVoice) {
           final origin = ExpectedIdentity.tryParse(event.originIdentity ?? {});

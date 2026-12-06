@@ -17,6 +17,7 @@ import '../chat/chat_format.dart';
 import '../chat/group_announcements.dart';
 import '../chat/user_directory_picker.dart';
 import '../chat/user_identity_row.dart';
+import '../chat/directory_name.dart';
 import '../notifications/notification_center.dart';
 import '../widgets/app_overlays.dart';
 import '../widgets/app_status.dart';
@@ -73,8 +74,11 @@ Future<void> openFindGroupDialog(
   final GroupProfile? found = await openProfileSurface<GroupProfile>(
     context,
     label: '申请加入群',
-    builder: (_) =>
-        _FindGroupSheet(groups: groups, onSessionExpired: onSessionExpired),
+    builder: (_) => _FindGroupSheet(
+      groups: groups,
+      chat: chat,
+      onSessionExpired: onSessionExpired,
+    ),
   );
   if (found == null || !context.mounted) return;
   await openGroupProfileByNumber(
@@ -713,9 +717,14 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
 }
 
 class _FindGroupSheet extends StatefulWidget {
-  const _FindGroupSheet({required this.groups, this.onSessionExpired});
+  const _FindGroupSheet({
+    required this.groups,
+    this.chat,
+    this.onSessionExpired,
+  });
 
   final GroupService groups;
+  final ChatService? chat;
   final VoidCallback? onSessionExpired;
 
   @override
@@ -727,6 +736,7 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
   bool _busy = false;
   String? _error;
   List<GroupProfile> _results = const <GroupProfile>[];
+  Map<ConversationRef, FederationRef> _references = const {};
 
   @override
   void dispose() {
@@ -746,18 +756,36 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
       _results = const <GroupProfile>[];
     });
     try {
+      DirectoryResolution? resolution;
+      if (widget.chat?.api.application == true) {
+        try {
+          resolution = await widget.chat!.directorySources(
+            number,
+            ConversationType.group,
+          );
+        } on AuthFailure catch (failure) {
+          if (failure.status != 404) rethrow;
+        }
+      }
       final List<GroupProfile> results = await widget.groups.searchGroups(
         number,
       );
       if (!mounted) return;
-      if (results.length == 1) {
+      if (results.length == 1 &&
+          resolution?.incomplete != true &&
+          (resolution?.labels.isEmpty ?? true)) {
         Navigator.of(context).pop(results.single);
         return;
       }
       setState(() {
         _busy = false;
         _results = results;
-        if (results.isEmpty) _error = '未找到群号为 $number 的群';
+        _references = resolution?.conversationRefs ?? const {};
+        if (resolution?.incomplete == true) {
+          _error = '部分群目录暂不可用，可重试查找';
+        } else if (results.isEmpty) {
+          _error = '未找到群号为 $number 的群';
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -831,7 +859,13 @@ class _FindGroupSheetState extends State<_FindGroupSheet> {
                   for (final GroupProfile result in _results)
                     ListTile(
                       key: ValueKey<String>(result.conversation.id),
-                      title: Text(result.name),
+                      title: DirectoryName(
+                        name: result.name,
+                        number: result.groupNumber,
+                        style: Theme.of(context).textTheme.titleMedium,
+                        chat: widget.chat,
+                        reference: _references[result.conversation],
+                      ),
                       subtitle: Text(
                         result.description.isEmpty
                             ? '群号 ${result.groupNumber}'
@@ -1808,6 +1842,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                         final ChatUser user = ChatUser(
                           account: member.account,
                           userId: member.userId,
+                          userRef: member.userRef,
                           conversation: member.conversation,
                           username: member.username,
                           avatarUrl: member.avatarUrl,
@@ -1828,6 +1863,7 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                           children: <Widget>[
                             UserIdentityRow(
                               user: user,
+                              chat: widget.chat,
                               profile: profileGateway,
                               onOpenChat:
                                   !isSelf && widget.onOpenDirectChat != null

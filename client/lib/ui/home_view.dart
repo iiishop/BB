@@ -273,6 +273,25 @@ class _HomeViewState extends State<HomeView>
     if (!_eventSessionIsCurrent(shared, identity)) {
       return;
     }
+    if (event.type == 'federation.message_available') {
+      if (event.isDirectMessage ||
+          disposition == ServerEventDisposition.groupCurrentMessage) {
+        shared.durableChat?.publishChatChange(event);
+        _bumpGroupsRefresh();
+      }
+    }
+    if (event.resource != null) {
+      if (event.type == 'media.revoked') {
+        final media = MediaResourceRef.fromJson(event.resource);
+        await shared.durableChat?.invalidateMessageMedia(
+          identity,
+          media.conversation,
+          media.messageId,
+        );
+      }
+      shared.durableChat?.publishChatChange(event);
+      if (event.type.startsWith('profile.')) _bumpGroupsRefresh();
+    }
     switch (disposition) {
       case ServerEventDisposition.notificationAvailable:
       case ServerEventDisposition.notificationChanged:
@@ -319,6 +338,7 @@ class _HomeViewState extends State<HomeView>
         identity.token,
         includeGroups: true,
         includeNoticeChanges: true,
+        includeFederation: shared.api.application,
       );
       if (!_eventSessionIsCurrent(shared, identity)) {
         await socket.close();
@@ -389,6 +409,7 @@ class _HomeViewState extends State<HomeView>
           afterEventId: after,
           includeGroups: true,
           includeNoticeChanges: true,
+          includeFederation: shared.api.application,
         );
         for (final ServerEvent event in page.items) {
           if (event.eventId > _lastGroupEventId) {

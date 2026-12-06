@@ -408,6 +408,34 @@ class ApplicationChatFixture extends HttpTransport {
         'items': [group(appLocalGroup), group(appOtherGroup)],
       });
     }
+    if (method == 'POST' && path == '/chat/app/directory/resolve-number') {
+      if (json['kind'] != 'group' || json['number'] != '83100461') {
+        throw StateError('Expected an exact group number');
+      }
+      Map<String, dynamic> candidate(
+        String groupId,
+        String instance,
+        String source,
+      ) => {
+        'ref': {'instance_id': instance, 'group_id': groupId},
+        'number': '83100461',
+        'name': group(groupId)['name'],
+        'conversation': {'type': 'group', 'id': groupId},
+        'origin': {'instance_id': instance, 'domain': source},
+        'source_label': source,
+        'short_instance_id': instance.substring(0, 8),
+        'stale': false,
+      };
+      return _json({
+        'candidates': [
+          candidate(appLocalGroup, 'a' * 64, 'local.example'),
+          candidate(appOtherGroup, 'b' * 64, 'peer.example'),
+        ],
+        'multiple': true,
+        'incomplete': false,
+        'unavailable': [],
+      });
+    }
     if (method == 'POST' && path == '/chat/app/groups/profile' && id != null) {
       return _json(group(id));
     }

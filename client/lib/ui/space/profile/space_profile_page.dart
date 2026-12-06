@@ -154,11 +154,26 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       unawaited(widget.followStore.ensureLoaded(widget.userId));
     }
     final ProfileGateway? profile = widget.profile;
-    _cover = profile?.loadCover(account: widget.userId);
+    _cover = profile == null ? null : _loadCover(profile);
     if (profile != null) {
       _avatars = SpaceAvatarStore(profile: profile);
     }
     unawaited(_controller.start());
+  }
+
+  Future<CoverImage> _loadCover(ProfileGateway profile) async {
+    final space = widget.space;
+    if (profile is ProfileService && space is SpaceServiceGateway) {
+      final target = await space.readFederatedAuthor(widget.userId, profile);
+      if (target != null) {
+        return profile.loadProjectedCover(
+          target.userId,
+          target.profile.account,
+          target.identity,
+        );
+      }
+    }
+    return profile.loadCover(account: widget.userId);
   }
 
   @override

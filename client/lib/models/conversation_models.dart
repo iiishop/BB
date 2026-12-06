@@ -195,6 +195,7 @@ class DirectConversationItem extends SharedConversation {
     required this.latestPosition,
     this.rawDisplayName,
     this.peerUserId,
+    this.peerRef,
   });
 
   @override
@@ -204,6 +205,7 @@ class DirectConversationItem extends SharedConversation {
   final String peerAccount;
   final String? rawDisplayName;
   final String? peerUserId;
+  final FederationRef? peerRef;
 
   @override
   final ChatMessage lastMessage;
@@ -253,6 +255,9 @@ class DirectConversationItem extends SharedConversation {
       sendCapability: SendCapability.parseOptional(json['send_capability']),
       peerAccount: peer,
       peerUserId: json['peer_user_id'] as String?,
+      peerRef: json['peer_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['peer_ref']),
       rawDisplayName: displayName as String?,
       lastMessage: ChatMessage.fromJson(last),
       lastActivityAt: at.toUtc(),
@@ -274,6 +279,7 @@ class GroupConversationItem extends SharedConversation {
     required this.membershipRevision,
     required this.avatarUrl,
     required this.avatarVersion,
+    this.groupRef,
   });
 
   @override
@@ -297,6 +303,7 @@ class GroupConversationItem extends SharedConversation {
   final int membershipRevision;
   final String avatarUrl;
   final String avatarVersion;
+  final FederationRef? groupRef;
 
   factory GroupConversationItem.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -346,6 +353,9 @@ class GroupConversationItem extends SharedConversation {
       membershipRevision: membershipRevision,
       avatarUrl: avatarUrl,
       avatarVersion: avatarVersion,
+      groupRef: json['group_ref'] == null
+          ? null
+          : FederationRef.fromJson(json['group_ref']),
     );
   }
 }

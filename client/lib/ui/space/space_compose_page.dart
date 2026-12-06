@@ -211,6 +211,7 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
                     SpaceReferenceCard(
                       reference: _referenceOf(_compose.reference!),
                       onOpen: () {},
+                      gateway: widget.gateway,
                     ),
                   const SizedBox(height: AppSpacing.sm),
                   Expanded(
@@ -364,7 +365,9 @@ class _SpaceComposePageState extends State<SpaceComposePage> {
             const Spacer(),
             OutlinedButton.icon(
               key: SpaceComposePage.addImageKey,
-              onPressed: _compose.busy ? null : _compose.addImage,
+              onPressed: _compose.busy || _compose.federatedReference
+                  ? null
+                  : _compose.addImage,
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, 42),
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
