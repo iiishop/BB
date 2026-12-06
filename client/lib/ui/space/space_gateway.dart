@@ -207,19 +207,29 @@ class SpaceServiceGateway implements SpaceGateway {
   readFederatedAuthor(String authorKey, ProfileService profile) async {
     final author = _spaceRef(authorKey, 'user_id');
     if (author == null) return null;
-    return _readFederatedAuthor(FederationRef.fromJson(author), profile);
+    final identity = service.session.identity;
+    if (identity == null) throw unauthenticated;
+    return _readFederatedAuthor(
+      FederationRef.fromJson(author),
+      profile,
+      identity,
+    );
   }
 
   Future<({Profile profile, String userId, AuthIdentity identity})>
-  _readFederatedAuthor(FederationRef ref, ProfileService profile) async {
-    final identity = service.session.identity;
-    if (identity == null) throw unauthenticated;
+  _readFederatedAuthor(
+    FederationRef ref,
+    ProfileService profile,
+    AuthIdentity identity,
+  ) async {
+    if (!service.session.isCurrent(identity)) throw staleIdentity;
     final address = await service.chat.api.resolveDirectoryRef(
       token: identity.token,
       target: ref,
     );
     final userId = address.userId!;
     final result = await profile.loadProjectedProfile(userId, identity);
+    service.chat.rememberDirectoryNumber(identity, ref, result.account);
     return (profile: result, userId: userId, identity: identity);
   }
 
@@ -233,12 +243,37 @@ class SpaceServiceGateway implements SpaceGateway {
         author.userRef ??
         (embedded == null ? null : FederationRef.fromJson(embedded));
     if (ref != null) {
-      // The directory cannot open a conversation with the signed-in author.
-      if (ref == await _homeReference()) {
-        return (number: account, reference: ref);
+      final identity = service.session.identity;
+      if (identity == null) throw unauthenticated;
+      final chat = service.chat;
+      if (chat.knownDirectoryNumber(ref) case final number?) {
+        return (number: number, reference: ref);
       }
-      final target = await _readFederatedAuthor(ref, profile);
-      return (number: target.profile.account, reference: ref);
+      try {
+        // The directory cannot open a conversation with the signed-in author.
+        final home = await _homeReference();
+        if (!service.session.isCurrent(identity)) throw staleIdentity;
+        if (ref == home) {
+          chat.rememberDirectoryNumber(identity, ref, identity.account);
+          return (number: identity.account, reference: ref);
+        }
+        final target = await _readFederatedAuthor(ref, profile, identity);
+        return (number: target.profile.account, reference: ref);
+      } on AuthFailure catch (failure) {
+        if (!isSpaceOffline(failure) || !service.session.isCurrent(identity)) {
+          rethrow;
+        }
+        // A collision with the viewer can be found in the home server's exact
+        // lookup even if this client has never loaded the remote author.
+        if (chat.knownDirectoryNumber(ref) case final number?) {
+          return (number: number, reference: ref);
+        }
+        await chat.directorySources(identity.account, ConversationType.direct);
+        final number =
+            chat.knownDirectoryNumber(ref) ??
+            await chat.directoryNumberFromContacts(identity, ref);
+        return number == null ? null : (number: number, reference: ref);
+      }
     }
     // Legacy Space uses this shape for a remote author without an identity.
     if (authorKey == '10000000' && author.avatarUrl.isEmpty) return null;

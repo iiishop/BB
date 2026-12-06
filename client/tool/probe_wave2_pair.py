@@ -10,6 +10,7 @@ import os
 import re
 import select
 import subprocess
+import sys
 import tempfile
 import time
 from base64 import b64encode
@@ -555,27 +556,50 @@ def probe(root, *, space_author_ui=False):
         )
 
         if space_author_ui:
-            subprocess.run(
-                [
-                    "flutter",
-                    "test",
-                    "--no-pub",
-                    "--reporter",
-                    "expanded",
-                    "test/live_space_author_e2e_test.dart",
-                ],
-                cwd="client",
-                env={
-                    **os.environ,
-                    "BB_LIVE_FEDERATION_A_URL": f"http://127.0.0.1:{a.port}",
-                    "BB_LIVE_FEDERATION_B_URL": f"http://127.0.0.1:{b.port}",
-                    "BB_LIVE_FEDERATION_SAME_ACCOUNT": ACCOUNT,
-                    "BB_LIVE_FEDERATION_PASSWORD": PASSWORD,
-                    "BB_LIVE_SPACE_AUTHOR_SOURCE": DOMAINS[0],
-                },
-                timeout=120,
-                check=True,
-            )
+            sys.path.insert(0, str(Path("server/probes").resolve()))
+            from federation_client_lifecycle import controller
+
+            def disconnect_space_author(_):
+                routes.pop(DOMAINS[0])
+                directory = _chat(
+                    bp,
+                    remote_auth,
+                    "/directory/resolve-number",
+                    {"kind": "user", "number": ACCOUNT},
+                )
+                assert directory["multiple"] and directory["incomplete"]
+                assert any(
+                    row["source_label"] == DOMAINS[0] and row["stale"]
+                    for row in directory["candidates"]
+                )
+                print(
+                    "PASS B directory retains the stale A source after disconnect",
+                    flush=True,
+                )
+
+            with controller({"/offline": disconnect_space_author}) as url:
+                subprocess.run(
+                    [
+                        "flutter",
+                        "test",
+                        "--no-pub",
+                        "--reporter",
+                        "expanded",
+                        "test/live_space_author_e2e_test.dart",
+                    ],
+                    cwd="client",
+                    env={
+                        **os.environ,
+                        "BB_LIVE_FEDERATION_A_URL": f"http://127.0.0.1:{a.port}",
+                        "BB_LIVE_FEDERATION_B_URL": f"http://127.0.0.1:{b.port}",
+                        "BB_LIVE_FEDERATION_SAME_ACCOUNT": ACCOUNT,
+                        "BB_LIVE_FEDERATION_PASSWORD": PASSWORD,
+                        "BB_LIVE_SPACE_AUTHOR_SOURCE": DOMAINS[0],
+                        "BB_LIVE_SPACE_CONTROL_URL": url,
+                    },
+                    timeout=120,
+                    check=True,
+                )
 
 
 if __name__ == "__main__":

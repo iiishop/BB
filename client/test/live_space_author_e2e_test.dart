@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:bb_client/app.dart';
+import 'package:bb_client/models/conversation_models.dart';
 import 'package:bb_client/services/auth_api_client.dart';
 import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/chat_service.dart' show newOperationId;
@@ -39,12 +40,13 @@ void main() {
   final env = Platform.environment;
   final urlA = env['BB_LIVE_FEDERATION_A_URL'];
   final urlB = env['BB_LIVE_FEDERATION_B_URL'];
+  final controlUrl = env['BB_LIVE_SPACE_CONTROL_URL'];
   final account = env['BB_LIVE_FEDERATION_SAME_ACCOUNT'] ?? '10000001';
   final password = env['BB_LIVE_FEDERATION_PASSWORD'] ?? 'SyntheticUser123';
   final source = env['BB_LIVE_SPACE_AUTHOR_SOURCE'] ?? 'alpha.bb.test';
 
   testWidgets(
-    'live remote Space authors reach Square, profile, detail and notices',
+    'live Space keeps remote authors across all views after peer disconnects',
     (tester) async {
       final previous = HttpOverrides.current;
       HttpOverrides.global = _LiveHttp();
@@ -58,10 +60,16 @@ void main() {
             ),
           );
 
+      var now = DateTime.now().toUtc();
       final fixture = (await tester.runAsync(() async {
         final a = await LiveApplicationChat.connect(urlA!, account, password);
         addTearDown(a.close);
-        final b = await LiveApplicationChat.connect(urlB!, account, password);
+        final b = await LiveApplicationChat.connect(
+          urlB!,
+          account,
+          password,
+          clock: () => now,
+        );
         addTearDown(b.close);
         final sender = gateway(a);
         final receiver = gateway(b);
@@ -216,82 +224,117 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      for (final (feedStyle, post) in [
-        (true, fixture.feed),
-        (false, fixture.timeline),
-      ]) {
+      Future<void> checkAllViews() async {
+        for (final (feedStyle, post) in [
+          (true, fixture.feed),
+          (false, fixture.timeline),
+        ]) {
+          await show(
+            SingleChildScrollView(
+              child: SpacePostCard(
+                post: post,
+                loader: fixture.space.images,
+                feedStyle: feedStyle,
+                onOpen: () {},
+                onOpenReference: () {},
+                onLike: () {},
+                onComment: () {},
+                onRepost: () {},
+                onOpenImage: (_) {},
+              ),
+            ),
+          );
+          final rootKey = feedStyle
+              ? 'space-feed-preview-comment-'
+              : 'space-preview-root-';
+          final replyKey = feedStyle
+              ? 'space-feed-preview-comment-'
+              : 'space-preview-reply-';
+          await expectSource(find.byKey(Key('$rootKey${fixture.root}')));
+          await expectSource(
+            find.byKey(Key('$replyKey${fixture.child}')),
+            count: 2,
+          );
+          final author = post.previewComments.single.root.author;
+          expect(author.account, '10000000');
+          expect(author.toJson()['user_ref'], isNotNull);
+          expect(SpaceAuthor.fromJson(author.toJson()).userRef, author.userRef);
+        }
+
         await show(
-          SingleChildScrollView(
-            child: SpacePostCard(
-              post: post,
-              loader: fixture.space.images,
-              feedStyle: feedStyle,
-              onOpen: () {},
-              onOpenReference: () {},
-              onLike: () {},
-              onComment: () {},
-              onRepost: () {},
-              onOpenImage: (_) {},
+          Builder(
+            builder: (context) => SpaceDetailView(
+              controller: fixture.detail,
+              images: fixture.space.images,
+              downloads: fixture.space.downloads,
+              layout: SpaceLayout.of(context),
+              followStore: fixture.following,
+              onClose: () {},
+              onBack: () {},
+              onOpenReference: (_) {},
             ),
           ),
         );
-        final rootKey = feedStyle
-            ? 'space-feed-preview-comment-'
-            : 'space-preview-root-';
-        final replyKey = feedStyle
-            ? 'space-feed-preview-comment-'
-            : 'space-preview-reply-';
-        await expectSource(find.byKey(Key('$rootKey${fixture.root}')));
+        await expectSource(find.byKey(Key('space-comment-${fixture.root}')));
         await expectSource(
-          find.byKey(Key('$replyKey${fixture.child}')),
+          find.byKey(Key('space-comment-${fixture.child}')),
           count: 2,
         );
-        final author = post.previewComments.single.root.author;
-        expect(author.account, '10000000');
-        expect(author.toJson()['user_ref'], isNotNull);
-        expect(SpaceAuthor.fromJson(author.toJson()).userRef, author.userRef);
-      }
 
-      await show(
-        Builder(
-          builder: (context) => SpaceDetailView(
-            controller: fixture.detail,
-            images: fixture.space.images,
-            downloads: fixture.space.downloads,
-            layout: SpaceLayout.of(context),
-            followStore: fixture.following,
-            onClose: () {},
-            onBack: () {},
-            onOpenReference: (_) {},
+        await show(
+          SpaceLikesSheet(
+            gateway: fixture.receiver,
+            load: ({cursor}) async => fixture.likes,
           ),
-        ),
-      );
-      await expectSource(find.byKey(Key('space-comment-${fixture.root}')));
-      await expectSource(
-        find.byKey(Key('space-comment-${fixture.child}')),
-        count: 2,
-      );
-
-      await show(
-        SpaceLikesSheet(
-          gateway: fixture.receiver,
-          load: ({cursor}) async => fixture.likes,
-        ),
-      );
-      await expectSource(find.byType(ListTile));
-
-      await show(SpaceNotificationsView(space: fixture.space));
-      final notices = fixture.space.notifications.where(
-        (notice) => notice.postId == fixture.postId,
-      );
-      for (final kind in ['like', 'comment', 'reply']) {
-        final notice = notices.firstWhere((notice) => notice.kind == kind);
-        await expectSource(
-          find.byKey(SpaceNotificationsView.rowKey(notice.notificationId)),
         );
+        await expectSource(find.byType(ListTile));
+
+        await show(SpaceNotificationsView(space: fixture.space));
+        final notices = fixture.space.notifications.where(
+          (notice) => notice.postId == fixture.postId,
+        );
+        for (final kind in ['like', 'comment', 'reply']) {
+          final notice = notices.firstWhere((notice) => notice.kind == kind);
+          await expectSource(
+            find.byKey(SpaceNotificationsView.rowKey(notice.notificationId)),
+          );
+        }
       }
+
+      await checkAllViews();
       await tester.pumpWidget(const SizedBox.shrink());
+      final chat = fixture.receiver.service.chat;
+      final author = fixture.feed.previewComments.single.root.author;
+      final ref = author.userRef!;
+      expect(chat.knownDirectoryNumber(ref), account);
+
+      await tester.runAsync(() => control(controlUrl!, '/offline'));
+      // Expire the short-lived label response to exercise the real stale
+      // directory view, while retaining numbers observed in this login.
+      now = now.add(const Duration(seconds: 31));
+      await checkAllViews();
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await tester.runAsync(() async {
+        final resolution = await chat.directorySources(
+          account,
+          ConversationType.direct,
+        );
+        expect(resolution.incomplete, isTrue);
+        expect(resolution.labels[ref], source);
+
+        // Re-authentication clears session observations. The home server's
+        // stale exact-number directory can still recover this collision.
+        final user = chat.session.user!;
+        final token = chat.session.identity!.token;
+        chat.session.establish(token: token, user: user);
+        expect(chat.knownDirectoryNumber(ref), isNull);
+        expect(
+          await fixture.receiver.directoryAuthor(author, fixture.profile),
+          (number: account, reference: ref),
+        );
+      });
     },
-    skip: urlA == null || urlB == null,
+    skip: urlA == null || urlB == null || controlUrl == null,
   );
 }

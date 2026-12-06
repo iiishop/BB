@@ -259,6 +259,7 @@ class ChatService {
   Future<void> dispose({bool waitForDownloads = true}) async {
     session.removeIdentityListener(_clearMediaMemory);
     session.removeIdentityListener(_clearDirectorySources);
+    _directoryClosed = true;
     _clearMediaMemory();
     _clearDirectorySources();
     groups.dispose();
@@ -1456,6 +1457,7 @@ class ChatService {
     if (!session.isCurrent(captured)) {
       throw expectedIdentity == null ? unauthenticated : staleIdentity;
     }
+    _rememberDirectoryUsers(captured, page);
     return page;
   }
 
@@ -1503,30 +1505,120 @@ class ChatService {
       if (failure.status != 422 || !session.isCurrent(identity)) rethrow;
       final legacy = await search(includeRefs: false);
       if (!session.isCurrent(identity)) throw staleIdentity;
+      _rememberDirectoryUsers(identity, legacy);
       return legacy;
     }
     if (!session.isCurrent(identity)) throw staleIdentity;
+    _rememberDirectoryUsers(identity, page);
     return page;
   }
 
   final _directoryResolution =
-      <(ConversationType, String), (DateTime, Future<DirectoryResolution>)>{};
+      <
+        (ConversationType, String),
+        ({
+          DateTime expires,
+          Future<DirectoryResolution> future,
+          DirectoryResolution? result,
+        })
+      >{};
+  final _directoryNumbers = <FederationRef, String>{};
   AuthIdentity? _directoryIdentity;
+  bool _directoryClosed = false;
+
+  void _useDirectoryIdentity(AuthIdentity identity) {
+    if (identity.sameAs(_directoryIdentity)) return;
+    _clearDirectorySources();
+    _directoryIdentity = identity;
+  }
+
+  void rememberDirectoryNumber(
+    AuthIdentity identity,
+    FederationRef ref,
+    String number,
+  ) {
+    if (_directoryClosed ||
+        !session.isCurrent(identity) ||
+        ref.type != ConversationType.direct ||
+        !isValidAccount(number)) {
+      return;
+    }
+    _useDirectoryIdentity(identity);
+    _directoryNumbers.remove(ref);
+    if (_directoryNumbers.length >= 512) {
+      _directoryNumbers.remove(_directoryNumbers.keys.first);
+    }
+    _directoryNumbers[ref] = number;
+  }
+
+  void _rememberDirectoryUsers(AuthIdentity identity, UserPage page) {
+    for (final user in page.items) {
+      // A contact can retain its Ref while its account is still a placeholder.
+      if (user.account == '10000000' &&
+          user.username == '未知用户' &&
+          user.avatarUrl.isEmpty) {
+        continue;
+      }
+      if (user.userRef case final ref?) {
+        rememberDirectoryNumber(identity, ref, user.account);
+      }
+    }
+  }
+
+  /// Reads numbers already observed under the current login, without IO.
+  String? knownDirectoryNumber(FederationRef ref) {
+    if (ref.type != ConversationType.direct ||
+        !session.isCurrent(_directoryIdentity)) {
+      return null;
+    }
+    final known = _directoryNumbers[ref];
+    if (known != null) return known;
+    for (final entry in _directoryResolution.entries) {
+      if (entry.value.result?.candidateRefs.contains(ref) == true) {
+        return entry.key.$2;
+      }
+    }
+    return null;
+  }
+
+  /// Consults the home server's contact projection when a peer is unreachable.
+  Future<String?> directoryNumberFromContacts(
+    AuthIdentity captured,
+    FederationRef ref,
+  ) async {
+    final projection = api.application ? api : applicationApi;
+    if (projection == null) return null;
+    String? cursor = '';
+    final seen = <String>{};
+    while (cursor != null) {
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      final page = await projection.listUsers(
+        token: captured.token,
+        afterAccount: cursor,
+        limit: 100,
+      );
+      if (!session.isCurrent(captured)) throw staleIdentity;
+      _rememberDirectoryUsers(captured, page);
+      if (knownDirectoryNumber(ref) case final number?) return number;
+      cursor = page.nextCursor;
+      if (cursor != null && !seen.add(cursor)) throw upstreamMalformed;
+    }
+    return null;
+  }
 
   Future<DirectoryResolution> directorySources(
     String number,
     ConversationType type,
   ) {
     final captured = session.identity;
-    if (captured == null) return Future.error(unauthenticated);
-    if (!captured.sameAs(_directoryIdentity)) {
-      _directoryResolution.clear();
-      _directoryIdentity = captured;
+    if (_directoryClosed || captured == null) {
+      return Future.error(unauthenticated);
     }
+    _useDirectoryIdentity(captured);
     final key = (type, number);
     final now = _clock();
     final cached = _directoryResolution[key];
-    if (cached != null && now.isBefore(cached.$1)) return cached.$2;
+    if (cached != null && now.isBefore(cached.expires)) return cached.future;
     final projection = api.application ? api : applicationApi;
     if (projection == null) {
       return Future.value(const DirectoryResolution({}, incomplete: false));
@@ -1539,11 +1631,25 @@ class ChatService {
           type: type,
         )
         .then((result) {
-          if (!session.isCurrent(captured)) throw staleIdentity;
-          return DirectoryResolution.fromJson(result);
+          if (_directoryClosed || !session.isCurrent(captured)) {
+            throw staleIdentity;
+          }
+          final resolution = DirectoryResolution.fromJson(result);
+          final current = _directoryResolution[key];
+          if (current != null && identical(current.future, read)) {
+            _directoryResolution[key] = (
+              expires: current.expires,
+              future: read,
+              result: resolution,
+            );
+            for (final ref in resolution.candidateRefs) {
+              rememberDirectoryNumber(captured, ref, number);
+            }
+          }
+          return resolution;
         })
         .catchError((Object error, StackTrace stack) {
-          if (identical(_directoryResolution[key]?.$2, read)) {
+          if (identical(_directoryResolution[key]?.future, read)) {
             _directoryResolution.remove(key);
           }
           Error.throwWithStackTrace(error, stack);
@@ -1551,13 +1657,18 @@ class ChatService {
     if (_directoryResolution.length >= 256) {
       _directoryResolution.remove(_directoryResolution.keys.first);
     }
-    _directoryResolution[key] = (now.add(const Duration(seconds: 30)), read);
+    _directoryResolution[key] = (
+      expires: now.add(const Duration(seconds: 30)),
+      future: read,
+      result: null,
+    );
     return read;
   }
 
   void _clearDirectorySources() {
     _directoryIdentity = null;
     _directoryResolution.clear();
+    _directoryNumbers.clear();
   }
 
   Future<ChatUser?> resolveDirectoryContact(ChatUser user) async {

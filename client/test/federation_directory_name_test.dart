@@ -1,7 +1,15 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/models/group_models.dart';
+import 'package:bb_client/services/auth_session.dart';
+import 'package:bb_client/services/chat_api_client.dart';
+import 'package:bb_client/services/chat_ledger.dart';
+import 'package:bb_client/services/chat_service.dart';
+import 'package:bb_client/services/client_identity.dart';
 import 'package:bb_client/ui/chat/chat_header.dart';
 import 'package:bb_client/ui/chat/chat_avatars.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
@@ -28,6 +36,28 @@ class _Directory extends FakeChatService {
   ) async => resolution;
 }
 
+class _DirectoryApi extends ChatApiClient {
+  _DirectoryApi()
+    : super(baseUri: Uri.parse('http://127.0.0.1'), application: true);
+
+  var exact = Completer<Map<String, dynamic>>();
+  var contacts = const UserPage(items: []);
+
+  @override
+  Future<Map<String, dynamic>> resolveDirectoryNumber({
+    required String token,
+    required String number,
+    required ConversationType type,
+  }) => exact.future;
+
+  @override
+  Future<UserPage> listUsers({
+    required String token,
+    String afterAccount = '',
+    int limit = 50,
+  }) async => contacts;
+}
+
 void main() {
   final first = FederationRef.fromJson({
     'instance_id': 'a' * 64,
@@ -38,6 +68,66 @@ void main() {
     'user_id': 'c' * 32,
   });
   const name = '林午很长的昵称 · Lin Wu';
+
+  test('directory numbers use exact refs and expire with the login', () async {
+    final root = await Directory.systemTemp.createTemp('bb-directory-test-');
+    addTearDown(() => root.delete(recursive: true));
+    final api = _DirectoryApi();
+    final session = AuthSession();
+    final chat = ChatService(
+      api: api,
+      session: session,
+      ledger: ChatLedger.atPath('${root.path}/ledger.json'),
+      cacheRoot: root,
+    );
+    addTearDown(chat.dispose);
+    const firstLogin = AuthUser(account: '10000001', username: '测试用户');
+    const secondLogin = AuthUser(account: '10000002', username: '另一个用户');
+    const number = '12345678';
+    Map<String, dynamic> replyFor(FederationRef ref) => {
+      'multiple': false,
+      'incomplete': true,
+      'candidates': [
+        {'ref': ref.toJson(), 'source_label': '青柠服', 'stale': true},
+      ],
+    };
+
+    session.establish(token: 'test-one', user: firstLogin);
+    final resolution = chat.directorySources(number, ConversationType.direct);
+    expect(chat.knownDirectoryNumber(first), isNull);
+    api.exact.complete(replyFor(first));
+    expect((await resolution).labels, isEmpty);
+    expect(chat.knownDirectoryNumber(first), number);
+
+    api.contacts = UserPage(
+      items: [
+        ChatUser(
+          account: '56781234',
+          username: '另一台服务器的用户',
+          avatarUrl: '',
+          avatarVersion: '1',
+          presence: Presence.offline,
+          userRef: second,
+        ),
+      ],
+    );
+    expect(
+      await chat.directoryNumberFromContacts(session.identity!, second),
+      '56781234',
+    );
+    expect(chat.knownDirectoryNumber(second), '56781234');
+
+    api.exact = Completer();
+    final pending = chat.directorySources('20000001', ConversationType.direct);
+    final rejected = expectLater(pending, throwsA(same(staleIdentity)));
+    final oldIdentity = session.identity!;
+    session.establish(token: 'test-two', user: secondLogin);
+    api.exact.complete(replyFor(first));
+    await rejected;
+    chat.rememberDirectoryNumber(oldIdentity, first, number);
+    expect(chat.knownDirectoryNumber(first), isNull);
+    expect(chat.knownDirectoryNumber(second), isNull);
+  });
 
   testWidgets('reveals both sources on collision and supports 2× text', (
     tester,

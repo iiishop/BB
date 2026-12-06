@@ -54,11 +54,13 @@ class DirectoryResolution {
     this.labels, {
     required this.incomplete,
     this.conversationRefs = const {},
+    this.candidateRefs = const {},
   });
 
   final Map<FederationRef, String> labels;
   final bool incomplete;
   final Map<ConversationRef, FederationRef> conversationRefs;
+  final Set<FederationRef> candidateRefs;
 
   String? sourceForSender(String senderId) {
     for (final MapEntry(:key, :value) in labels.entries) {
@@ -88,6 +90,7 @@ class DirectoryResolution {
       json['multiple'] == true ? Map.unmodifiable(labels) : const {},
       incomplete: json['incomplete'] as bool,
       conversationRefs: Map.unmodifiable(conversations),
+      candidateRefs: Set.unmodifiable(labels.keys),
     );
   }
 }
