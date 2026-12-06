@@ -14,7 +14,7 @@ from bb_auth_contract.call_federation import (
     PeerCallReach,
     PeerIssueTurn,
 )
-from bb_auth_contract.call_ice import CallIceServers
+from bb_auth_contract.call_ice import CallIceServers, PeerIceServers
 from bb_auth_contract.calls import (
     PEER_PREFIX,
     PREFIX,
@@ -176,11 +176,23 @@ class VoiceCalls:
                 ),
                 generation,
             )
-            if action == "ice":
-                result.stun_urls = self.config().settings.stun_urls
         else:
             result = self.authoritatively(
                 local, action, actor, session, request, generation
+            )
+        if action == "ice":
+            config = self.config()
+            call_id = request.call_id
+            return config.client_servers(
+                [
+                    self._credential(config, group, call_id, actor, session)
+                    for group in config.managed()
+                ],
+                result.turn if config.settings.allow_paired_relay else None,
+                [
+                    self._credential(config, group, call_id, actor, session)
+                    for group in config.public()
+                ],
             )
         if generation and remote > local and action == "operate":
             # Fast path for the incoming ring. The persisted version is also retried
@@ -340,16 +352,23 @@ class VoiceCalls:
         for row in pending:
             self.push(local, row["id"])
 
-    def _credential(self, config, call_id, actor, session):
-        key = call_id, actor.instance_id, actor.user_id, session, config.revision
+    def _credential(self, config, group, call_id, actor, session):
+        key = (
+            call_id,
+            actor.instance_id,
+            actor.user_id,
+            session,
+            config.revision,
+            group.source,
+            group.urls,
+        )
         with self.store.lock:
             old = self.credentials.get(key)
             now = self.clock()
             if old and now < old.refresh_at:
                 return old
-            new = config.credential(now)
-            if new:
-                self.credentials[key] = new
+            new = group.credential(now)
+            self.credentials[key] = new
             return new
 
     def _ice_state(self, local, actor, session, request, generation):
@@ -362,57 +381,51 @@ class VoiceCalls:
         with self.store.lock:
             state = self._ice_state(local, actor, session, request, generation)
             config = self.config()
-            if not generation:
-                return CallIceServers(
-                    stun_urls=config.settings.stun_urls,
-                    turn=self._credential(config, state.call_id, actor, session),
-                )
-        remote = max(actor.instance_id, request.peer.instance_id)
-        credential = None
-        if config.settings.allow_paired_relay:
-            local_target = (
-                state.caller if state.caller.instance_id == local else state.callee
-            )
-            remote_target = (
-                state.callee if state.caller.instance_id == local else state.caller
-            )
-            reach = self.call_peer(
-                remote,
-                "reach",
-                PeerCallReach(visitor=local_target, target=remote_target),
-                generation,
-            )
-            if reach.allow_paired_relay and reach.online:
-                with self.store.lock:
-                    state = self._ice_state(local, actor, session, request, generation)
-                    config = self.config()
-                    if not config.settings.allow_paired_relay:
-                        return CallIceServers(stun_urls=config.settings.stun_urls)
-                    if config.settings.turn_enabled:
-                        credential = self._credential(
-                            config, state.call_id, actor, session
-                        )
-                    else:
-                        with connection(self.path) as db:
-                            row = db.execute(
-                                "SELECT * FROM audio_calls WHERE id=?", (state.call_id,)
-                            ).fetchone()
-                if not config.settings.turn_enabled:
-                    issued = self.call_peer(
-                        remote,
-                        "issue-turn",
-                        PeerIssueTurn(
-                            actor=actor, session=session, call=_snapshot(row)
-                        ),
-                        generation,
-                    )
-                    self._ice_state(local, actor, session, request, generation)
-                    if self.config().settings.allow_paired_relay:
-                        credential = issued.credential
-        return CallIceServers(
-            stun_urls=config.settings.stun_urls if actor.instance_id == local else [],
-            turn=credential,
+            managed = config.managed()
+            if not generation or (actor.instance_id == local and managed):
+                return PeerIceServers(stun_urls=config.stun_urls)
+            if not config.settings.allow_paired_relay:
+                return PeerIceServers(stun_urls=[])
+            with connection(self.path) as db:
+                row = db.execute(
+                    "SELECT * FROM audio_calls WHERE id=?", (state.call_id,)
+                ).fetchone()
+        home = next(
+            ref for ref in (state.caller, state.callee) if ref.instance_id == local
         )
+        peer = state.callee if home == state.caller else state.caller
+        reach = self.call_peer(
+            peer.instance_id,
+            "reach",
+            PeerCallReach(visitor=home, target=peer),
+            generation,
+        )
+        if not (reach.allow_paired_relay and reach.online):
+            return PeerIceServers(stun_urls=[])
+        with self.store.lock:
+            state = self._ice_state(local, actor, session, request, generation)
+            config = self.config()
+            if not config.settings.allow_paired_relay:
+                return PeerIceServers(stun_urls=[])
+            managed = config.managed()
+            if actor.instance_id != local:
+                turn = (
+                    self._credential(config, managed[0], state.call_id, actor, session)
+                    if managed
+                    else None
+                )
+                return PeerIceServers(stun_urls=[], turn=turn)
+            if managed:
+                return PeerIceServers(stun_urls=config.stun_urls)
+        issued = self.call_peer(
+            peer.instance_id,
+            "issue-turn",
+            PeerIssueTurn(actor=actor, session=session, call=_snapshot(row)),
+            generation,
+        )
+        self._ice_state(local, actor, session, request, generation)
+        turn = issued.credential if self.config().settings.allow_paired_relay else None
+        return PeerIceServers(stun_urls=[], turn=turn)
 
     def issue_turn(self, local, remote, generation, body):
         snapshot = body.call
@@ -441,10 +454,13 @@ class VoiceCalls:
             home_side = role(row, home)
             if not online(db, row, home, home_side, self.clock()):
                 fail(403, "call_device_not_selected")
+            managed = config.managed()
             return IssuedTurn(
                 credential=self._credential(
-                    config, snapshot.id, body.actor, body.session
+                    config, managed[0], snapshot.id, body.actor, body.session
                 )
+                if managed
+                else None,
             )
 
     def receive(self, local, call, action):

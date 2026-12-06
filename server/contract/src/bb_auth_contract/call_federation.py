@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from .call_ice import CallIceServers, TurnCredential
+from .call_ice import PeerIceServers, TurnCredential
 from .calls import (
     CallCommand,
     CallId,
@@ -103,6 +103,6 @@ PEER_OPERATIONS = {
     "operation": (PeerCallOperationQuery, CallOperation),
     "signals": (PeerCallSignals, CallSignalPage),
     "push": (CallReplica, CallReplicaReceipt),
-    "ice": (PeerCallStatus, CallIceServers),
+    "ice": (PeerCallStatus, PeerIceServers),
     "issue-turn": (PeerIssueTurn, IssuedTurn),
 }

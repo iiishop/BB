@@ -50,6 +50,7 @@ _MAX_SIGNAL_PAGE = 8
 class SignalBuffer:
     cursor: int = 0
     signals: list[tuple[str, CallSignal]] = field(default_factory=list)
+    restart_requested: bool = False
 
 
 class CallStore:
@@ -199,6 +200,8 @@ class CallStore:
                 buffer = self.buffers[row["id"]]
                 buffer.cursor = packet.cursor
                 buffer.signals.append((side, packet))
+                if packet.kind == "ice_restart_request":
+                    buffer.restart_requested = True
             if expired:
                 fail(409, "call_expired")
             return CallOperation(
@@ -330,6 +333,20 @@ class CallStore:
             )
             self.wrote(db, local, row)
             return None
+        buffer = self.buffers.get(row["id"], SignalBuffer())
+        if action == "ice_restart_request":
+            if side != "callee":
+                fail(409, "call_action_conflict")
+            if body.expires_at > expires(row):
+                fail(409, "call_stale")
+            if buffer.restart_requested:
+                return None
+            # A full SDP/candidate buffer must still allow the callee to request recovery.
+            return side, CallSignal(
+                cursor=buffer.cursor + 1,
+                kind=action,
+                ice_generation=row["ice_generation"],
+            )
         if (
             action == "offer"
             and side == "caller"
@@ -347,8 +364,7 @@ class CallStore:
             db.execute("UPDATE audio_calls SET answered=1 WHERE id=?", (row["id"],))
         elif action != "candidate":
             fail(409, "call_action_conflict")
-        buffer = self.buffers.get(row["id"], SignalBuffer())
-        if len(buffer.signals) >= _MAX_SIGNALS:
+        if len(buffer.signals) >= _MAX_SIGNALS + buffer.restart_requested:
             fail(409, "call_signal_limit")
         return side, CallSignal(
             cursor=buffer.cursor + 1,
@@ -406,7 +422,12 @@ class CallStore:
             items = [
                 signal
                 for sender, signal in buffer.signals
-                if sender != side and signal.cursor > body.after_cursor
+                if sender != side
+                and signal.cursor > body.after_cursor
+                and (
+                    signal.kind != "ice_restart_request"
+                    or body.include_ice_restart_requests
+                )
             ][:_MAX_SIGNAL_PAGE]
             return CallSignalPage(
                 call=state,

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from . import chat, chat_alerts, chat_query, conversation, group
 from .calls import CallRecord
@@ -161,20 +161,56 @@ class AppMessageContext(chat_query.MessageContext):
     items: list[HistoryMessage]
 
 
+class AppMissedCallSeen(chat_query.MissedCallMarker):
+    conversation_id: AppConversationId
+
+
+class AppMissedCallSeenReceipt(Wire):
+    seen_through_position: Annotated[int, Field(ge=1, le=9007199254740991)]
+
+
 class AppGroupConversation(chat_query.GroupConversation):
     last_message: Message | None
+    preview_message: Message | None = Field(
+        default=None,
+        description="Latest visible content, or null if none. Omitted on legacy rows or while pending.",
+    )
+    preview_pending: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     send_capability: SendCapability
     group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = handler(self)
+        if self.preview_pending or "preview_message" not in self.model_fields_set:
+            output.pop("preview_message", None)
+        return output
 
 
 class AppDirectConversation(chat_query.DirectConversation):
     conversation: AppConversationRef
     last_message: AppDirectMessage | AppCallRecordMessage
+    preview_message: AppDirectMessage | AppCallRecordMessage | None = Field(
+        default=None,
+        description="Latest visible content, or null if none. Omitted on legacy rows.",
+    )
+    missed_call_unread: chat_query.MissedCallMarker | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     peer_user_id: UserId
     avatar_url: str
     avatar_version: str
     send_capability: SendCapability
     peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = handler(self)
+        if "preview_message" not in self.model_fields_set:
+            output.pop("preview_message", None)
+        return output
 
 
 class AppConversationPage(Wire):
@@ -194,7 +230,18 @@ class AppContactPreview(chat.Preview):
 class AppContact(chat.User, UserIdentity):
     conversation: AppConversationRef | None
     last_message: AppContactPreview | None
+    preview_message: AppContactPreview | None = None
+    missed_call_unread: chat_query.MissedCallMarker | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = handler(self)
+        if "preview_message" not in self.model_fields_set:
+            output.pop("preview_message", None)
+        return output
 
 
 class CursorQuery(Wire):

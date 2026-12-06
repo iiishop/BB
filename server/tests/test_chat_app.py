@@ -7,6 +7,11 @@ from uuid import uuid4
 import pytest
 from argon2 import PasswordHasher
 from bb_auth_contract.chat import Media, RecallInfo
+from bb_auth_contract.chat_app import (
+    AppConversationPage,
+    AppDirectConversation,
+    AppGroupConversation,
+)
 from bb_auth_contract.federation_chat import (
     PEER_PREFIX,
     DirectMessage,
@@ -18,6 +23,7 @@ from bb_auth_contract.federation_directory import GroupRef, UserRef
 from bb_auth_contract.federation_lifecycle import GroupDissolved
 from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
 from fastapi.testclient import TestClient
+from space_support import register
 from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import (
     ACCOUNT,
@@ -126,6 +132,43 @@ def _history(api, auth, conversation, *, status=200, **bounds):
 
 def _list(api, auth):
     return _chat(api, auth, "/conversations")["items"]
+
+
+@pytest.fixture(scope="module")
+def summary_rows(tmp_path_factory):
+    path = tmp_path_factory.mktemp("summary") / "chat.db"
+    with TestClient(create_app(path)) as api:
+        alice, auth = register(api, "Alice")
+        bob, _ = register(api, "Bob")
+        direct = {"type": "direct", "id": "dm:" + ":".join(sorted((alice, bob)))}
+        group = _request(
+            api,
+            auth,
+            "/chat/groups/create",
+            {"name": "Example", "description": "Example", "operation_id": uuid4().hex},
+        )["conversation"]
+        _send(api, auth, direct, "direct-summary")
+        _send(api, auth, group, "group-summary")
+        return {row["conversation"]["type"]: row for row in _list(api, auth)}
+
+
+@pytest.mark.parametrize(
+    "kind,model", [("direct", AppDirectConversation), ("group", AppGroupConversation)]
+)
+@pytest.mark.parametrize("preview", ["absent", "empty", "content"])
+def test_conversation_summary_preserves_preview_presence(
+    summary_rows, kind, model, preview
+):
+    row = summary_rows[kind].copy()
+    assert row["preview_message"]["id"] == row["last_message"]["id"]
+    if preview == "absent":
+        row.pop("preview_message")  # The shape served before DEA-660.
+    elif preview == "empty":
+        row["preview_message"] = None
+
+    assert model.model_validate(row).model_dump(mode="json") == row
+    page = {"items": [row], "next_cursor": None}
+    assert AppConversationPage.model_validate(page).model_dump(mode="json") == page
 
 
 def _joined(a, b, ap, bp, ah, bh):

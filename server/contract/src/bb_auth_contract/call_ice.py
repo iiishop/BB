@@ -1,4 +1,4 @@
-"""Management and client contracts for opt-in voice-call ICE servers."""
+"""Management and client contracts for voice-call ICE servers."""
 
 import ipaddress
 import re
@@ -58,7 +58,12 @@ def ice_endpoint(value: str, protocols: tuple[str, ...]) -> IceEndpoint:
     port = int(port_text) if port_text else (5349 if secure else 3478)
     if not 1 <= port <= 65535:
         raise ValueError("Invalid ICE port")
-    return IceEndpoint(scheme, host, port, transport or ("tcp" if secure else "udp"))
+    return IceEndpoint(
+        scheme,
+        host.lower().removesuffix("."),
+        port,
+        transport or ("tcp" if secure else "udp"),
+    )
 
 
 class IceSettings(Wire):
@@ -67,6 +72,8 @@ class IceSettings(Wire):
     turn_enabled: bool = False
     turn_ttl_seconds: int = Field(default=DEFAULT_TTL, gt=REFRESH_WINDOW, le=86400)
     allow_paired_relay: bool = False
+    public_stun_enabled: bool = True
+    public_turn_enabled: bool = True
 
     @field_validator("stun_urls", "turn_urls")
     @classmethod
@@ -78,9 +85,35 @@ class IceSettings(Wire):
         return values
 
 
+class ManagedTurnGroup(Wire):
+    urls: list[IceURL] = Field(min_length=1, max_length=8)
+
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, values):
+        endpoints = [ice_endpoint(value, ("turn", "turns")) for value in values]
+        if len(set(endpoints)) != len(endpoints):
+            raise ValueError("Duplicate TURN endpoint")
+        return values
+
+
+class SaveManagedTurnGroup(ManagedTurnGroup):
+    index: int | None = Field(default=None, ge=0, lt=4)
+    shared_secret: Annotated[SecretStr, Field(min_length=1, max_length=1024)] | None = (
+        None
+    )
+
+
+class EffectiveTurnGroup(ManagedTurnGroup):
+    source: Literal["managed", "public"]
+
+
 class IceSettingsView(IceSettings):
     revision: int = Field(ge=1)
     has_secret: bool
+    managed_turn_groups: list[ManagedTurnGroup]
+    effective_stun_urls: list[IceURL]
+    effective_turn_groups: list[EffectiveTurnGroup]
 
 
 class SaveIceSettings(IceSettings):
@@ -89,6 +122,9 @@ class SaveIceSettings(IceSettings):
         None
     )
     clear_secret: bool = False
+    managed_turn_groups: list[SaveManagedTurnGroup] | None = Field(
+        default=None, max_length=4
+    )
 
 
 class IceProbeStage(Wire):
@@ -116,6 +152,16 @@ class TurnCredential(Wire):
     refresh_at: int
 
 
-class CallIceServers(Wire):
+class PeerIceServers(Wire):
     stun_urls: list[IceURL]
     turn: TurnCredential | None = None
+
+
+class CallTurnServer(TurnCredential):
+    source: Literal["managed", "paired", "public"]
+
+
+class CallIceServers(PeerIceServers):
+    public_stun_enabled: bool
+    public_turn_enabled: bool
+    turn_servers: list[CallTurnServer]

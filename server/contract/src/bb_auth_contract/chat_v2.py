@@ -5,7 +5,7 @@ Export with contract/export_chat_v2.py. This is the sole local business protocol
 
 from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_serializer, model_validator
 
 from . import (
     announcements,
@@ -251,18 +251,35 @@ class Conversations(Protected, query.ConsumerConversationQuery):
     )
 
 
-class DirectConversationDiscovery(query.ConsumerConversation):
+class ConversationPreview(v1.Wire):
+    preview_message: chat_app.HistoryMessage | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = handler(self)
+        if "preview_message" not in self.model_fields_set:
+            output.pop("preview_message", None)
+        return output
+
+
+class DirectConversationDiscovery(query.ConsumerConversation, ConversationPreview):
     conversation: LocalConversationRef
     last_message: chat_app.AppDirectMessage
     peer_user_id: chat_app.UserId | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+    missed_call_unread: query.MissedCallMarker | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
-class GroupConversationDiscovery(query.ConsumerGroupConversation):
+class GroupConversationDiscovery(query.ConsumerGroupConversation, ConversationPreview):
     last_message: chat_app.Message | None
     group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
+    preview_pending: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class ConversationDiscoveryPage(query.ConsumerConversationPage):

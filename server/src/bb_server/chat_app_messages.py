@@ -20,7 +20,7 @@ from bb_auth_contract.federation_chat import (
 from bb_auth_contract.federation_directory import GroupRef, UserCard, UserRef
 from bb_auth_contract.federation_media import GroupPresentation
 
-from . import avatars, chat, chat_queries, chat_recall, chat_store
+from . import avatars, call_records, chat, chat_queries, chat_recall, chat_store
 from . import chat_recall_attempts as recall_attempts
 from .chat import fail
 from .chat_app_direct_media import DirectMessageRecalled, MissingDirectMessage
@@ -47,10 +47,58 @@ class _GroupListState:
     item: FederatedGroupMessage | None
     quote: FederatedGroupMessage | None
     hidden: tuple[bool, ...]
+    preview: FederatedGroupMessage | None
+    preview_quote: FederatedGroupMessage | None
+    preview_pending: bool
+    activity: str | None
 
 
 def is_projected_direct(id):
     return bool(_REMOTE_DIRECT.fullmatch(id))
+
+
+def _has_visible_content(payload):
+    if payload.get("recall") or payload.get("status") == "recalled":
+        return False
+    if payload.get("attachment"):
+        return True
+    text = payload.get("text", "")
+    media = payload.get("presentation") or payload
+    parts = media.get("segments") or payload.get("content") or ()
+    if any(part["type"] in ("image", "media") for part in parts):
+        return True
+    if parts:
+        text = "".join(part.get("text", "") for part in parts)
+    if media.get("body_format") == "markdown":
+        text = chat.markdown_preview(text)
+    return bool(text.strip())
+
+
+def _preview_row(
+    db, source, params, *, hidden=lambda item: False, contiguous_from=None
+):
+    position = contiguous_from
+    for row in chat_queries.summary_candidates(db, source, params):
+        if position is not None:
+            if row["position"] != position:
+                return None
+            position -= 1
+        payload = json.loads(row["payload"])
+        if _has_visible_content(payload) and not hidden(payload):
+            return row
+    return None
+
+
+def _contact_preview(item):
+    if item is None:
+        return None
+    return {
+        "id": item["id"],
+        "sender_account": item["sender_account"],
+        "sender_username": item["sender_username"],
+        "sender_id": item.get("sender_id"),
+        "preview_body": chat.preview(item),
+    }
 
 
 class AppMessages:
@@ -970,6 +1018,92 @@ class AppMessages:
             ).fetchone()
         return result if current is not None and current["payload"] == payload else None
 
+    def _direct_summary(self, viewer, address, last, association=False):
+        remote = is_projected_direct(address)
+        if remote:
+            source = """SELECT m.position,m.payload FROM federation_direct_messages m
+                        JOIN federation_direct_sessions s ON s.id=m.session_id
+                        WHERE s.id=? AND s.local_user_id=? AND m.confirmed=1"""
+            params = (address[3:], viewer.user.user_id)
+            tail_query = "SELECT last_position FROM federation_direct_sessions WHERE id=? AND local_user_id=?"
+            self.direct_peer(viewer, address)
+        else:
+            source = "SELECT position,payload FROM messages WHERE conversation_id=?"
+            params = (address,)
+            tail_query = "SELECT last_position FROM chat_conversations WHERE id=?"
+        with connection(self.path) as db:
+            if not remote:
+                chat_store.authorize(db, viewer.account, address)
+            tail = db.execute(tail_query, params).fetchone()
+            if tail is None:
+                fail(404, "not_found")
+            missed = call_records.missed_positions(db, viewer.user, address)
+            activity = chat_queries.summary_activity(db, source, params)
+            row = _preview_row(
+                db,
+                source,
+                params,
+                hidden=lambda item: (
+                    missed.get(item["position"]) is False
+                    or (
+                        remote
+                        and recall_attempts.hidden(
+                            db, viewer.account, address, item["id"], None
+                        )
+                    )
+                ),
+            )
+            if row is not None and not remote:
+                item = json.loads(row["payload"])
+                chat_queries.project_messages(db, viewer.account, [item], association)
+        preview = None
+        if row is not None:
+            preview = (
+                self._listed_direct_message(viewer, row["payload"])
+                if remote
+                else self.native_message(viewer, item)
+            )
+            if preview is not None and preview.get("status") == "recalled":
+                preview = None
+        if preview is not None:
+            preview = call_records.project(self.path, [preview], viewer.user)[0]
+        newest_missed = next(
+            (position for position, unread in missed.items() if unread), None
+        )
+        return {
+            "preview_message": preview,
+            "last_activity_at": activity or last["created_at"],
+            "latest_position": tail["last_position"],
+            **(
+                {"missed_call_unread": {"position": newest_missed}}
+                if newest_missed
+                else {}
+            ),
+        }
+
+    def mark_missed_seen(self, account, address, position):
+        if not address.startswith("dm:"):
+            fail(404, "not_found")
+        viewer = self.directory.viewer(account)
+        if is_projected_direct(address):
+            self.direct_peer(viewer, address)
+        with connection(self.path, write=True) as db:
+            if is_projected_direct(address):
+                if (
+                    db.execute(
+                        "SELECT 1 FROM federation_direct_sessions WHERE id=? AND local_user_id=?",
+                        (address[3:], viewer.user.user_id),
+                    ).fetchone()
+                    is None
+                ):
+                    fail(404, "not_found")
+            else:
+                chat_store.authorize(db, account, address)
+            seen = call_records.mark_missed_seen(
+                db, viewer.user, account, address, position, self.clock
+            )
+        return {"seen_through_position": seen}
+
     def _group_list_state(self, viewer, ref, address):
         scope = (viewer.user.user_id, ref.instance_id, ref.group_id)
         with connection(self.path) as db:
@@ -983,12 +1117,15 @@ class AppMessages:
                 if grant["active"]
                 else "chat_app_group_archive"
             )
-            row = db.execute(
-                f"""SELECT position,payload FROM {table}
-                    WHERE (viewer_id,group_instance,group_id)=(?,?,?) AND position>?
-                    ORDER BY position DESC LIMIT 1""",
-                (*scope, grant["visible_after"]),
-            ).fetchone()
+            source = f"""SELECT position,payload FROM {table}
+                         WHERE (viewer_id,group_instance,group_id)=(?,?,?) AND position>?"""
+            params = (*scope, grant["visible_after"])
+            row = next(chat_queries.summary_candidates(db, source, params), None)
+            tail = max(
+                grant["visible_after"],
+                grant["sync_after"] or 0,
+                row["position"] if row is not None else 0,
+            )
             item = (
                 FederatedGroupMessage.model_validate_json(row["payload"])
                 if row is not None and state != "checking"
@@ -1015,19 +1152,56 @@ class AppMessages:
                 if item is not None
                 else ()
             )
+            preview = preview_quote = activity = None
+            pending = state == "checking"
+            if not pending:
+                activity = chat_queries.summary_activity(db, source, params)
+                p_row = _preview_row(
+                    db,
+                    source,
+                    params,
+                    hidden=lambda payload: recall_attempts.hidden(
+                        db, viewer.account, address, payload["id"], generation
+                    ),
+                    contiguous_from=tail,
+                )
+                if p_row is not None:
+                    preview = FederatedGroupMessage.model_validate_json(
+                        p_row["payload"]
+                    )
+                    try:
+                        preview_quote = self._quote(viewer, ref, preview, snapshot=db)
+                    except ContractError as error:
+                        if error.status != 404:
+                            raise
+                        preview = None
+                # A sparse cache is not evidence that the missing history was
+                # erased. The existing group sync cursor fills this range.
+                if preview is None:
+                    count = db.execute(
+                        f"SELECT count(*) FROM ({source})", params
+                    ).fetchone()[0]
+                    pending = count != tail - grant["visible_after"] or (
+                        grant["active"] and grant["summary_complete_through"] != tail
+                    )
             return _GroupListState(
                 grant["revision"],
                 grant["visible_after"],
                 generation,
                 state,
-                row["position"] if row is not None else grant["visible_after"],
+                tail,
                 item,
                 quote,
                 hidden,
+                preview,
+                preview_quote,
+                pending,
+                activity,
             )
 
     def _listed_remote_group(self, viewer, ref, address, include_refs):
-        last = None
+        last = preview = None
+        stable = False
         for _ in range(2):
             try:
                 profile = self.directory.group_profile(viewer, ref)
@@ -1043,6 +1217,12 @@ class AppMessages:
             try:
                 if before.item is not None:
                     last = self.group_message(viewer, ref, before.item, before.quote)
+                if before.preview is not None:
+                    preview = self.group_message(
+                        viewer, ref, before.preview, before.preview_quote
+                    )
+                    if preview.get("status") == "recalled":
+                        preview = None
             except ContractError as error:
                 if error.status != 404:
                     raise
@@ -1051,10 +1231,16 @@ class AppMessages:
             if current is None:
                 return None
             if current == before:
+                stable = True
                 break
             # A recall or membership change can land after rendering succeeds.
             # Retry once against the new state and omit the preview if it changes again.
-            last = None
+            last = preview = None
+        pending = (
+            not stable
+            or current.preview_pending
+            or (current.preview is not None and preview is None)
+        )
         return {
             "conversation": profile["conversation"],
             "display_name": profile["name"],
@@ -1063,7 +1249,8 @@ class AppMessages:
             "avatar_url": profile["avatar_url"],
             "avatar_version": profile["avatar_version"],
             "last_message": last,
-            "last_activity_at": last["created_at"] if last else "1970-01-01T00:00:00Z",
+            **({"preview_pending": True} if pending else {"preview_message": preview}),
+            "last_activity_at": current.activity or "1970-01-01T00:00:00Z",
             "latest_position": current.latest_position,
             "history_through": current.visible_after,
             "membership_revision": current.revision,
@@ -1081,20 +1268,45 @@ class AppMessages:
             page = {"items": []}
         with connection(self.path) as db:
             membership = chat_store.active_membership(db, viewer.account, ref.group_id)
+            tail = db.execute(
+                "SELECT last_position FROM chat_conversations WHERE id=?",
+                (ref.group_id,),
+            ).fetchone()[0]
+            source = """SELECT position,payload,0 AS projected FROM messages
+                        WHERE conversation_id=? AND position>?
+                        UNION ALL
+                        SELECT position,payload,1 FROM federation_group_messages
+                        WHERE group_id=? AND position>?"""
+            bounds = (ref.group_id, membership["history_through"]) * 2
+            activity = chat_queries.summary_activity(db, source, bounds)
+            selected = _preview_row(db, source, bounds)
         last = (
             page["items"][0]
             if page["items"]
             and membership["membership_revision"] == row["membership_revision"]
             else None
         )
+        preview = None
+        if selected is not None:
+            current = self._native_group_history(
+                viewer, ref, None, selected["position"] + 1, 1, association
+            )["items"]
+            with connection(self.path) as db:
+                after = chat_store.active_membership(db, viewer.account, ref.group_id)
+            if (
+                current
+                and current[0]["position"] == selected["position"]
+                and (after["membership_revision"] == membership["membership_revision"])
+                and _has_visible_content(current[0])
+            ):
+                preview = current[0]
         return {
             **row,
             **({"group_ref": ref} if include_refs else {}),
             "last_message": last,
-            "last_activity_at": last["created_at"] if last else row["last_activity_at"],
-            "latest_position": max(
-                row["latest_position"], membership["history_through"]
-            ),
+            "preview_message": preview,
+            "last_activity_at": activity or row["last_activity_at"],
+            "latest_position": max(tail, membership["history_through"]),
             "history_through": membership["history_through"],
             "membership_revision": membership["membership_revision"],
             "send_capability": AVAILABLE,
@@ -1168,6 +1380,9 @@ class AppMessages:
                                 "avatar_url": display["avatar_url"],
                                 "avatar_version": display["avatar_version"],
                                 "send_capability": AVAILABLE,
+                                **self._direct_summary(
+                                    viewer, address, last, association
+                                ),
                             }
                         )
                 except ContractError as error:
@@ -1182,6 +1397,12 @@ class AppMessages:
                 last = self._listed_direct_message(viewer, row["payload"])
                 if last is None:
                     continue
+                try:
+                    summary = self._direct_summary(viewer, address, last)
+                except ContractError as error:
+                    if error.status != 404:
+                        raise
+                    continue
                 result.append(
                     {
                         "conversation": {"id": address, "type": "direct"},
@@ -1192,8 +1413,7 @@ class AppMessages:
                         "avatar_url": "",
                         "avatar_version": avatars.default_version(account_number),
                         "last_message": last,
-                        "last_activity_at": last["created_at"],
-                        "latest_position": last["position"],
+                        **summary,
                         "send_capability": self.direct_capability(peer),
                     }
                 )
@@ -1269,28 +1489,39 @@ class AppMessages:
                 continue
             data.append((ref, display, item, "dm:" + entry["id"]))
         keyed = {}
-        for ref, display, item, id in data:
+        for ref, display, item, address in data:
             opaque = user_id(ref)
             key = display["account"] + "_" + opaque
             if not cursor or key > cursor:
-                keyed[key] = {
+                keyed[key] = (ref, display, item, address, opaque)
+        keys = sorted(keyed)
+        items = []
+        for key in keys[:limit]:
+            ref, display, item, address, opaque = keyed[key]
+            try:
+                summary = self._direct_summary(viewer, address, item) if item else {}
+            except ContractError as error:
+                if error.status != 404:
+                    raise
+                continue
+            preview = _contact_preview(summary.get("preview_message"))
+            items.append(
+                {
                     **display,
                     "user_id": opaque,
                     **({"user_ref": ref} if include_refs else {}),
-                    "conversation": {"type": "direct", "id": id},
-                    "last_contact_at": item["created_at"] if item else None,
-                    "last_message": {
-                        "id": item["id"],
-                        "sender_account": item["sender_account"],
-                        "sender_username": item["sender_username"],
-                        "sender_id": item.get("sender_id"),
-                        "preview_body": chat.preview(item),
-                    }
-                    if item
-                    else None,
+                    "conversation": {"type": "direct", "id": address},
+                    "last_contact_at": summary.get("last_activity_at"),
+                    "last_message": preview,
+                    "preview_message": preview,
+                    **(
+                        {"missed_call_unread": summary["missed_call_unread"]}
+                        if "missed_call_unread" in summary
+                        else {}
+                    ),
                 }
-        keys = sorted(keyed)
+            )
         return {
-            "items": [keyed[key] for key in keys[:limit]],
+            "items": items,
             "next_cursor": keys[limit - 1] if len(keys) > limit else None,
         }

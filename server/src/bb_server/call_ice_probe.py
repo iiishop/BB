@@ -7,6 +7,7 @@ import secrets
 import socket
 import ssl
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 
 from bb_auth_contract.call_ice import (
@@ -273,7 +274,7 @@ def _binding(sock, stream, stages):
     return outcome
 
 
-def _probe(url, endpoint, config, clock):
+def _probe(url, endpoint, group, clock):
     stages = []
     stream = endpoint.transport == "tcp"
     kind = socket.SOCK_STREAM if stream else socket.SOCK_DGRAM
@@ -296,7 +297,7 @@ def _probe(url, endpoint, config, clock):
                 outcome = _binding(sock, stream, attempt)
                 if turn and (stream or outcome not in _NETWORK_FAILURE):
                     outcome = _allocate(
-                        sock, stream, family, config.credential(clock()), clock, attempt
+                        sock, stream, family, group.credential(clock()), clock, attempt
                     )
                     if outcome != "ok":
                         attempt.append(IceProbeStage(stage="allocate", outcome=outcome))
@@ -321,21 +322,26 @@ def _probe(url, endpoint, config, clock):
 
 
 def probe(config, clock):
-    settings = config.settings
-    results = [
-        _probe(url, ice_endpoint(url, ("stun", "stuns")), config, clock)
-        for url in settings.stun_urls
+    work = [
+        (url, ice_endpoint(url, ("stun", "stuns")), None, clock)
+        for url in config.stun_urls
     ]
-    if settings.turn_enabled and config.secret:
-        for url in settings.turn_urls:
-            endpoint = ice_endpoint(url, ("turn", "turns"))
-            results.append(_probe(url, endpoint, config, clock))
-        tcp = {
-            ice_endpoint(item.url, ("turn", "turns")).host: item
-            for item in results
-            if item.url.startswith(("turn:", "turns:")) and item.transport == "tcp"
-        }
-        for item in tuple(results):
+    groups = {}
+    for group in config.managed() + config.public():
+        for url in group.urls:
+            groups[url] = group
+            work.append((url, ice_endpoint(url, ("turn", "turns")), group, clock))
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        results = list(workers.map(lambda entry: _probe(*entry), work))
+        tcp = {}
+        for item in results:
+            if item.url in groups and item.transport == "tcp":
+                endpoint = ice_endpoint(item.url, ("turn", "turns"))
+                key = groups[item.url], endpoint.host
+                if item.outcome == "ok" or key not in tcp:
+                    tcp[key] = item
+        fallback = {}
+        for item in results:
             if (
                 not item.url.startswith("turn:")
                 or item.transport != "udp"
@@ -343,14 +349,28 @@ def probe(config, clock):
             ):
                 continue
             endpoint = ice_endpoint(item.url, ("turn",))
-            peer = tcp.get(endpoint.host)
-            if peer is None:
+            group = groups[item.url]
+            key = group, endpoint.host
+            if key not in tcp and key not in fallback:
                 fallback_url = item.url.split("?")[0] + "?transport=tcp"
-                peer = _probe(
-                    fallback_url, endpoint._replace(transport="tcp"), config, clock
+                fallback[key] = workers.submit(
+                    _probe,
+                    fallback_url,
+                    endpoint._replace(transport="tcp"),
+                    group,
+                    clock,
                 )
-                tcp[endpoint.host] = peer
-                results.append(peer)
-            if peer.outcome == "ok":
-                item.outcome = "udp_unavailable_tcp_ok"
+        for key, future in fallback.items():
+            tcp[key] = future.result()
+        for item in results:
+            if (
+                item.url.startswith("turn:")
+                and item.transport == "udp"
+                and item.outcome in _NETWORK_FAILURE
+            ):
+                endpoint = ice_endpoint(item.url, ("turn",))
+                peer = tcp.get((groups[item.url], endpoint.host))
+                if peer is not None and peer.outcome == "ok":
+                    item.outcome = "udp_unavailable_tcp_ok"
+        results.extend(tcp[key] for key in fallback)
     return IceProbeResult(revision=config.revision, endpoints=results)
