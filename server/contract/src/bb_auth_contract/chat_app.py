@@ -173,7 +173,7 @@ class AppGroupConversation(chat_query.GroupConversation):
     last_message: Message | None
     preview_message: Message | None = Field(
         default=None,
-        description="Latest visible content. An incomplete preview is omitted.",
+        description="Latest visible content, or null if none. Omitted on legacy rows or while pending.",
     )
     preview_pending: Literal[True] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -184,7 +184,7 @@ class AppGroupConversation(chat_query.GroupConversation):
     @model_serializer(mode="wrap")
     def serialize_preview(self, handler):
         output = handler(self)
-        if self.preview_pending:
+        if self.preview_pending or "preview_message" not in self.model_fields_set:
             output.pop("preview_message", None)
         return output
 
@@ -192,7 +192,10 @@ class AppGroupConversation(chat_query.GroupConversation):
 class AppDirectConversation(chat_query.DirectConversation):
     conversation: AppConversationRef
     last_message: AppDirectMessage | AppCallRecordMessage
-    preview_message: AppDirectMessage | AppCallRecordMessage | None
+    preview_message: AppDirectMessage | AppCallRecordMessage | None = Field(
+        default=None,
+        description="Latest visible content, or null if none. Omitted on legacy rows.",
+    )
     missed_call_unread: chat_query.MissedCallMarker | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
@@ -201,6 +204,13 @@ class AppDirectConversation(chat_query.DirectConversation):
     avatar_version: str
     send_capability: SendCapability
     peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = handler(self)
+        if "preview_message" not in self.model_fields_set:
+            output.pop("preview_message", None)
+        return output
 
 
 class AppConversationPage(Wire):

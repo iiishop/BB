@@ -25502,7 +25502,8 @@
                 "type": "null"
               }
             ],
-            "title": "Preview Message"
+            "title": "Preview Message",
+            "description": "Latest visible content, or null if none. Omitted on legacy rows."
           },
           "missed_call_unread": {
             "anyOf": [
@@ -25549,7 +25550,6 @@
           "last_activity_at",
           "latest_position",
           "conversation",
-          "preview_message",
           "peer_user_id",
           "avatar_url",
           "avatar_version",
@@ -25935,7 +25935,7 @@
               }
             ],
             "title": "Preview Message",
-            "description": "Latest visible content. An incomplete preview is omitted."
+            "description": "Latest visible content, or null if none. Omitted on legacy rows or while pending."
           },
           "preview_pending": {
             "anyOf": [
