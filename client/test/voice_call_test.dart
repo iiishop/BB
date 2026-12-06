@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart' show MessagePage;
 import 'package:bb_client/models/conversation_models.dart';
@@ -113,6 +115,39 @@ void main() {
       expect(calls.call?.generation, 1);
     },
   );
+
+  test('late failure from cancelled A preserves ringing B', () async {
+    api.outbound = true;
+    await calls.inviteUser('3' * 64, _address, '对方');
+    final firstId = api.callId;
+    expect(calls.call?.id, firstId);
+
+    final requested = Completer<Object?>();
+    final response = Completer<Map<String, dynamic>>();
+    api.readStatus = (body) {
+      requested.complete(body['call_id']);
+      return response.future;
+    };
+    final polling = calls.tick();
+    expect(await requested.future, firstId);
+    await calls.end();
+    expect(api.actions, contains('cancel'));
+
+    final secondId = '5' * 32;
+    api
+      ..callId = secondId
+      ..readStatus = null;
+    await calls.inviteUser('3' * 64, _address, '对方');
+    expect(calls.call?.id, secondId);
+
+    response.completeError(
+      const AuthFailure(status: 503, code: 'network_error', message: 'offline'),
+    );
+    await polling;
+    expect(calls.call?.id, secondId);
+    expect(calls.call?.state, VoiceCallState.ringing);
+    expect(calls.error, isNull);
+  });
 
   test('signaling loss closes media before the lease expires', () async {
     await calls.tick();
@@ -249,6 +284,8 @@ void main() {
 class _Api extends ChatApiClient {
   _Api() : super(baseUri: Uri.parse('http://127.0.0.1'));
 
+  String callId = '4' * 32;
+  Future<Map<String, dynamic>> Function(Map<String, dynamic>)? readStatus;
   String phase = 'ringing';
   bool selected = true;
   bool offline = false;
@@ -258,7 +295,7 @@ class _Api extends ChatApiClient {
   final actions = <String>[];
 
   Map<String, dynamic> _state() => {
-    'call_id': '4' * 32,
+    'call_id': callId,
     'caller': voicePeerJson(outbound ? _self : _peer),
     'callee': voicePeerJson(outbound ? _peer : _self),
     'peer_user_id': '3' * 64,
@@ -332,6 +369,8 @@ class _Api extends ChatApiClient {
     }
     switch (action) {
       case 'status':
+        final read = readStatus;
+        if (read != null) return read(body);
         return _state();
       case 'signals':
         return {

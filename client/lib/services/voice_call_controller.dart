@@ -233,6 +233,9 @@ class VoiceCallController extends ChangeNotifier {
     }
     if (_polling) return;
     _polling = true;
+    // Capture the call before each polling operation so a late failure cannot
+    // release a replacement call under the same login.
+    var requestOwner = _active;
     try {
       if (!identity.sameAs(_workerIdentity)) {
         _workerIdentity = identity;
@@ -240,9 +243,11 @@ class VoiceCallController extends ChangeNotifier {
       }
       if (_visible && !_now().isBefore(_nextEvents)) {
         await _replay(identity);
+        if (_disposed || !session.isCurrent(identity)) return;
         _nextEvents = _now().add(const Duration(seconds: 1));
       }
       final owner = _active;
+      requestOwner = owner;
       if (owner != null && _owns(owner)) {
         if (owner.status.state == VoiceCallState.ringing) {
           if (!owner.busy) _apply(owner, await _read(owner));
@@ -261,13 +266,14 @@ class VoiceCallController extends ChangeNotifier {
       }
     } catch (failure) {
       if (_disposed || !session.isCurrent(identity)) return;
-      final owner = _active;
+      final owner = requestOwner;
       if (owner != null) {
+        if (!_owns(owner)) return;
         if (failure is AuthFailure && failure.code == 'call_stale') return;
         _error = _feedback(failure);
         _dismissed[owner.status.id] = owner.status.expiresAt;
         _release();
-      } else {
+      } else if (_active == null) {
         _nextEvents = _now().add(const Duration(seconds: 3));
       }
     } finally {
