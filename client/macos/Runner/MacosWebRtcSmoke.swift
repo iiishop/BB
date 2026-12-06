@@ -27,7 +27,8 @@ final class MacosWebRtcSmoke {
   private func start() -> FlutterError? {
     guard timer == nil, let plugin = FlutterWebRTCPlugin.sharedSingleton(),
       let factory = plugin.peerConnectionFactory,
-      let peers = plugin.peerConnections, peers.count == 2
+      let peers = plugin.peerConnections?.allValues as? [RTCPeerConnection],
+      peers.count == 2
     else {
       return failure("Two fresh Flutter WebRTC peers are required.")
     }
@@ -47,7 +48,7 @@ final class MacosWebRtcSmoke {
     CVPixelBufferUnlockBaseAddress(buffer, [])
 
     var sources: [(RTCVideoSource, RTCVideoCapturer)] = []
-    for peer in peers.values {
+    for peer in peers {
       let id = UUID().uuidString
       let source = factory.videoSource()
       let track = factory.videoTrack(with: source, trackId: id)
