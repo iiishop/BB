@@ -40,15 +40,22 @@ def test_generated_contract_is_current_and_all_refs_resolve():
 
 
 @pytest.mark.parametrize("has_content", [False, True])
-def test_direct_discovery_preserves_fallback_preview_with_missed_marker(has_content):
+@pytest.mark.parametrize("has_message_id", [False, True])
+def test_direct_discovery_preserves_fallback_preview_with_missed_marker(
+    has_content, has_message_id
+):
     row = CASES["outputs"]["list_conversations"]["result"]["items"][0]
     fallback = row["last_message"] if has_content else None
     data = {**row, "fallback_preview": fallback}
     model = v2.DirectConversationDiscovery
     assert "fallback_preview" not in model.model_validate(data).model_dump(mode="json")
 
-    data["missed_call_unread"] = {"position": row["latest_position"]}
+    marker = {"position": row["latest_position"]}
+    if has_message_id:
+        marker["message_id"] = row["last_message"]["id"]
+    data["missed_call_unread"] = marker
     output = model.model_validate(data).model_dump(mode="json")
+    assert output["missed_call_unread"] == marker
     if fallback is None:
         assert output["fallback_preview"] is None
     else:

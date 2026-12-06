@@ -11242,6 +11242,18 @@
             "minimum": 1,
             "title": "Position",
             "type": "integer"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
           }
         },
         "required": [

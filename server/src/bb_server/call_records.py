@@ -42,9 +42,9 @@ def _record_missed(db, state, conversation, position):
         )
 
 
-def missed_positions(db, viewer, conversation):
+def missed_calls_by_position(db, viewer, conversation):
     rows = db.execute(
-        """SELECT m.position,
+        """SELECT m.position,r.message_id,
            m.position > coalesce(s.seen_through_position, 0) AS unread
            FROM missed_call_messages m JOIN audio_call_records r USING (call_id)
            LEFT JOIN missed_call_seen s USING (viewer_id, conversation_id)
@@ -55,7 +55,7 @@ def missed_positions(db, viewer, conversation):
            ORDER BY m.position DESC""",
         (viewer.user_id, conversation),
     )
-    return {row["position"]: bool(row["unread"]) for row in rows}
+    return {row["position"]: row for row in rows}
 
 
 def mark_missed_seen(db, viewer, account, conversation, position, clock):

@@ -1037,9 +1037,9 @@ class AppMessages:
             tail = db.execute(tail_query, params).fetchone()
             if tail is None:
                 fail(404, "not_found")
-            missed = call_records.missed_positions(db, viewer.user, address)
+            missed = call_records.missed_calls_by_position(db, viewer.user, address)
             newest_missed = next(
-                (position for position, unread in missed.items() if unread), None
+                (call for call in missed.values() if call["unread"]), None
             )
             activity = chat_queries.summary_activity(db, source, params)
 
@@ -1068,10 +1068,14 @@ class AppMessages:
                     db, viewer.account, [item], association
                 )[0]
 
-            selected = select_preview(lambda position: missed.get(position) is False)
+            selected = select_preview(
+                lambda position: position in missed and not missed[position]["unread"]
+            )
             fallback = (
                 select_preview(
-                    lambda position: position >= newest_missed or position in missed
+                    lambda position: (
+                        position >= newest_missed["position"] or position in missed
+                    )
                 )
                 if newest_missed is not None
                 else None
@@ -1095,7 +1099,10 @@ class AppMessages:
             "latest_position": tail["last_position"],
             **(
                 {
-                    "missed_call_unread": {"position": newest_missed},
+                    "missed_call_unread": {
+                        "position": newest_missed["position"],
+                        "message_id": newest_missed["message_id"],
+                    },
                     "fallback_preview": project_preview(fallback),
                 }
                 if newest_missed is not None

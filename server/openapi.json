@@ -26767,6 +26767,17 @@
             "minimum": 1.0,
             "title": "Position"
           },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
           "conversation_id": {
             "type": "string",
             "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
@@ -35345,6 +35356,17 @@
             "maximum": 9007199254740991.0,
             "minimum": 1.0,
             "title": "Position"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
           }
         },
         "additionalProperties": false,

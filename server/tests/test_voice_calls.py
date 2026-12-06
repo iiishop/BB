@@ -892,12 +892,23 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
             lambda item: "missed_call_unread" in item,
         )
         assert row["preview_message"]["call_record"]["call_id"] == missed["call_id"]
+        marker = row["missed_call_unread"]
+        assert marker == {
+            "position": row["preview_message"]["position"],
+            "message_id": row["preview_message"]["id"],
+        }
+        reply = target_api.get("/chat/app/users", headers=target_auth)
+        assert reply.status_code == 200, reply.text
+        contact = next(
+            item
+            for item in reply.json()["items"]
+            if item["conversation"] == row["conversation"]
+        )
+        assert contact["missed_call_unread"] == marker
+        assert contact["preview_message"]["id"] == marker["message_id"]
         assert row["fallback_preview"]["call_record"]["call_id"] == active["call_id"]
         assert "missed_call_unread" not in read_row(origin_api, origin_auth)
-        seen = {
-            "conversation_id": row["conversation"]["id"],
-            "position": row["missed_call_unread"]["position"],
-        }
+        seen = {"conversation_id": row["conversation"]["id"], **marker}
         for api, headers, expected in (
             (origin_api, origin_auth, 404),
             (target_api, target_auth, 200),
@@ -1052,22 +1063,33 @@ def test_missed_summary_includes_the_preview_after_viewing(tmp_path, history):
                 ]
                 == "missed"
             )
-        marker = row("conversations", bh)["missed_call_unread"]
-        newer = send("newer", "漏接之后的正文") if history == "newer-only" else None
+        before = row("conversations", bh)
+        marker = before["missed_call_unread"]
+        assert marker == {
+            "position": before["preview_message"]["position"],
+            "message_id": before["preview_message"]["id"],
+        }
+        newer = send("newer", "未接听") if history == "newer-only" else None
 
         fallbacks = {}
         for route in ("conversations", "users"):
             summary = row(route, bh)
             assert summary["missed_call_unread"] == marker
+            preview = summary["preview_message"]
             if newer is not None:
-                assert summary["preview_message"]["id"] == newer
-            elif route == "conversations":
-                assert (
-                    summary["preview_message"]["call_record"]["call_id"]
-                    == call["call_id"]
-                )
+                assert preview["id"] == newer
+                assert preview["id"] != marker["message_id"]
+                if route == "users":
+                    assert preview["preview_body"] == "未接听"
+                else:
+                    assert preview["kind"] == "body"
+                    assert preview["content"] == [{"type": "text", "text": "未接听"}]
             else:
-                assert summary["preview_message"]["preview_body"] == "未接听"
+                assert preview["id"] == marker["message_id"]
+                if route == "conversations":
+                    assert preview["call_record"]["call_id"] == call["call_id"]
+                else:
+                    assert preview["preview_body"] == "未接听"
             fallback = summary["fallback_preview"]
             fallbacks[route] = fallback
             if original is None:
@@ -1088,6 +1110,7 @@ def test_missed_summary_includes_the_preview_after_viewing(tmp_path, history):
             seen_url, headers=bh, json={"conversation_id": cid, **marker}
         )
         assert response.status_code == 200, response.text
+        assert response.json() == {"seen_through_position": marker["position"]}
         for route, fallback in fallbacks.items():
             cleared = row(route, bh)
             assert "missed_call_unread" not in cleared
@@ -1096,6 +1119,12 @@ def test_missed_summary_includes_the_preview_after_viewing(tmp_path, history):
                 assert cleared["preview_message"] == fallback
             else:
                 assert cleared["preview_message"]["id"] == newer
+                if route == "users":
+                    assert cleared["preview_message"]["preview_body"] == "未接听"
+                else:
+                    assert cleared["preview_message"]["content"] == [
+                        {"type": "text", "text": "未接听"}
+                    ]
 
 
 def test_missed_summary_recipient_watermark_is_account_scoped_monotonic_and_durable(
