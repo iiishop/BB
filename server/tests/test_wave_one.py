@@ -50,6 +50,46 @@ def recall(api, auth, conversation, message_id, *, status=200):
     return result
 
 
+def test_native_direct_preview_preserves_recall_time_and_real_tail(tmp_path):
+    path = tmp_path / "native.db"
+    clock = [1800000000.0]
+    with TestClient(create_app(path, clock=lambda: clock[0])) as api:
+        alice, bob = [register(api, name) for name in ("Alice", "Bob")]
+        source, target = alice[1], bob[1]
+        ref = {"type": "direct", "id": "dm:" + ":".join(sorted((alice[0], bob[0])))}
+        earlier = _send(api, source, ref, "earlier")
+        tail = [_send(api, target, ref, f"tail-{index}") for index in range(3)]
+        clock[0] += 20
+        for message in reversed(tail):
+            applied = recall(api, target, ref, message["id"])
+            clock[0] += 1
+        row = _chat(api, target, "/conversations")["items"][0]
+        assert row["preview_message"]["id"] == earlier["id"]
+        assert row["last_activity_at"] == applied["recall"]["recalled_at"]
+        assert row["latest_position"] == tail[-1]["position"]
+        contact = next(
+            item
+            for item in _chat(api, target, "/users")["items"]
+            if item["conversation"] == ref
+        )
+        assert contact["last_message"]["preview_body"] == "earlier"
+        assert contact["preview_message"]["id"] == earlier["id"]
+
+        cleared = recall(api, source, ref, earlier["id"])
+        row = _chat(api, target, "/conversations")["items"][0]
+        assert row["preview_message"] is None
+        assert row["last_message"]["id"] == tail[-1]["id"]
+        assert row["last_activity_at"] == cleared["recall"]["recalled_at"]
+        contact = next(
+            item
+            for item in _chat(api, target, "/users")["items"]
+            if item["conversation"] == ref
+        )
+        assert contact["last_contact_at"] == row["last_activity_at"]
+        assert contact["preview_message"] is None
+        assert contact["last_message"] is None
+
+
 def test_native_recall_window_reply_projection_media_and_replay(tmp_path):
     path = tmp_path / "native.db"
     clock = [1800000000.0]
@@ -142,6 +182,67 @@ def audit(api, node, ref, mid):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_group_summary_respects_authorized_history_and_sparse_cache(tmp_path):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, routes, _, _):
+        ah, bh = _login(ap, ACCOUNT), _login(bp, ACCOUNT)
+        _, home, remote = _joined(a, b, ap, bp, ah, bh)
+        older = _send(bp, bh, home, "visible-before-recall")
+        tail = _send(bp, bh, home, "recalled-tail")
+        assert _history(ap, ah, remote)["items"][-1]["id"] == tail["id"]
+
+        def summary(api, auth, conversation):
+            return next(
+                row
+                for row in _chat(api, auth, "/conversations")["items"]
+                if row["conversation"] == conversation
+            )
+
+        receipt = recall(bp, bh, home, tail["id"])
+        for api, auth, conversation in ((bp, bh, home), (ap, ah, remote)):
+            row = _until(
+                lambda api=api, auth=auth, conversation=conversation: summary(
+                    api, auth, conversation
+                ),
+                lambda entry: (
+                    entry["last_activity_at"] == receipt["recall"]["recalled_at"]
+                ),
+            )
+            assert row["preview_message"]["id"] == older["id"]
+            assert row["latest_position"] == tail["position"]
+
+        port = routes.pop(DOMAINS[1])
+        try:
+            with connection(a.database, write=True) as db:
+                db.execute(
+                    "DELETE FROM federation_group_cache WHERE position=?",
+                    (older["position"],),
+                )
+                db.execute(
+                    "UPDATE federation_group_cache_grants SET sync_after=visible_after, "
+                    "summary_complete_through=NULL, retry_at=1e12"
+                )
+            row = summary(ap, ah, remote)
+            assert row["preview_pending"] is True
+            assert "preview_message" not in row
+            assert row["latest_position"] == tail["position"]
+            assert row["last_activity_at"] == receipt["recall"]["recalled_at"]
+        finally:
+            routes[DOMAINS[1]] = port
+        with connection(a.database, write=True) as db:
+            db.execute("UPDATE federation_group_cache_grants SET retry_at=0")
+        _until(
+            lambda: summary(ap, ah, remote),
+            lambda row: (row.get("preview_message") or {}).get("id") == older["id"],
+        )
+
+        recall(bp, bh, home, older["id"])
+        completed = _until(
+            lambda: summary(ap, ah, remote),
+            lambda row: "preview_message" in row and row["preview_message"] is None,
+        )
+        assert completed["latest_position"] == tail["position"]
 
 
 def test_group_recall_syncs_old_positions_and_erases_recipient_media(tmp_path):
@@ -436,6 +537,24 @@ def test_federated_direct_recall_uses_ordering_clock_and_drains_to_receiver(tmp_
             lambda: _history(bp, bh, ref)["items"][-1],
             lambda row: row.get("status") == "recalled",
         )
+        row = next(
+            row
+            for row in _chat(bp, bh, "/conversations")["items"]
+            if row["conversation"] == ref
+        )
+        assert row["preview_message"]["id"] == remote_send["id"]
+        assert row["latest_position"] == sent["position"]
+        assert (
+            row["last_activity_at"]
+            == _history(bp, bh, ref)["items"][-1]["recall"]["recalled_at"]
+        )
+        contact = next(
+            row
+            for row in _chat(bp, bh, "/users")["items"]
+            if row["conversation"] == ref
+        )
+        assert contact["preview_message"]["id"] == remote_send["id"]
+        assert contact["last_contact_at"] == row["last_activity_at"]
         assert audit(admins[replica], replica_node, ref, sent["id"])["original"] is None
         assert (
             audit(admins[authority], home_node, ref, sent["id"])["original"]["text"]

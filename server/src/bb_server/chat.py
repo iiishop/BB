@@ -285,7 +285,7 @@ def preview(message):
         return "消息已撤回"
     if message["kind"] == "system":
         value = message["text"]
-    elif message["kind"] == "body":
+    elif message["kind"] in ("body", "call_record"):
         markdown = message.get("body_format") == "markdown"
         image_label = " [图片] " if markdown else "[图片]"
         value = "".join(

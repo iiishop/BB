@@ -9847,6 +9847,224 @@
         "title": "Conversations",
         "type": "object"
       },
+      "AppCallRecordMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "sender_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account",
+            "type": "string"
+          },
+          "kind": {
+            "const": "call_record",
+            "title": "Kind",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "image": "#/components/schemas/RenderedImage",
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RenderedText"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedImage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operation Id"
+          },
+          "target_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Target Account",
+            "type": "string"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Username"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target User Id"
+          },
+          "call_record": {
+            "$ref": "#/components/schemas/CallRecord"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "sender_account",
+          "kind",
+          "target_account",
+          "call_record"
+        ],
+        "title": "AppCallRecordMessage",
+        "type": "object"
+      },
       "AppDirectMessage": {
         "additionalProperties": false,
         "properties": {
@@ -10064,1138 +10282,6 @@
         "title": "AppDirectMessage",
         "type": "object"
       },
-      "ConversationDiscoveryPage": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/DirectConversationDiscovery"
-                },
-                {
-                  "$ref": "#/components/schemas/GroupConversationDiscovery"
-                }
-              ]
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "title": "ConversationDiscoveryPage",
-        "type": "object"
-      },
-      "ConversationRef": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "default": "direct",
-            "enum": [
-              "direct",
-              "group"
-            ],
-            "title": "Type",
-            "type": "string"
-          },
-          "id": {
-            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32})$",
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "ConversationRef",
-        "type": "object"
-      },
-      "DirectConversationDiscovery": {
-        "additionalProperties": false,
-        "properties": {
-          "latest_position": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Latest Position",
-            "type": "integer"
-          },
-          "incoming_unread": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Incoming Unread",
-            "type": "integer"
-          },
-          "latest_unread": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MessagePreview"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "consumed_through": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Consumed Through",
-            "type": "integer"
-          },
-          "unconsumed_positions": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Unconsumed Positions",
-            "type": "integer"
-          },
-          "peer_account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Peer Account",
-            "type": "string"
-          },
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "last_message": {
-            "$ref": "#/components/schemas/AppDirectMessage"
-          },
-          "last_activity_at": {
-            "title": "Last Activity At",
-            "type": "string"
-          },
-          "conversation": {
-            "$ref": "#/components/schemas/LocalConversationRef"
-          },
-          "peer_user_id": {
-            "anyOf": [
-              {
-                "pattern": "^[a-f0-9]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Peer User Id"
-          },
-          "peer_ref": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UserRef"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          }
-        },
-        "required": [
-          "latest_position",
-          "incoming_unread",
-          "latest_unread",
-          "consumed_through",
-          "unconsumed_positions",
-          "peer_account",
-          "display_name",
-          "last_message",
-          "last_activity_at",
-          "conversation"
-        ],
-        "title": "DirectConversationDiscovery",
-        "type": "object"
-      },
-      "GroupAnnouncementPublished": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "group.announcement_published",
-            "title": "Type",
-            "type": "string"
-          },
-          "announcement_id": {
-            "pattern": "^[A-Za-z0-9_-]{1,200}$",
-            "title": "Announcement Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "announcement_id"
-        ],
-        "title": "GroupAnnouncementPublished",
-        "type": "object"
-      },
-      "GroupConversationDiscovery": {
-        "additionalProperties": false,
-        "properties": {
-          "latest_position": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Latest Position",
-            "type": "integer"
-          },
-          "incoming_unread": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Incoming Unread",
-            "type": "integer"
-          },
-          "latest_unread": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MessagePreview"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "consumed_through": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Consumed Through",
-            "type": "integer"
-          },
-          "unconsumed_positions": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "Unconsumed Positions",
-            "type": "integer"
-          },
-          "history_through": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "title": "History Through",
-            "type": "integer"
-          },
-          "membership_revision": {
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "title": "Membership Revision",
-            "type": "integer"
-          },
-          "conversation": {
-            "$ref": "#/components/schemas/GroupConversationRef"
-          },
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "last_message": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AppDirectMessage"
-              },
-              {
-                "$ref": "#/components/schemas/AppGroupMessage"
-              },
-              {
-                "$ref": "#/components/schemas/AppSystemMessage"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Message"
-          },
-          "last_activity_at": {
-            "title": "Last Activity At",
-            "type": "string"
-          },
-          "group_number": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Group Number",
-            "type": "string"
-          },
-          "avatar_url": {
-            "title": "Avatar Url",
-            "type": "string"
-          },
-          "avatar_version": {
-            "title": "Avatar Version",
-            "type": "string"
-          },
-          "group_ref": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/GroupRef"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          }
-        },
-        "required": [
-          "latest_position",
-          "incoming_unread",
-          "latest_unread",
-          "consumed_through",
-          "unconsumed_positions",
-          "history_through",
-          "membership_revision",
-          "conversation",
-          "display_name",
-          "last_message",
-          "last_activity_at",
-          "group_number",
-          "avatar_url",
-          "avatar_version"
-        ],
-        "title": "GroupConversationDiscovery",
-        "type": "object"
-      },
-      "GroupMessage": {
-        "additionalProperties": false,
-        "properties": {
-          "body_format": {
-            "anyOf": [
-              {
-                "const": "markdown",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Body Format"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "sender_account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Sender Account",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "body",
-              "attachment"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "items": {
-                  "discriminator": {
-                    "mapping": {
-                      "image": "#/components/schemas/RenderedImage",
-                      "mention": "#/components/schemas/RenderedMention",
-                      "text": "#/components/schemas/RenderedText"
-                    },
-                    "propertyName": "type"
-                  },
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/RenderedText"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RenderedImage"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RenderedMention"
-                    }
-                  ]
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Content"
-          },
-          "attachment": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Media"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "reply_to": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ReplyQuote"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "status": {
-            "anyOf": [
-              {
-                "const": "recalled",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
-          },
-          "recall": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RecallInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "recall_state": {
-            "anyOf": [
-              {
-                "enum": [
-                  "pending",
-                  "failed"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
-            "title": "Recall State"
-          },
-          "recall_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Recall Error"
-          },
-          "conversation": {
-            "$ref": "#/components/schemas/GroupConversationRef"
-          },
-          "sender_username": {
-            "title": "Sender Username",
-            "type": "string"
-          },
-          "mention_spans": {
-            "anyOf": [
-              {
-                "description": "Ordered, non-overlapping bindings in rendered body text.",
-                "items": {
-                  "$ref": "#/components/schemas/MessageMentionSpan"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Mention Spans"
-          }
-        },
-        "required": [
-          "id",
-          "position",
-          "created_at",
-          "sender_account",
-          "kind",
-          "conversation",
-          "sender_username"
-        ],
-        "title": "GroupMessage",
-        "type": "object"
-      },
-      "GroupRenamed": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "group.renamed",
-            "title": "Type",
-            "type": "string"
-          },
-          "old_name": {
-            "title": "Old Name",
-            "type": "string"
-          },
-          "new_name": {
-            "title": "New Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "old_name",
-          "new_name"
-        ],
-        "title": "GroupRenamed",
-        "type": "object"
-      },
-      "Media": {
-        "additionalProperties": false,
-        "properties": {
-          "media_id": {
-            "title": "Media Id",
-            "type": "string"
-          },
-          "media_type": {
-            "enum": [
-              "image",
-              "video",
-              "audio",
-              "document",
-              "other"
-            ],
-            "title": "Media Type",
-            "type": "string"
-          },
-          "filename": {
-            "title": "Filename",
-            "type": "string"
-          },
-          "mime_type": {
-            "title": "Mime Type",
-            "type": "string"
-          },
-          "byte_size": {
-            "title": "Byte Size",
-            "type": "integer"
-          },
-          "cover_media_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Cover Media Id"
-          },
-          "width": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Width"
-          },
-          "height": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Height"
-          }
-        },
-        "required": [
-          "media_id",
-          "media_type",
-          "filename",
-          "mime_type",
-          "byte_size"
-        ],
-        "title": "Media",
-        "type": "object"
-      },
-      "MemberJoined": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "member.joined",
-            "title": "Type",
-            "type": "string"
-          },
-          "account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Account",
-            "type": "string"
-          },
-          "username": {
-            "title": "Username",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "account",
-          "username"
-        ],
-        "title": "MemberJoined",
-        "type": "object"
-      },
-      "Message": {
-        "additionalProperties": false,
-        "properties": {
-          "body_format": {
-            "anyOf": [
-              {
-                "const": "markdown",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Body Format"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "sender_account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Sender Account",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "body",
-              "attachment"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "items": {
-                  "discriminator": {
-                    "mapping": {
-                      "image": "#/components/schemas/RenderedImage",
-                      "mention": "#/components/schemas/RenderedMention",
-                      "text": "#/components/schemas/RenderedText"
-                    },
-                    "propertyName": "type"
-                  },
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/RenderedText"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RenderedImage"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RenderedMention"
-                    }
-                  ]
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Content"
-          },
-          "attachment": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Media"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "reply_to": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ReplyQuote"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "status": {
-            "anyOf": [
-              {
-                "const": "recalled",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
-          },
-          "recall": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RecallInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "recall_state": {
-            "anyOf": [
-              {
-                "enum": [
-                  "pending",
-                  "failed"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
-            "title": "Recall State"
-          },
-          "recall_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Recall Error"
-          },
-          "target_account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Target Account",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "position",
-          "created_at",
-          "sender_account",
-          "kind",
-          "target_account"
-        ],
-        "title": "Message",
-        "type": "object"
-      },
-      "MessageMentionSpan": {
-        "additionalProperties": false,
-        "properties": {
-          "start": {
-            "description": "Inclusive UTF-16 offset within the text part.",
-            "minimum": 0,
-            "title": "Start",
-            "type": "integer"
-          },
-          "end": {
-            "description": "Exclusive UTF-16 offset within the text part.",
-            "exclusiveMinimum": 0,
-            "title": "End",
-            "type": "integer"
-          },
-          "account": {
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Account",
-            "type": "string"
-          },
-          "part_index": {
-            "description": "Zero-based index of the rendered text part.",
-            "minimum": 0,
-            "title": "Part Index",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "start",
-          "end",
-          "account",
-          "part_index"
-        ],
-        "title": "MessageMentionSpan",
-        "type": "object"
-      },
-      "RecallInfo": {
-        "additionalProperties": false,
-        "properties": {
-          "recalled_by": {
-            "title": "Recalled By",
-            "type": "string"
-          },
-          "recalled_by_name": {
-            "title": "Recalled By Name",
-            "type": "string"
-          },
-          "recalled_at": {
-            "title": "Recalled At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "recalled_by",
-          "recalled_by_name",
-          "recalled_at"
-        ],
-        "title": "RecallInfo",
-        "type": "object"
-      },
-      "RenderedImage": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "image",
-            "title": "Type",
-            "type": "string"
-          },
-          "media_id": {
-            "title": "Media Id",
-            "type": "string"
-          },
-          "markdown_source": {
-            "anyOf": [
-              {
-                "maxLength": 20000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Markdown Source"
-          },
-          "filename": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Filename"
-          },
-          "byte_size": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Byte Size"
-          },
-          "width": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Width"
-          },
-          "height": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Height"
-          }
-        },
-        "required": [
-          "type",
-          "media_id"
-        ],
-        "title": "RenderedImage",
-        "type": "object"
-      },
-      "RenderedMention": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "mention",
-            "title": "Type",
-            "type": "string"
-          },
-          "account": {
-            "description": "Eight-digit account of a current group member.",
-            "pattern": "^[1-9][0-9]{7}$",
-            "title": "Account",
-            "type": "string"
-          },
-          "text": {
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "account",
-          "text"
-        ],
-        "title": "RenderedMention",
-        "type": "object"
-      },
-      "RenderedText": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "text",
-            "title": "Type",
-            "type": "string"
-          },
-          "text": {
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "text"
-        ],
-        "title": "RenderedText",
-        "type": "object"
-      },
-      "ReplyQuote": {
-        "additionalProperties": false,
-        "properties": {
-          "message_id": {
-            "pattern": "^[A-Za-z0-9_-]{1,200}$",
-            "title": "Message Id",
-            "type": "string"
-          },
-          "sender_account": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{7}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sender Account"
-          },
-          "sender_username": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sender Username"
-          },
-          "preview": {
-            "title": "Preview",
-            "type": "string"
-          },
-          "recalled": {
-            "anyOf": [
-              {
-                "const": true,
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Recalled"
-          }
-        },
-        "required": [
-          "message_id",
-          "sender_account",
-          "sender_username",
-          "preview"
-        ],
-        "title": "ReplyQuote",
-        "type": "object"
-      },
-      "SystemMessage": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "kind": {
-            "const": "system",
-            "title": "Kind",
-            "type": "string"
-          },
-          "conversation": {
-            "$ref": "#/components/schemas/ConversationRef"
-          },
-          "system": {
-            "discriminator": {
-              "mapping": {
-                "group.announcement_published": "#/components/schemas/GroupAnnouncementPublished",
-                "group.renamed": "#/components/schemas/GroupRenamed",
-                "member.joined": "#/components/schemas/MemberJoined"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/MemberJoined"
-              },
-              {
-                "$ref": "#/components/schemas/GroupRenamed"
-              },
-              {
-                "$ref": "#/components/schemas/GroupAnnouncementPublished"
-              }
-            ],
-            "title": "System"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "position",
-          "created_at",
-          "kind",
-          "conversation",
-          "system",
-          "text"
-        ],
-        "title": "SystemMessage",
-        "type": "object"
-      },
-      "Reply_ConversationDiscoveryPage": {
-        "additionalProperties": false,
-        "properties": {
-          "identity": {
-            "$ref": "#/components/schemas/ExpectedIdentity"
-          },
-          "result": {
-            "$ref": "#/components/schemas/ConversationDiscoveryPage"
-          }
-        },
-        "required": [
-          "identity",
-          "result"
-        ],
-        "title": "Reply[ConversationDiscoveryPage]",
-        "type": "object"
-      },
-      "GetMessage": {
-        "additionalProperties": false,
-        "properties": {
-          "message_id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
-            "title": "Message Id",
-            "type": "string"
-          },
-          "expected_identity": {
-            "$ref": "#/components/schemas/ExpectedIdentity"
-          }
-        },
-        "required": [
-          "message_id",
-          "expected_identity"
-        ],
-        "title": "GetMessage",
-        "type": "object"
-      },
       "AppGroupMessage": {
         "additionalProperties": false,
         "properties": {
@@ -11408,6 +10494,77 @@
         "title": "AppGroupMessage",
         "type": "object"
       },
+      "AppReplyQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recalled"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sender Id"
+          }
+        },
+        "required": [
+          "message_id",
+          "sender_account",
+          "sender_username",
+          "preview"
+        ],
+        "title": "AppReplyQuote",
+        "type": "object"
+      },
       "AppSystemMessage": {
         "additionalProperties": false,
         "properties": {
@@ -11472,6 +10629,818 @@
           "text"
         ],
         "title": "AppSystemMessage",
+        "type": "object"
+      },
+      "CallRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "callee": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "direction": {
+            "enum": [
+              "outgoing",
+              "incoming"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "completed",
+              "missed",
+              "rejected",
+              "cancelled"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Seconds"
+          }
+        },
+        "required": [
+          "call_id",
+          "caller",
+          "callee",
+          "direction",
+          "reason"
+        ],
+        "title": "CallRecord",
+        "type": "object"
+      },
+      "ConversationDiscoveryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DirectConversationDiscovery"
+                },
+                {
+                  "$ref": "#/components/schemas/GroupConversationDiscovery"
+                }
+              ]
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ConversationDiscoveryPage",
+        "type": "object"
+      },
+      "ConversationRef": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "default": "direct",
+            "enum": [
+              "direct",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32})$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ConversationRef",
+        "type": "object"
+      },
+      "DirectConversationDiscovery": {
+        "additionalProperties": false,
+        "properties": {
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview Message"
+          },
+          "latest_position": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Latest Position",
+            "type": "integer"
+          },
+          "incoming_unread": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Incoming Unread",
+            "type": "integer"
+          },
+          "latest_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consumed_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Consumed Through",
+            "type": "integer"
+          },
+          "unconsumed_positions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Unconsumed Positions",
+            "type": "integer"
+          },
+          "peer_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Peer Account",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "last_message": {
+            "$ref": "#/components/schemas/AppDirectMessage"
+          },
+          "last_activity_at": {
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/LocalConversationRef"
+          },
+          "peer_user_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Peer User Id"
+          },
+          "peer_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "missed_call_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissedCallMarker"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "latest_position",
+          "incoming_unread",
+          "latest_unread",
+          "consumed_through",
+          "unconsumed_positions",
+          "peer_account",
+          "display_name",
+          "last_message",
+          "last_activity_at",
+          "conversation"
+        ],
+        "title": "DirectConversationDiscovery",
+        "type": "object"
+      },
+      "GroupAnnouncementPublished": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "group.announcement_published",
+            "title": "Type",
+            "type": "string"
+          },
+          "announcement_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Announcement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "announcement_id"
+        ],
+        "title": "GroupAnnouncementPublished",
+        "type": "object"
+      },
+      "GroupConversationDiscovery": {
+        "additionalProperties": false,
+        "properties": {
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview Message"
+          },
+          "latest_position": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Latest Position",
+            "type": "integer"
+          },
+          "incoming_unread": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Incoming Unread",
+            "type": "integer"
+          },
+          "latest_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "consumed_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Consumed Through",
+            "type": "integer"
+          },
+          "unconsumed_positions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Unconsumed Positions",
+            "type": "integer"
+          },
+          "history_through": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "History Through",
+            "type": "integer"
+          },
+          "membership_revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Membership Revision",
+            "type": "integer"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppGroupMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppSystemMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_activity_at": {
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "group_number": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Group Number",
+            "type": "string"
+          },
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          },
+          "avatar_version": {
+            "title": "Avatar Version",
+            "type": "string"
+          },
+          "group_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "preview_pending": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview Pending"
+          }
+        },
+        "required": [
+          "latest_position",
+          "incoming_unread",
+          "latest_unread",
+          "consumed_through",
+          "unconsumed_positions",
+          "history_through",
+          "membership_revision",
+          "conversation",
+          "display_name",
+          "last_message",
+          "last_activity_at",
+          "group_number",
+          "avatar_url",
+          "avatar_version"
+        ],
+        "title": "GroupConversationDiscovery",
+        "type": "object"
+      },
+      "GroupRenamed": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "group.renamed",
+            "title": "Type",
+            "type": "string"
+          },
+          "old_name": {
+            "title": "Old Name",
+            "type": "string"
+          },
+          "new_name": {
+            "title": "New Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "old_name",
+          "new_name"
+        ],
+        "title": "GroupRenamed",
+        "type": "object"
+      },
+      "Media": {
+        "additionalProperties": false,
+        "properties": {
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "image",
+              "video",
+              "audio",
+              "document",
+              "other"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "cover_media_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cover Media Id"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          }
+        },
+        "required": [
+          "media_id",
+          "media_type",
+          "filename",
+          "mime_type",
+          "byte_size"
+        ],
+        "title": "Media",
+        "type": "object"
+      },
+      "MemberJoined": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "member.joined",
+            "title": "Type",
+            "type": "string"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "account",
+          "username"
+        ],
+        "title": "MemberJoined",
+        "type": "object"
+      },
+      "MessageMentionSpan": {
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "description": "Inclusive UTF-16 offset within the text part.",
+            "minimum": 0,
+            "title": "Start",
+            "type": "integer"
+          },
+          "end": {
+            "description": "Exclusive UTF-16 offset within the text part.",
+            "exclusiveMinimum": 0,
+            "title": "End",
+            "type": "integer"
+          },
+          "account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "part_index": {
+            "description": "Zero-based index of the rendered text part.",
+            "minimum": 0,
+            "title": "Part Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "account",
+          "part_index"
+        ],
+        "title": "MessageMentionSpan",
+        "type": "object"
+      },
+      "MissedCallMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "title": "MissedCallMarker",
+        "type": "object"
+      },
+      "PlainSystem": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "default": "text",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "PlainSystem",
+        "type": "object"
+      },
+      "RecallInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "recalled_by": {
+            "title": "Recalled By",
+            "type": "string"
+          },
+          "recalled_by_name": {
+            "title": "Recalled By Name",
+            "type": "string"
+          },
+          "recalled_at": {
+            "title": "Recalled At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recalled_by",
+          "recalled_by_name",
+          "recalled_at"
+        ],
+        "title": "RecallInfo",
+        "type": "object"
+      },
+      "RenderedImage": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "image",
+            "title": "Type",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Markdown Source"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Filename"
+          },
+          "byte_size": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Byte Size"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          }
+        },
+        "required": [
+          "type",
+          "media_id"
+        ],
+        "title": "RenderedImage",
+        "type": "object"
+      },
+      "RenderedMention": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "mention",
+            "title": "Type",
+            "type": "string"
+          },
+          "account": {
+            "description": "Eight-digit account of a current group member.",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "account",
+          "text"
+        ],
+        "title": "RenderedMention",
+        "type": "object"
+      },
+      "RenderedText": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "RenderedText",
+        "type": "object"
+      },
+      "Reply_ConversationDiscoveryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ConversationDiscoveryPage"
+          }
+        },
+        "required": [
+          "identity",
+          "result"
+        ],
+        "title": "Reply[ConversationDiscoveryPage]",
+        "type": "object"
+      },
+      "GetMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "expected_identity": {
+            "$ref": "#/components/schemas/ExpectedIdentity"
+          }
+        },
+        "required": [
+          "message_id",
+          "expected_identity"
+        ],
+        "title": "GetMessage",
         "type": "object"
       },
       "LocalVisibleMessage": {
@@ -11551,19 +11520,6 @@
           "missing_media_ids"
         ],
         "title": "LocalVisibleQueryMessage",
-        "type": "object"
-      },
-      "PlainSystem": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "text",
-            "default": "text",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "title": "PlainSystem",
         "type": "object"
       },
       "Presentation": {
@@ -11933,6 +11889,28 @@
                 "type": "null"
               }
             ]
+          },
+          "preview_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "missed_call_unread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissedCallMarker"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "user_ref": {
             "anyOf": [
@@ -12374,6 +12352,358 @@
         "title": "ListUnreadReplies",
         "type": "object"
       },
+      "GroupMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "sender_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "body",
+              "attachment"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "image": "#/components/schemas/RenderedImage",
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RenderedText"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedImage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "sender_username": {
+            "title": "Sender Username",
+            "type": "string"
+          },
+          "mention_spans": {
+            "anyOf": [
+              {
+                "description": "Ordered, non-overlapping bindings in rendered body text.",
+                "items": {
+                  "$ref": "#/components/schemas/MessageMentionSpan"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mention Spans"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "sender_account",
+          "kind",
+          "conversation",
+          "sender_username"
+        ],
+        "title": "GroupMessage",
+        "type": "object"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "body_format": {
+            "anyOf": [
+              {
+                "const": "markdown",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Body Format"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "sender_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Sender Account",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "body",
+              "attachment"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "image": "#/components/schemas/RenderedImage",
+                      "mention": "#/components/schemas/RenderedMention",
+                      "text": "#/components/schemas/RenderedText"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RenderedText"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedImage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RenderedMention"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "attachment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Media"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyQuote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "recalled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "recall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecallInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recall_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sender-local recall attempt. A failed attempt carries content only if history access still permits it.",
+            "title": "Recall State"
+          },
+          "recall_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recall Error"
+          },
+          "target_account": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Target Account",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "sender_account",
+          "kind",
+          "target_account"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
       "ReplyMessage": {
         "additionalProperties": false,
         "properties": {
@@ -12554,6 +12884,126 @@
           "sender_username"
         ],
         "title": "ReplyMessage",
+        "type": "object"
+      },
+      "ReplyQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Account"
+          },
+          "sender_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Username"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "recalled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recalled"
+          }
+        },
+        "required": [
+          "message_id",
+          "sender_account",
+          "sender_username",
+          "preview"
+        ],
+        "title": "ReplyQuote",
+        "type": "object"
+      },
+      "SystemMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "const": "system",
+            "title": "Kind",
+            "type": "string"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/ConversationRef"
+          },
+          "system": {
+            "discriminator": {
+              "mapping": {
+                "group.announcement_published": "#/components/schemas/GroupAnnouncementPublished",
+                "group.renamed": "#/components/schemas/GroupRenamed",
+                "member.joined": "#/components/schemas/MemberJoined"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemberJoined"
+              },
+              {
+                "$ref": "#/components/schemas/GroupRenamed"
+              },
+              {
+                "$ref": "#/components/schemas/GroupAnnouncementPublished"
+              }
+            ],
+            "title": "System"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "created_at",
+          "kind",
+          "conversation",
+          "system",
+          "text"
+        ],
+        "title": "SystemMessage",
         "type": "object"
       },
       "UnreadReply": {
@@ -17896,77 +18346,6 @@
           "result"
         ],
         "title": "Reply[VoiceEventWait]",
-        "type": "object"
-      },
-      "AppReplyQuote": {
-        "additionalProperties": false,
-        "properties": {
-          "message_id": {
-            "pattern": "^[A-Za-z0-9_-]{1,200}$",
-            "title": "Message Id",
-            "type": "string"
-          },
-          "sender_account": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{7}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sender Account"
-          },
-          "sender_username": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sender Username"
-          },
-          "preview": {
-            "title": "Preview",
-            "type": "string"
-          },
-          "recalled": {
-            "anyOf": [
-              {
-                "const": true,
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Recalled"
-          },
-          "sender_id": {
-            "anyOf": [
-              {
-                "pattern": "^[a-f0-9]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Sender Id"
-          }
-        },
-        "required": [
-          "message_id",
-          "sender_account",
-          "sender_username",
-          "preview"
-        ],
-        "title": "AppReplyQuote",
         "type": "object"
       }
     },

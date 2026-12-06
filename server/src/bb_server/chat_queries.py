@@ -82,6 +82,28 @@ def select_history(
     }
 
 
+def summary_activity(db, source, parameters, fallback=None):
+    """Use committed source payloads. Pending attempts live in a separate store."""
+    row = db.execute(
+        f"""WITH visible AS ({source})
+        SELECT max(json_extract(payload, '$.created_at')) AS created,
+               max(json_extract(payload, '$.recall.recalled_at')) AS recalled
+        FROM visible""",
+        parameters,
+    ).fetchone()
+    return max(
+        (value for value in (row["created"], row["recalled"], fallback) if value),
+        default=None,
+    )
+
+
+def summary_candidates(db, source, parameters):
+    return db.execute(
+        f"SELECT * FROM ({source}) ORDER BY position DESC",
+        parameters,
+    )
+
+
 def history(path, account, conversation_id, after, before, limit, association=False):
     with connection(path) as db:
         authorize(db, account, conversation_id)

@@ -670,6 +670,7 @@ class GroupChat:
         *,
         generation=None,
         synced_from=None,
+        sync_complete=False,
         name=None,
     ):
         from bb_auth_contract.chat import RecallInfo
@@ -687,7 +688,7 @@ class GroupChat:
             require_local_user(db, viewer.user_id)
             require_remote_group(db, group)
             prior = db.execute(
-                """SELECT active,revision,visible_after,verified_generation,sync_after
+                """SELECT active,revision,visible_after,verified_generation,sync_after,summary_complete_through
                    FROM federation_group_cache_grants
                    WHERE viewer_id=? AND group_instance=? AND group_id=?""",
                 scope,
@@ -750,6 +751,7 @@ class GroupChat:
                 )
             cursor = grant.visible_after
             verified = generation
+            complete_through = None
             if (
                 prior
                 and prior["revision"] == grant.revision
@@ -759,21 +761,26 @@ class GroupChat:
                 cursor = (
                     prior["sync_after"] if prior["sync_after"] is not None else cursor
                 )
+                complete_through = prior["summary_complete_through"]
                 verified = (
                     generation
                     if generation is not None
                     else prior["verified_generation"]
                 )
-            if synced_from is not None and synced_from <= cursor and positions:
-                cursor = max(cursor, positions[-1])
+            if synced_from is not None and synced_from <= cursor:
+                if positions:
+                    cursor = max(cursor, positions[-1])
+                if sync_complete:
+                    complete_through = cursor
             db.execute(
                 """INSERT INTO federation_group_cache_grants
-                   (viewer_id,group_instance,group_id,active,revision,visible_after,verified_generation,sync_after,reachable,name)
-                   VALUES (?,?,?,?,?,?,?,?,1,?)
+                   (viewer_id,group_instance,group_id,active,revision,visible_after,verified_generation,sync_after,reachable,name,summary_complete_through)
+                   VALUES (?,?,?,?,?,?,?,?,1,?,?)
                    ON CONFLICT(viewer_id,group_instance,group_id) DO UPDATE SET
                    active=excluded.active,revision=excluded.revision,visible_after=excluded.visible_after,
                    verified_generation=excluded.verified_generation,sync_after=excluded.sync_after,
-                   reachable=1,name=coalesce(excluded.name,federation_group_cache_grants.name)""",
+                   reachable=1,name=coalesce(excluded.name,federation_group_cache_grants.name),
+                   summary_complete_through=excluded.summary_complete_through""",
                 (
                     *scope,
                     int(grant.active),
@@ -782,6 +789,7 @@ class GroupChat:
                     verified,
                     cursor,
                     name,
+                    complete_through,
                 ),
             )
             inserted = []

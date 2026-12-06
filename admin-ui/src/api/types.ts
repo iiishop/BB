@@ -335,17 +335,23 @@ export interface IceSettings {
   turn_enabled: boolean;
   turn_ttl_seconds: number;
   allow_paired_relay: boolean;
+  public_stun_enabled: boolean;
+  public_turn_enabled: boolean;
 }
 
 export interface IceSettingsView extends IceSettings {
   revision: number;
   has_secret: boolean;
+  managed_turn_groups: { urls: string[] }[];
+  effective_stun_urls: string[];
+  effective_turn_groups: { urls: string[]; source: 'managed' | 'public' }[];
 }
 
 export interface SaveIceSettings extends IceSettings {
   expected_revision: number;
   shared_secret?: string;
   clear_secret?: boolean;
+  managed_turn_groups?: { urls: string[]; index?: number; shared_secret?: string }[];
 }
 
 export type IceProbeStage = 'dns' | 'transport' | 'certificate' | 'binding' | 'allocate' | 'relay';
