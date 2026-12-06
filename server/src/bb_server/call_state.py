@@ -6,6 +6,8 @@ from bb_auth_contract import ContractError
 from bb_auth_contract.calls import CallStatus
 from bb_auth_contract.federation_directory import UserRef
 
+from .chat_app_ids import user_id
+
 
 def fail(status, code):
     raise ContractError(status, code, code)
@@ -37,13 +39,16 @@ def expires(state):
     )
 
 
-def status(row, actor, session):
+def status(row, actor, session, origin_for):
     side = role(row, actor)
     caller, callee = participants(row)
+    peer = callee if side == "caller" else caller
     return CallStatus(
         call_id=row["id"],
         caller=caller,
         callee=callee,
+        peer_user_id=user_id(peer),
+        peer_origin=origin_for(peer.instance_id),
         state=row["state"],
         state_version=row["version"],
         ice_generation=row["ice_generation"],

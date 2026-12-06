@@ -9,10 +9,10 @@ from .conversation import GroupConversationId, GroupNumber
 from .cover import MAX_DISPLAY_BASE64, CoverMime
 from .federation import (
     PUBLIC_PREFIX,
-    Domain,
     FederationModel,
     Hex32,
     LocalUserId,  # noqa: F401 - existing public import
+    Origin,
     PairGeneration,
     UserRef,
 )
@@ -33,11 +33,6 @@ COVER_REPLY_LIMIT = MAX_DISPLAY_BASE64 + 2048
 class GroupRef(FederationModel):
     instance_id: Hex32
     group_id: GroupConversationId
-
-
-class Origin(FederationModel):
-    instance_id: Hex32
-    domain: Domain | None
 
 
 class UserCard(FederationModel):

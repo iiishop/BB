@@ -59,6 +59,107 @@ def test_voice_overlay_keeps_existing_route_and_consumer_contracts(name):
         )
 
 
+@pytest.mark.parametrize("request_type", [v2.VoiceEventsRead, v2.VoiceEventsWait])
+def test_voice_peer_selection_validates_each_pull_independently(request_type):
+    voice = CASES["voice"]
+    first = voice["inputs"]["voice_events_read"]
+    switch = voice["peer_selection"]["switch_to_cathy"]["input"]
+    cross = voice["inputs"]["voice_events_wait"]
+    direct = {
+        **switch,
+        "peer_account": None,
+        "conversation": voice["peer_selection"]["entries"][1]["event"]["conversation"],
+    }
+    direct_id = direct["conversation"]["id"]
+    cross_id = cross["conversation"]["id"]
+    baseline = {"expected_identity": first["expected_identity"], "include_calls": True}
+    assert (
+        v2.Subscribe.model_validate(
+            {
+                "expected_identity": first["expected_identity"],
+                "peer_account": first["peer_account"],
+            }
+        ).peer_account
+        == "10000002"
+    )
+    assert request_type.model_validate(first).peer_account == "10000002"
+    assert request_type.model_validate(switch).peer_account == "10000003"
+    assert request_type.model_validate(direct).conversation.id == direct_id
+    assert (
+        request_type.model_validate(
+            {**baseline, "conversation": cross["conversation"]}
+        ).conversation.id
+        == cross_id
+    )
+    assert request_type.model_validate(baseline).peer_account is None
+
+    for invalid in (
+        {"peer_account": first["peer_account"], "conversation": direct["conversation"]},
+        {"peer_account": first["expected_identity"]["account"]},
+        {"conversation": {"type": "direct", "id": "dm:10000002:10000003"}},
+        {"conversation": {"type": "group", "id": "group:" + "a" * 32}},
+    ):
+        with pytest.raises(ValidationError):
+            request_type.model_validate({**baseline, **invalid})
+
+
+def test_voice_peer_selection_fixtures_preserve_consumer_events_and_scanned_cursor():
+    voice = CASES["voice"]
+    fixtures = voice["peer_selection"]
+    entries = {
+        entry["cursor"]: v2.VoiceEventEntry.model_validate(entry).event
+        for entry in fixtures["entries"]
+    }
+    first = entries[1]
+    remote = entries[4]
+    assert first.peer_account == fixtures["remote_account_collision"]
+    assert remote.peer_account is None and remote.conversation.id.count(":") == 1
+    with pytest.raises(ValidationError):
+        v2.VoiceCallEvent.model_validate(
+            {**remote.model_dump(), "peer_account": first.peer_account}
+        )
+
+    bob = v2.VoiceEventsRead.model_validate(
+        voice["inputs"]["voice_events_read"]
+    ).peer_account
+    assert [
+        cursor
+        for cursor, event in entries.items()
+        if isinstance(event, v2.VoiceCallEvent) and event.peer_account == bob
+    ] == [1]
+
+    switch = fixtures["switch_to_cathy"]
+    peer = v2.VoiceEventsRead.model_validate(switch["input"]).peer_account
+    matching = [
+        cursor
+        for cursor in switch["scanned_cursors"]
+        if not isinstance(entries[cursor], v2.VoiceCallEvent)
+        or entries[cursor].peer_account == peer
+    ]
+    assert matching == switch["returned_cursors"] == [2, 3]
+    assert entries[3].type == "download.succeeded"
+    assert switch["next_cursor"] == max(switch["scanned_cursors"]) > max(matching)
+
+    wait = fixtures["wait_for_cross_server"]
+    expected_conversation = v2.VoiceEventsWait.model_validate(
+        voice["inputs"]["voice_events_wait"]
+    ).conversation
+    unmatched, matching = wait["scanned_cursors_by_page"]
+    assert all(isinstance(entries[cursor], v2.VoiceCallEvent) for cursor in unmatched)
+    assert all(
+        entries[cursor].conversation != expected_conversation for cursor in unmatched
+    )
+    assert wait["continue_after_cursor"] == max(unmatched)
+    reply = v2.Reply[v2.VoiceEventWait].model_validate(
+        voice["outputs"]["voice_events_wait"]
+    )
+    assert reply.result.reason == "events"
+    assert [entry.cursor for entry in reply.result.items] == matching == [3, 4]
+    assert reply.result.items[0].event.type == "download.succeeded"
+    assert reply.result.items[1].event.conversation == expected_conversation
+    assert reply.result.next_cursor == 4
+
+
 @pytest.mark.parametrize("name", v2.OPERATIONS)
 def test_each_request_and_response_fixture(name):
     _, request, response, _, owner = v2.OPERATIONS[name]

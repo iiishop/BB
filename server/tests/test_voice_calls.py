@@ -4,7 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
 import pytest
+from argon2 import PasswordHasher
+from bb_auth_contract import chat_v2 as v2
 from bb_auth_contract.calls import PREFIX
+from bb_auth_contract.conversation import direct_id
+from bb_auth_contract.federation import UserRef
 from fastapi.testclient import TestClient
 from test_admin import HEADERS, change, client_for, login
 from test_admin import PASSWORD as ADMIN_PASSWORD
@@ -13,6 +17,8 @@ from test_federation import DOMAINS, Node, ingress
 from test_federation_directory import _pair
 
 from bb_server.app import create_app
+from bb_server.chat_app_ids import user_id
+from bb_server.federation_direct_chat import conversation_id
 from bb_server.storage import connection
 
 
@@ -90,6 +96,59 @@ def events(api, who, *, calls=True):
     )
     assert reply.status_code == 200, reply.text
     return reply.json()["items"]
+
+
+def test_first_incoming_calls_identify_each_peer_without_message_history(tmp_path):
+    path = tmp_path / "bb.sqlite"
+    with TestClient(create_app(path)) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        cathy, ch, cr = user(api, path, "Cathy")
+        first = invite(api, bh, ar)["call"]
+        second = invite(api, ch, ar)["call"]
+        with connection(path) as db:
+            assert db.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+            assert (
+                db.execute("SELECT count(*) FROM chat_conversations").fetchone()[0] == 0
+            )
+
+        incoming = events(api, ah)
+        assert [
+            (row["peer_account"], row["conversation"], row["call"]["call_id"])
+            for row in incoming
+        ] == [
+            (bob, {"type": "direct", "id": direct_id(alice, bob)}, first["call_id"]),
+            (
+                cathy,
+                {"type": "direct", "id": direct_id(alice, cathy)},
+                second["call_id"],
+            ),
+        ]
+        for row, peer in zip(incoming, (br, cr), strict=True):
+            assert row["call"]["peer_user_id"] == user_id(UserRef(**peer))
+            assert row["call"]["peer_origin"] == {
+                "instance_id": peer["instance_id"],
+                "domain": None,
+            }
+        identity = v2.ExpectedIdentity(
+            account=alice,
+            auth_generation="first-login",
+            consumer_id="voice-test",
+            binding_revision=1,
+        )
+        for row in incoming:
+            local = v2.VoiceCallEvent.model_validate(
+                {
+                    **{
+                        key: value for key, value in row.items() if key != "occurred_at"
+                    },
+                    "version": 2,
+                    "event_id": str(row["event_id"]),
+                    "origin_identity": identity,
+                }
+            )
+            assert local.peer_account == row["peer_account"]
+            assert local.conversation.model_dump() == row["conversation"]
 
 
 def test_local_voice_selection_generation_logout_and_legacy_history(tmp_path):
@@ -320,8 +379,19 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
         binding = b.bind(ba, DOMAINS[1], 0)
         _pair(a, aa, b, ba, binding)
         _pair(b, ba, c, ca, c.bind(ca, DOMAINS[2], 0))
-        _, ah, ar = user(ap, a.database, "Alice")
-        _, bh, br = user(bp, b.database, "Bobby")
+        alice, bob = "10000001", "10000002"
+        password_hash = PasswordHasher().hash("Abc123")
+        for local_node, rows in (
+            (a, [(alice, "Alice"), (bob, "Bobby number collision")]),
+            (b, [(alice, "Alice number collision"), (bob, "Bobby")]),
+        ):
+            with connection(local_node.database, write=True) as db:
+                db.executemany(
+                    "INSERT INTO users(account,username,password) VALUES (?,?,?)",
+                    [(account, name, password_hash) for account, name in rows],
+                )
+        ah, ar = auth(ap, alice), ref(a.database, alice)
+        bh, br = auth(bp, bob), ref(b.database, bob)
         _, _, cr = user(cp, c.database, "Charlie")
         disallowed = request(
             ap,
@@ -358,13 +428,98 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
         if ring["caller"] == ar:
             caller_api, caller_auth, caller_ref = ap, ah, ar
             callee_api, callee_auth, callee_ref = bp, bh, br
+            receiver_db, caller_number, caller_domain = b.database, alice, DOMAINS[0]
         else:
             caller_api, caller_auth, caller_ref = bp, bh, br
             callee_api, callee_auth, callee_ref = ap, ah, ar
-        assert any(
-            event["type"] == "call.incoming"
+            receiver_db, caller_number, caller_domain = a.database, bob, DOMAINS[1]
+        with connection(receiver_db) as db:
+            assert db.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM federation_direct_sessions"
+                ).fetchone()[0]
+                == 0
+            )
+            local_alias = ref(receiver_db, caller_number)
+            assert local_alias["instance_id"] == callee_ref["instance_id"]
+            assert local_alias != caller_ref
+        (incoming,) = [
+            event
             for event in events(callee_api, callee_auth)
+            if event["type"] == "call.incoming"
+        ]
+        assert incoming["call"]["call_id"] == ring["call_id"]
+        assert incoming["peer_account"] is None
+        assert incoming["conversation"] == {
+            "type": "direct",
+            "id": "dm:" + conversation_id(UserRef(**caller_ref), UserRef(**callee_ref)),
+        }
+        expected_user = user_id(UserRef(**caller_ref))
+        expected_origin = {
+            "instance_id": caller_ref["instance_id"],
+            "domain": caller_domain,
+        }
+        history_url = (
+            "/chat/app/conversations/" + incoming["conversation"]["id"] + "/messages"
         )
+        profile_url = f"/chat/app/users/{expected_user}/profile"
+        cover_url = f"/chat/app/users/{expected_user}/cover"
+        stranger = auth(callee_api, caller_number)
+        with connection(receiver_db) as db:
+            assert db.execute("SELECT count(*) FROM chat_app_people").fetchone()[0] == 0
+        assert callee_api.get(profile_url, headers=stranger).status_code == 404
+        assert callee_api.get(history_url, headers=stranger).status_code == 404
+
+        history = callee_api.get(history_url, headers=callee_auth)
+        assert history.status_code == 200, history.text
+        assert history.json()["items"] == []
+        view = request(
+            callee_api,
+            callee_auth,
+            "status",
+            {"peer": caller_ref, "call_id": ring["call_id"]},
+        )
+        for call in (view, incoming["call"]):
+            assert call["peer_user_id"] == expected_user
+            assert call["peer_origin"] == expected_origin
+
+        if not issuer_is_authority:
+            cover = callee_api.get(cover_url, headers=callee_auth)
+            assert cover.status_code == 200 and cover.content, cover.text
+        profile = callee_api.get(profile_url, headers=callee_auth)
+        assert profile.status_code == 200, profile.text
+        assert profile.json()["account"] == caller_number
+        assert profile.json()["username"] == (
+            "Alice" if caller_number == alice else "Bobby"
+        )
+        if issuer_is_authority:
+            cover = callee_api.get(cover_url, headers=callee_auth)
+            assert cover.status_code == 200 and cover.content, cover.text
+        with connection(receiver_db) as db:
+            cached = db.execute(
+                "SELECT instance_id,user_id FROM chat_app_people WHERE id=?",
+                (expected_user,),
+            ).fetchone()
+            assert dict(cached) == caller_ref
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM federation_direct_sessions"
+                ).fetchone()[0]
+                == 0
+            )
+
+        callback = request(
+            callee_api,
+            callee_auth,
+            "invite-user",
+            {
+                "user_id": expected_user,
+                "protocol": "bb-audio-v1",
+                "operation_id": "opaque-peer-callback",
+            },
+        )
+        assert callback["collision"] and callback["call"]["call_id"] == ring["call_id"]
         active = command(callee_api, callee_auth, caller_ref, ring, "accept")["call"]
         a_ice = request(ap, ah, "ice", {"peer": br, "call_id": ring["call_id"]})
         b_ice = request(bp, bh, "ice", {"peer": ar, "call_id": ring["call_id"]})

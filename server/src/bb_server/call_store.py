@@ -53,11 +53,17 @@ class SignalBuffer:
 
 
 class CallStore:
-    def __init__(self, path, clock):
+    def __init__(self, path, clock, federation):
         self.path = path
         self.clock = clock
+        self.federation = federation
         self.lock = RLock()
         self.buffers = defaultdict(SignalBuffer)
+
+    def _status(self, row, local, actor, session):
+        return status(
+            row, actor, session, lambda peer: self.federation.origin(local, peer)
+        )
 
     def event(self, db, local, row, *, incoming=False):
         for side, ref in zip(("caller", "callee"), participants(row), strict=True):
@@ -197,7 +203,7 @@ class CallStore:
                 fail(409, "call_expired")
             return CallOperation(
                 operation_id=body.operation_id,
-                call=status(row, actor, session),
+                call=self._status(row, local, actor, session),
                 collision=collision,
             )
 
@@ -361,7 +367,7 @@ class CallStore:
                 ended = self.expire(db, local, row)
             if ended:
                 self.buffers.pop(row["id"], None)
-        return status(row, actor, session)
+        return self._status(row, local, actor, session)
 
     def operation(self, local, actor, session, body, generation):
         with self.lock, connection(self.path, write=True) as db:
@@ -378,7 +384,7 @@ class CallStore:
                 self.buffers.pop(row["id"], None)
         return CallOperation(
             operation_id=body.operation_id,
-            call=status(row, actor, session),
+            call=self._status(row, local, actor, session),
             collision=bool(prior["collision"]),
         )
 

@@ -15958,6 +15958,16 @@
           "callee": {
             "$ref": "#/components/schemas/UserRef"
           },
+          "peer_user_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Peer User Id",
+            "type": "string"
+          },
+          "peer_origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
           "state": {
             "enum": [
               "ringing",
@@ -16042,6 +16052,8 @@
           "call_id",
           "caller",
           "callee",
+          "peer_user_id",
+          "peer_origin",
           "state",
           "state_version",
           "ice_generation",
@@ -16050,6 +16062,37 @@
           "selected"
         ],
         "title": "CallStatus",
+        "type": "object"
+      },
+      "Origin": {
+        "additionalProperties": false,
+        "properties": {
+          "instance_id": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          }
+        },
+        "required": [
+          "instance_id",
+          "domain"
+        ],
+        "title": "Origin",
         "type": "object"
       },
       "Reply_CallStatus": {
@@ -16196,6 +16239,7 @@
       },
       "VoiceEventsRead": {
         "additionalProperties": false,
+        "description": "A supplied selector defines this pull even with other active subscriptions.\n\nAdvance the cursor past unmatched calls. Preserve consumer events such as\ndownload.* regardless of the call selector.",
         "properties": {
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
@@ -16218,6 +16262,32 @@
             "const": true,
             "title": "Include Calls",
             "type": "boolean"
+          },
+          "peer_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match only same-server voice events for this local peer account.",
+            "title": "Peer Account"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalConversationRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match the exact direct conversation ID, local or cross-server."
           }
         },
         "required": [
@@ -16230,6 +16300,23 @@
       "VoiceCallEvent": {
         "additionalProperties": false,
         "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/LocalConversationRef"
+          },
+          "peer_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Server-resolved local peer account. Null on cross-server calls.",
+            "title": "Peer Account"
+          },
           "version": {
             "const": 2,
             "title": "Version",
@@ -16258,6 +16345,7 @@
           }
         },
         "required": [
+          "conversation",
           "version",
           "event_id",
           "origin_identity",
@@ -16367,6 +16455,7 @@
       },
       "VoiceEventsWait": {
         "additionalProperties": false,
+        "description": "Continue the same wait after advancing past a page of only unmatched calls.",
         "properties": {
           "expected_identity": {
             "$ref": "#/components/schemas/ExpectedIdentity"
@@ -16399,6 +16488,32 @@
             "const": true,
             "title": "Include Calls",
             "type": "boolean"
+          },
+          "peer_account": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{7}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match only same-server voice events for this local peer account.",
+            "title": "Peer Account"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalConversationRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match the exact direct conversation ID, local or cross-server."
           }
         },
         "required": [

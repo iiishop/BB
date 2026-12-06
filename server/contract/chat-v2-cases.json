@@ -165,6 +165,190 @@
   ],
   "synthetic_only": true,
   "voice": {
+    "peer_selection": {
+      "entries": [
+        {
+          "cursor": 1,
+          "event": {
+            "event_id": "voice-event-1",
+            "type": "call.incoming",
+            "version": 2,
+            "origin_identity": {
+              "account": "10000001",
+              "auth_generation": "generation-A-1",
+              "consumer_id": "consumer-A",
+              "binding_revision": 1
+            },
+            "call": {
+              "call_id": "dddddddddddddddddddddddddddddddd",
+              "caller": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "callee": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "peer_user_id": "7fbb7d331ed49e951cbffab5f648882d3ea53832a9322300c24b46823c0595dd",
+              "peer_origin": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "domain": "home.example.net"
+              },
+              "state": "ringing",
+              "state_version": 1,
+              "ice_generation": 0,
+              "expires_at": 1767225645.0,
+              "selected": false,
+              "accepted_here": false
+            },
+            "conversation": {
+              "type": "direct",
+              "id": "dm:10000001:10000002"
+            },
+            "peer_account": "10000002"
+          }
+        },
+        {
+          "cursor": 2,
+          "event": {
+            "event_id": "voice-event-2",
+            "type": "call.incoming",
+            "version": 2,
+            "origin_identity": {
+              "account": "10000001",
+              "auth_generation": "generation-A-1",
+              "consumer_id": "consumer-A",
+              "binding_revision": 1
+            },
+            "call": {
+              "call_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "caller": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "user_id": "ffffffffffffffffffffffffffffffff"
+              },
+              "callee": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "peer_user_id": "5969893b9b34744ae7bf0aa45fa9ea1800c6a0852089e2bfc697bf7097ee1dda",
+              "peer_origin": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "domain": "home.example.net"
+              },
+              "state": "ringing",
+              "state_version": 1,
+              "ice_generation": 0,
+              "expires_at": 1767225645.0,
+              "selected": false,
+              "accepted_here": false
+            },
+            "conversation": {
+              "type": "direct",
+              "id": "dm:10000001:10000003"
+            },
+            "peer_account": "10000003"
+          }
+        },
+        {
+          "cursor": 3,
+          "event": {
+            "version": 2,
+            "event_id": "download-event-3",
+            "origin_identity": {
+              "account": "10000001",
+              "auth_generation": "generation-A-1",
+              "consumer_id": "consumer-A",
+              "binding_revision": 1
+            },
+            "type": "download.succeeded",
+            "task_id": "synthetic-download",
+            "operation_id": "download-one",
+            "actual_path": "/synthetic/download.bin"
+          }
+        },
+        {
+          "cursor": 4,
+          "event": {
+            "event_id": "voice-event-4",
+            "type": "call.incoming",
+            "version": 2,
+            "origin_identity": {
+              "account": "10000001",
+              "auth_generation": "generation-A-1",
+              "consumer_id": "consumer-A",
+              "binding_revision": 1
+            },
+            "call": {
+              "call_id": "cccccccccccccccccccccccccccccccc",
+              "caller": {
+                "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+                "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "callee": {
+                "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "peer_user_id": "4b1fe0f451ebb4dbf3964832e7fa71037e44b0c954d676fa819d1bf8c6472bc1",
+              "peer_origin": {
+                "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+                "domain": "remote.example.net"
+              },
+              "state": "ringing",
+              "state_version": 1,
+              "ice_generation": 0,
+              "expires_at": 1767225645.0,
+              "selected": false,
+              "accepted_here": false
+            },
+            "conversation": {
+              "type": "direct",
+              "id": "dm:7fb514406913b3ad7ad512cde5340cbc768f18360752c83d14def25847359961"
+            },
+            "peer_account": null
+          }
+        }
+      ],
+      "remote_account_collision": "10000002",
+      "switch_to_cathy": {
+        "input": {
+          "expected_identity": {
+            "account": "10000001",
+            "auth_generation": "generation-A-1",
+            "consumer_id": "consumer-A",
+            "binding_revision": 1
+          },
+          "after_cursor": 0,
+          "limit": 50,
+          "include_calls": true,
+          "peer_account": "10000003",
+          "conversation": null
+        },
+        "scanned_cursors": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "returned_cursors": [
+          2,
+          3
+        ],
+        "next_cursor": 4
+      },
+      "wait_for_cross_server": {
+        "scanned_cursors_by_page": [
+          [
+            1,
+            2
+          ],
+          [
+            3,
+            4
+          ]
+        ],
+        "continue_after_cursor": 2
+      }
+    },
     "inputs": {
       "read_voice_call": {
         "peer": {
@@ -219,7 +403,9 @@
         },
         "after_cursor": 0,
         "limit": 50,
-        "include_calls": true
+        "include_calls": true,
+        "peer_account": "10000002",
+        "conversation": null
       },
       "voice_events_wait": {
         "expected_identity": {
@@ -231,7 +417,12 @@
         "after_cursor": 0,
         "limit": 50,
         "timeout": 60,
-        "include_calls": true
+        "include_calls": true,
+        "peer_account": null,
+        "conversation": {
+          "type": "direct",
+          "id": "dm:7fb514406913b3ad7ad512cde5340cbc768f18360752c83d14def25847359961"
+        }
       }
     },
     "outputs": {
@@ -251,6 +442,11 @@
           "callee": {
             "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
             "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "peer_user_id": "4b1fe0f451ebb4dbf3964832e7fa71037e44b0c954d676fa819d1bf8c6472bc1",
+          "peer_origin": {
+            "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+            "domain": "remote.example.net"
           },
           "state": "ringing",
           "state_version": 1,
@@ -281,6 +477,11 @@
             "callee": {
               "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
               "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "peer_user_id": "4b1fe0f451ebb4dbf3964832e7fa71037e44b0c954d676fa819d1bf8c6472bc1",
+            "peer_origin": {
+              "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+              "domain": "remote.example.net"
             },
             "state": "connecting",
             "state_version": 2,
@@ -314,6 +515,11 @@
               "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
               "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
             },
+            "peer_user_id": "4b1fe0f451ebb4dbf3964832e7fa71037e44b0c954d676fa819d1bf8c6472bc1",
+            "peer_origin": {
+              "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+              "domain": "remote.example.net"
+            },
             "state": "connecting",
             "state_version": 2,
             "ice_generation": 0,
@@ -339,8 +545,13 @@
             {
               "cursor": 1,
               "event": {
+                "conversation": {
+                  "type": "direct",
+                  "id": "dm:10000001:10000002"
+                },
+                "peer_account": "10000002",
                 "version": 2,
-                "event_id": "voice-event-one",
+                "event_id": "voice-event-1",
                 "origin_identity": {
                   "account": "10000001",
                   "auth_generation": "generation-A-1",
@@ -349,14 +560,19 @@
                 },
                 "type": "call.incoming",
                 "call": {
-                  "call_id": "cccccccccccccccccccccccccccccccc",
+                  "call_id": "dddddddddddddddddddddddddddddddd",
                   "caller": {
-                    "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+                    "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
                     "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                   },
                   "callee": {
                     "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
                     "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  "peer_user_id": "7fbb7d331ed49e951cbffab5f648882d3ea53832a9322300c24b46823c0595dd",
+                  "peer_origin": {
+                    "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "domain": "home.example.net"
                   },
                   "state": "ringing",
                   "state_version": 1,
@@ -385,10 +601,32 @@
         "result": {
           "items": [
             {
-              "cursor": 1,
+              "cursor": 3,
               "event": {
                 "version": 2,
-                "event_id": "voice-event-one",
+                "event_id": "download-event-3",
+                "origin_identity": {
+                  "account": "10000001",
+                  "auth_generation": "generation-A-1",
+                  "consumer_id": "consumer-A",
+                  "binding_revision": 1
+                },
+                "type": "download.succeeded",
+                "task_id": "synthetic-download",
+                "operation_id": "download-one",
+                "actual_path": "/synthetic/download.bin"
+              }
+            },
+            {
+              "cursor": 4,
+              "event": {
+                "conversation": {
+                  "type": "direct",
+                  "id": "dm:7fb514406913b3ad7ad512cde5340cbc768f18360752c83d14def25847359961"
+                },
+                "peer_account": null,
+                "version": 2,
+                "event_id": "voice-event-4",
                 "origin_identity": {
                   "account": "10000001",
                   "auth_generation": "generation-A-1",
@@ -406,6 +644,11 @@
                     "instance_id": "2222222222222222222222222222222222222222222222222222222222222222",
                     "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                   },
+                  "peer_user_id": "4b1fe0f451ebb4dbf3964832e7fa71037e44b0c954d676fa819d1bf8c6472bc1",
+                  "peer_origin": {
+                    "instance_id": "1111111111111111111111111111111111111111111111111111111111111111",
+                    "domain": "remote.example.net"
+                  },
                   "state": "ringing",
                   "state_version": 1,
                   "ice_generation": 0,
@@ -419,7 +662,7 @@
               }
             }
           ],
-          "next_cursor": 1,
+          "next_cursor": 4,
           "has_more": false,
           "reason": "events"
         }
