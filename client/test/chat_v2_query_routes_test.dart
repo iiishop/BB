@@ -319,7 +319,7 @@ void main() {
     );
   });
 
-  test('conversation snapshots preserve nullable fallback previews', () async {
+  test('snapshots preserve previews and missed call markers', () async {
     const path = '/v2/chat/list_conversations';
     final fallback = {
       'id': b1Id,
@@ -335,7 +335,7 @@ void main() {
     };
     backend.conversationProjectionOverrides.addAll({
       _peer: {
-        'missed_call_unread': {'position': 3},
+        'missed_call_unread': {'position': 3, 'message_id': b3Id},
         'fallback_preview': fallback,
       },
       _third: {
@@ -356,8 +356,13 @@ void main() {
     };
     expect(rows[_peer]!['fallback_preview']['id'], b1Id);
     expect(rows[_peer]!['fallback_preview']['content'], fallback['content']);
+    expect(rows[_peer]!['missed_call_unread'], {
+      'position': 3,
+      'message_id': b3Id,
+    });
     expect(rows[_third]!.containsKey('fallback_preview'), isTrue);
     expect(rows[_third]!['fallback_preview'], isNull);
+    expect(rows[_third]!['missed_call_unread'], {'position': 1});
   });
 
   test('get_message is direct, ordered and refuses incomplete display',

@@ -32,6 +32,13 @@ const _newPreview = {
   'id': 'new-summary',
   'preview_body': '漏接后收到的新正文',
 };
+const _missedMarker = {'position': 2, 'message_id': 'missed-summary'};
+const _newCallCaptionPreview = {
+  'id': 'direct-3',
+  'sender_account': '10000002',
+  'sender_username': 'Alice',
+  'preview_body': '未接听',
+};
 
 Map<String, dynamic> _contact({int? missed}) => {
   'account': '10000002',
@@ -76,9 +83,51 @@ void main() {
     }
   });
 
+  test('contact preserves the missed call ID when supplied', () {
+    for (final marker in [
+      {'position': 2},
+      {'position': 2, 'message_id': null},
+      _missedMarker,
+    ]) {
+      final user = ChatUser.fromJson({
+        ..._contact(),
+        'missed_call_unread': marker,
+      });
+      expect(user.missedCallPosition, 2);
+      expect(user.missedCallMessageId, marker['message_id']);
+      expect(user.toJson()['missed_call_unread'], {
+        'position': 2,
+        'message_id': ?marker['message_id'],
+      });
+    }
+  });
+
   for (final (name, fields, label) in [
-    ('older visible body', {'fallback_preview': _priorPreview}, '林麦：先前正文'),
-    ('explicit empty fallback', {'fallback_preview': null}, '暂无消息'),
+    // Positions 1 and 2 were both missed calls, so no older body can be shown.
+    (
+      'real newer text with call caption',
+      {
+        'preview_message': _newCallCaptionPreview,
+        'last_message': _newCallCaptionPreview,
+        'missed_call_unread': _missedMarker,
+        'fallback_preview': null,
+      },
+      'Alice：未接听',
+    ),
+    (
+      'older visible body',
+      {
+        'preview_message': {..._missedPreview, 'preview_body': '通话未接通'},
+        'missed_call_unread': _missedMarker,
+        'fallback_preview': _priorPreview,
+      },
+      '林麦：先前正文',
+    ),
+    (
+      'explicit empty fallback',
+      {'missed_call_unread': _missedMarker, 'fallback_preview': null},
+      '暂无消息',
+    ),
     (
       'newer visible body',
       {'preview_message': _newPreview, 'fallback_preview': _priorPreview},
@@ -271,6 +320,10 @@ class _PendingSeenFixture extends ApplicationChatFixture {
   }) async {
     if (url.path == '/chat/app/conversations/missed-calls/seen') {
       expect(method, 'POST');
+      expect(jsonDecode(utf8.decode(body!)), {
+        'conversation_id': appDirect,
+        'position': 2,
+      });
       seenWrites++;
       await seenAck.future;
       return TransportResponse(

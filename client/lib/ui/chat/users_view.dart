@@ -1279,10 +1279,15 @@ class _UserRow extends StatelessWidget {
     final viewed = chat.hasViewedMissedCall(user);
     final missedCall = user.missedCallPosition != null && !viewed;
     UserPreview? preview = user.displayPreview;
-    // Contact previews carry the call caption without its kind or position.
-    if (viewed &&
-        const {'未接听', '语音通话 未接听'}.contains(preview?.previewBody.trim())) {
-      preview = user.hasFallbackPreview ? user.fallbackPreview : null;
+    if (viewed && preview != null) {
+      final missedMessageId = user.missedCallMessageId;
+      // Older servers only provide the position and the preview caption.
+      final previewIsMissedCall = missedMessageId == null
+          ? const {'未接听', '语音通话 未接听'}.contains(preview.previewBody.trim())
+          : preview.id == missedMessageId;
+      if (previewIsMissedCall) {
+        preview = user.hasFallbackPreview ? user.fallbackPreview : null;
+      }
     }
     final String senderName = preview == null
         ? ''

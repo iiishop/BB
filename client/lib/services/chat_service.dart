@@ -965,8 +965,11 @@ class ChatService {
       'fallback_preview': fallback == null
           ? null
           : messageToJson(fallback, includeCallRecord: true),
-    if (item case DirectConversationItem(missedCallPosition: final position?))
-      'missed_call_unread': {'position': position},
+    if (item case DirectConversationItem(
+      missedCallPosition: final position?,
+      missedCallMessageId: final messageId,
+    ))
+      'missed_call_unread': {'position': position, 'message_id': ?messageId},
   };
 
   Future<Map<String, dynamic>> _summarizeProjectedDirect(

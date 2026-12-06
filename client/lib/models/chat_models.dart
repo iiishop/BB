@@ -961,11 +961,15 @@ class ChatMessage {
   String get identity => '$id@$position';
 }
 
-int? parseMissedCallPosition(Object? marker) {
+({int position, String? messageId})? parseMissedCallMarker(Object? marker) {
   if (marker == null) return null;
-  if (marker case {'position': final int position}
+  if (marker case final Map fields && {'position': final int position}
       when position > 0 && position <= 9007199254740991) {
-    return position;
+    final Object? messageId = fields['message_id'];
+    if (messageId != null && messageId is! String) {
+      throw const FormatException('invalid missed call message id');
+    }
+    return (position: position, messageId: messageId as String?);
   }
   throw const FormatException('invalid missed call position');
 }
@@ -1036,6 +1040,7 @@ class ChatUser {
     this.fallbackPreview,
     this.hasFallbackPreview = false,
     this.missedCallPosition,
+    this.missedCallMessageId,
   });
 
   final String account;
@@ -1054,6 +1059,7 @@ class ChatUser {
   final UserPreview? fallbackPreview;
   final bool hasFallbackPreview;
   final int? missedCallPosition;
+  final String? missedCallMessageId;
 
   UserPreview? get displayPreview =>
       hasPreviewMessage ? previewMessage : lastMessage;
@@ -1076,6 +1082,7 @@ class ChatUser {
     final DateTime? lastContactAt = contact is String
         ? DateTime.tryParse(contact)?.toUtc()
         : null;
+    final missedCall = parseMissedCallMarker(json['missed_call_unread']);
     return ChatUser(
       account: account,
       userId: json['user_id'] as String?,
@@ -1101,7 +1108,8 @@ class ChatUser {
           ? null
           : UserPreview.fromJson(json['fallback_preview']),
       hasFallbackPreview: json.containsKey('fallback_preview'),
-      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
+      missedCallPosition: missedCall?.position,
+      missedCallMessageId: missedCall?.messageId,
     );
   }
 
@@ -1119,7 +1127,10 @@ class ChatUser {
     if (hasPreviewMessage) 'preview_message': previewMessage?.toJson(),
     if (hasFallbackPreview) 'fallback_preview': fallbackPreview?.toJson(),
     if (missedCallPosition case final position?)
-      'missed_call_unread': {'position': position},
+      'missed_call_unread': {
+        'position': position,
+        'message_id': ?missedCallMessageId,
+      },
   };
 }
 
@@ -1199,6 +1210,7 @@ class ConversationRecord {
     this.fallbackPreview,
     this.hasFallbackPreview = false,
     this.missedCallPosition,
+    this.missedCallMessageId,
   });
 
   final String peerAccount;
@@ -1211,6 +1223,7 @@ class ConversationRecord {
   final ChatMessage? fallbackPreview;
   final bool hasFallbackPreview;
   final int? missedCallPosition;
+  final String? missedCallMessageId;
 
   factory ConversationRecord.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -1230,6 +1243,7 @@ class ConversationRecord {
     if (at == null) {
       throw const FormatException('conversation time is invalid');
     }
+    final missedCall = parseMissedCallMarker(json['missed_call_unread']);
     return ConversationRecord(
       peerAccount: peer,
       displayName: json['display_name'] as String?,
@@ -1242,7 +1256,8 @@ class ConversationRecord {
           ? null
           : ChatMessage.fromJson(json['fallback_preview']),
       hasFallbackPreview: json.containsKey('fallback_preview'),
-      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
+      missedCallPosition: missedCall?.position,
+      missedCallMessageId: missedCall?.messageId,
       lastActivityAt: at.toUtc(),
       latestPosition: latest,
     );

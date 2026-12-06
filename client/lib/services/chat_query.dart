@@ -158,6 +158,7 @@ class ChatQueryService {
       fallbackPreview: row.fallbackPreview,
       hasFallbackPreview: row.hasFallbackPreview,
       missedCallPosition: row.missedCallPosition,
+      missedCallMessageId: row.missedCallMessageId,
       lastActivityAt: row.lastActivityAt,
       latestPosition: row.latestPosition,
       consumedThrough: consumed,
@@ -359,6 +360,7 @@ class ConversationSummary {
     this.fallbackPreview,
     this.hasFallbackPreview = false,
     this.missedCallPosition,
+    this.missedCallMessageId,
     required this.lastActivityAt,
     required this.latestPosition,
     required this.consumedThrough,
@@ -376,6 +378,7 @@ class ConversationSummary {
   final ChatMessage? fallbackPreview;
   final bool hasFallbackPreview;
   final int? missedCallPosition;
+  final String? missedCallMessageId;
   final DateTime lastActivityAt;
   final int latestPosition;
   final int consumedThrough;
@@ -397,7 +400,10 @@ class ConversationSummary {
           ? null
           : messageToJson(fallbackPreview!, includeCallRecord: true),
     if (missedCallPosition case final position?)
-      'missed_call_unread': {'position': position},
+      'missed_call_unread': {
+        'position': position,
+        'message_id': ?missedCallMessageId,
+      },
     'last_activity_at': lastActivityAt.toIso8601String(),
     'latest_position': latestPosition,
     'consumed_through': consumedThrough,

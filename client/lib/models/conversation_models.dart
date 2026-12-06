@@ -213,6 +213,7 @@ class DirectConversationItem extends SharedConversation {
     this.fallbackPreview,
     this.hasFallbackPreview = false,
     this.missedCallPosition,
+    this.missedCallMessageId,
   });
 
   @override
@@ -233,6 +234,7 @@ class DirectConversationItem extends SharedConversation {
   final ChatMessage? fallbackPreview;
   final bool hasFallbackPreview;
   final int? missedCallPosition;
+  final String? missedCallMessageId;
 
   @override
   final DateTime lastActivityAt;
@@ -274,6 +276,7 @@ class DirectConversationItem extends SharedConversation {
     if (at == null) {
       throw const FormatException('direct conversation time is invalid');
     }
+    final missedCall = parseMissedCallMarker(json['missed_call_unread']);
     return DirectConversationItem(
       conversation: conversation,
       sendCapability: SendCapability.parseOptional(json['send_capability']),
@@ -290,7 +293,8 @@ class DirectConversationItem extends SharedConversation {
           ? null
           : ChatMessage.fromJson(json['fallback_preview']),
       hasFallbackPreview: json.containsKey('fallback_preview'),
-      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
+      missedCallPosition: missedCall?.position,
+      missedCallMessageId: missedCall?.messageId,
       lastActivityAt: at.toUtc(),
       latestPosition: latest,
     );
