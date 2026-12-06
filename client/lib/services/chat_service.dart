@@ -121,6 +121,7 @@ class ChatService {
        _clock = clock ?? (() => DateTime.now().toUtc()) {
     session.addIdentityListener(_clearMediaMemory);
     session.addIdentityListener(_clearDirectorySources);
+    session.addIdentityListener(_clearMissedCallViews);
     _groupAccess.registerPurger(_purgeConversationMedia);
     eventFeed = EventFeed(
       api: api,
@@ -248,17 +249,44 @@ class ChatService {
   /// Re-arms origin-account work after a login/restore/switch: pending
   /// download terminal events and their feeds are recovered for the account
   /// that is authenticated now.
-  Future<void> resumeForCurrentSession() async {
-    if (session.identity == null) {
-      return;
+  Future<void>? _resuming;
+  AuthIdentity? _resumingIdentity;
+
+  Future<void> resumeForCurrentSession() {
+    final identity = session.identity;
+    if (identity == null) return Future<void>.value();
+    if (identity.sameAs(_resumingIdentity) && _resuming != null) {
+      return _resuming!;
     }
+    _resumingIdentity = identity;
+    final job = _resume(identity);
+    return _resuming = job.whenComplete(() {
+      if (identical(_resumingIdentity, identity)) _resuming = null;
+    });
+  }
+
+  Future<void> _resume(AuthIdentity identity) async {
     await downloads.resumePending();
-    await eventFeed.pollOnce();
+    if (!session.isCurrent(identity)) return;
+    try {
+      await eventFeed.pollOnce();
+    } on AuthFailure {
+      if (session.isCurrent(identity)) rethrow;
+    }
+  }
+
+  void networkChanged() {
+    api.networkChanged();
+    applicationApi?.networkChanged();
+    deliveryRemote.networkChanged();
+    eventFeed.networkChanged();
   }
 
   Future<void> dispose({bool waitForDownloads = true}) async {
     session.removeIdentityListener(_clearMediaMemory);
     session.removeIdentityListener(_clearDirectorySources);
+    session.removeIdentityListener(_clearMissedCallViews);
+    _clearMissedCallViews();
     _directoryClosed = true;
     _clearMediaMemory();
     _clearDirectorySources();
@@ -266,6 +294,7 @@ class ChatService {
     sharedConversations.dispose();
     await eventFeed.dispose();
     await _chatChanges.close();
+    await _conversationSummaryChanges.close();
     await downloads.dispose(waitForTransfers: waitForDownloads);
     await mediaStreams.close();
   }
@@ -770,48 +799,85 @@ class ChatService {
       }
       return _sharedConversationPage(captured, snapshot, limit);
     }
-    if (afterAccount.isNotEmpty || cursor != null) {
-      return (await direct(next: cursor)).toJson();
-    }
-    Map<String, GroupConversationItem> members;
-    try {
-      members = await _activeGroups(captured);
-    } on AuthFailure catch (failure) {
-      // An older BB server can still serve the existing direct-chat API.
-      if (failure.status != 404) rethrow;
-      members = {};
-    }
-    final projected = <DirectConversationItem>[];
-    final references = <String, FederationRef>{};
     final application = applicationApi;
+    final applicationRows = <SharedConversation>[];
     if (application != null) {
-      var afterId = '';
-      while (true) {
-        final page = await application.sharedConversations(
-          token: captured.token, afterId: afterId, limit: 100,
-        );
-        projected.addAll(
-          page.items.whereType<DirectConversationItem>().where(
-            (row) =>
-                opaqueDirectConversationIdPattern.hasMatch(row.conversation.id),
-          ),
-        );
-        if (includeFederation) {
-          for (final row in page.items) {
-            final ref = switch (row) {
-              DirectConversationItem() => row.peerRef,
-              GroupConversationItem() => row.groupRef,
-            };
-            if (ref != null) references[row.conversation.id] = ref;
-          }
+      try {
+        var afterId = '';
+        while (true) {
+          final page = await application.sharedConversations(
+            token: captured.token,
+            afterId: afterId,
+            limit: 100,
+          );
+          if (!session.isCurrent(captured)) throw staleIdentity;
+          applicationRows.addAll(page.items);
+          final next = page.nextCursor;
+          if (next == null) break;
+          if (next.compareTo(afterId) <= 0) throw upstreamMalformed;
+          afterId = next;
         }
-        final next = page.nextCursor;
-        if (next == null) break;
-        if (next.compareTo(afterId) <= 0) throw upstreamMalformed;
-        afterId = next;
+      } on AuthFailure catch (failure) {
+        if (failure.status != 404) rethrow;
+        applicationRows.clear();
       }
     }
-    if (members.isEmpty && projected.isEmpty && references.isEmpty) {
+    final native = <String, DirectConversationItem>{};
+    final projected = <DirectConversationItem>[];
+    for (final row in applicationRows.whereType<DirectConversationItem>()) {
+      if (opaqueDirectConversationIdPattern.hasMatch(row.conversation.id)) {
+        projected.add(row);
+      } else if (row.hasPreviewMessage || row.missedCallPosition != null) {
+        native[row.conversation.id] = row;
+      }
+    }
+    Map<String, dynamic> withApplicationPreview(ConversationSummary summary) {
+      final result = summary.toJson();
+      final item = native[summary.conversation['id']];
+      // The legacy projection supplied the consumer positions. Join only a
+      // matching history tail and preserve the newer activity timestamp.
+      if (item != null &&
+          item.latestPosition == summary.latestPosition &&
+          !item.lastActivityAt.isBefore(summary.lastActivityAt)) {
+        result['last_activity_at'] = item.lastActivityAt.toIso8601String();
+        result.addAll(_applicationPreviewFields(item));
+      }
+      return result;
+    }
+
+    if (afterAccount.isNotEmpty || cursor != null) {
+      final page = await direct(next: cursor);
+      return {
+        'items': page.items.map(withApplicationPreview).toList(),
+        'next_cursor': page.nextCursor,
+      };
+    }
+    final members = <String, GroupConversationItem>{
+      for (final row in applicationRows.whereType<GroupConversationItem>())
+        row.conversation.id: row,
+    };
+    if (application == null) {
+      try {
+        members.addAll(await _activeGroups(captured));
+      } on AuthFailure catch (failure) {
+        // Older servers can still serve the existing direct-chat API.
+        if (failure.status != 404) rethrow;
+      }
+    }
+    final references = <String, FederationRef>{};
+    if (includeFederation) {
+      for (final row in applicationRows) {
+        final ref = switch (row) {
+          DirectConversationItem() => row.peerRef,
+          GroupConversationItem() => row.groupRef,
+        };
+        if (ref != null) references[row.conversation.id] = ref;
+      }
+    }
+    if (members.isEmpty &&
+        native.isEmpty &&
+        projected.isEmpty &&
+        references.isEmpty) {
       return (await direct()).toJson();
     }
     final rows = <Map<String, dynamic>>[];
@@ -822,7 +888,7 @@ class ChatService {
         afterAccount: after, consumerId: expected.consumerId, order: order,
         unreadOnly: unreadOnly, cursor: next, limit: 100,
       );
-      rows.addAll(page.items.map((row) => row.toJson()));
+      rows.addAll(page.items.map(withApplicationPreview));
       next = page.nextCursor;
       if (next == null) break;
       if (order == 'account' && !unreadOnly) {
@@ -883,6 +949,17 @@ class ChatService {
     );
   }
 
+  Map<String, dynamic> _applicationPreviewFields(SharedConversation item) => {
+    if (item.previewPending)
+      'preview_pending': true
+    else if (item.hasPreviewMessage)
+      'preview_message': item.previewMessage == null
+          ? null
+          : messageToJson(item.previewMessage!, includeCallRecord: true),
+    if (item case DirectConversationItem(missedCallPosition: final position?))
+      'missed_call_unread': {'position': position},
+  };
+
   Future<Map<String, dynamic>> _summarizeProjectedDirect(
     AuthIdentity captured, String consumer, Set<String> displayed, String selfId,
     DirectConversationItem item,
@@ -913,6 +990,7 @@ class ChatService {
       'peer_user_id': ?item.peerUserId,
       'display_name': item.displayName,
       'last_message': messageToJson(item.lastMessage)..remove('conversation'),
+      ..._applicationPreviewFields(item),
       'last_activity_at': item.lastActivityAt.toIso8601String(),
       'latest_position': item.latestPosition,
       'incoming_unread': unread,
@@ -1057,7 +1135,10 @@ class ChatService {
     return {
       'conversation': membership.conversation.toJson(),
       'display_name': membership.displayName,
-      'last_message': membership.lastMessage == null ? null : messageToJson(membership.lastMessage!),
+      'last_message': membership.lastMessage == null
+          ? null
+          : messageToJson(membership.lastMessage!),
+      ..._applicationPreviewFields(membership),
       'last_activity_at': membership.lastActivityAt.toUtc().toIso8601String(),
       'latest_position': latest,
       'group_number': membership.groupNumber,
@@ -1457,8 +1538,182 @@ class ChatService {
     if (!session.isCurrent(captured)) {
       throw expectedIdentity == null ? unauthenticated : staleIdentity;
     }
+    if (api.application &&
+        expectedIdentity == null &&
+        page.items.any((user) => user.missedCallPosition != null)) {
+      try {
+        await (_restoreMissedCalls ??= _loadPendingMissedCalls(captured));
+      } on FileSystemException {
+        _restoreMissedCalls = null;
+      } on FormatException {
+        _restoreMissedCalls = null;
+      }
+      if (!session.isCurrent(captured)) throw unauthenticated;
+      for (final user in page.items) {
+        if (user.conversation case final conversation?) {
+          if (_pendingMissedCalls.containsKey(conversation.id)) {
+            unawaited(_syncMissedCall(captured, conversation));
+          }
+        }
+      }
+    }
     _rememberDirectoryUsers(captured, page);
     return page;
+  }
+
+  final _conversationSummaryChanges = StreamController<bool>.broadcast();
+
+  /// False repaints the local marker, true also reloads the server projection.
+  Stream<bool> get conversationSummaryChanges =>
+      _conversationSummaryChanges.stream;
+  final _seenMissedCalls = <String, int>{};
+  final _pendingMissedCalls = <String, int>{};
+  final _missedCallsInFlight = <String>{};
+  Future<void>? _restoreMissedCalls;
+
+  void _clearMissedCallViews() {
+    _restoreMissedCalls = null;
+    _seenMissedCalls.clear();
+    _pendingMissedCalls.clear();
+    _missedCallsInFlight.clear();
+  }
+
+  bool hasViewedMissedCall(ChatUser user) =>
+      user.missedCallPosition != null &&
+      (_seenMissedCalls[user.conversation?.id] ?? 0) >=
+          user.missedCallPosition!;
+
+  void invalidateCallSummary(ServerEvent event) {
+    if (event.type == 'call.changed' &&
+        event.call?.ended == true &&
+        !_conversationSummaryChanges.isClosed) {
+      _sharedConversationSnapshots.clear();
+      _conversationSummaryChanges.add(true);
+    }
+  }
+
+  Future<void> _loadPendingMissedCalls(AuthIdentity identity) async {
+    final pending = await ledger.pendingMissedCalls(identity.account);
+    if (!session.isCurrent(identity)) return;
+    for (final entry in pending.entries) {
+      _pendingMissedCalls[entry.key] = max(
+        _pendingMissedCalls[entry.key] ?? 0,
+        entry.value,
+      );
+      _seenMissedCalls[entry.key] = max(
+        _seenMissedCalls[entry.key] ?? 0,
+        entry.value,
+      );
+    }
+  }
+
+  void viewMissedCall(ChatUser user) {
+    final identity = session.identity;
+    final conversation = user.conversation;
+    final position = user.missedCallPosition;
+    if (_conversationSummaryChanges.isClosed ||
+        !api.application ||
+        identity == null ||
+        conversation == null ||
+        position == null ||
+        hasViewedMissedCall(user)) {
+      return;
+    }
+    _seenMissedCalls[conversation.id] = position;
+    _pendingMissedCalls[conversation.id] = position;
+    _conversationSummaryChanges.add(false);
+    unawaited(_persistMissedCallView(identity, conversation, position));
+  }
+
+  Future<void> _persistMissedCallView(
+    AuthIdentity identity,
+    ConversationRef conversation,
+    int position,
+  ) async {
+    try {
+      await ledger.updatePendingMissedCall(
+        identity.account,
+        conversation.id,
+        position,
+        confirmed: false,
+      );
+      if (session.isCurrent(identity)) {
+        await _syncMissedCall(identity, conversation);
+      }
+    } on FileSystemException {
+      // The in-memory intent remains retryable.
+    } on FormatException {
+      // A damaged ledger must not prevent opening a conversation.
+    }
+  }
+
+  Future<void> _syncMissedCall(
+    AuthIdentity identity,
+    ConversationRef conversation,
+  ) async {
+    final id = conversation.id;
+    final position = _pendingMissedCalls[id];
+    if (position == null ||
+        !session.isCurrent(identity) ||
+        !_missedCallsInFlight.add(id)) {
+      return;
+    }
+    try {
+      // Guard the local floor across process restarts before sending the write.
+      await ledger.updatePendingMissedCall(
+        identity.account,
+        id,
+        position,
+        confirmed: false,
+      );
+      for (
+        var attempt = 0;
+        attempt < 2 && session.isCurrent(identity);
+        attempt++
+      ) {
+        try {
+          final through = await api.markMissedCallSeen(
+            token: identity.token,
+            conversation: conversation,
+            position: position,
+          );
+          if (!session.isCurrent(identity)) return;
+          await ledger.updatePendingMissedCall(
+            identity.account,
+            id,
+            through,
+            confirmed: true,
+          );
+          if (!session.isCurrent(identity)) return;
+          _seenMissedCalls[id] = max(_seenMissedCalls[id] ?? 0, through);
+          if ((_pendingMissedCalls[id] ?? 0) <= through) {
+            _pendingMissedCalls.remove(id);
+          }
+          _sharedConversationSnapshots.clear();
+          if (!_conversationSummaryChanges.isClosed) {
+            _conversationSummaryChanges.add(true);
+          }
+          return;
+        } on AuthFailure catch (failure) {
+          if (failure.status < 500 && failure.code != 'network_error' ||
+              attempt == 1) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+        }
+      }
+    } on FileSystemException {
+      // Keep the local view and retry after a subsequent directory refresh.
+    } on FormatException {
+      // The ledger remains the authority on whether the intent was persisted.
+    } finally {
+      if (session.isCurrent(identity)) {
+        _missedCallsInFlight.remove(id);
+        if ((_pendingMissedCalls[id] ?? 0) > position) {
+          unawaited(_syncMissedCall(identity, conversation));
+        }
+      }
+    }
   }
 
   AuthIdentity? _applicationIdentity;
@@ -1912,7 +2167,11 @@ class ChatService {
     final Map<String, int> unread = <String, int>{};
     for (final ChatUser user in users) {
       final ConversationRef? conversation = user.conversation;
-      if (conversation == null || user.lastMessage == null) continue;
+      // Activity is independent of the selected preview (e.g. all recalled).
+      if (conversation == null ||
+          (user.lastContactAt == null && user.lastMessage == null)) {
+        continue;
+      }
       int position = 0;
       int count = 0;
       while (true) {

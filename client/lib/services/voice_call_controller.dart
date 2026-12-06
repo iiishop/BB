@@ -13,6 +13,17 @@ import 'client_identity.dart';
 import 'voice_media.dart';
 import 'webrtc_peer.dart';
 
+typedef VoiceCallDiagnostic = ({
+  Duration elapsed,
+  int generation,
+  String event,
+  int? status,
+  Duration? requestTime,
+  int host,
+  int srflx,
+  int relay,
+});
+
 /// One local call and media owner for the signed-in application. Routes and
 /// windows only present this state. The headless Dart process never creates it.
 class VoiceCallController extends ChangeNotifier {
@@ -21,6 +32,7 @@ class VoiceCallController extends ChangeNotifier {
     required this.api,
     required this.peerName,
     this.openMedia = WebRtcVoiceMedia.open,
+    this.onCallEvent,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now {
     session.addIdentityListener(_identityChanged);
@@ -31,6 +43,7 @@ class VoiceCallController extends ChangeNotifier {
   final Future<String> Function(String token, String userId) peerName;
   final OpenVoiceMedia openMedia;
   final DateTime Function() _now;
+  final void Function(ServerEvent)? onCallEvent;
   final _dismissed = <String, num>{};
   Timer? _ticker;
   _VoiceSession? _active;
@@ -46,6 +59,35 @@ class VoiceCallController extends ChangeNotifier {
   bool _collapsed = false;
   int _inlineStrips = 0;
   String? _error;
+  static const _initialIceGrace = Duration(seconds: 24);
+  static const _disconnectGrace = Duration(seconds: 4);
+  static const _signalGrace = Duration(seconds: 12);
+  static const _restartResponseGrace = Duration(seconds: 10);
+  static const _signalingError = '与服务器的通话信令连接中断，请检查网络后重试';
+  static const publicTurnNotice =
+      '内置免费 TURN 不保证可用性、速率与国内连通率，且中继方可见双方连接 IP、通话时长与流量元信息；移动数据稳定语音建议自建 TURN';
+  final _diagnostics = Queue<VoiceCallDiagnostic>();
+  List<VoiceCallDiagnostic> get diagnostics => List.unmodifiable(_diagnostics);
+  bool get publicTurnAvailable => _active?.ice?.includesPublicTurn ?? false;
+
+  void _trace(
+    _VoiceSession owner,
+    String event, {
+    int? status,
+    Duration? time,
+  }) {
+    _diagnostics.add((
+      elapsed: owner.timeline.elapsed,
+      generation: owner.status.generation,
+      event: event,
+      status: status,
+      requestTime: time,
+      host: owner.candidateTypes['host'] ?? 0,
+      srflx: owner.candidateTypes['srflx'] ?? 0,
+      relay: owner.candidateTypes['relay'] ?? 0,
+    ));
+    if (_diagnostics.length > 100) _diagnostics.removeFirst();
+  }
 
   VoiceCall? get call => _active?.status;
   ConversationRef? get conversation => _active?.conversation;
@@ -99,6 +141,7 @@ class VoiceCallController extends ChangeNotifier {
     _nextEvents = DateTime.fromMillisecondsSinceEpoch(0);
     _inviting = false;
     _dismissed.clear();
+    _diagnostics.clear();
     _error = null;
     _release();
   }
@@ -239,6 +282,7 @@ class VoiceCallController extends ChangeNotifier {
     final current = _active;
     if (current != null && !current.status.validAt(_now())) {
       _dismissed[current.status.id] = current.status.expiresAt;
+      if (current.networkFailureAt != null) _error = _signalingError;
       _release();
     }
     if (_polling) return;
@@ -252,19 +296,28 @@ class VoiceCallController extends ChangeNotifier {
         _eventsCursor = 0;
       }
       if (_visible && !_now().isBefore(_nextEvents)) {
-        await _replay(identity);
-        if (_disposed || !session.isCurrent(identity)) return;
         _nextEvents = _now().add(const Duration(seconds: 1));
+        try {
+          await _replay(identity);
+        } on AuthFailure catch (failure) {
+          if (!_uncertain(failure)) rethrow;
+          _nextEvents = _now().add(const Duration(seconds: 3));
+        }
+        if (_disposed || !session.isCurrent(identity)) return;
       }
       final owner = _active;
       requestOwner = owner;
       if (owner != null && _owns(owner)) {
+        final retry = owner.retrySignalAt;
+        if (retry != null && _now().isBefore(retry)) return;
         if (owner.status.state == VoiceCallState.ringing) {
           if (!owner.busy) _apply(owner, await _read(owner));
         } else if (!owner.busy) {
           await _exchange(owner);
         }
         if (_owns(owner)) {
+          owner.networkFailureAt = null;
+          owner.retrySignalAt = null;
           final second = durationSeconds;
           if (second != owner.presentedSecond ||
               owner.presentedPhase != owner.status.state) {
@@ -280,6 +333,15 @@ class VoiceCallController extends ChangeNotifier {
       if (owner != null) {
         if (!_owns(owner)) return;
         if (failure is AuthFailure && failure.code == 'call_stale') return;
+        if (failure is AuthFailure && _uncertain(failure)) {
+          final now = _now();
+          owner.networkFailureAt ??= now;
+          if (owner.status.validAt(now) &&
+              now.difference(owner.networkFailureAt!) < _signalGrace) {
+            owner.retrySignalAt = now.add(const Duration(milliseconds: 650));
+            return;
+          }
+        }
         _error = _feedback(failure);
         _dismissed[owner.status.id] = owner.status.expiresAt;
         _release();
@@ -314,6 +376,7 @@ class VoiceCallController extends ChangeNotifier {
       for (final event in page.items) {
         final found = event.call;
         if (found == null) continue;
+        onCallEvent?.call(event);
         final current = _active;
         if (current?.status.id == found.id) {
           current!.conversation = event.conversation;
@@ -402,7 +465,25 @@ class VoiceCallController extends ChangeNotifier {
     _VoiceSession owner,
     String action,
     Map<String, dynamic> payload,
-  ) => api.voiceRequest(owner.identity.token, action, payload);
+  ) async {
+    final watch = Stopwatch()..start();
+    try {
+      final reply = await api.voiceRequest(
+        owner.identity.token,
+        action,
+        payload,
+      );
+      if (session.isCurrent(owner.identity)) {
+        _trace(owner, action, status: 200, time: watch.elapsed);
+      }
+      return reply;
+    } on AuthFailure catch (failure) {
+      if (session.isCurrent(owner.identity)) {
+        _trace(owner, action, status: failure.status, time: watch.elapsed);
+      }
+      rethrow;
+    }
+  }
 
   Future<VoiceCall> _read(_VoiceSession owner) async => VoiceCall.fromJson(
     await _request(owner, 'status', owner.status.lookup(owner.peer)),
@@ -425,6 +506,7 @@ class VoiceCallController extends ChangeNotifier {
     }
   }
 
+  static final _candidateKind = RegExp(r'\btyp (host|srflx|relay)\b');
   static bool _uncertain(AuthFailure failure) =>
       failure.status >= 500 || failure.code == 'network_error';
 
@@ -433,33 +515,44 @@ class VoiceCallController extends ChangeNotifier {
     String action, [
     Map<String, dynamic> data = const {},
   ]) async {
-    final operationId = newOwnerKey();
-    final payload = {
-      ...owner.status.fence(owner.peer),
-      'action': action,
-      'operation_id': operationId,
-      ...data,
-    };
+    final payload = owner.pendingControls.putIfAbsent(
+      action,
+      () => {
+        ...owner.status.fence(owner.peer),
+        'action': action,
+        'operation_id': newOwnerKey(),
+        ...data,
+      },
+    );
     try {
-      return _result(await _request(owner, 'control', payload));
-    } on AuthFailure catch (failure) {
-      if (failure.code == 'call_stale') return _read(owner);
-      if (!_uncertain(failure) || !session.isCurrent(owner.identity)) rethrow;
-      // Stop local media at the first failed network round trip. A later
-      // lookup reconciles the server action without resuming the audio.
-      if (action != 'accept' &&
-          action != 'reject' &&
-          action != 'cancel' &&
-          action != 'hangup' &&
-          action != 'busy') {
-        rethrow;
+      try {
+        final result = _result(await _request(owner, 'control', payload));
+        owner.pendingControls.remove(action);
+        return result;
+      } on AuthFailure catch (failure) {
+        if (!_uncertain(failure) || !session.isCurrent(owner.identity)) rethrow;
+        final Map<String, dynamic> result;
+        try {
+          result = await _request(owner, 'operation', {
+            'peer': voicePeerJson(owner.peer),
+            'operation_id': payload['operation_id'],
+          });
+        } on AuthFailure catch (lookup) {
+          if (lookup.code != 'call_operation_not_found' ||
+              !session.isCurrent(owner.identity)) {
+            rethrow;
+          }
+          final replay = _result(await _request(owner, 'control', payload));
+          owner.pendingControls.remove(action);
+          return replay;
+        }
+        owner.pendingControls.remove(action);
+        return _result(result);
       }
-      return _result(
-        await _request(owner, 'operation', {
-          'peer': voicePeerJson(owner.peer),
-          'operation_id': operationId,
-        }),
-      );
+    } on AuthFailure catch (failure) {
+      if (!_uncertain(failure)) owner.pendingControls.remove(action);
+      if (failure.code == 'call_stale') return _read(owner);
+      rethrow;
     }
   }
 
@@ -534,61 +627,83 @@ class VoiceCallController extends ChangeNotifier {
     }
     if (!_owns(owner) || owner.generation != owner.status.generation) return;
 
-    final page = await _request(owner, 'signals', {
-      ...owner.status.fence(owner.peer),
-      'after_cursor': owner.signalCursor,
-    });
+    final page = await _signals(owner);
     _apply(owner, _result(page));
     if (!_owns(owner) || owner.generation != owner.status.generation) return;
+    final nextCursor = page['next_cursor'];
+    if (nextCursor is! int || nextCursor < owner.signalCursor) {
+      throw upstreamMalformed;
+    }
     for (final item in page['items'] as List<dynamic>) {
       final signal = item as Map<String, dynamic>;
       if (!_owns(owner)) return;
-      if (signal['ice_generation'] != owner.generation) throw upstreamMalformed;
+      final cursor = signal['cursor'];
+      if (signal['ice_generation'] != owner.generation ||
+          cursor is! int ||
+          cursor <= owner.signalCursor ||
+          cursor > nextCursor) {
+        throw upstreamMalformed;
+      }
       final kind = signal['kind'] as String;
-      if (kind == 'candidate') {
+      if (kind == 'ice_restart_request' && !owner.incoming) {
+        if (owner.restartsWithoutConnection == 0) {
+          await _restartIce(owner, failure: true);
+          // The old generation's restart cursor remains replayable until the
+          // authority advances the generation and clears it.
+          return;
+        }
+      } else if (kind == 'candidate') {
         if (owner.remoteDescription) {
           await media.remoteCandidate(signal);
         } else {
-          owner.remoteCandidates.add(signal);
+          owner.remoteCandidates.addLast(signal);
+        }
+      } else if (kind == 'offer' || kind == 'answer') {
+        if (!owner.remoteDescription) {
+          await media.remoteDescription(kind, signal['sdp'] as String);
+          owner.remoteDescription = true;
+        }
+        while (owner.remoteCandidates.isNotEmpty && _owns(owner)) {
+          await media.remoteCandidate(owner.remoteCandidates.first);
+          owner.remoteCandidates.removeFirst();
+        }
+        if (kind == 'offer' && !owner.localDescription) {
+          await _sendDescription(owner, media, offer: false);
+          if (!_owns(owner) || owner.generation != owner.status.generation) {
+            return;
+          }
         }
       } else {
-        await media.remoteDescription(kind, signal['sdp'] as String);
-        owner.remoteDescription = true;
-        for (final waiting in owner.remoteCandidates) {
-          if (!_owns(owner)) return;
-          await media.remoteCandidate(waiting);
-        }
-        owner.remoteCandidates.clear();
-        if (kind == 'offer') await _sendDescription(owner, media, offer: false);
+        throw upstreamMalformed;
       }
+      owner.signalCursor = cursor;
     }
-    owner.signalCursor = page['next_cursor'] as int;
+    owner.signalCursor = nextCursor;
     if (!_owns(owner) || owner.generation != owner.status.generation) return;
-    // Offer or answer must be committed before the gathered candidates.
-    while (owner.localDescription &&
-        owner.candidates.isNotEmpty &&
-        _owns(owner)) {
-      _apply(
-        owner,
-        await _control(owner, 'candidate', owner.candidates.removeFirst()),
-      );
-      if (owner.generation != owner.status.generation) return;
-    }
-    if (!_owns(owner)) return;
     final now = _now();
     final connected =
         media.state == VoiceMediaState.connected &&
         owner.localDescription &&
         owner.remoteDescription;
-    if (!now.isBefore(owner.nextRenew) || (connected && !owner.confirmed)) {
-      _apply(
-        owner,
-        await _control(owner, 'renew', {
-          if (connected) 'media_connected': true,
-        }),
-      );
-      owner.confirmed |= connected;
-      owner.nextRenew = now.add(const Duration(seconds: 10));
+    final renew =
+        !now.isBefore(owner.nextRenew) || (connected && !owner.confirmed);
+    // Give the lease priority over candidate bursts after the first exchange.
+    if (renew && owner.hasRenewed) await _renew(owner, connected);
+    if (!_owns(owner) || owner.generation != owner.status.generation) return;
+    for (
+      var sent = 0;
+      sent < (owner.hasRenewed ? 2 : 1) &&
+          owner.localDescription &&
+          owner.candidates.isNotEmpty &&
+          _owns(owner);
+      sent++
+    ) {
+      _apply(owner, await _control(owner, 'candidate', owner.candidates.first));
+      if (!_owns(owner) || owner.generation != owner.status.generation) return;
+      owner.candidates.removeFirst();
+    }
+    if (renew && !owner.hasRenewed && _owns(owner)) {
+      await _renew(owner, connected);
     }
     if (!_owns(owner) || owner.generation != owner.status.generation) return;
     if (connected && !now.isBefore(owner.nextStats)) {
@@ -602,14 +717,110 @@ class VoiceCallController extends ChangeNotifier {
       owner.nextStats = now.add(const Duration(seconds: 3));
     }
     if (!_owns(owner)) return;
-    final restartAt = owner.refreshAt;
-    final failed = media.state == VoiceMediaState.failed;
-    if (!owner.incoming &&
-        ((restartAt != null && !now.isBefore(restartAt)) ||
-            (failed && !now.isBefore(owner.nextRestart)))) {
-      _apply(owner, await _control(owner, 'ice_restart'));
-      owner.nextRestart = now.add(const Duration(seconds: 15));
+    await _recoverIce(owner, media, connected, now);
+  }
+
+  Future<Map<String, dynamic>> _signals(_VoiceSession owner) async {
+    final payload = {
+      ...owner.status.fence(owner.peer),
+      'after_cursor': owner.signalCursor,
+    };
+    if (owner.incoming || owner.legacySignals) {
+      return _request(owner, 'signals', payload);
     }
+    try {
+      return await _request(owner, 'signals', {
+        ...payload,
+        'include_ice_restart_requests': true,
+      });
+    } on AuthFailure catch (failure) {
+      if (failure.status != 422 || !_owns(owner)) rethrow;
+      owner.legacySignals = true;
+      return _request(owner, 'signals', payload);
+    }
+  }
+
+  Future<void> _renew(_VoiceSession owner, bool connected) async {
+    final next = await _control(owner, 'renew', {
+      if (connected) 'media_connected': true,
+    });
+    _apply(owner, next);
+    if (!_owns(owner) || owner.generation != owner.status.generation) return;
+    owner.confirmed |= connected;
+    owner.hasRenewed = true;
+    owner.nextRenew = _now().add(const Duration(seconds: 10));
+  }
+
+  Future<void> _restartIce(_VoiceSession owner, {required bool failure}) async {
+    final generation = owner.status.generation;
+    _apply(owner, await _control(owner, 'ice_restart'));
+    if (_owns(owner) && owner.status.generation > generation && failure) {
+      owner.restartsWithoutConnection++;
+    }
+  }
+
+  Future<void> _recoverIce(
+    _VoiceSession owner,
+    VoiceMedia media,
+    bool connected,
+    DateTime now,
+  ) async {
+    if (connected) {
+      owner.wasConnected = true;
+      owner.iceLostAt = null;
+      owner.restartsWithoutConnection = 0;
+      final refresh = owner.ice?.refreshAt;
+      if (!owner.incoming &&
+          refresh != null &&
+          !now.isBefore(refresh.add(const Duration(seconds: 15)))) {
+        await _restartIce(owner, failure: false);
+      }
+      return;
+    }
+    final deadline = owner.iceDeadline;
+    if (deadline == null) return;
+    if (owner.wasConnected &&
+        (media.state == VoiceMediaState.disconnected ||
+            media.state == VoiceMediaState.failed)) {
+      owner.iceLostAt ??= now;
+    }
+    final limit = owner.wasConnected
+        ? owner.iceLostAt?.add(_disconnectGrace)
+        : deadline;
+    if (limit == null || now.isBefore(limit)) return;
+    if (!owner.incoming && owner.restartsWithoutConnection == 0) {
+      await _restartIce(owner, failure: true);
+      return;
+    }
+    if (owner.incoming && owner.restartsWithoutConnection == 0) {
+      if (owner.restartRequestedAt == null) {
+        try {
+          _apply(owner, await _control(owner, 'ice_restart_request'));
+        } on AuthFailure catch (failure) {
+          if (failure.status != 422) rethrow;
+          // Older authorities do not understand this action.
+          owner.restartRequestedAt = now.subtract(_restartResponseGrace);
+          return;
+        }
+        owner.restartRequestedAt = now;
+        return;
+      }
+      if (now.difference(owner.restartRequestedAt!) < _restartResponseGrace) {
+        return;
+      }
+    }
+    final ice = owner.ice!;
+    _error = switch (ice) {
+      VoiceIceConfiguration(hasTurn: false, expiredTurn: true) =>
+        '通话中继鉴权凭据已过期，请重新拨打或联系服务器管理员',
+      VoiceIceConfiguration(hasTurn: false) => '服务端未配置可用的 TURN 中继，当前移动网络可能无法直连',
+      _ when (owner.candidateTypes['relay'] ?? 0) == 0 =>
+        '未能连接 TURN 中继，请检查服务器中继配置或切换网络后重试',
+      _ => 'ICE 通话连接超时，请切换网络后重试',
+    };
+    if (ice.includesPublicTurn) _error = '$_error\n$publicTurnNotice';
+    _trace(owner, 'ice_timeout');
+    await end();
   }
 
   Future<void> _sendDescription(
@@ -617,11 +828,12 @@ class VoiceCallController extends ChangeNotifier {
     VoiceMedia media, {
     required bool offer,
   }) async {
-    final sdp = await media.describe(offer: offer);
+    final action = offer ? 'offer' : 'answer';
+    final sdp =
+        (owner.pendingControls[action]?['sdp'] as String?) ??
+        await media.describe(offer: offer);
     if (!_owns(owner)) return;
-    final result = await _control(owner, offer ? 'offer' : 'answer', {
-      'sdp': sdp,
-    });
+    final result = await _control(owner, action, {'sdp': sdp});
     _apply(owner, result);
     owner.localDescription =
         result.generation == owner.generation &&
@@ -644,34 +856,40 @@ class VoiceCallController extends ChangeNotifier {
     owner.remoteCandidates.clear();
     final ice = await _request(owner, 'ice', owner.status.lookup(owner.peer));
     if (!_owns(owner) || owner.status.generation != generation) return;
-    final turn = ice['turn'] as Map<String, dynamic>?;
-    owner.refreshAt = turn == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(
-            ((turn['refresh_at'] as num) * 1000).toInt(),
-          ).add(const Duration(seconds: 15));
-    final stun = (ice['stun_urls'] as List<dynamic>).cast<String>();
+    final configuration = VoiceIceConfiguration(ice, _now());
+    if (owner.restartRequestedAt != null) owner.restartsWithoutConnection++;
+    owner.restartRequestedAt = null;
+    owner.wasConnected = false;
+    owner.iceLostAt = null;
+    owner.pendingControls.clear();
+    owner.candidateTypes.clear();
+    owner.candidateCount = 0;
+    owner.ice = configuration;
+    owner.iceDeadline = _now().add(_initialIceGrace);
     final media = await openMedia(
-      {
-        'sdpSemantics': 'unified-plan',
-        'iceTransportPolicy': 'all',
-        'iceServers': [
-          if (stun.isNotEmpty) {'urls': stun},
-          if (turn != null)
-            {
-              'urls': turn['urls'],
-              'username': turn['username'],
-              'credential': turn['credential'],
-            },
-        ],
-      },
+      configuration.peer,
       (candidate) {
-        if (_owns(owner) && owner.status.generation == generation) {
-          owner.candidates.add(candidate);
+        if (!_owns(owner) || owner.status.generation != generation) return;
+        if (++owner.candidateCount > 60) return;
+        final description = candidate['candidate'] as String?;
+        final kind = description == null
+            ? null
+            : _candidateKind.firstMatch(description)?.group(1);
+        if (kind != null) {
+          owner.candidateTypes.update(
+            kind,
+            (count) => count + 1,
+            ifAbsent: () => 1,
+          );
+          _trace(owner, 'ice_candidate');
         }
+        owner.candidates.add(candidate);
       },
-      (_) {
-        if (_owns(owner)) notifyListeners();
+      (state) {
+        if (_owns(owner) && owner.status.generation == generation) {
+          _trace(owner, 'ice_${state.name}');
+          notifyListeners();
+        }
       },
     );
     if (!_owns(owner) || owner.status.generation != generation) {
@@ -815,6 +1033,7 @@ class VoiceCallController extends ChangeNotifier {
 
   static String _feedback(Object failure) {
     if (failure is WebRtcAudioUnavailable) return '音频服务不可用，请检查系统音频设备后重试';
+    if (failure is AuthFailure && _uncertain(failure)) return _signalingError;
     return switch (failure is AuthFailure ? failure.code : null) {
       'call_peer_offline' => '对方暂时离线',
       'call_protocol_unsupported' => '对方服务暂不支持语音通话',
@@ -869,10 +1088,22 @@ class _VoiceSession {
   bool listenOnly = false;
   bool busy = false;
   final candidates = Queue<Map<String, dynamic>>();
-  final remoteCandidates = <Map<String, dynamic>>[];
+  final remoteCandidates = Queue<Map<String, dynamic>>();
   VoiceNetwork network = (relay: false, weak: false);
-  DateTime? refreshAt;
+  final timeline = Stopwatch()..start();
+  final candidateTypes = <String, int>{};
+  final pendingControls = <String, Map<String, dynamic>>{};
+  int candidateCount = 0;
+  int restartsWithoutConnection = 0;
+  bool legacySignals = false;
+  bool wasConnected = false;
+  bool hasRenewed = false;
+  DateTime? restartRequestedAt;
+  DateTime? iceDeadline;
+  DateTime? iceLostAt;
+  DateTime? networkFailureAt;
+  DateTime? retrySignalAt;
+  VoiceIceConfiguration? ice;
   DateTime nextRenew = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime nextStats = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime nextRestart = DateTime.fromMillisecondsSinceEpoch(0);
 }

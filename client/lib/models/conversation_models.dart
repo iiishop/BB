@@ -167,6 +167,13 @@ sealed class SharedConversation {
 
   ChatMessage? get lastMessage;
 
+  ChatMessage? get previewMessage;
+  bool get hasPreviewMessage;
+  bool get previewPending => false;
+  ChatMessage? get displayPreview => previewPending
+      ? null
+      : (hasPreviewMessage ? previewMessage : lastMessage);
+
   DateTime get lastActivityAt;
 
   int get latestPosition;
@@ -185,6 +192,11 @@ sealed class SharedConversation {
   }
 }
 
+ChatMessage? _readPreview(Map<String, dynamic> json) =>
+    json['preview_message'] == null
+    ? null
+    : ChatMessage.fromJson(json['preview_message']);
+
 class DirectConversationItem extends SharedConversation {
   const DirectConversationItem({
     required this.conversation,
@@ -196,6 +208,9 @@ class DirectConversationItem extends SharedConversation {
     this.rawDisplayName,
     this.peerUserId,
     this.peerRef,
+    this.previewMessage,
+    this.hasPreviewMessage = false,
+    this.missedCallPosition,
   });
 
   @override
@@ -209,6 +224,11 @@ class DirectConversationItem extends SharedConversation {
 
   @override
   final ChatMessage lastMessage;
+  @override
+  final ChatMessage? previewMessage;
+  @override
+  final bool hasPreviewMessage;
+  final int? missedCallPosition;
 
   @override
   final DateTime lastActivityAt;
@@ -260,6 +280,9 @@ class DirectConversationItem extends SharedConversation {
           : FederationRef.fromJson(json['peer_ref']),
       rawDisplayName: displayName as String?,
       lastMessage: ChatMessage.fromJson(last),
+      previewMessage: _readPreview(json),
+      hasPreviewMessage: json.containsKey('preview_message'),
+      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
       lastActivityAt: at.toUtc(),
       latestPosition: latest,
     );
@@ -280,6 +303,9 @@ class GroupConversationItem extends SharedConversation {
     required this.avatarUrl,
     required this.avatarVersion,
     this.groupRef,
+    this.previewMessage,
+    this.hasPreviewMessage = false,
+    this.previewPending = false,
   });
 
   @override
@@ -293,6 +319,12 @@ class GroupConversationItem extends SharedConversation {
 
   @override
   final ChatMessage? lastMessage;
+  @override
+  final ChatMessage? previewMessage;
+  @override
+  final bool hasPreviewMessage;
+  @override
+  final bool previewPending;
 
   @override
   final DateTime lastActivityAt;
@@ -347,6 +379,13 @@ class GroupConversationItem extends SharedConversation {
       groupNumber: groupNumber,
       displayName: displayName,
       lastMessage: last == null ? null : ChatMessage.fromJson(last),
+      previewPending: json['preview_pending'] == true,
+      hasPreviewMessage:
+          json['preview_pending'] != true &&
+          json.containsKey('preview_message'),
+      previewMessage: json['preview_pending'] == true
+          ? null
+          : _readPreview(json),
       lastActivityAt: at.toUtc(),
       latestPosition: latest,
       historyThrough: historyThrough,

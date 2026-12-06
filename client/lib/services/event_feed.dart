@@ -11,6 +11,7 @@ import 'chat_delivery_remote.dart';
 import 'chat_ledger.dart';
 import 'client_identity.dart';
 import 'group_service.dart' show ServerEventDisposition;
+import 'http_transport.dart';
 
 /// Durable local event feed for DSH consumers.
 ///
@@ -46,6 +47,8 @@ class EventFeed {
   AuthIdentity? _hintIdentity;
   int _replayEpoch = 0;
   Future<void>? _activePoll;
+  AuthIdentity? _pollIdentity;
+  RequestCancellation? _pollCancellation;
   Future<void>? _replayCommit;
   Future<void>? _disposal;
   AuthFailure? lastFailure;
@@ -72,6 +75,9 @@ class EventFeed {
     _timer?.cancel();
     _timer = null;
     _replayEpoch++;
+    _pollCancellation?.cancel();
+    _pollCancellation = null;
+    _pollIdentity = null;
     _activePoll = null;
     _socketEpoch++;
     _reconnectTimer?.cancel();
@@ -79,6 +85,18 @@ class EventFeed {
     _retryAttempt = 0;
     unawaited(_socket?.close());
     _socket = null;
+  }
+
+  void networkChanged() {
+    if (!_hintsRunning) return;
+    _socketEpoch++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _retryAttempt = 0;
+    final old = _socket;
+    _socket = null;
+    unawaited(old?.close());
+    _checkHintConnection();
   }
 
   Future<void> dispose() {
@@ -165,7 +183,14 @@ class EventFeed {
 
   Future<void> _pollAll(AuthIdentity captured) async {
     if (_disposed) return;
-    if (_activePoll != null) return _activePoll!;
+    if (_activePoll case final active?) {
+      if (captured.sameAs(_pollIdentity)) return active;
+      _replayEpoch++;
+      _pollCancellation?.cancel();
+    }
+    final cancellation = RequestCancellation();
+    _pollIdentity = captured;
+    _pollCancellation = cancellation;
     final int epoch = _replayEpoch;
     bool requireCurrentReplay() {
       if (epoch != _replayEpoch) throw const _ReplayStopped();
@@ -173,15 +198,22 @@ class EventFeed {
       return true;
     }
 
-    final Future<void> run = _replaySubscriptions(
-      captured,
-      requireCurrentReplay,
-    ).onError<_ReplayStopped>((_, _) {});
+    final Future<void> run = cancellation
+        .run(() => _replaySubscriptions(captured, requireCurrentReplay))
+        .onError<_ReplayStopped>((_, _) {})
+        .onError<AuthFailure>((error, stack) {
+          if (!cancellation.isCancelled) {
+            Error.throwWithStackTrace(error, stack);
+          }
+        });
     _activePoll = run;
     try {
       await run;
     } finally {
-      if (identical(_activePoll, run)) _activePoll = null;
+      if (identical(_activePoll, run)) {
+        _activePoll = null;
+        _pollCancellation = null;
+      }
     }
   }
 

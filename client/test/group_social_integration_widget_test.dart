@@ -765,6 +765,8 @@ class _LoopbackTransport extends HttpTransport {
     List<int>? body,
     RequestCancellation? cancellation,
     void Function(int received, int? total)? onProgress,
+    bool recoverable = false,
+    bool retryRead = false,
   }) async {
     inFlight += 1;
     try {

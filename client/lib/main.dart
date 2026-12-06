@@ -76,12 +76,24 @@ class _BbRootState extends State<BbRoot> {
 
   /// GUI-only lifecycle bridge. The standalone Dart entry never installs it.
   late final ForegroundRecovery _foregroundRecovery = ForegroundRecovery(
-    onResumed: () async {
-      final _AppServices? services = _services;
+    networkAddresses: () async => {
+      for (final interface in await NetworkInterface.list())
+        for (final address in interface.addresses)
+          '${interface.name}:${address.address}',
+    },
+    onNetworkChanged: () {
+      final services = _services;
       if (services == null) return;
-      // Same catch-up used by login/restore: pending origin-account work plus
-      // an immediate durable event replay instead of waiting for the next tick.
-      await services.chat.resumeForCurrentSession();
+      services.auth.api.networkChanged();
+      services.chat.networkChanged();
+    },
+    onResumed: () async {
+      final services = _services;
+      if (services == null || !services.auth.session.hasToken) return;
+      await Future.wait([
+        services.heartbeat.beatNow(),
+        services.chat.resumeForCurrentSession(),
+      ]);
     },
   );
 
@@ -307,6 +319,7 @@ class _AppServices {
     final calls = VoiceCallController(
       session: session,
       api: chat.api,
+      onCallEvent: chat.invalidateCallSummary,
       peerName: (token, userId) async =>
           (await profile.api.fetchDirectoryProfile(
             token: token,

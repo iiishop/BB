@@ -227,16 +227,149 @@ void main() {
     expect(calls.error, isNull);
   });
 
-  test('signaling loss closes media before the lease expires', () async {
-    await calls.tick();
-    await calls.accept();
-    await calls.tick();
-    expect(calls.encrypted, true);
-    api.offline = true;
-    await calls.tick();
-    expect(calls.call, isNull);
-    expect(audio.closed, true);
-    expect(calls.error, isNotNull);
+  test(
+    'transient signaling loss preserves media, persistent loss is bounded',
+    () async {
+      await calls.tick();
+      await calls.accept();
+      await calls.tick();
+      expect(calls.encrypted, true);
+      api.offline = true;
+      await calls.tick();
+      expect(calls.call, isNotNull);
+      expect(audio.closed, false);
+      time = time.add(const Duration(seconds: 2));
+      api.offline = false;
+      await calls.tick();
+      expect(calls.encrypted, true);
+      api.offline = true;
+      await calls.tick();
+      time = time.add(const Duration(seconds: 13));
+      await calls.tick();
+      expect(calls.call, isNull);
+      expect(audio.closed, true);
+      expect(calls.error, contains('通话信令连接中断'));
+    },
+  );
+
+  test(
+    'callee gives initial ICE 24 seconds and requests restart once',
+    () async {
+      audio.state = VoiceMediaState.failed;
+      await calls.tick();
+      await calls.accept();
+      await calls.tick();
+      time = time.add(const Duration(seconds: 23));
+      await calls.tick();
+      expect(calls.call, isNotNull);
+      expect(api.actions, isNot(contains('ice_restart_request')));
+      time = time.add(const Duration(seconds: 1));
+      await calls.tick();
+      await calls.tick();
+      expect(
+        api.actions.where((action) => action == 'ice_restart_request'),
+        hasLength(1),
+      );
+      expect(
+        api.signalQueries.map((query) => query['include_ice_restart_requests']),
+        everyElement(isNull),
+      );
+      expect(calls.call?.generation, 0);
+      time = time.add(const Duration(seconds: 10));
+      await calls.tick();
+      expect(calls.call, isNull);
+      expect(calls.error, contains('未配置可用的 TURN'));
+    },
+  );
+
+  test(
+    'a brief established-media disconnect does not request restart',
+    () async {
+      await calls.tick();
+      await calls.accept();
+      await calls.tick();
+      audio.state = VoiceMediaState.disconnected;
+      await calls.tick();
+      time = time.add(const Duration(seconds: 3));
+      await calls.tick();
+      audio.state = VoiceMediaState.connected;
+      await calls.tick();
+      expect(api.actions, isNot(contains('ice_restart_request')));
+      expect(calls.encrypted, true);
+    },
+  );
+
+  test(
+    'caller consumes the opted-in restart signal and resets the cursor',
+    () async {
+      api.outbound = true;
+      await calls.inviteUser('3' * 64, _address, '对方');
+      api.phase = 'connecting';
+      await calls.tick();
+      expect(api.signalQueries.single['include_ice_restart_requests'], true);
+      api.restartSignal = true;
+      await calls.tick();
+      expect(calls.call?.generation, 1);
+      api.restartSignal = false;
+      await calls.tick();
+      expect(api.signalQueries.last['after_cursor'], 0);
+      expect(api.signalQueries.last['ice_generation'], 1);
+      expect(
+        api.actions.where((action) => action == 'ice_restart'),
+        hasLength(1),
+      );
+      expect(
+        calls.diagnostics.any(
+          (event) => event.generation == 1 && event.status == 200,
+        ),
+        true,
+      );
+    },
+  );
+
+  test(
+    'caller downgrades an older signals endpoint after validation rejection',
+    () async {
+      api
+        ..outbound = true
+        ..oldSignalEndpoint = true;
+      await calls.inviteUser('3' * 64, _address, '对方');
+      api.phase = 'connecting';
+      await calls.tick();
+      await calls.tick();
+      expect(
+        api.signalQueries.map((query) => query['include_ice_restart_requests']),
+        [true, null, null],
+      );
+      expect(calls.call, isNotNull);
+    },
+  );
+
+  test('ICE keeps TURN group order and honours explicit public switches', () {
+    Map<String, dynamic> turn(String source) => {
+      'source': source,
+      'urls': ['turn:$source.example.test'],
+      'username': 'username',
+      'credential': 'fixture',
+    };
+    final configuration = VoiceIceConfiguration({
+      'stun_urls': [],
+      'public_stun_enabled': false,
+      'public_turn_enabled': false,
+      'turn_servers': [turn('public'), turn('managed'), turn('paired')],
+      'turn': turn('legacy'),
+    }, time);
+    final servers = configuration.peer['iceServers'] as List;
+    expect(servers.map((entry) => (entry as Map)['urls']), [
+      ['turn:managed.example.test'],
+      ['turn:paired.example.test'],
+    ]);
+    expect(configuration.includesPublicTurn, false);
+    final legacy = VoiceIceConfiguration({'stun_urls': [], 'turn': null}, time);
+    expect(
+      ((legacy.peer['iceServers'] as List).single as Map)['urls'],
+      contains('stun:stun.miwifi.com:3478'),
+    );
   });
 
   for (final reopenWhilePending in [false, true]) {
@@ -452,6 +585,9 @@ class _Api extends ChatApiClient {
   bool turn = false;
   bool loseFirstInviteResponse = false;
   int generation = 0;
+  bool restartSignal = false;
+  bool oldSignalEndpoint = false;
+  final signalQueries = <Map<String, dynamic>>[];
   final actions = <String>[];
   final invites = <Map<String, dynamic>>[];
 
@@ -537,18 +673,42 @@ class _Api extends ChatApiClient {
         if (read != null) return read(body);
         return _state();
       case 'signals':
+        signalQueries.add(Map.of(body));
+        final extended = body['include_ice_restart_requests'] == true;
+        if (extended && oldSignalEndpoint) {
+          throw const AuthFailure(
+            status: 422,
+            code: 'validation_error',
+            message: 'unsupported option',
+          );
+        }
+        if (extended && restartSignal && body['after_cursor'] == 2) {
+          return {
+            'call': _state(),
+            'items': [
+              {
+                'cursor': 3,
+                'kind': 'ice_restart_request',
+                'ice_generation': generation,
+              },
+            ],
+            'next_cursor': 3,
+          };
+        }
         return {
           'call': _state(),
           'items': body['after_cursor'] == 0
               ? [
                   {
+                    'cursor': 1,
                     'kind': 'candidate',
-                    'ice_generation': 0,
+                    'ice_generation': generation,
                     'candidate': 'remote-ice',
                   },
                   {
+                    'cursor': 2,
                     'kind': outbound ? 'answer' : 'offer',
-                    'ice_generation': 0,
+                    'ice_generation': generation,
                     'sdp': 'audio-offer',
                   },
                 ]
@@ -574,7 +734,7 @@ class _Api extends ChatApiClient {
           case 'accept':
             phase = 'connecting';
           case 'renew':
-            phase = 'active';
+            if (body['media_connected'] == true) phase = 'active';
           case 'ice_restart':
             generation++;
             phase = 'connecting';

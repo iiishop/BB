@@ -42,6 +42,8 @@ class ChatApiClient {
   late final HttpTransport _http =
       transport ?? HttpTransport(connectionTimeout: timeout);
 
+  void networkChanged() => _http.refreshReadPool();
+
   static const int maxJsonBytes = 8 * 1024 * 1024;
   static const int maxMediaResponseBytes = chatMaxUploadBytes + (1024 * 1024);
   static const int maxAnnouncementImageBase64 =
@@ -85,13 +87,14 @@ class ChatApiClient {
     String token,
     Map<String, dynamic> body, {
     bool imageTransfer = false,
+    Duration? requestTimeout,
   }) async {
     final response = await _sendRaw(
       'POST',
       _query(path),
       token: token,
       body: utf8.encode(jsonEncode(body)),
-      timeout: imageTransfer ? mediaTimeout : timeout,
+      timeout: requestTimeout ?? (imageTransfer ? mediaTimeout : timeout),
       maxBytes: imageTransfer
           ? maxAnnouncementImageBase64 + 4096
           : maxJsonBytes,
@@ -104,7 +107,31 @@ class ChatApiClient {
     String token,
     String action,
     Map<String, dynamic> body,
-  ) => _applicationCommand('/chat/app/calls/$action', token, body);
+  ) => _applicationCommand(
+    '/chat/app/calls/$action',
+    token,
+    body,
+    requestTimeout: timeout < const Duration(seconds: 4)
+        ? timeout
+        : const Duration(seconds: 4),
+  );
+
+  Future<int> markMissedCallSeen({
+    required String token,
+    required ConversationRef conversation,
+    required int position,
+  }) async {
+    final response = await _applicationCommand(
+      '/chat/app/conversations/missed-calls/seen',
+      token,
+      {'conversation_id': conversation.id, 'position': position},
+    );
+    final through = response['seen_through_position'];
+    if (through is! int || through < position || through > 9007199254740991) {
+      throw upstreamMalformed;
+    }
+    return through;
+  }
 
   Future<int> eventHead({required String token}) async {
     final _RawResponse response = await _send(
@@ -1126,6 +1153,7 @@ class ChatApiClient {
           HttpHeaders.contentTypeHeader: (contentType ?? ContentType.json)
               .toString(),
       },
+      retryRead: method == 'GET',
       body: body,
     );
     return _RawResponse(

@@ -7,7 +7,15 @@ import '../models/auth_models.dart';
 
 enum NetworkPhase { opening, sending, headers, body }
 
-enum NetworkErrorKind { socket, tls, http, deadline, cancelled, response }
+enum NetworkErrorKind {
+  socket,
+  tls,
+  http,
+  deadline,
+  cancelled,
+  response,
+  success,
+}
 
 /// Allowlisted metadata only: never retain exception text, URLs or payloads.
 class NetworkDiagnostic {
@@ -30,6 +38,13 @@ class NetworkDiagnostic {
 }
 
 class RequestCancellation {
+  static final _scopeKey = Object();
+  static RequestCancellation? get current =>
+      Zone.current[_scopeKey] as RequestCancellation?;
+
+  Future<T> run<T>(Future<T> Function() read) =>
+      runZoned(read, zoneValues: {_scopeKey: this});
+
   final Set<void Function()> _listeners = {};
   bool _cancelled = false;
   bool get isCancelled => _cancelled;
@@ -68,18 +83,42 @@ class TransportResponse {
   }
 }
 
-/// One keep-alive pool per API. No request, including writes, is retried here.
+/// Keep-alive pools for API traffic. Recoverable reads use a separate
+/// generation so recovery leaves active uploads, media and writes alone.
 class HttpTransport {
   HttpTransport({
     this.connectionTimeout = const Duration(seconds: 30),
+    this.idleTimeout = const Duration(seconds: 12),
     HttpClient Function()? factory,
   }) : _factory = factory ?? HttpClient.new;
 
   final Duration connectionTimeout;
+  final Duration idleTimeout;
   final HttpClient Function() _factory;
   HttpClient? _client;
+  HttpClient? _readClient;
+  Stopwatch? _lastReadSocketFailure;
   HttpClient get client => _client ??= _create();
-  HttpClient _create() => _factory()..connectionTimeout = connectionTimeout;
+  HttpClient _create() => _factory()
+    ..connectionTimeout = connectionTimeout
+    ..idleTimeout = idleTimeout;
+
+  void refreshReadPool() {
+    final old = _readClient;
+    _readClient = null;
+    _lastReadSocketFailure = null;
+    old?.close(force: false);
+  }
+
+  void _readPoolFailure(HttpClient pool) {
+    if (!identical(pool, _readClient)) return;
+    final previous = _lastReadSocketFailure;
+    if (previous != null && previous.elapsed <= const Duration(seconds: 20)) {
+      refreshReadPool();
+    } else {
+      _lastReadSocketFailure = Stopwatch()..start();
+    }
+  }
 
   static final Queue<NetworkDiagnostic> _diagnostics =
       Queue<NetworkDiagnostic>();
@@ -130,11 +169,7 @@ class HttpTransport {
     }
   }
 
-  /// A single deadline covers opening, upload, headers and the entire body.
-  /// Cancellation aborts the request and cancels the response subscription.
-  /// DNS/openUrl itself is not cancellable in dart:io: a late request is aborted
-  /// before any application headers/body are written. Server commits already
-  /// accepted cannot be undone; callers must reconcile uncertain writes.
+  /// Explicitly opted-in GETs have up to one retry within one total deadline.
   Future<TransportResponse> send(
     String method,
     Uri url, {
@@ -145,10 +180,63 @@ class HttpTransport {
     List<int>? body,
     RequestCancellation? cancellation,
     void Function(int received, int? total)? onProgress,
+    bool recoverable = false,
+    bool retryRead = false,
+  }) async {
+    final retry = retryRead && method == 'GET' && body == null;
+    final recover = retry || recoverable;
+    final cancel = cancellation ?? (retry ? RequestCancellation.current : null);
+    final budget = Stopwatch()..start();
+    Future<TransportResponse> sendAttempt(Duration deadline) => _sendAttempt(
+      method,
+      url,
+      service: service,
+      timeout: deadline,
+      maxBytes: maxBytes,
+      headers: headers,
+      body: body,
+      cancellation: cancel,
+      onProgress: onProgress,
+      recoverable: recover,
+    );
+    if (!retry) return sendAttempt(timeout);
+    final first = timeout * 0.6;
+    try {
+      final response = await sendAttempt(first);
+      if (!const {502, 503, 504}.contains(response.status) ||
+          budget.elapsed >= timeout ||
+          (cancel?.isCancelled ?? false)) {
+        return response;
+      }
+    } on AuthFailure catch (failure) {
+      if ((failure.code != upstreamTimeout.code &&
+              failure.code != upstreamUnavailable.code) ||
+          budget.elapsed >= timeout ||
+          (cancel?.isCancelled ?? false)) {
+        rethrow;
+      }
+    }
+    return sendAttempt(timeout - budget.elapsed);
+  }
+
+  /// One deadline covers opening, upload, headers and the whole response body.
+  Future<TransportResponse> _sendAttempt(
+    String method,
+    Uri url, {
+    required String service,
+    required Duration timeout,
+    required int maxBytes,
+    required Map<String, String> headers,
+    List<int>? body,
+    RequestCancellation? cancellation,
+    void Function(int received, int? total)? onProgress,
+    required bool recoverable,
   }) async {
     final clock = Stopwatch()..start();
     var phase = NetworkPhase.opening;
+    HttpClient? pool;
     HttpClientRequest? request;
+    int? receivedStatus;
     StreamSubscription<List<int>>? subscription;
     final result = Completer<TransportResponse>();
     bool ended = false;
@@ -169,17 +257,27 @@ class HttpTransport {
     void fail(Object error, {NetworkErrorKind? kind}) {
       if (ended) return;
       ended = true;
+      final classification =
+          kind ??
+          (error is TlsException
+              ? NetworkErrorKind.tls
+              : error is SocketException
+              ? NetworkErrorKind.socket
+              : error is HttpException
+              ? NetworkErrorKind.http
+              : NetworkErrorKind.response);
       record(
-        kind ??
-            (error is TlsException
-                ? NetworkErrorKind.tls
-                : error is SocketException
-                ? NetworkErrorKind.socket
-                : error is HttpException
-                ? NetworkErrorKind.http
-                : NetworkErrorKind.response),
+        classification,
         error.runtimeType.toString(),
+        status: receivedStatus,
       );
+      if (recoverable &&
+          pool != null &&
+          (classification == NetworkErrorKind.socket ||
+              (classification == NetworkErrorKind.deadline &&
+                  phase == NetworkPhase.opening))) {
+        _readPoolFailure(pool!);
+      }
       request?.abort();
       unawaited(subscription?.cancel());
       result.completeError(
@@ -205,7 +303,9 @@ class HttpTransport {
     Future<void> run() async {
       try {
         if (ended) return;
-        final opened = await client.openUrl(method, url);
+        final selected = recoverable ? (_readClient ??= _create()) : client;
+        pool = selected;
+        final opened = await selected.openUrl(method, url);
         request = opened;
         if (ended) {
           opened.abort();
@@ -228,6 +328,7 @@ class HttpTransport {
           return;
         }
         phase = NetworkPhase.body;
+        receivedStatus = response.statusCode;
         final responseHeaders = <String, String>{};
         response.headers.forEach((name, values) {
           if (values.isNotEmpty) {
@@ -264,6 +365,13 @@ class HttpTransport {
                 'HttpStatus',
                 status: response.statusCode,
               );
+            } else if (recoverable) {
+              record(
+                NetworkErrorKind.success,
+                'HttpStatus',
+                status: response.statusCode,
+              );
+              if (identical(pool, _readClient)) _lastReadSocketFailure = null;
             }
             result.complete(
               TransportResponse(

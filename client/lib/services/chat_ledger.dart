@@ -432,6 +432,33 @@ class ChatLedger {
     return value;
   }
 
+  Future<Map<String, int>> pendingMissedCalls(String account) => _locked(
+    () async => Map<String, int>.from(
+      _account(account)['pending_missed_calls'] as Map? ?? const {},
+    ),
+  );
+
+  Future<void> updatePendingMissedCall(
+    String account,
+    String conversation,
+    int position, {
+    required bool confirmed,
+  }) => _mutate(() async {
+    final entries = _account(account).putIfAbsent(
+      'pending_missed_calls',
+      () => <String, dynamic>{},
+    ) as Map<String, dynamic>;
+    final current = entries[conversation] as int? ?? 0;
+    if (confirmed) {
+      if (current == 0 || current > position) return;
+      entries.remove(conversation);
+    } else {
+      if (current >= position) return;
+      entries[conversation] = position;
+    }
+    await _flush();
+  });
+
   /// Snapshots the in-memory document at a transaction boundary. Mutations
   /// that flush after this point restore the snapshot if the durable write
   /// fails, so a retry can never act on an unpersisted revision or watermark.

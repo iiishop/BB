@@ -21,6 +21,8 @@ class AuthApiClient {
   /// Reused across calls so the TLS connection is not rebuilt per request.
   late final HttpTransport _http = HttpTransport(connectionTimeout: timeout);
 
+  void networkChanged() => _http.refreshReadPool();
+
   /// Upper bound on a response body; auth payloads are tiny.
   static const int maxResponseBytes = 64 * 1024;
 
@@ -174,7 +176,9 @@ class AuthApiClient {
     final response = await _http.send(
       method,
       baseUri.resolve(path),
-      service: 'auth',
+      service: path == '/auth/heartbeat' ? 'heartbeat' : 'auth',
+      retryRead: method == 'GET',
+      recoverable: path == '/auth/heartbeat',
       timeout: timeout,
       maxBytes: maxResponseBytes,
       headers: {

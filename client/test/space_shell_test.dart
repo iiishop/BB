@@ -191,7 +191,8 @@ void main() {
 
     await tester.tap(find.text('聊天'));
     await tester.pumpAndSettle();
-    expect(find.text('消息'), findsOneWidget);
+    expect(find.text('当前服务器的注册用户都在这里，点一行开始聊天。'), findsNothing);
+    expect(find.byKey(HomeView.groupMenuKey), findsOneWidget);
 
     await tester.tap(find.text('BB空间'));
     await tester.pumpAndSettle();
@@ -384,12 +385,9 @@ void main() {
 
     expect(find.byKey(HomeView.railAvatarKey), findsNothing);
     expect(find.byKey(HomeView.avatarEntryKey), findsOneWidget);
-    // Same header row, left of the account and above the 消息 title, instead of
-    // the removed bottom-left floating entry.
+    // The avatar and account share the toolbar.
     final Rect avatar = tester.getRect(find.byKey(HomeView.avatarEntryKey));
-    final Rect title = tester.getRect(find.text('消息'));
     final Rect account = tester.getRect(find.text(spaceSelfAccount));
-    expect(avatar.top, lessThan(title.top));
     expect(
       (avatar.center.dy - account.center.dy).abs(),
       lessThan(2),
@@ -797,7 +795,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(detail, findsNothing);
       expect(authorHome, findsNothing);
-      expect(find.text('消息'), findsOneWidget);
+      expect(find.text('当前服务器的注册用户都在这里，点一行开始聊天。'), findsNothing);
+      expect(find.byKey(HomeView.groupMenuKey), findsOneWidget);
       expect(tester.getSize(rail).width, 92);
 
       await tester.tap(find.byKey(HomeView.railAvatarKey));

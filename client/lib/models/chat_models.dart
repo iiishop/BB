@@ -961,6 +961,15 @@ class ChatMessage {
   String get identity => '$id@$position';
 }
 
+int? parseMissedCallPosition(Object? marker) {
+  if (marker == null) return null;
+  if (marker case {'position': final int position}
+      when position > 0 && position <= 9007199254740991) {
+    return position;
+  }
+  throw const FormatException('invalid missed call position');
+}
+
 /// Preview embedded in the registered-user list.
 class UserPreview {
   const UserPreview({
@@ -1022,6 +1031,9 @@ class ChatUser {
     this.conversation,
     this.lastContactAt,
     this.lastMessage,
+    this.previewMessage,
+    this.hasPreviewMessage = false,
+    this.missedCallPosition,
   });
 
   final String account;
@@ -1035,6 +1047,12 @@ class ChatUser {
   final Presence presence;
   final DateTime? lastContactAt;
   final UserPreview? lastMessage;
+  final UserPreview? previewMessage;
+  final bool hasPreviewMessage;
+  final int? missedCallPosition;
+
+  UserPreview? get displayPreview =>
+      hasPreviewMessage ? previewMessage : lastMessage;
 
   factory ChatUser.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -1071,6 +1089,11 @@ class ChatUser {
       lastMessage: json['last_message'] == null
           ? null
           : UserPreview.fromJson(json['last_message']),
+      previewMessage: json['preview_message'] == null
+          ? null
+          : UserPreview.fromJson(json['preview_message']),
+      hasPreviewMessage: json.containsKey('preview_message'),
+      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
     );
   }
 
@@ -1085,6 +1108,9 @@ class ChatUser {
     'presence': presence.wire,
     'last_contact_at': lastContactAt?.toIso8601String(),
     'last_message': lastMessage?.toJson(),
+    if (hasPreviewMessage) 'preview_message': previewMessage?.toJson(),
+    if (missedCallPosition case final position?)
+      'missed_call_unread': {'position': position},
   };
 }
 
@@ -1159,6 +1185,9 @@ class ConversationRecord {
     required this.lastActivityAt,
     required this.latestPosition,
     this.displayName,
+    this.previewMessage,
+    this.hasPreviewMessage = false,
+    this.missedCallPosition,
   });
 
   final String peerAccount;
@@ -1166,6 +1195,9 @@ class ConversationRecord {
   final ChatMessage lastMessage;
   final DateTime lastActivityAt;
   final int latestPosition;
+  final ChatMessage? previewMessage;
+  final bool hasPreviewMessage;
+  final int? missedCallPosition;
 
   factory ConversationRecord.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -1189,6 +1221,11 @@ class ConversationRecord {
       peerAccount: peer,
       displayName: json['display_name'] as String?,
       lastMessage: ChatMessage.fromJson(last),
+      previewMessage: json['preview_message'] == null
+          ? null
+          : ChatMessage.fromJson(json['preview_message']),
+      hasPreviewMessage: json.containsKey('preview_message'),
+      missedCallPosition: parseMissedCallPosition(json['missed_call_unread']),
       lastActivityAt: at.toUtc(),
       latestPosition: latest,
     );

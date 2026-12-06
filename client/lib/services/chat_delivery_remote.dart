@@ -14,6 +14,8 @@ class ChatDeliveryRemote {
   late final HttpTransport _transport =
       api.transport ?? HttpTransport(connectionTimeout: api.timeout);
 
+  void networkChanged() => _transport.refreshReadPool();
+
   Future<Map<String, dynamic>> request(
     String token,
     String path, {
@@ -23,7 +25,8 @@ class ChatDeliveryRemote {
     final response = await _transport.send(
       'GET',
       uri,
-      service: 'chat',
+      service: 'event_feed',
+      retryRead: true,
       timeout: api.timeout,
       maxBytes: ChatApiClient.maxJsonBytes,
       headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
