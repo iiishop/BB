@@ -197,9 +197,15 @@ class VoiceCallController extends ChangeNotifier {
       if (_disposed || !session.isCurrent(identity)) return;
       final state = _result(result);
       if (state.ended) return;
+      // A replay can return an already accepted call created by this operation.
+      final canStart =
+          state.state == VoiceCallState.ringing ||
+          (state.state == VoiceCallState.connecting &&
+              result['collision'] == false);
       if (state.selected &&
           _active == null &&
-          state.state == VoiceCallState.ringing) {
+          canStart &&
+          state.validAt(_now())) {
         _active = _VoiceSession(
           identity,
           state,

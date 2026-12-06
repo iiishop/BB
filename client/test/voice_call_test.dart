@@ -92,6 +92,84 @@ void main() {
     expect(audio.remote, isEmpty);
   });
 
+  for (final redial in [false, true]) {
+    test('lost invite response resumes as caller (redial: $redial)', () async {
+      api
+        ..outbound = true
+        ..phase = 'connecting'
+        ..loseFirstInviteResponse = true;
+      if (redial) {
+        final record = VoiceCallRecord.fromJson({
+          'call_id': '5' * 32,
+          'caller': voicePeerJson(_peer),
+          'callee': voicePeerJson(_self),
+          'direction': 'incoming',
+          'reason': 'missed',
+        });
+        await calls.redial(record, _address, '对方');
+      } else {
+        await calls.inviteUser(
+          '3' * 64,
+          _address,
+          '对方',
+          recentMessage: '最近的消息',
+        );
+        expect(calls.recentMessage, '最近的消息');
+      }
+      final action = redial ? 'invite' : 'invite-user';
+      expect(api.actions, [action, action]);
+      expect(api.invites, hasLength(2));
+      expect(api.invites.first['operation_id'], isNotEmpty);
+      expect(api.invites.last, api.invites.first);
+      expect(calls.call?.id, api.callId);
+      expect(calls.call?.state, VoiceCallState.connecting);
+      expect(calls.incoming, false);
+      expect(calls.conversation, _address);
+      expect(calls.name, '对方');
+
+      await calls.tick();
+      await calls.tick();
+      expect(api.actions, [action, action, 'offer', 'candidate', 'renew']);
+      expect(audio.remote, ['answer', 'remote-ice']);
+      expect(calls.call?.id, api.callId);
+      expect(calls.call?.state, VoiceCallState.active);
+      expect(calls.error, isNull);
+    });
+  }
+
+  for (final scenario in [
+    (name: 'ended', phase: 'ended', outbound: true, selected: true),
+    (
+      name: 'other device',
+      phase: 'connecting',
+      outbound: true,
+      selected: false,
+    ),
+    (
+      name: 'accepted glare',
+      phase: 'connecting',
+      outbound: false,
+      selected: true,
+    ),
+    (name: 'active', phase: 'active', outbound: true, selected: true),
+  ]) {
+    test(
+      'invite reply does not take over a call that is ${scenario.name}',
+      () async {
+        api
+          ..phase = scenario.phase
+          ..outbound = scenario.outbound
+          ..selected = scenario.selected
+          ..loseFirstInviteResponse = true;
+        await calls.inviteUser('3' * 64, _address, '对方');
+        await calls.tick();
+        expect(calls.call, isNull);
+        expect(api.actions, ['invite-user', 'invite-user']);
+        expect(audio.captureRequests, 0);
+      },
+    );
+  }
+
   test(
     'caller rotates expiring TURN credentials through a new ICE generation',
     () async {
@@ -372,8 +450,10 @@ class _Api extends ChatApiClient {
   bool offline = false;
   bool outbound = false;
   bool turn = false;
+  bool loseFirstInviteResponse = false;
   int generation = 0;
   final actions = <String>[];
+  final invites = <Map<String, dynamic>>[];
 
   Map<String, dynamic> _state() => {
     'call_id': callId,
@@ -395,7 +475,7 @@ class _Api extends ChatApiClient {
     'ice_generation': generation,
     'expires_at': _now.millisecondsSinceEpoch ~/ 1000 + 45,
     'selected': (outbound || phase != 'ringing') && selected,
-    'accepted_here': phase != 'ringing' && selected,
+    'accepted_here': !outbound && phase != 'ringing' && selected,
     'connected_at': phase == 'active'
         ? _now.millisecondsSinceEpoch / 1000
         : null,
@@ -421,10 +501,12 @@ class _Api extends ChatApiClient {
   }) async => ServerEventPage(
     nextEventId: 1,
     hasMore: false,
-    items: afterEventId == 0 && !outbound
+    items: afterEventId == 0
         ? [
             ServerEvent.fromJson({
-              'type': 'call.incoming',
+              'type': !outbound && phase == 'ringing'
+                  ? 'call.incoming'
+                  : 'call.changed',
               'event_id': 1,
               'occurred_at': _now.toIso8601String(),
               'call': _state(),
@@ -497,9 +579,24 @@ class _Api extends ChatApiClient {
             phase = 'connecting';
         }
         return {'call': _state()};
-      default:
+      case 'invite':
+      case 'invite-user':
         actions.add(action);
-        return {'call': _state(), 'collision': true};
+        invites.add(Map.of(body));
+        if (loseFirstInviteResponse && invites.length == 1) {
+          throw const AuthFailure(
+            status: 503,
+            code: 'network_error',
+            message: 'lost invite response',
+          );
+        }
+        return {
+          'call': _state(),
+          'operation_id': body['operation_id'],
+          'collision': !outbound || !selected || phase == 'active',
+        };
+      default:
+        throw StateError('Unexpected voice action: $action');
     }
   }
 }
