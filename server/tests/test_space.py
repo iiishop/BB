@@ -733,10 +733,12 @@ def test_t12_actual_inflight_writers_serialize_before_visibility(
             assert release.wait(5)
         return original_event(db, timestamp, kind, **kw)
 
-    def execute(path, directory, identity, action, body, clock):
+    def execute(path, directory, identity, action, body, clock, instance):
         if action == second:
             admitted.set()
-        return original_execute(path, directory, identity, action, body, clock)
+        return original_execute(
+            path, directory, identity, action, body, clock, instance
+        )
 
     monkeypatch.setattr(space_store, "event", event)
     monkeypatch.setattr(routes, "execute", execute)

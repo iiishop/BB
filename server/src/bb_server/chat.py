@@ -47,6 +47,7 @@ from bb_auth_contract.conversation import (
     direct_id,
 )
 from bb_auth_contract.media import THUMB_MIME, MediaVariant
+from bb_auth_contract.space_federation import FederationEventPage
 from fastapi import (
     Depends,
     File,
@@ -59,12 +60,13 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse, Response
+from PIL import ExifTags, UnidentifiedImageError
 from PIL import Image as PILImage
-from PIL import UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from . import chat_alerts, chat_mentions, chat_queries, chat_replies, chat_store
 from .avatars import avatar_bytes, etag_matches
+from .chat_media_metadata import media_view
 from .media_thumbnails import thumbnail
 from .storage import connection, find_session
 
@@ -111,17 +113,6 @@ class AuthorizedChatFile(FileResponse):
 
 def fail(status, code):
     raise ContractError(status, code, code)
-
-
-def media_view(row):
-    return {
-        "media_id": row["id"],
-        "media_type": row["kind"],
-        "filename": row["filename"],
-        "mime_type": row["mime"],
-        "byte_size": row["size"],
-        "cover_media_id": row["cover_id"],
-    }
 
 
 def readable_media(db, mid, account, *, peer=None, group_id=None):
@@ -335,6 +326,7 @@ def validated_upload(file):
     if not data or len(data) > MAX_MEDIA:
         fail(413, "payload_too_large")
     kind = MIMES[mime]
+    width = height = None
     if kind == "image":
         try:
             with PILImage.open(io.BytesIO(data)) as image:
@@ -345,6 +337,11 @@ def validated_upload(file):
                 ):
                     fail(415, "unsupported_media_type")
                 image.verify()
+            # Pillow verification must precede operations that decode pixels.
+            with PILImage.open(io.BytesIO(data)) as image:
+                width, height = image.size
+                if image.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8):
+                    width, height = height, width
         except (
             UnidentifiedImageError,
             OSError,
@@ -368,7 +365,7 @@ def validated_upload(file):
         )[:200]
         or "file"
     )
-    return kind, mime, filename, data
+    return kind, mime, filename, data, width, height
 
 
 def install(
@@ -380,6 +377,7 @@ def install(
     clock,
     local_identity,
     voice_calls,
+    federation_pairs,
 ):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
@@ -640,8 +638,10 @@ def install(
         include_groups: bool = False,
         include_notice_changes: bool = False,
         include_calls: bool = False,
+        include_federation: bool = False,
         identity=identity_dep,
     ):
+        pairs = federation_pairs() if include_federation else None
         with connection(path) as db:
             return {
                 "event_id": chat_queries.event_head(
@@ -650,16 +650,20 @@ def install(
                     include_groups=include_groups,
                     include_notice_changes=include_notice_changes,
                     include_calls=include_calls,
+                    pairs=pairs,
                 )
             }
 
-    @app.get("/events", response_model=EventPage, responses=errors)
+    @app.get(
+        "/events", response_model=FederationEventPage | EventPage, responses=errors
+    )
     def replay(
         after_event_id: int = Query(0, ge=0),
         limit: int = Query(100, ge=1, le=500),
         include_groups: bool = False,
         include_notice_changes: bool = False,
         include_calls: bool = False,
+        include_federation: bool = False,
         identity=identity_dep,
     ):
         return chat_queries.event_page(
@@ -670,6 +674,7 @@ def install(
             include_groups=include_groups,
             include_notice_changes=include_notice_changes,
             call_scope=voice_calls.event_scope(identity) if include_calls else None,
+            pairs=federation_pairs() if include_federation else None,
         )
 
     @app.websocket("/events")
@@ -680,6 +685,10 @@ def install(
         include_calls = calls in params
         if include_calls:
             params.remove(calls)
+        federation_opt_in = ("include_federation", "true")
+        include_federation = federation_opt_in in params
+        if include_federation:
+            params.remove(federation_opt_in)
         groups = [("include_groups", "true")]
         groups_and_changes = [*groups, ("include_notice_changes", "true")]
         if params not in ([], groups, groups_and_changes) or not auth.startswith(
@@ -716,6 +725,9 @@ def install(
                     )
                     if include_calls
                     else None,
+                    pairs=await run_in_threadpool(federation_pairs)
+                    if include_federation
+                    else None,
                 )
                 for item in page["items"]:
                     await socket.send_json(item)
@@ -738,7 +750,7 @@ def install(
     ):
         if (target_account is None) == (conversation_id is None):
             fail(422, "validation_error")
-        kind, mime, filename, data = validated_upload(file)
+        kind, mime, filename, data, width, height = validated_upload(file)
         mid = uuid.uuid4().hex
         directory.mkdir(parents=True, exist_ok=True)
         with connection(path, write=True) as db:
@@ -771,7 +783,8 @@ def install(
                 finally:
                     os.close(fd)
             db.execute(
-                "INSERT INTO media VALUES (?,?,?,?,?,?,?,?,?)",
+                """INSERT INTO media(id,owner,peer,mime,kind,filename,size,cover_id,group_id,width,height)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     mid,
                     account,
@@ -782,6 +795,8 @@ def install(
                     len(data),
                     cover_media_id,
                     group_id,
+                    width,
+                    height,
                 ),
             )
             return media_view(

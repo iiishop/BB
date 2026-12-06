@@ -6,9 +6,16 @@ from uuid import uuid4
 
 import pytest
 from argon2 import PasswordHasher
-from bb_auth_contract.chat import Media
-from bb_auth_contract.federation_chat import PEER_PREFIX, DirectMessage
-from bb_auth_contract.federation_directory import UserRef
+from bb_auth_contract.chat import Media, RecallInfo
+from bb_auth_contract.federation_chat import (
+    PEER_PREFIX,
+    DirectMessage,
+    FederatedGroupMessage,
+    GroupGrant,
+    RecallChange,
+)
+from bb_auth_contract.federation_directory import GroupRef, UserRef
+from bb_auth_contract.federation_lifecycle import GroupDissolved
 from bb_auth_contract.federation_media import FederationMediaSegment, GroupPresentation
 from fastapi.testclient import TestClient
 from test_federation import DOMAINS, Node, ingress
@@ -22,13 +29,21 @@ from test_federation_directory import (
     _pair,
 )
 from test_federation_recovery import _until
+from test_media import picture
 from test_profile_cover import encode, numbered_cover, upload
 
 from bb_server.app import create_app
 from bb_server.chat_app_direct_media import DirectAppMedia
+from bb_server.chat_app_directory import AppDirectory
+from bb_server.chat_app_ids import group_address
+from bb_server.chat_app_media import AppMedia
+from bb_server.chat_app_messages import AppMessages
+from bb_server.chat_store import set_group_membership
 from bb_server.federation import Federation
 from bb_server.federation_direct_chat import DirectChat, conversation_id
-from bb_server.federation_lifecycle import _retire_user
+from bb_server.federation_group_chat import GroupChat
+from bb_server.federation_lifecycle import _dissolve_remote, _retire_user
+from bb_server.federation_recall import apply_group_change
 from bb_server.storage import connection
 
 PREFIX = "/chat/app"
@@ -496,21 +511,132 @@ def test_application_reads_selected_contact_profiles_at_each_home(tmp_path):
         )
 
 
-def _upload(api, auth, conversation, data, filename, mime):
+def _upload(api, auth, conversation, data, filename, mime, *, cover=None):
     response = api.post(
         PREFIX + "/media",
         headers=auth,
-        data={"conversation_id": conversation["id"]},
+        data={
+            "conversation_id": conversation["id"],
+            **({"cover_media_id": cover} if cover else {}),
+        },
         files={"file": (filename, data, mime)},
     )
     assert response.status_code == 200, response.text
     return response.json()
 
 
+@pytest.mark.parametrize("transport", ["direct", "group-home", "group-staged"])
+def test_cold_peer_reads_image_and_cover_metadata_without_source(tmp_path, transport):
+    with app_nodes(tmp_path) as ((a, b), (ap, bp), _, _, routes, _, life):
+        ah, bh, outsider = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
+        group = transport != "direct"
+        sender, auth = bp, bh
+        if group:
+            _, source, receiver = _joined(a, b, ap, bp, ah, bh)
+            if transport == "group-staged":
+                sender, auth, source = ap, ah, receiver
+        else:
+            receiver = source = next(
+                item["conversation"]
+                for item in _chat(ap, ah, "/users/search", {"query": ACCOUNT})["items"]
+                if item["conversation"] is not None
+            )
+            _send(ap, ah, receiver, "open-cold-direct")
+        raw, cover_raw = picture((31, 53)), picture((54, 27))
+        photo = _upload(sender, auth, source, raw, "photo.png", "image/png")
+        cover = _upload(sender, auth, source, cover_raw, "cover.png", "image/png")
+        video = _upload(
+            sender,
+            auth,
+            source,
+            b"0000ftyp" + b"cold video",
+            "clip.mp4",
+            "video/mp4",
+            cover=cover["media_id"],
+        )
+        photo_message = _send(
+            sender,
+            auth,
+            source,
+            "cold-photo",
+            content=[{"type": "image", "media_id": photo["media_id"]}],
+        )
+        video_message = _chat(
+            sender,
+            auth,
+            "/messages/attachments",
+            {
+                "conversation": source,
+                "client_nonce": "cold-clip",
+                "media_id": video["media_id"],
+            },
+        )
+        ids = {photo_message["id"], video_message["id"]}
+        assert ids <= {item["id"] for item in _history(ap, ah, receiver)["items"]}
+
+        port = routes.pop(DOMAINS[1])
+        try:
+            life[0].close()
+            ap = life[0].enter_context(a.business())
+            found = {item["id"]: item for item in _history(ap, ah, receiver)["items"]}
+            (inline,) = found[photo_message["id"]]["content"]
+            attachment = found[video_message["id"]]["attachment"]
+            assert inline == {
+                "type": "image",
+                "media_id": inline["media_id"],
+                "filename": "photo.png",
+                "byte_size": len(raw),
+                "width": 31,
+                "height": 53,
+            }
+            assert "width" not in attachment and "height" not in attachment
+            mids = (inline["media_id"], attachment["cover_media_id"])
+            for mid, uploaded in zip(mids, (photo, cover), strict=True):
+                url = f"{PREFIX}/media/{mid}"
+                result = ap.get(url + "/metadata", headers=ah)
+                assert result.status_code == 200, result.text
+                assert result.json() == {**uploaded, "media_id": mid}
+                assert ap.get(url + "/metadata", headers=outsider).status_code == 404
+                cold = ap.get(url, headers=ah)
+                assert cold.status_code == 503, cold.text
+                if not group:
+                    assert cold.json()["error"]["code"] == "sender_server_offline"
+            table = "chat_app_group_media" if group else "chat_app_dm_media"
+            with connection(a.database) as db:
+                assert [
+                    tuple(row)
+                    for row in db.execute(
+                        f"SELECT bytes FROM {table} WHERE id IN (?,?)", mids
+                    )
+                ] == [(None,), (None,)]
+        finally:
+            routes[DOMAINS[1]] = port
+        assert ap.get(f"{PREFIX}/media/{mids[0]}", headers=ah).content == raw
+        assert ap.get(f"{PREFIX}/media/{mids[1]}", headers=ah).content == cover_raw
+        source_api = ap if transport == "group-staged" else bp
+        for message_id, mid in zip(
+            (photo_message["id"], video_message["id"]), mids, strict=True
+        ):
+            _chat(
+                source_api,
+                auth,
+                f"/messages/{message_id}/recall",
+                {"conversation": source},
+            )
+            recalled = _until(
+                lambda message_id=message_id: _chat(ap, ah, f"/messages/{message_id}"),
+                lambda data: data.get("status") == "recalled",
+            )
+            assert not recalled.get("content") and not recalled.get("attachment")
+            assert (
+                ap.get(f"{PREFIX}/media/{mid}/metadata", headers=ah).status_code == 404
+            )
+
+
 def test_application_media_survives_restart_and_syncs_deletion(tmp_path):
     from bb_auth_contract.federation_media import CHUNK_BYTES
 
-    with app_nodes(tmp_path) as (nodes, api, _, _, routes, _, life):
+    with app_nodes(tmp_path) as (nodes, api, _, _, routes, drops, life):
         a, b = nodes
         ap, bp = api
         ah, bh, a2 = _login(ap, ACCOUNT), _login(bp, ACCOUNT), _login(ap, SECOND)
@@ -524,11 +650,32 @@ def test_application_media_survives_restart_and_syncs_deletion(tmp_path):
             "client_nonce": "remote-attachment",
             "media_id": upload["media_id"],
         }
+        lost_receipt = (DOMAINS[1], PEER_PREFIX + "/group-media-complete")
+        drops.add(lost_receipt)
+        try:
+            _chat(ap, ah, "/messages/attachments", submitted, status=503)
+            with connection(b.database) as db:
+                staged = db.execute(
+                    "SELECT content_sha256,verified_sha256,message_id FROM chat_app_peer_uploads WHERE id=?",
+                    (upload["media_id"],),
+                ).fetchone()
+                assert (
+                    staged["verified_sha256"] == staged["content_sha256"]
+                    and staged["message_id"] is None
+                )
+        finally:
+            drops.discard(lost_receipt)
         item = _chat(ap, ah, "/messages/attachments", submitted)
         assert _chat(ap, ah, "/messages/attachments", submitted)["id"] == item["id"]
         received = _history(bp, bh, home)["items"][-1]
         assert received["attachment"]["filename"] == "from-a.bin"
         assert received["id"] == item["id"]
+        assert any(
+            event["type"] == "federation.message_available"
+            and event["conversation"] == remote
+            and event["message_id"] == item["id"]
+            for event in _request(ap, ah, "/events?include_federation=true")["items"]
+        )
         path = PREFIX + "/media/" + received["attachment"]["media_id"]
         assert bp.get(path, headers=bh).content == remote_bytes
         assert ap.get(path, headers=ah).content == remote_bytes
@@ -747,6 +894,19 @@ def test_application_direct_reply_media_and_account_deletion(tmp_path):
         assert items[0]["body_format"] == "markdown"
         assert items[1]["reply_to"]["message_id"] == text["id"]
         assert items[1]["attachment"]["media_id"] == item["attachment"]["media_id"]
+        assert any(
+            event["type"] == "federation.message_available"
+            and event["conversation"] == ref
+            and event["message_id"] == item["id"]
+            for event in _request(ap, ah, "/events?include_federation=true")["items"]
+        )
+        unavailable = routes.pop(DOMAINS[1])
+        try:
+            cold = ap.get(source, headers=ah)
+            assert cold.status_code == 503
+            assert cold.json()["error"]["code"] == "sender_server_offline"
+        finally:
+            routes[DOMAINS[1]] = unavailable
         assert ap.get(source, headers=ah).content == raw
         assert bp.get(source, headers=bh).content == raw
         assert ap.get(source, headers=a2).status_code == 404
@@ -869,6 +1029,244 @@ def test_application_list_survives_peer_retirement_during_media_projection(
             assert (
                 db.execute("SELECT count(*) FROM chat_app_dm_media").fetchone()[0] == 0
             )
+
+
+@pytest.mark.parametrize(
+    "transition",
+    [
+        "profile_dissolution",
+        "media_dissolution",
+        "recall",
+        "quote_recall",
+        "freeze",
+        "new_period",
+        "unchanged",
+    ],
+)
+def test_application_conversation_projection_observes_group_changes(
+    tmp_path,
+    monkeypatch,
+    transition,
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path, maintenance_interval=60)) as api:
+        account = _request(
+            api,
+            {},
+            "/auth/register",
+            {"username": "Probe viewer", "password": PASSWORD},
+            status=201,
+        )["account"]
+        auth = _login(api, account)
+        local = Federation(path, time).store.local()[1].instance_id
+        with connection(path) as db:
+            viewer_id = db.execute(
+                "SELECT federation_id FROM users WHERE account=?", (account,)
+            ).fetchone()[0]
+        viewer = UserRef(instance_id=local, user_id=viewer_id)
+        peer = UserRef(instance_id="e" * 64, user_id="a" * 32)
+        groups = sorted(
+            (
+                GroupRef(instance_id=peer.instance_id, group_id="group:" + char * 32)
+                for char in "bc"
+            ),
+            key=lambda ref: group_address(local, ref),
+        )
+        group, unaffected = groups
+        address, other_address = (group_address(local, ref) for ref in groups)
+        home = GroupChat(path, time)
+        attachment = FederatedGroupMessage(
+            id="race-probe",
+            position=2,
+            created_at="2026-12-06T00:00:01Z",
+            author=peer,
+            kind="attachment",
+            text="[附件]",
+            reply_to="original",
+            segments=[
+                FederationMediaSegment(
+                    media=Media(
+                        media_id="c" * 32,
+                        media_type="other",
+                        filename="probe.bin",
+                        mime_type="application/octet-stream",
+                        byte_size=1,
+                    )
+                )
+            ],
+        )
+        quoted = FederatedGroupMessage(
+            id="original",
+            position=1,
+            created_at="2026-12-06T00:00:00Z",
+            author=peer,
+            kind="text",
+            text="original quote",
+        )
+        grant = GroupGrant(active=True, revision=1, visible_after=0)
+        home.cache(viewer, group, grant, [quoted, attachment], name="Changing group")
+        home.cache(viewer, unaffected, grant, name="Other group")
+        initial, other = _list(api, auth)
+        assert initial["last_message"]["attachment"]["filename"] == "probe.bin"
+        assert initial["last_message"]["reply_to"]["preview"] == "original quote"
+        assert other["conversation"]["id"] == other_address
+        media_id = initial["last_message"]["attachment"]["media_id"]
+        media_path = PREFIX + "/media/" + media_id
+        with connection(path, write=True) as db:
+            db.execute(
+                "UPDATE chat_app_group_media SET bytes=? WHERE id=?", (b"x", media_id)
+            )
+
+        transitions = []
+
+        def change():
+            transitions.append(transition)
+            if transition.endswith("dissolution"):
+                with connection(path, write=True) as db:
+                    _dissolve_remote(
+                        db,
+                        local,
+                        group.instance_id,
+                        GroupDissolved(group_id=group.group_id),
+                    )
+            elif transition in ("recall", "quote_recall"):
+                target = attachment if transition == "recall" else quoted
+                with connection(path, write=True) as db:
+                    apply_group_change(
+                        db,
+                        viewer,
+                        group,
+                        RecallChange(
+                            message_id=target.id,
+                            position=target.position,
+                            recall=RecallInfo(
+                                recalled_by="moderator",
+                                recalled_by_name="Moderator",
+                                recalled_at="2026-12-06T00:00:02Z",
+                            ),
+                        ),
+                    )
+            elif transition == "freeze":
+                home.cache(
+                    viewer, group, GroupGrant(active=False, revision=2, visible_after=0)
+                )
+            elif transition == "new_period":
+                home.cache(
+                    viewer, group, GroupGrant(active=False, revision=2, visible_after=0)
+                )
+                home.cache(
+                    viewer, group, GroupGrant(active=True, revision=3, visible_after=2)
+                )
+
+        profile = AppDirectory.group_profile
+        project = AppMedia.project
+        render = AppMessages.group_message
+
+        def project_profile(directory, caller, ref, **kwargs):
+            if ref == group and transition == "profile_dissolution" and not transitions:
+                change()
+            return profile(directory, caller, ref, **kwargs)
+
+        def project_media(media_service, caller, ref, message, media):
+            if (
+                ref == group
+                and transition not in ("profile_dissolution", "quote_recall")
+                and not transitions
+            ):
+                if transition == "new_period":
+                    # The attachment was projected just before the old grant disappeared.
+                    result = project(media_service, caller, ref, message, media)
+                    change()
+                    return result
+                change()
+            return project(media_service, caller, ref, message, media)
+
+        def render_message(service, caller, ref, message, quote):
+            result = render(service, caller, ref, message, quote)
+            if ref == group and transition == "quote_recall" and not transitions:
+                change()
+            return result
+
+        monkeypatch.setattr(AppDirectory, "group_profile", project_profile)
+        monkeypatch.setattr(AppMedia, "project", project_media)
+        monkeypatch.setattr(AppMessages, "group_message", render_message)
+        limit = 2 if transition == "profile_dissolution" else 1
+        page = _chat(api, auth, f"/conversations?limit={limit}")
+        assert transitions == [transition]
+        assert page["next_cursor"] == (address if limit == 1 else None)
+        assert _chat(api, auth, f"/conversations?after_id={address}")["items"] == [
+            other
+        ]
+        if transition.endswith("dissolution"):
+            assert page["items"] == ([other] if limit == 2 else [])
+        else:
+            (row,) = page["items"]
+            last = row["last_message"]
+            if transition == "recall":
+                assert last is None or (
+                    last["status"] == "recalled" and last["attachment"] is None
+                )
+                assert api.get(media_path, headers=auth).status_code == 404
+            elif transition == "quote_recall":
+                assert last["reply_to"]["recalled"]
+                assert last["reply_to"]["preview"] != quoted.text
+                assert last["attachment"] == initial["last_message"]["attachment"]
+            elif transition == "freeze":
+                assert row["membership_revision"] == 2
+                assert row["send_capability"]["reason"] == "not_member"
+                assert last == initial["last_message"]
+                assert api.get(media_path, headers=auth).content == b"x"
+            elif transition == "new_period":
+                assert row["membership_revision"] == 3
+                assert row["history_through"] == 2
+                assert last is None
+                assert api.get(media_path, headers=auth).status_code == 404
+            else:
+                assert row == initial
+
+
+def test_application_conversations_skip_native_group_when_membership_ends(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "app.db"
+    with TestClient(create_app(path, maintenance_interval=60)) as api:
+        accounts = [
+            _request(
+                api,
+                {},
+                "/auth/register",
+                {"username": name, "password": PASSWORD},
+                status=201,
+            )["account"]
+            for name in ("Group owner", "Leaving member")
+        ]
+        group = _request(
+            api,
+            _login(api, accounts[0]),
+            "/chat/groups/create",
+            {
+                "name": "Local group",
+                "operation_id": "create-local-group",
+            },
+        )["conversation"]
+        member = accounts[1]
+        auth = _login(api, member)
+        with connection(path, write=True) as db:
+            set_group_membership(db, group["id"], member, True, "2026-12-06T00:00:00Z")
+        sent = _send(api, auth, group, "local-group-message")
+        assert _list(api, auth)[0]["last_message"]["id"] == sent["id"]
+        history = AppMessages._native_group_history
+
+        def leave_after_read(service, viewer, ref, *args):
+            page = history(service, viewer, ref, *args)
+            with connection(path, write=True) as db:
+                assert set_group_membership(
+                    db, ref.group_id, member, False, "2026-12-06T00:00:01Z"
+                )
+            return page
+
+        monkeypatch.setattr(AppMessages, "_native_group_history", leave_after_read)
+        assert _list(api, auth) == []
 
 
 def test_application_preserves_native_revocation(tmp_path):

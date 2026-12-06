@@ -100,8 +100,14 @@ def test_real_media_cli_restart(tmp_path):
 
 def test_metadata_history_acl_and_no_file_access(chat):
     api, path, (a, b, c) = chat
-    original = picture((40, 40))
-    media = upload(api, a, b, original)
+    source = io.BytesIO()
+    image = Image.new("RGB", (40, 20))
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(source, format="JPEG", exif=exif)
+    original = source.getvalue()
+    media = upload(api, a, b, original, mime="image/jpeg")
+    assert (media["width"], media["height"]) == (20, 40)
     mid = media["media_id"]
     body = {
         "target_account": b[0],
@@ -112,7 +118,27 @@ def test_metadata_history_acl_and_no_file_access(chat):
     message = api.get(f"/conversations/{a[0]}/messages", headers=b[1]).json()["items"][
         0
     ]
-    assert message["content"] == body["content"]
+    assert message["content"] == [
+        {
+            **body["content"][0],
+            "filename": "synthetic-media",
+            "byte_size": len(original),
+            "width": 20,
+            "height": 40,
+        }
+    ]
+    assert (
+        api.post(
+            "/messages",
+            headers=a[1],
+            json={
+                **body,
+                "client_nonce": "untrusted-dimensions",
+                "content": message["content"],
+            },
+        ).status_code
+        == 422
+    )
     directory = path.parent / (path.name + ".media")
     (directory / mid).unlink()
     route = f"/media/{message['content'][0]['media_id']}/metadata"

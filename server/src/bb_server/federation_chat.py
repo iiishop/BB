@@ -457,6 +457,10 @@ class FederationChat:
             return self.group.leave(local, body.group, body.user, owner=body.viewer)
         if operation == "group-media-stage":
             return self.group.media_stage(local, body, generation)
+        if operation == "group-media-status":
+            return self.group.media_status(local, body, generation)
+        if operation == "group-media-complete":
+            return self.group.media_complete(local, body, generation)
         if operation == "group-send":
             return self.group.send(local, body, generation=generation)
         if operation == "group-queued-send":

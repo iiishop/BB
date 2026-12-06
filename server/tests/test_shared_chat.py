@@ -150,8 +150,19 @@ def test_member_history_and_replay_use_the_current_membership_epoch(chat):
         {"type": "image", "media_id": cover_id},
         {"type": "text", "text": "after"},
     ]
+    rendered = [
+        content[0],
+        {
+            **content[1],
+            "filename": "cover.png",
+            "byte_size": len(image_bytes),
+            "width": 3,
+            "height": 3,
+        },
+        content[2],
+    ]
     assert (
-        group_send(api, owner, group_id, "mixed", content).json()["content"] == content
+        group_send(api, owner, group_id, "mixed", content).json()["content"] == rendered
     )
     anchor = "/messages/" + first["id"]
     for endpoint in (
@@ -191,7 +202,7 @@ def test_member_history_and_replay_use_the_current_membership_epoch(chat):
         "system",
         "body",
     ]
-    assert result["items"][2]["content"] == content
+    assert result["items"][2]["content"] == rendered
     assert result["items"][3] == joined
     context = api.get(anchor + "/context", headers=member[1]).json()
     assert (

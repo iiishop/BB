@@ -8,6 +8,7 @@ from bb_auth_contract.federation_chat import PEER_PREFIX as CHAT_PEER_PREFIX
 from bb_auth_contract.federation_directory import PEER, PEER_PREFIX
 from bb_auth_contract.federation_lifecycle import LIFECYCLE_PEER
 from bb_auth_contract.federation_recovery import RECOVERY_PEER
+from bb_auth_contract.space_federation import PEER as SPACE_PEER
 from fastapi.testclient import TestClient
 from test_profile import login
 
@@ -80,6 +81,9 @@ def test_openapi_snapshot_and_security_do_not_drift():
         PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind", "/unpair")
     }
     peer_routes.update(PEER_PREFIX + "/" + operation for operation in PEER)
+    peer_routes.update(
+        PUBLIC_PREFIX + "/space/" + operation for operation in SPACE_PEER
+    )
     peer_routes.update(
         CHAT_PEER_PREFIX + "/" + operation
         for operation in CHAT_PEER | RECOVERY_PEER | LIFECYCLE_PEER | ANNOUNCEMENT_PEER

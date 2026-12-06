@@ -13,6 +13,8 @@ from bb_auth_contract.federation_chat import FederatedGroupMessage
 from bb_auth_contract.federation_directory import GroupRef
 from bb_auth_contract.federation_media import (
     CHUNK_BYTES,
+    FederationMediaSegment,
+    GroupMediaManifest,
     GroupMediaQuery,
     GroupMediaStage,
 )
@@ -22,6 +24,7 @@ from fastapi.responses import Response
 from .chat import fail, media_view, readable_media, validated_upload
 from .chat_app_direct_media import DirectAppMedia, collect_chunks
 from .chat_app_ids import group_address, opaque_id
+from .chat_media_metadata import projected_metadata, segment_cover
 from .chat_recall_attempts import hidden
 from .chat_store import active_membership
 from .media_thumbnails import encode_stream
@@ -45,11 +48,10 @@ class AppMedia:
         )[:32]
 
     def project(self, viewer, ref, item, media):
-        source = media.media_id
-        cover = media.cover_media_id
-        result = media.model_dump()
-        result["media_id"] = self._id(ref, item.id, source)
-        result["cover_media_id"] = self._id(ref, item.id, cover) if cover else None
+        cover = segment_cover(media, item.segments or ())
+        result, display_cover = projected_metadata(
+            media, cover, lambda source: self._id(ref, item.id, source)
+        )
         if ref.instance_id == viewer.user.instance_id:
             return result
         scope = (viewer.user.user_id, ref.instance_id, ref.group_id, item.position)
@@ -75,14 +77,17 @@ class AppMedia:
             else:
                 fail(404, "not_found")
             for id, source_id, metadata in (
-                (result["media_id"], source, result),
-                (result["cover_media_id"], cover, None),
+                (result["media_id"], media.media_id, result),
+                (result["cover_media_id"], media.cover_media_id, display_cover),
             ):
                 if id:
                     db.execute(
-                        f"""INSERT OR IGNORE INTO {table}
+                        f"""INSERT INTO {table}
                            (id,viewer_id,group_instance,group_id,position,source_id,metadata)
-                           VALUES (?,?,?,?,?,?,?)""",
+                           VALUES (?,?,?,?,?,?,?)
+                           ON CONFLICT(id,viewer_id,group_instance,group_id,position)
+                           DO UPDATE SET metadata=excluded.metadata
+                           WHERE {table}.metadata='null' AND excluded.metadata!='null'""",
                         (id, *scope, source_id, json.dumps(metadata)),
                     )
         return result
@@ -308,7 +313,7 @@ class AppMedia:
                 cover_media_id,
                 {"account": viewer.account},
             )
-        kind, mime, filename, data = validated_upload(file)
+        kind, mime, filename, data, width, height = validated_upload(file)
         if (kind == "video") != bool(cover_media_id):
             fail(422, "validation_error")
         generation = access.grant["verified_generation"]
@@ -326,6 +331,8 @@ class AppMedia:
             mime_type=mime,
             byte_size=len(data),
             cover_media_id=cover_media_id,
+            width=width,
+            height=height,
         )
         with connection(self.path, write=True) as db:
             if cover_media_id:
@@ -364,13 +371,35 @@ class AppMedia:
                 membership = active_membership(db, viewer.account, ref.group_id)
                 row = readable_media(db, mid, viewer.account, group_id=ref.group_id)
                 metadata = Media.model_validate(media_view(row))
-            if metadata.cover_media_id:
-                self.outgoing(viewer, access, metadata.cover_media_id)
-            data = (self.chat.group.media_root / mid).read_bytes()
-            self._stage(
-                viewer, ref, membership["membership_revision"], "local", metadata, data
+                cover = (
+                    Media.model_validate(
+                        media_view(
+                            readable_media(
+                                db,
+                                metadata.cover_media_id,
+                                viewer.account,
+                                group_id=ref.group_id,
+                            )
+                        )
+                    )
+                    if metadata.cover_media_id
+                    else None
+                )
+            for media in (cover, metadata):
+                if media:
+                    data = (self.chat.group.media_root / media.media_id).read_bytes()
+                    self._stage(
+                        viewer,
+                        ref,
+                        membership["membership_revision"],
+                        "local",
+                        media,
+                        data,
+                    )
+            return FederationMediaSegment(
+                media=metadata,
+                cover=cover if cover and cover.width is not None else None,
             )
-            return metadata
         generation = access.grant["verified_generation"]
         revision = access.grant["revision"]
         scope = (
@@ -388,20 +417,49 @@ class AppMedia:
                 if metadata.cover_media_id
                 else None
             )
-        if cover:
+        cover_metadata = Media.model_validate_json(cover["metadata"]) if cover else None
+        if cover_metadata:
             self._stage(
                 viewer,
                 ref,
                 revision,
                 generation,
-                Media.model_validate_json(cover["metadata"]),
+                cover_metadata,
                 cover["bytes"],
             )
         self._stage(viewer, ref, revision, generation, metadata, row["bytes"])
-        return metadata
+        return FederationMediaSegment(
+            media=metadata,
+            cover=cover_metadata
+            if cover_metadata and cover_metadata.width is not None
+            else None,
+        )
 
     def _stage(self, viewer, ref, revision, generation, metadata, data):
-        for offset in range(0, len(data), CHUNK_BYTES):
+        def call(action, body):
+            if generation == "local":
+                handler = getattr(self.chat.group, "media_" + action)
+                return handler(viewer.user.instance_id, body, generation)
+            return self.chat._call(
+                ref.instance_id, "group-media-" + action, body, generation=generation
+            )
+
+        manifest = GroupMediaManifest(
+            group=ref,
+            viewer=viewer.user,
+            membership_revision=revision,
+            media=metadata,
+            content_sha256=hashlib.sha256(data).hexdigest(),
+        )
+        progress = call("status", manifest)
+        start = progress.next_offset
+        if start > len(data) or (start != len(data) and start % CHUNK_BYTES):
+            fail(502, "media_unavailable")
+        if progress.verified:
+            if start != len(data):
+                fail(502, "media_unavailable")
+            return
+        for offset in range(start, len(data), CHUNK_BYTES):
             chunk = data[offset : offset + CHUNK_BYTES]
             body = GroupMediaStage(
                 group=ref,
@@ -411,13 +469,11 @@ class AppMedia:
                 offset=offset,
                 base64=base64.b64encode(chunk).decode("ascii"),
                 sha256=hashlib.sha256(chunk).hexdigest(),
+                content_sha256=manifest.content_sha256,
             )
-            result = (
-                self.chat.group.media_stage(viewer.user.instance_id, body, generation)
-                if generation == "local"
-                else self.chat._call(
-                    ref.instance_id, "group-media-stage", body, generation=generation
-                )
-            )
+            result = call("stage", body)
             if result.next_offset != offset + len(chunk):
                 fail(502, "media_unavailable")
+        completed = call("complete", manifest)
+        if not completed.verified or completed.next_offset != len(data):
+            fail(502, "media_unavailable")

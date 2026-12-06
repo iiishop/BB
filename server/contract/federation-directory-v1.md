@@ -33,3 +33,9 @@ DEA-541 rev0 阶段②。客户端使用本机业务端口及原 BB Bearer 会�
 `POST /user-profile` 与 `POST /user-cover` 接收 `viewer` 和 `user` 的完整用户引用。发起服从已认证的 BB 会话确定 `viewer`，资料所属服校验查看者由签名发起服背书、配对代际有效、未收到该查看者的注销记录且目标属于本服。个性签名与封面沿用普通登录用户可读的现存账号资料规则。目标不存在或已注销时返回签名的空结果。
 
 资料回复包含目标引用、BB 号、昵称和当前签名。封面回复包含目标引用、MIME、显示图版本、缺省标记和标准 Base64 显示图，解码上限 512 KiB。客户端通过应用 GET 读取原有响应形状，同行连接不传递用户的 Bearer token。封面原图和账号会话仍留在所属服。
+
+应用协商入口 `GET /chat/app/capabilities` 宣告可用扩展。支持 `directory_refs` 时，可从 `POST /chat/app/directory/resolve-number` 按 `kind` 和完整八位 `number` 查本服及所有直接伙伴的 exact match。结果同时报告 `multiple` 和 `incomplete`。超时保留当前配对代际的已知候选并标为 `stale`，陈旧候选不带可操作的会话地址。目录不完整时，新号码操作须等待完整结果或由调用方给出明确 Ref。未设置域名的来源使用「未命名 <短实例标识>」。用户和群分桶，号码不用作资源主键。
+
+`POST /chat/app/directory/resolve-ref` 将明确 Ref 映射为既有应用地址。会话、联系人、搜索和群成员投影 opt-in 后包含对应 Ref。Dart 回环服务继续承担 `/v2/`、消费者身份和消费键；业务服务保留 BB Bearer 鉴权。
+
+`GET /chat/app/users/{user_id}/profile|avatar|cover` 先验证目标和来源授权，再评估 ETag。跨服头像经 `directory/user-avatar` 返回所选图片变体。签名的 `directory/profile-changes` 按本源扫描游标返回资料修改和注销提示，不携带资料正文或图片。

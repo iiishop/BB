@@ -3,6 +3,8 @@
 import itertools
 import json
 import re
+from contextlib import nullcontext
+from dataclasses import dataclass
 
 from bb_auth_contract import ContractError
 from bb_auth_contract import chat as native_contract
@@ -22,8 +24,9 @@ from . import avatars, chat, chat_queries, chat_recall, chat_store
 from . import chat_recall_attempts as recall_attempts
 from .chat import fail
 from .chat_app_direct_media import MissingDirectMessage
-from .chat_app_directory import AVAILABLE, SendDenied, disabled, retry_send
+from .chat_app_directory import AVAILABLE, GroupAccess, SendDenied, disabled, retry_send
 from .chat_app_ids import group_address, projected_group_id, user_id
+from .chat_media_metadata import image_display
 from .federation_direct_chat import conversation_id
 from .federation_tombstones import require_remote_user
 from .storage import connection
@@ -32,6 +35,18 @@ _REMOTE_DIRECT = re.compile(r"dm:[a-f0-9]{64}")
 _TRANSPORT_FAILURE = {502, 503, 504}
 _CACHE_ACCESS = {"unpaired", "offline"}
 _APP_HISTORY = """(SELECT * FROM federation_group_cache UNION ALL SELECT * FROM chat_app_group_archive)"""
+
+
+@dataclass(frozen=True)
+class _GroupListState:
+    revision: int
+    visible_after: int
+    generation: str | None
+    state: str
+    latest_position: int
+    item: FederatedGroupMessage | None
+    quote: FederatedGroupMessage | None
+    hidden: tuple[bool, ...]
 
 
 def is_projected_direct(id):
@@ -246,7 +261,11 @@ class AppMessages:
                 if kind == "attachment":
                     attachment = media
                 else:
-                    part = {"type": "image", "media_id": media["media_id"]}
+                    part = {
+                        "type": "image",
+                        "media_id": media["media_id"],
+                        **image_display(media),
+                    }
                     if segment.markdown_source:
                         part["markdown_source"] = segment.markdown_source
                     contents.append(part)
@@ -347,10 +366,14 @@ class AppMessages:
             items.reverse()
         return {"items": items, "next_position": cursor, "has_more": len(rows) > limit}
 
-    def _quote(self, viewer, ref, item):
+    def _quote(self, viewer, ref, item, *, snapshot=None):
         if not item.reply_to:
             return None
-        with connection(self.path) as db:
+        with (
+            nullcontext(snapshot)
+            if snapshot is not None
+            else connection(self.path) as db
+        ):
             if ref.instance_id == viewer.user.instance_id:
                 row = db.execute(
                     """SELECT payload FROM federation_group_messages
@@ -535,25 +558,22 @@ class AppMessages:
 
     def _remote_draft(self, viewer, body, outgoing_media):
         if isinstance(body, AppSendAttachment):
-            metadata = outgoing_media(body.media_id)
             return (
                 "[附件]",
                 [],
                 GroupPresentation(
-                    kind="attachment", segments=[{"type": "media", "media": metadata}]
+                    kind="attachment", segments=[outgoing_media(body.media_id)]
                 ),
             )
         segments = []
         mentions = {}
         for part in body.content:
             if part.type == "image":
-                media = outgoing_media(part.media_id)
+                segment = outgoing_media(part.media_id)
                 segments.append(
-                    {
-                        "type": "media",
-                        "media": media,
-                        "markdown_source": part.markdown_source,
-                    }
+                    segment.model_copy(
+                        update={"markdown_source": part.markdown_source}
+                    ).model_dump()
                 )
                 continue
             if part.type == "mention":
@@ -917,15 +937,153 @@ class AppMessages:
             cursor = page["next_position"]
 
     def _listed_direct_message(self, viewer, payload):
+        item = DirectMessage.model_validate_json(payload)
         try:
-            return self.direct_message(
-                viewer, DirectMessage.model_validate_json(payload)
-            )
+            result = self.direct_message(viewer, item)
         except MissingDirectMessage:
             # Lifecycle sync can remove the session after the list query selects it.
             return None
+        # Text-only messages never enter the media authorization check.
+        with connection(self.path) as db:
+            current = db.execute(
+                """SELECT m.payload FROM federation_direct_messages m
+                   JOIN federation_direct_sessions s ON s.id=m.session_id
+                   WHERE s.local_user_id=? AND m.session_id=? AND m.id=? AND m.confirmed=1""",
+                (viewer.user.user_id, item.conversation_id, item.id),
+            ).fetchone()
+        return result if current is not None and current["payload"] == payload else None
 
-    def conversations(self, account, after, limit, association):
+    def _group_list_state(self, viewer, ref, address):
+        scope = (viewer.user.user_id, ref.instance_id, ref.group_id)
+        with connection(self.path) as db:
+            grant = self.recovery._group_row(db, viewer.user, ref)
+            if grant is None or not grant["revision"]:
+                return None
+            state = self.recovery._link_group(grant)
+            # Only the current period's store is eligible for the row preview.
+            table = (
+                "federation_group_cache"
+                if grant["active"]
+                else "chat_app_group_archive"
+            )
+            row = db.execute(
+                f"""SELECT position,payload FROM {table}
+                    WHERE (viewer_id,group_instance,group_id)=(?,?,?) AND position>?
+                    ORDER BY position DESC LIMIT 1""",
+                (*scope, grant["visible_after"]),
+            ).fetchone()
+            item = (
+                FederatedGroupMessage.model_validate_json(row["payload"])
+                if row is not None and state != "checking"
+                else None
+            )
+            generation = grant["verified_generation"]
+            try:
+                quote = (
+                    self._quote(viewer, ref, item, snapshot=db)
+                    if item is not None
+                    else None
+                )
+            except ContractError as error:
+                if error.status != 404:
+                    raise
+                # The row can still be listed when its preview cannot be resolved.
+                item = quote = None
+            hidden = (
+                tuple(
+                    recall_attempts.hidden(db, viewer.account, address, mid, generation)
+                    for mid in (item.id, item.reply_to)
+                    if mid is not None
+                )
+                if item is not None
+                else ()
+            )
+            return _GroupListState(
+                grant["revision"],
+                grant["visible_after"],
+                generation,
+                state,
+                row["position"] if row is not None else grant["visible_after"],
+                item,
+                quote,
+                hidden,
+            )
+
+    def _listed_remote_group(self, viewer, ref, address, include_refs):
+        last = None
+        for _ in range(2):
+            try:
+                profile = self.directory.group_profile(viewer, ref)
+            except ContractError as error:
+                if error.status != 404:
+                    raise
+                return None
+            if profile["status"] == "dissolved":
+                return None
+            before = self._group_list_state(viewer, ref, address)
+            if before is None:
+                return None
+            try:
+                if before.item is not None:
+                    last = self.group_message(viewer, ref, before.item, before.quote)
+            except ContractError as error:
+                if error.status != 404:
+                    raise
+                last = None
+            current = self._group_list_state(viewer, ref, address)
+            if current is None:
+                return None
+            if current == before:
+                break
+            # A recall or membership change can land after rendering succeeds.
+            # Retry once against the new state and omit the preview if it changes again.
+            last = None
+        return {
+            "conversation": profile["conversation"],
+            "display_name": profile["name"],
+            "group_number": profile["group_number"],
+            **({"group_ref": ref} if include_refs else {}),
+            "avatar_url": profile["avatar_url"],
+            "avatar_version": profile["avatar_version"],
+            "last_message": last,
+            "last_activity_at": last["created_at"] if last else "1970-01-01T00:00:00Z",
+            "latest_position": current.latest_position,
+            "history_through": current.visible_after,
+            "membership_revision": current.revision,
+            "send_capability": GroupAccess(ref, None, current.state).capability,
+        }
+
+    def _listed_native_group(self, viewer, ref, row, association, include_refs):
+        try:
+            page = self._native_group_history(
+                viewer, ref, None, row["latest_position"] + 1, 1, association
+            )
+        except ContractError as error:
+            if error.status != 404:
+                raise
+            page = {"items": []}
+        with connection(self.path) as db:
+            membership = chat_store.active_membership(db, viewer.account, ref.group_id)
+        last = (
+            page["items"][0]
+            if page["items"]
+            and membership["membership_revision"] == row["membership_revision"]
+            else None
+        )
+        return {
+            **row,
+            **({"group_ref": ref} if include_refs else {}),
+            "last_message": last,
+            "last_activity_at": last["created_at"] if last else row["last_activity_at"],
+            "latest_position": max(
+                row["latest_position"], membership["history_through"]
+            ),
+            "history_through": membership["history_through"],
+            "membership_revision": membership["membership_revision"],
+            "send_capability": AVAILABLE,
+        }
+
+    def conversations(self, account, after, limit, association, *, include_refs=False):
         viewer = self.directory.viewer(account)
         local = viewer.user.instance_id
         native = chat_queries.conversations(
@@ -939,9 +1097,8 @@ class AppMessages:
                 deterministic=True,
             )
             remote_groups = db.execute(
-                f"""SELECT g.*,app_group_address(g.group_instance,g.group_id) AS address,
-                   (SELECT max(c.position) FROM {_APP_HISTORY} c
-                    WHERE (c.viewer_id,c.group_instance,c.group_id)=(g.viewer_id,g.group_instance,g.group_id)) AS last
+                """SELECT g.group_instance,g.group_id,
+                   app_group_address(g.group_instance,g.group_id) AS address
                    FROM federation_group_cache_grants g
                    WHERE viewer_id=? AND revision>0 AND address>?
                    ORDER BY address LIMIT ?""",
@@ -966,25 +1123,39 @@ class AppMessages:
         people = []
         for address, kind, row in merged[:limit]:
             if kind == "local":
-                if "peer_account" in row:
-                    card = self.chat._viewer(local, row["peer_account"])
-                    people.append(card)
-                    display = self.directory.display_card(card, local)
-                    row.update(
-                        last_message=self.native_message(viewer, row["last_message"]),
-                        peer_user_id=user_id(card.user),
-                        avatar_url=display["avatar_url"],
-                        avatar_version=display["avatar_version"],
-                    )
-                else:
-                    ref = GroupRef(instance_id=local, group_id=address)
-                    page = self._native_group_history(
-                        viewer, ref, None, row["latest_position"] + 1, 1, association
-                    )
-                    if page["items"]:
-                        row["last_message"] = page["items"][0]
-                        row["last_activity_at"] = row["last_message"]["created_at"]
-                result.append({**row, "send_capability": AVAILABLE})
+                try:
+                    if "peer_account" not in row:
+                        ref = GroupRef(instance_id=local, group_id=address)
+                        result.append(
+                            self._listed_native_group(
+                                viewer, ref, row, association, include_refs
+                            )
+                        )
+                    else:
+                        if row["last_message"] is None:
+                            continue
+                        card = self.chat._viewer(local, row["peer_account"])
+                        display = self.directory.display_card(card, local)
+                        with connection(self.path) as db:
+                            item, _, _ = chat_queries.find_message(
+                                db, account, row["last_message"]["id"], association
+                            )
+                        last = self.native_message(viewer, item)
+                        people.append(card)
+                        result.append(
+                            {
+                                **row,
+                                **({"peer_ref": card.user} if include_refs else {}),
+                                "last_message": last,
+                                "peer_user_id": user_id(card.user),
+                                "avatar_url": display["avatar_url"],
+                                "avatar_version": display["avatar_version"],
+                                "send_capability": AVAILABLE,
+                            }
+                        )
+                except ContractError as error:
+                    if error.status != 404:
+                        raise
             elif kind == "direct":
                 peer = UserRef(
                     instance_id=row["peer_instance"], user_id=row["peer_user_id"]
@@ -999,6 +1170,7 @@ class AppMessages:
                         "conversation": {"id": address, "type": "direct"},
                         "peer_account": account_number,
                         "peer_user_id": user_id(peer),
+                        **({"peer_ref": peer} if include_refs else {}),
                         "display_name": card.username if card else "未知用户",
                         "avatar_url": "",
                         "avatar_version": avatars.default_version(account_number),
@@ -1012,50 +1184,16 @@ class AppMessages:
                 ref = GroupRef(
                     instance_id=row["group_instance"], group_id=row["group_id"]
                 )
-                profile = self.directory.group_profile(viewer, ref)
-                last = None
-                if row["last"] and self.recovery._link_group(row) != "checking":
-                    with connection(self.path) as db:
-                        cached = db.execute(
-                            f"""SELECT payload FROM {_APP_HISTORY} WHERE
-                               (viewer_id,group_instance,group_id,position)=(?,?,?,?)""",
-                            (
-                                viewer.user.user_id,
-                                ref.instance_id,
-                                ref.group_id,
-                                row["last"],
-                            ),
-                        ).fetchone()
-                    if cached:
-                        item = FederatedGroupMessage.model_validate_json(
-                            cached["payload"]
-                        )
-                        last = self.group_message(
-                            viewer, ref, item, self._quote(viewer, ref, item)
-                        )
-                result.append(
-                    {
-                        "conversation": profile["conversation"],
-                        "display_name": profile["name"],
-                        "group_number": profile["group_number"],
-                        "avatar_url": profile["avatar_url"],
-                        "avatar_version": profile["avatar_version"],
-                        "last_message": last,
-                        "last_activity_at": last["created_at"]
-                        if last
-                        else "1970-01-01T00:00:00Z",
-                        "latest_position": row["last"] or row["visible_after"],
-                        "history_through": row["visible_after"],
-                        "membership_revision": row["revision"],
-                        "send_capability": profile["send_capability"],
-                    }
-                )
+                if projected := self._listed_remote_group(
+                    viewer, ref, address, include_refs
+                ):
+                    result.append(projected)
         self.directory.remember_people(people)
         more = len(merged) > limit or native["next_cursor"] is not None
         # Advance past the scanned rows even when a retired chat was omitted.
         return {"items": result, "next_cursor": merged[limit - 1][0] if more else None}
 
-    def contacts(self, account, cursor, limit):
+    def contacts(self, account, cursor, limit, *, include_refs=False):
         viewer = self.directory.viewer(account)
         local = viewer.user.instance_id
         if cursor and not re.fullmatch(r"[1-9][0-9]{7}_[a-f0-9]{64}", cursor):
@@ -1121,6 +1259,7 @@ class AppMessages:
                 keyed[key] = {
                     **display,
                     "user_id": opaque,
+                    **({"user_ref": ref} if include_refs else {}),
                     "conversation": {"type": "direct", "id": id},
                     "last_contact_at": item["created_at"] if item else None,
                     "last_message": {

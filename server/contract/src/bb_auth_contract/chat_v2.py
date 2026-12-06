@@ -20,7 +20,14 @@ from . import (
 )
 from . import chat as v1
 from . import chat_query as query
-from .conversation import AppConversationRef, GroupConversationRef, LocalConversationRef  # noqa: F401 - preserve the existing export
+from .conversation import (  # noqa: F401 - preserve the existing export
+    AppConversationRef,
+    GroupConversationRef,
+    LocalConversationRef,
+)
+from .federation import Hex32
+from .federation_directory import GroupRef, UserRef
+from .resource_refs import MediaRef, SpacePostRef
 
 VERSION = "dea467-local-v2"
 Opaque = Annotated[
@@ -48,12 +55,22 @@ class Empty(v1.Wire):
 
 class Negotiate(v1.Wire):
     supported_versions: list[int] = Field(min_length=1, max_length=8)
+    want_features: list[Opaque] | None = Field(
+        default=None,
+        max_length=16,
+        exclude_if=lambda v: v is None,
+    )
 
 
 class Negotiated(v1.Wire):
     selected_version: Literal[2]
     contract: Literal[VERSION]
     owner_header: Literal[OWNER_HEADER]
+    features: list[Opaque] | None = Field(
+        default=None,
+        max_length=16,
+        exclude_if=lambda v: v is None,
+    )
 
 
 class Status(v1.Wire):
@@ -88,6 +105,13 @@ class Protected(v1.Wire):
 
 class ProfileView(Protected):
     account: v1.Account | None = None
+    user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def unambiguous_target(self):
+        if self.account is not None and self.user_ref is not None:
+            raise ValueError("select one account or user_ref")
+        return self
 
 
 class ProfileCover(Protected, cover.CoverUpload):
@@ -134,15 +158,55 @@ class ProfileAvatar(Protected, profile.AvatarUpdate):
 
 
 class Users(Protected, v1.Users):
-    pass
+    number: v1.Account | None = Field(default=None, exclude_if=lambda v: v is None)
+    federation: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def exact_lookup_has_no_cursor(self):
+        if self.number is not None and self.after_account:
+            raise ValueError("an exact number lookup has no cursor")
+        return self
 
 
 class Send(Protected, v1.LocalSend):
-    pass
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    def group_target(self):
+        return isinstance(self.target_ref, GroupRef) or super().group_target()
+
+    @model_validator(mode="after")
+    def one_target(self):
+        if (
+            sum(
+                v is not None
+                for v in (self.target_ref, self.target_account, self.conversation)
+            )
+            != 1
+        ):
+            raise ValueError("select one target")
+        return self
 
 
 class Attachment(Protected, v1.LocalAttachment):
-    pass
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def one_target(self):
+        if (
+            sum(
+                v is not None
+                for v in (self.target_ref, self.target_account, self.conversation)
+            )
+            != 1
+        ):
+            raise ValueError("select one target")
+        return self
 
 
 class ListUnreadReplies(Protected, replies.UnreadRepliesQuery):
@@ -160,11 +224,20 @@ class SendReply(Protected, replies.SendReply):
 class Peer(Protected):
     account: v1.Account | None = None  # Legacy peer selector.
     conversation: LocalConversationRef | None = None
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def one_conversation(self):
-        if (self.account is None) == (self.conversation is None):
-            raise ValueError("select one peer account or conversation")
+        if (
+            sum(
+                v is not None
+                for v in (self.account, self.conversation, self.target_ref)
+            )
+            != 1
+        ):
+            raise ValueError("select one peer account, conversation or target_ref")
         return self
 
 
@@ -173,7 +246,9 @@ class Read(Peer, query.HistoryQuery):
 
 
 class Conversations(Protected, query.ConsumerConversationQuery):
-    pass
+    federation: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class DirectConversationDiscovery(query.ConsumerConversation):
@@ -182,10 +257,15 @@ class DirectConversationDiscovery(query.ConsumerConversation):
     peer_user_id: chat_app.UserId | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class GroupConversationDiscovery(query.ConsumerGroupConversation):
+    group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ConversationDiscoveryPage(query.ConsumerConversationPage):
-    items: list[DirectConversationDiscovery | query.ConsumerGroupConversation]
+    items: list[DirectConversationDiscovery | GroupConversationDiscovery]
 
 
 class ListMentionGroups(Protected, chat_alerts.AlertSummaryQuery):
@@ -238,6 +318,27 @@ class Consumption(v1.Wire):
     consumed_through: Position
 
 
+class ConsumptionKey(v1.Wire):
+    home_instance_id: Hex32
+    identity: ExpectedIdentity
+    conversation: LocalConversationRef
+    target_ref: UserRef | GroupRef
+    membership_revision: Revision | None
+
+    @model_validator(mode="after")
+    def check_membership(self):
+        is_group = isinstance(self.target_ref, GroupRef)
+        if is_group != (self.conversation.type == "group") or is_group != (
+            self.membership_revision is not None
+        ):
+            raise ValueError("only group consumption keys have a membership revision")
+        return self
+
+
+class ScopedConsumption(Consumption):
+    consumption_key: ConsumptionKey
+
+
 class Confirm(Protected):
     attempt_id: Opaque
     request_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -250,6 +351,10 @@ class OperationGet(Protected, v1.OperationGet):
 
 class Operation(v1.Operation):
     status: Literal["pending", "uncertain", "succeeded", "failed"]
+    message: v1.ChatMessage | chat_app.Message | None = None
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def outcome(self):
@@ -278,6 +383,13 @@ class DownloadStart(Protected):
     operation_id: v1.OperationId
     media_id: str = Field(min_length=1, max_length=200)
     directory: str | None = None
+    source_ref: MediaRef | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def matching_media(self):
+        if self.source_ref and self.source_ref.media_id != self.media_id:
+            raise ValueError("media identifiers must agree")
+        return self
 
 
 class DownloadGet(Protected):
@@ -292,6 +404,7 @@ class Download(v1.Wire):
     planned_path: str
     actual_path: str | None = None
     error_code: str | None = None
+    source_ref: MediaRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def paths(self):
@@ -304,6 +417,9 @@ class Subscribe(Protected):
     peer_account: v1.Account | None = None
     conversation: LocalConversationRef | None = None
     discover: bool = False
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def selection(self):
@@ -312,6 +428,7 @@ class Subscribe(Protected):
                 (
                     self.peer_account is not None,
                     self.conversation is not None,
+                    self.target_ref is not None,
                     self.discover,
                 )
             )
@@ -335,6 +452,9 @@ class Subscription(v1.Wire):
     peer_account: v1.Account | None
     conversation: LocalConversationRef | None
     discover: bool
+    target_ref: UserRef | GroupRef | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class NotificationSettings(v1.Wire):
@@ -354,6 +474,9 @@ class NotificationChanges(Protected):
     after_cursor: Position = 0
     through_cursor: Position | None = None
     limit: int = Field(default=100, ge=1, le=100)
+    federation: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class NotificationSummary(v1.Wire):
@@ -363,6 +486,7 @@ class NotificationSummary(v1.Wire):
     new_count: int = Field(ge=1)
     incoming_unread: Position
     last_message: query.MessagePreview
+    peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class DeferredNotification(v1.Wire):
@@ -371,6 +495,7 @@ class DeferredNotification(v1.Wire):
     error_code: Literal[
         "not_found", "upstream_unavailable", "upstream_timeout", "network_error"
     ]
+    peer_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class GroupNotificationSummary(v1.Wire):
@@ -380,6 +505,7 @@ class GroupNotificationSummary(v1.Wire):
     new_count: int = Field(ge=1)
     incoming_unread: Position
     last_message: query.MessagePreview
+    group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class DeferredGroupNotification(v1.Wire):
@@ -389,6 +515,7 @@ class DeferredGroupNotification(v1.Wire):
     error_code: Literal[
         "not_found", "upstream_unavailable", "upstream_timeout", "network_error"
     ]
+    group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class BusinessNoticePreview(v1.Wire):
@@ -418,6 +545,9 @@ class NotificationPage(v1.Wire):
 class EventsRead(Protected):
     after_cursor: Position = 0
     limit: int = Field(default=50, ge=1, le=100)
+    federation: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class EventsWait(EventsRead):
@@ -442,6 +572,15 @@ class GroupMessageEvent(EventBase):
     type: Literal["message.available"]
     membership_revision: Revision
     position: int = Field(ge=1, le=9007199254740991)
+
+
+class FederatedMessageEvent(EventBase):
+    type: Literal["federation.message_available"]
+    conversation: LocalConversationRef
+    target_ref: UserRef | GroupRef
+    message_id: v1.OpaqueId
+    position: int = Field(ge=1, le=9007199254740991)
+    membership_revision: Revision | None
 
 
 class AccessChangedEvent(EventBase):
@@ -508,9 +647,23 @@ class ReadVoiceCallOperation(Protected, calls.CallOperationQuery):
     pass
 
 
+class ResourceChangedEvent(EventBase):
+    type: Literal[
+        "profile.changed",
+        "profile.access_revoked",
+        "space.changed",
+        "space.access_revoked",
+        "space.follow_changed",
+        "media.revoked",
+    ]
+    resource: UserRef | MediaRef | SpacePostRef
+    revision: Position
+
+
 LocalEvent = (
     MessageEvent
     | GroupMessageEvent
+    | FederatedMessageEvent
     | AccessChangedEvent
     | BusinessNoticeEvent
     | MessageRecalledEvent
@@ -518,6 +671,7 @@ LocalEvent = (
     | AnnouncementChangedEvent
     | DownloadSucceeded
     | DownloadFailed
+    | ResourceChangedEvent
 )
 
 
@@ -756,7 +910,13 @@ BUSINESS = {
         200,
         True,
     ),
-    "list_users": ("/v2/chat/list_users", Users, Reply[v1.UserPage], 200, True),
+    "list_users": (
+        "/v2/chat/list_users",
+        Users,
+        Reply[v1.UserPage | chat_app.AppUserPage | chat_app.DirectoryResolution],
+        200,
+        True,
+    ),
     "list_unread_replies": (
         "/v2/chat/list_unread_replies",
         ListUnreadReplies,
@@ -772,11 +932,17 @@ BUSINESS = {
         True,
     ),
     "send_reply": ("/v2/chat/send_reply", SendReply, Reply[v1.ChatMessage], 200, True),
-    "send_message": ("/v2/chat/send_message", Send, Reply[v1.ChatMessage], 200, True),
+    "send_message": (
+        "/v2/chat/send_message",
+        Send,
+        Reply[v1.ChatMessage | chat_app.Message],
+        200,
+        True,
+    ),
     "send_attachment": (
         "/v2/chat/send_attachment",
         Attachment,
-        Reply[v1.ChatMessage],
+        Reply[v1.ChatMessage | chat_app.Message],
         200,
         True,
     ),
@@ -788,8 +954,20 @@ BUSINESS = {
         True,
     ),
     "wait_messages": ("/v2/chat/wait_messages", Wait, Reply[WaitResult], 200, True),
-    "ack_messages": ("/v2/chat/ack_messages", Ack, Reply[v1.AckResult], 200, True),
-    "get_consumption": ("/v2/chat/consumption", Peer, Reply[Consumption], 200, True),
+    "ack_messages": (
+        "/v2/chat/ack_messages",
+        Ack,
+        Reply[v1.AckResult | ScopedConsumption],
+        200,
+        True,
+    ),
+    "get_consumption": (
+        "/v2/chat/consumption",
+        Peer,
+        Reply[ScopedConsumption | Consumption],
+        200,
+        True,
+    ),
     "confirm_presentation": (
         "/v2/chat/confirm_presentation",
         Confirm,
@@ -845,7 +1023,9 @@ class CreateGroup(Protected, group.GroupCreate):
 
 
 class FindGroup(Protected, group.GroupNumberRequest):
-    pass
+    federation: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class UpdateGroup(Protected, group.GroupUpdate):
@@ -857,7 +1037,17 @@ class Directory(Protected, group.DirectoryQuery):
 
 
 class ListMembers(Protected, group.GroupMembers):
-    pass
+    conversation: GroupConversationRef | None = None
+    group_ref: GroupRef | None = Field(default=None, exclude_if=lambda v: v is None)
+    cursor: Opaque | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def one_group(self):
+        if (self.conversation is None) == (self.group_ref is None):
+            raise ValueError("select one conversation or group_ref")
+        if self.cursor is not None and self.after_account:
+            raise ValueError("select one cursor")
+        return self
 
 
 class GroupInvite(Protected, group.GroupInvite):
@@ -892,7 +1082,13 @@ GROUP_BUSINESS = {
         200,
         True,
     ),
-    "find_group": ("/v2/groups/find", FindGroup, Reply[group.GroupProfile], 200, True),
+    "find_group": (
+        "/v2/groups/find",
+        FindGroup,
+        Reply[group.GroupProfile | chat_app.DirectoryResolution],
+        200,
+        True,
+    ),
     "update_group": (
         "/v2/groups/update",
         UpdateGroup,
@@ -910,7 +1106,7 @@ GROUP_BUSINESS = {
     "list_group_members": (
         "/v2/groups/members",
         ListMembers,
-        Reply[group.GroupMemberPage],
+        Reply[group.GroupMemberPage | chat_app.AppGroupMemberPage],
         200,
         True,
     ),
@@ -1128,6 +1324,10 @@ ERRORS = {
         "Outcome may be uncertain; query original operation ID.",
     ),
     "upstream_timeout": (504, "Outcome may be uncertain; query original operation ID."),
+    "sender_server_offline": (
+        503,
+        "If no authorized copy exists, retry when the sender's server is reachable.",
+    ),
     "payload_too_large": (413, "Reduce input; never echo input."),
     "unsupported_media_type": (415, "Use a supported media type."),
 }

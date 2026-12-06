@@ -47,6 +47,19 @@ class Image(Wire):
     )
 
 
+class RenderedImage(Image):
+    filename: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    byte_size: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    width: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    height: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+
+
 class InlineMention(Wire):
     type: Literal["mention"]
     account: Account = Field(
@@ -59,7 +72,7 @@ class RenderedMention(InlineMention):
 
 
 MessagePart = Annotated[
-    RenderedText | Image | RenderedMention, Field(discriminator="type")
+    RenderedText | RenderedImage | RenderedMention, Field(discriminator="type")
 ]
 
 
@@ -180,6 +193,20 @@ class Media(Wire):
     mime_type: str
     byte_size: int
     cover_media_id: str | None = None
+    width: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+    height: int | None = Field(
+        default=None, gt=0, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def image_dimensions(self):
+        if (self.width is None) != (self.height is None) or (
+            self.width is not None and self.media_type != "image"
+        ):
+            raise ValueError("image dimensions require both width and height")
+        return self
 
 
 class MessageEntry(Wire):
@@ -390,18 +417,20 @@ class AnnouncementChangedEvent(Wire):
     action: Literal["publish", "update", "delete"]
 
 
+ChatReplayEvent = (
+    Event
+    | GroupMessageEvent
+    | ConversationAccessEvent
+    | NotificationEvent
+    | NotificationChangedEvent
+    | MessageRecalledEvent
+    | MessageRecallAttemptEvent
+    | AnnouncementChangedEvent
+)
+
+
 class EventPage(Wire):
-    items: list[
-        Event
-        | GroupMessageEvent
-        | ConversationAccessEvent
-        | NotificationEvent
-        | NotificationChangedEvent
-        | MessageRecalledEvent
-        | MessageRecallAttemptEvent
-        | AnnouncementChangedEvent
-        | CallEvent
-    ]
+    items: list[ChatReplayEvent | CallEvent]
     next_event_id: int
     has_more: bool
 
@@ -470,6 +499,9 @@ LocalPart = Annotated[Text | LocalImage | InlineMention, Field(discriminator="ty
 class LocalBody(FormattedBody):
     content: list[LocalPart] = Field(min_length=1, max_length=100)
 
+    def group_target(self):
+        return self.conversation is not None and self.conversation.type == "group"
+
     @model_validator(mode="after")
     def part_formats(self):
         if self.body_format is None and any(
@@ -477,8 +509,7 @@ class LocalBody(FormattedBody):
             for part in self.content
         ):
             raise ValueError("image Markdown source requires Markdown body format")
-        conversation = self.conversation
-        if (conversation is None or conversation.type != "group") and any(
+        if not self.group_target() and any(
             isinstance(part, InlineMention) for part in self.content
         ):
             raise ValueError("mentions require a group conversation")

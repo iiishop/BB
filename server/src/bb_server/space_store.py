@@ -8,7 +8,14 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from . import space_media
-from .space_queries import can_view, fail, follow_state, live_post, own_draft
+from .space_queries import (
+    can_view,
+    fail,
+    follow_state,
+    interaction_account,
+    live_post,
+    own_draft,
+)
 
 
 def now(clock):
@@ -122,8 +129,10 @@ def notify(
     *,
     comment_id=None,
     target_post_id=None,
+    remote_actor=None,
+    actor_name=None,
 ):
-    if actor == recipient:
+    if recipient is None or actor == recipient:
         return
     for target_id in {post_id, target_post_id or post_id}:
         target = db.execute(
@@ -131,7 +140,10 @@ def notify(
         ).fetchone()
         if target is not None and not can_view(db, target, recipient):
             return
+    target_post_id = target_post_id or post_id
+    actor_instance, actor_user_id = remote_actor or (None, None)
     nid = uuid.uuid4().hex
+    row = None
     if kind == "like":
         row = db.execute(
             "SELECT id FROM space_notifications WHERE kind='like' AND post_id=? AND recipient=?",
@@ -142,24 +154,24 @@ def notify(
             db.execute(
                 "UPDATE space_notifications SET version=version+1 WHERE id=?", (nid,)
             )
-        else:
-            db.execute(
-                "INSERT INTO space_notifications VALUES (?,?,?,?,?,?,?,?,0,?)",
-                (nid, recipient, kind, post_id, None, post_id, actor, 1, timestamp),
-            )
-    else:
+    if row is None:
         db.execute(
-            "INSERT INTO space_notifications VALUES (?,?,?,?,?,?,?,?,0,?)",
+            """INSERT INTO space_notifications(
+                 id,recipient,kind,post_id,comment_id,target_post_id,actor,version,created_at,
+                 actor_instance,actor_user_id,actor_name
+               ) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)""",
             (
                 nid,
                 recipient,
                 kind,
                 post_id,
                 comment_id,
-                target_post_id or post_id,
+                target_post_id,
                 actor,
-                1,
                 timestamp,
+                actor_instance,
+                actor_user_id,
+                actor_name,
             ),
         )
     event(
@@ -170,6 +182,61 @@ def notify(
         post_id=post_id,
         notification_id=nid,
     )
+
+
+def like_changed(db, timestamp, post, actor, *, new, remote_actor=None):
+    if new:
+        notify(
+            db,
+            timestamp,
+            "like",
+            actor,
+            post["author"],
+            post["id"],
+            remote_actor=remote_actor,
+        )
+    elif actor != post["author"]:
+        notice = db.execute(
+            "SELECT id FROM space_notifications WHERE kind='like' AND post_id=? AND recipient=?",
+            (post["id"], post["author"]),
+        ).fetchone()
+        if notice:
+            event(
+                db,
+                timestamp,
+                "notification.changed",
+                recipient=post["author"],
+                post_id=post["id"],
+                notification_id=notice["id"],
+            )
+    post_event(db, timestamp, post)
+
+
+def set_like(db, timestamp, post, account, liked):
+    prior = db.execute(
+        "SELECT active FROM space_likes WHERE post_id=? AND account=?",
+        (post["id"], account),
+    ).fetchone()
+    if bool(prior and prior[0]) == liked:
+        return
+    db.execute(
+        """INSERT INTO space_likes VALUES (?,?,?)
+           ON CONFLICT(post_id,account) DO UPDATE SET active=excluded.active""",
+        (post["id"], account, int(liked)),
+    )
+    like_changed(db, timestamp, post, account, new=liked and prior is None)
+
+
+def comment_parent(db, post_id, parent_id):
+    if parent_id is None:
+        return None
+    parent = db.execute(
+        "SELECT * FROM space_comment_rows WHERE id=? AND post_id=? AND deleted=0",
+        (parent_id, post_id),
+    ).fetchone()
+    if parent is None:
+        fail(404, "not_found")
+    return parent
 
 
 def editable(db, account, body):
@@ -194,7 +261,7 @@ def source(db, account, reference_id):
     return None
 
 
-def mutate(db, directory, account, action, body, timestamp, upload=None):
+def mutate(db, directory, account, action, body, timestamp, upload=None, *, instance):
     """No network/filesystem side effect is replayed after a receipt is found."""
     payload = body.model_dump()
     # Preserve the fingerprints of existing public draft mutations.
@@ -395,42 +462,10 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
     elif action == "set_like":
         post = live_post(db, body.post_id, account)
         resource_id = post["id"]
-        prior = db.execute(
-            "SELECT active FROM space_likes WHERE post_id=? AND account=?",
-            (post["id"], account),
-        ).fetchone()
-        if bool(prior and prior[0]) != body.liked:
-            db.execute(
-                "INSERT INTO space_likes VALUES (?,?,?) ON CONFLICT(post_id,account) DO UPDATE SET active=excluded.active",
-                (post["id"], account, int(body.liked)),
-            )
-            if body.liked and prior is None:
-                notify(db, timestamp, "like", account, post["author"], post["id"])
-            elif account != post["author"]:
-                nid = db.execute(
-                    "SELECT id FROM space_notifications WHERE post_id=? AND kind='like'",
-                    (post["id"],),
-                ).fetchone()
-                if nid:
-                    event(
-                        db,
-                        timestamp,
-                        "notification.changed",
-                        recipient=post["author"],
-                        post_id=post["id"],
-                        notification_id=nid[0],
-                    )
-            post_event(db, timestamp, post)
+        set_like(db, timestamp, post, account, body.liked)
     elif action == "create_comment":
         post = live_post(db, body.post_id, account)
-        parent = None
-        if body.reply_to_id:
-            parent = db.execute(
-                "SELECT * FROM space_comments WHERE id=? AND post_id=? AND deleted=0",
-                (body.reply_to_id, post["id"]),
-            ).fetchone()
-            if parent is None:
-                fail(404, "not_found")
+        parent = comment_parent(db, post["id"], body.reply_to_id)
         resource_id = uuid.uuid4().hex
         db.execute(
             "INSERT INTO space_comments VALUES (?,?,?,?,?,?,?,0)",
@@ -449,24 +484,34 @@ def mutate(db, directory, account, action, body, timestamp, upload=None):
             timestamp,
             "reply" if parent else "comment",
             account,
-            parent["author"] if parent else post["author"],
+            (interaction_account(db, parent, instance) or post["author"])
+            if parent
+            else post["author"],
             post["id"],
             comment_id=resource_id,
         )
         post_event(db, timestamp, post)
     elif action == "delete_comment":
         comment = db.execute(
-            "SELECT * FROM space_comments WHERE id=? AND deleted=0", (body.comment_id,)
+            "SELECT * FROM space_comment_rows WHERE id=? AND deleted=0",
+            (body.comment_id,),
         ).fetchone()
         if comment is None:
             fail(404, "not_found")
         post = live_post(db, comment["post_id"], account)
-        if comment["author"] != account:
+        if interaction_account(db, comment, instance) != account:
             fail(403, "forbidden")
         resource_id = comment["id"]
-        db.execute(
-            "UPDATE space_comments SET deleted=1,text=NULL WHERE id=?", (comment["id"],)
-        )
+        if comment["instance_id"] is None:
+            db.execute(
+                "UPDATE space_comments SET deleted=1,text=NULL WHERE id=?",
+                (resource_id,),
+            )
+        else:
+            db.execute(
+                "UPDATE space_federation_comments SET deleted=1,text='' WHERE id=?",
+                (resource_id,),
+            )
         post_event(
             db,
             timestamp,

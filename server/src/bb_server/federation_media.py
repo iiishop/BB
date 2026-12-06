@@ -2,8 +2,16 @@
 
 import base64
 import hashlib
+from uuid import uuid4
 
-from bb_auth_contract.federation_media import CHUNK_BYTES, FederationMediaChunk
+from bb_auth_contract.chat import Media
+from bb_auth_contract.federation_media import (
+    CHUNK_BYTES,
+    MAX_BYTES,
+    FederationMediaChunk,
+    GroupMediaProgress,
+    GroupMediaStaged,
+)
 
 from .chat import fail, media_view
 
@@ -64,16 +72,14 @@ def check_chunk(body, result):
 
 def peer_media_row(db, body, mid):
     return db.execute(
-        """SELECT rowid,revision,generation,metadata,received,message_id FROM chat_app_peer_uploads
+        """SELECT rowid,revision,generation,metadata,received,message_id,
+                  content_sha256,verified_sha256,upload_revision FROM chat_app_peer_uploads
            WHERE (group_id,user_instance,user_id,id)=(?,?,?,?)""",
         (body.group.group_id, body.viewer.instance_id, body.viewer.user_id, mid),
     ).fetchone()
 
 
-def stage_group_chunk(db, body, generation, now):
-    from bb_auth_contract.chat import Media
-    from bb_auth_contract.federation_media import MAX_BYTES, GroupMediaStaged
-
+def decode_group_chunk(body):
     from .chat import MIMES
 
     media = body.media
@@ -94,6 +100,12 @@ def stage_group_chunk(db, body, generation, now):
         or (media.media_type == "video") != bool(media.cover_media_id)
     ):
         fail(422, "invalid_upload")
+    return data
+
+
+def stage_group_chunk(db, body, data, generation, now):
+    media = body.media
+    length = len(data)
     key = (
         body.group.group_id,
         body.viewer.instance_id,
@@ -106,8 +118,9 @@ def stage_group_chunk(db, body, generation, now):
             fail(409, "upload_offset_changed")
         row = db.execute(
             """INSERT INTO chat_app_peer_uploads
-               (group_id,user_instance,user_id,id,revision,generation,metadata,bytes,received,uploaded_at)
-               VALUES (?,?,?,?,?,?,?,zeroblob(?),0,?)
+               (group_id,user_instance,user_id,id,revision,generation,metadata,bytes,received,uploaded_at,
+                content_sha256,upload_revision)
+               VALUES (?,?,?,?,?,?,?,zeroblob(?),0,?,?,?)
                RETURNING rowid,received,message_id""",
             (
                 *key,
@@ -116,11 +129,14 @@ def stage_group_chunk(db, body, generation, now):
                 media.model_dump_json(),
                 media.byte_size,
                 now,
+                body.content_sha256,
+                uuid4().hex,
             ),
         ).fetchone()
     elif (
         row["revision"] != body.membership_revision
         or row["generation"] != generation
+        or row["content_sha256"] != body.content_sha256
         or Media.model_validate_json(row["metadata"]) != media
     ):
         fail(409, "upload_changed")
@@ -145,9 +161,26 @@ def stage_group_chunk(db, body, generation, now):
     return GroupMediaStaged(next_offset=body.offset + length)
 
 
-def validate_presentation(db, body, grant, generation):
-    from bb_auth_contract.chat import Media
+def manifest_row(db, body, generation):
+    row = peer_media_row(db, body, body.media.media_id)
+    if row is not None and (
+        row["revision"] != body.membership_revision
+        or row["generation"] != generation
+        or row["content_sha256"] != body.content_sha256
+        or Media.model_validate_json(row["metadata"]) != body.media
+    ):
+        fail(409, "upload_changed")
+    return row
 
+
+def progress(row):
+    return GroupMediaProgress(
+        next_offset=row["received"] if row else 0,
+        verified=bool(row and row["verified_sha256"]),
+    )
+
+
+def validate_presentation(db, body, grant, generation):
     presentation = body.presentation
     if presentation is None:
         return []
@@ -179,6 +212,7 @@ def validate_presentation(db, body, grant, generation):
         if (
             row["message_id"] is not None
             or row["received"] != saved.byte_size
+            or row["content_sha256"] != row["verified_sha256"]
             or saved != media
             or (presentation.kind == "text") != (media.media_type == "image")
         ):
@@ -196,7 +230,9 @@ def validate_presentation(db, body, grant, generation):
             metadata = Media.model_validate_json(cover["metadata"])
             if (
                 cover["received"] != metadata.byte_size
+                or cover["content_sha256"] != cover["verified_sha256"]
                 or metadata.media_type != "image"
+                or (part.cover is not None and metadata != part.cover)
             ):
                 fail(422, "invalid_upload")
             ids.add(media.cover_media_id)

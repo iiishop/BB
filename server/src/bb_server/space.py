@@ -27,7 +27,7 @@ def authorize(db, identity):
         space_queries.fail(401, "unauthenticated")
 
 
-def execute(path, directory, identity, action, body, clock):
+def execute(path, directory, identity, action, body, clock, instance):
     mutation = isinstance(body, contract.Mutation)
     visiting = action == "get_post" and body.visit_id is not None
     upload = space_media.decode(body) if action == "add_image" else None
@@ -42,6 +42,7 @@ def execute(path, directory, identity, action, body, clock):
                 body,
                 space_store.now(clock),
                 upload,
+                instance=instance,
             )
         elif action == "set_follow":
             result = space_store.set_follow(
@@ -59,7 +60,7 @@ def execute(path, directory, identity, action, body, clock):
         else:
             if visiting:
                 space_store.visit(db, identity["account"], body, space_store.now(clock))
-            result = space_queries.read(db, identity["account"], action, body)
+            result = space_queries.read(db, identity["account"], action, body, instance)
         # Validate before COMMIT so serialization faults cannot become phantom success.
         result = contract.RESPONSES[action].model_validate(result).model_dump()
     if action in ("delete_post", "delete_draft", "update_draft"):
@@ -70,7 +71,7 @@ def execute(path, directory, identity, action, body, clock):
     return result
 
 
-def install(app, path, directory, current_session, clock):
+def install(app, path, directory, current_session, clock, on_change, local_instance):
     identity_dep = Depends(current_session)
     errors = {
         code: {"model": ErrorResponse}
@@ -83,7 +84,12 @@ def install(app, path, directory, current_session, clock):
 
     def endpoint(action, model):
         def call(payload: model, identity=identity_dep):
-            return execute(path, directory, identity, action, payload, clock)
+            result = execute(
+                path, directory, identity, action, payload, clock, local_instance()
+            )
+            if action in ("publish_draft", "delete_post", "update_post_visibility"):
+                on_change()
+            return result
 
         call.__name__ = "space_" + action
         return call

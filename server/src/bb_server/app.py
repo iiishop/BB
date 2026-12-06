@@ -36,6 +36,7 @@ from bb_auth_contract.deletion import (
     ConfirmAccountDeletion,
     require_confirmation,
 )
+from bb_auth_contract.media import MediaVariant
 from bb_auth_contract.profile import (
     MAX_AVATAR_BYTES,
     AvatarResponse,
@@ -64,6 +65,7 @@ from bb_server import (
     federation_recovery,
     groups,
     space,
+    space_federation,
     space_media,
     voice_calls,
 )
@@ -202,7 +204,19 @@ def create_app(
             ),
             asyncio.create_task(
                 recover_federation(
-                    (cross_chat.lifecycle.sync_next,), "federation_lifecycle"
+                    (
+                        cross_chat.lifecycle.sync_next,
+                        lambda: directory.sync_profiles(federated_space.peers()),
+                    ),
+                    "federation_lifecycle",
+                )
+            ),
+            asyncio.create_task(
+                federated_space.maintain(
+                    stop,
+                    maintenance_interval,
+                    federation_admitted,
+                    run_in_threadpool,
                 )
             ),
             asyncio.create_task(recover_federation((calls.maintain,), "voice_calls")),
@@ -211,6 +225,7 @@ def create_app(
             yield
         finally:
             stop.set()
+            federated_space.notify_change()
             await asyncio.gather(*workers)
 
     app = FastAPI(title="BB Auth, Profile & Chat", version="3.0.0", lifespan=lifespan)
@@ -512,6 +527,7 @@ def create_app(
 
     directory = federation_directory.Directory(federation, avatars / "groups")
     calls = voice_calls.VoiceCalls(directory, admin_database)
+    federated_space = space_federation.FederatedSpace(federation, media_root / "space")
     native_media = install(
         app,
         path,
@@ -521,11 +537,20 @@ def create_app(
         clock,
         lambda: federation.store.local()[1].instance_id,
         calls,
+        federated_space.peers,
     )
     chat_alerts.install(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
     )
-    space.install(app, path, media_root / "space", current_session, clock)
+    space.install(
+        app,
+        path,
+        media_root / "space",
+        current_session,
+        clock,
+        federated_space.notify_change,
+        lambda: federation.store.local()[1].instance_id,
+    )
     cross_chat = federation_chat.FederationChat(directory, media_root)
     recovery = federation_recovery.Recovery(cross_chat)
     native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
@@ -536,23 +561,41 @@ def create_app(
     @app.get(
         CHAT_APP_PREFIX + "/users/{user_id}/profile",
         response_model=AppUserProfile,
-        responses={**protected_errors, **peer_profile_errors},
+        responses={
+            **protected_errors,
+            **peer_profile_errors,
+            304: {"description": "ETag matched"},
+        },
     )
-    def chat_user_profile(user_id: UserId, identity: Identity):
+    def chat_user_profile(
+        user_id: UserId,
+        identity: Identity,
+        response: Response,
+        if_none_match: Annotated[str | None, Header()] = None,
+    ):
         viewer = app_directory.viewer(identity["account"])
         card = app_directory.selected_user(viewer, user_id)
         if card.user.instance_id == viewer.user.instance_id:
-            return profile_body(
-                card.account, identity_id=card.user.user_id
-            ).model_dump()
-        profile = directory.user_profile(viewer.user, card.user)
-        return AppUserProfile(
-            account=profile.account,
-            username=profile.username,
-            signature=profile.signature,
-            avatar_url="",
-            avatar_version=default_version(profile.account),
-        )
+            result = profile_body(card.account, identity_id=card.user.user_id)
+        else:
+            profile = directory.user_profile(viewer.user, card.user)
+            result = AppUserProfile(
+                account=profile.account,
+                username=profile.username,
+                signature=profile.signature,
+                avatar_url="",
+                avatar_version=default_version(profile.account),
+            )
+        etag = '"' + hashlib.sha256(result.model_dump_json().encode()).hexdigest() + '"'
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, no-cache",
+            "Vary": "Authorization",
+        }
+        if etag_matches(if_none_match, etag):
+            return Response(status_code=304, headers=headers)
+        response.headers.update(headers)
+        return result
 
     @app.get(
         CHAT_APP_PREFIX + "/users/{user_id}/cover",
@@ -573,7 +616,40 @@ def create_app(
         )
         return cover_response(display, if_none_match)
 
+    @app.get(
+        CHAT_APP_PREFIX + "/users/{user_id}/avatar",
+        response_class=Response,
+        responses={
+            **protected_errors,
+            **peer_profile_errors,
+            304: {"description": "ETag matched"},
+        },
+    )
+    def chat_user_avatar(
+        user_id: UserId,
+        identity: Identity,
+        variant: MediaVariant = "original",
+        if_none_match: Annotated[str | None, Header()] = None,
+    ):
+        viewer = app_directory.viewer(identity["account"])
+        card = app_directory.selected_user(viewer, user_id)
+        if card.user.instance_id == viewer.user.instance_id:
+            data, _, mime = read_avatar(path, avatars, card.account, variant)
+        else:
+            data, mime = directory.user_avatar(viewer.user, card.user, variant)
+        etag = '"' + hashlib.sha256(data).hexdigest() + '"'
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, no-cache",
+            "Vary": "Authorization",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if etag_matches(if_none_match, etag):
+            return Response(status_code=304, headers=headers)
+        return Response(data, media_type=mime, headers=headers)
+
     app_notices = AppNotices(app_directory)
+    space_federation.install(app, federated_space, current_session, no_query)
     groups.install(app, native_groups, current_session, no_query, app_notices)
     federation_directory.install(app, directory, current_session, no_query)
     federation_chat.install(app, cross_chat, current_session, no_query)
