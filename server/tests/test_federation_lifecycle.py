@@ -232,6 +232,11 @@ def test_remote_successor_dissolves_and_offline_peer_erases_group(tmp_path):
         assert len(notices(bp, applicant_auth, "group_join_result")[0]) == 1
 
         _call(ap, "/groups/dissolve", {"group": group}, ah, 403)
+        # A must have its own cached history before it goes offline.
+        _until(
+            lambda: _cached(ap, ah, group),
+            lambda data: data["items"][: len(before)] == before,
+        )
         life[0].close()
         assert _call(cp, "/groups/dissolve", {"group": group}, ch) == {
             "group": group,
