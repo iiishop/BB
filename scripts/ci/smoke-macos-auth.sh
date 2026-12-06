@@ -48,3 +48,5 @@ if ! xcodebuild test -project "$work/AuthSmoke.xcodeproj" -scheme AuthSmoke \
 fi
 grep -E '"POST /auth/register HTTP/[0-9.]+" 201( |$)' "$evidence/auth-server.log"
 grep -E '"POST /auth/login HTTP/[0-9.]+" 200( |$)' "$evidence/auth-server.log"
+xcrun xcresulttool export attachments \
+  --path "$work/AuthSmoke.xcresult" --output-path "$evidence/auth-ui-success"

@@ -34,6 +34,7 @@ import '../widgets/app_status.dart';
 import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
+import 'voice_call_view.dart';
 import 'chat_header.dart';
 import 'chat_recall_entry.dart';
 import 'chat_reply_helpers.dart';
@@ -3440,6 +3441,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final voice = VoiceCallScope.of(context);
+    final voiceUser = widget._peer?.userId;
     final double keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     // Opening the keyboard while the reader is already at the end keeps the
     // newest message above the composer; opening it in history only shrinks
@@ -3493,6 +3496,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             : '查看 $_displayName 的资料',
         onAvatarTap: _openHeaderProfile,
         onRefresh: _revoked ? null : _refreshFromHeader,
+        showVoiceActions: !_isGroup && voice != null,
+        onVoiceCall:
+            voice == null ||
+                voiceUser == null ||
+                _revoked ||
+                voice.call != null ||
+                voice.inviting
+            ? null
+            : () {
+                final messages = _messages.reversed.where(
+                  (message) => !message.isSystem && message.callRecord == null,
+                );
+                final latest = messages.firstOrNull;
+                final text = latest?.parts
+                    .whereType<TextPart>()
+                    .map((part) => part.text)
+                    .join()
+                    .trim();
+                unawaited(
+                  voice.inviteUser(
+                    voiceUser,
+                    _alertConversation,
+                    _displayName,
+                    recentMessage: text == null || text.isEmpty ? null : text,
+                  ),
+                );
+              },
         onAnnouncements: _isGroup && !_revoked && widget.chat.api.application
             ? _openAnnouncements
             : null,
@@ -3511,6 +3541,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             Column(
               children: [
                 if (showAnnouncement) _announcementStrip(announcement),
+                if (voice != null &&
+                    voice.collapsed &&
+                    voice.call != null &&
+                    widget.active &&
+                    ModalRoute.isCurrentOf(context) != false)
+                  VoiceCallStrip(calls: voice),
                 if (_isGroup && readOnlyMessage != null)
                   Semantics(
                     key: ChatPage.sendDisabledReasonKey,
@@ -3906,80 +3942,109 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final bool statusUnconfirmed =
               entry.pending?.state == SendFeedbackState.failed &&
               !_confirmedFailedOperations.contains(entry.operationId);
-          final Widget bubble = MessageBubble(
-            key: ValueKey<String>('chat-bubble-$rowId'),
-            message: message,
-            selfAccount: widget.chat.selfAccount,
-            selfUserId: _selfUserId,
-            peerUsername: (message.senderUsername?.isNotEmpty ?? false)
-                ? message.senderUsername!
-                : _displayName,
-            chat: widget.chat,
-            mediaConversation: _alertConversation,
-            mediaAccess: _access,
-            avatars: _avatars,
-            senderAvatarKey: !_isGroup && !_isMine(message)
-                ? widget._peer?.identityKey
-                : null,
-            showSenderName: _isGroup,
-            busy:
-                committed &&
-                attachment != null &&
-                _busyMedia.contains(attachment.mediaId),
-            sendState: displayedSendState,
-            statusUnconfirmed: statusUnconfirmed,
-            onRetry:
-                _canSend && entry.pending?.state == SendFeedbackState.failed
-                ? () => _composerController.retryFailed(entry.operationId!)
-                : null,
-            onReply: committed && _canSend ? () => _enterReply(message) : null,
-            onRecall: committed ? () => unawaited(_recall(message)) : null,
-            canRecall: committed ? () => _canRecall(message) : null,
-            recallDeadline: _recallDeadline(message),
-            onTapQuote: committed ? _jumpToQuotedOriginal : null,
-            highlightKind: committed && highlighted ? _highlightedKind : null,
-            composingReplyTarget:
-                committed && _composingReplyTargetId == message.id,
-            showAvatar: runStart,
-            isRunEnd: runEnd,
-            originKeyFor: (ChatMessage message, int? partIndex) =>
-                _mediaOriginKey(_mediaOriginToken(message, partIndex)),
-            onSaveAs: committed && attachment != null
-                ? () => _saveAs(message)
-                : null,
-            onDownload: committed && attachment != null
-                ? () => _download(message)
-                : null,
-            onPlay:
-                committed &&
-                    attachment != null &&
-                    attachment.kind != AttachmentKind.other
-                ? () => _play(attachment)
-                : null,
-            onOpenMedia: committed ? _openMedia : null,
-            onAvatarTap: !_isGroup && !_isMine(message)
-                ? _openHeaderProfile
-                : !message.isSystem &&
-                      message.senderAccount.isNotEmpty &&
-                      !_isMine(message)
-                ? () => _openChatPersonProfile(
-                    message.senderAccount,
-                    userId: message.senderId,
-                  )
-                : null,
-            prepareAvatarMention:
-                committed && _isGroup && _canSend && !_isMine(message)
-                ? () => _composerController.prepareAvatarMention(message)
-                : null,
-            onMentionTap: committed && _isGroup && !_revoked
-                ? _openChatPersonProfile
-                : null,
-            duplicateMentionNames: _duplicateMentionNames,
-            localMediaPreview: _previewFor,
-            mediaMaxWidth: mediaMaxWidth,
-            bubbleMaxWidth: desktop ? math.min(640, desktopContentWidth) : null,
-            unreadAlert: committed ? alertsById[message.id] : null,
-          );
+          final voice = VoiceCallScope.of(context);
+          final record = message.callRecord;
+          final Widget bubble = record != null
+              ? VoiceRecordBubble(
+                  key: ValueKey<String>('chat-bubble-$rowId'),
+                  record: record,
+                  time: formatClockTime(message.createdAt),
+                  onCall:
+                      voice == null ||
+                          voice.call != null ||
+                          voice.inviting ||
+                          _revoked
+                      ? null
+                      : () => voice.redial(
+                          record,
+                          _alertConversation,
+                          _displayName,
+                        ),
+                )
+              : MessageBubble(
+                  key: ValueKey<String>('chat-bubble-$rowId'),
+                  message: message,
+                  selfAccount: widget.chat.selfAccount,
+                  selfUserId: _selfUserId,
+                  peerUsername: (message.senderUsername?.isNotEmpty ?? false)
+                      ? message.senderUsername!
+                      : _displayName,
+                  chat: widget.chat,
+                  mediaConversation: _alertConversation,
+                  mediaAccess: _access,
+                  avatars: _avatars,
+                  senderAvatarKey: !_isGroup && !_isMine(message)
+                      ? widget._peer?.identityKey
+                      : null,
+                  showSenderName: _isGroup,
+                  busy:
+                      committed &&
+                      attachment != null &&
+                      _busyMedia.contains(attachment.mediaId),
+                  sendState: displayedSendState,
+                  statusUnconfirmed: statusUnconfirmed,
+                  onRetry:
+                      _canSend &&
+                          entry.pending?.state == SendFeedbackState.failed
+                      ? () =>
+                            _composerController.retryFailed(entry.operationId!)
+                      : null,
+                  onReply: committed && _canSend
+                      ? () => _enterReply(message)
+                      : null,
+                  onRecall: committed
+                      ? () => unawaited(_recall(message))
+                      : null,
+                  canRecall: committed ? () => _canRecall(message) : null,
+                  recallDeadline: _recallDeadline(message),
+                  onTapQuote: committed ? _jumpToQuotedOriginal : null,
+                  highlightKind: committed && highlighted
+                      ? _highlightedKind
+                      : null,
+                  composingReplyTarget:
+                      committed && _composingReplyTargetId == message.id,
+                  showAvatar: runStart,
+                  isRunEnd: runEnd,
+                  originKeyFor: (ChatMessage message, int? partIndex) =>
+                      _mediaOriginKey(_mediaOriginToken(message, partIndex)),
+                  onSaveAs: committed && attachment != null
+                      ? () => _saveAs(message)
+                      : null,
+                  onDownload: committed && attachment != null
+                      ? () => _download(message)
+                      : null,
+                  onPlay:
+                      committed &&
+                          attachment != null &&
+                          attachment.kind != AttachmentKind.other
+                      ? () => _play(attachment)
+                      : null,
+                  onOpenMedia: committed ? _openMedia : null,
+                  onAvatarTap: !_isGroup && !_isMine(message)
+                      ? _openHeaderProfile
+                      : !message.isSystem &&
+                            message.senderAccount.isNotEmpty &&
+                            !_isMine(message)
+                      ? () => _openChatPersonProfile(
+                          message.senderAccount,
+                          userId: message.senderId,
+                        )
+                      : null,
+                  prepareAvatarMention:
+                      committed && _isGroup && _canSend && !_isMine(message)
+                      ? () => _composerController.prepareAvatarMention(message)
+                      : null,
+                  onMentionTap: committed && _isGroup && !_revoked
+                      ? _openChatPersonProfile
+                      : null,
+                  duplicateMentionNames: _duplicateMentionNames,
+                  localMediaPreview: _previewFor,
+                  mediaMaxWidth: mediaMaxWidth,
+                  bubbleMaxWidth: desktop
+                      ? math.min(640, desktopContentWidth)
+                      : null,
+                  unreadAlert: committed ? alertsById[message.id] : null,
+                );
           timeline.add(
             _readingColumn(
               // The keyed wrapper (not the inner row) is the ListView child, so a

@@ -6,6 +6,7 @@ from itertools import pairwise
 from bb_auth_contract import ContractError
 from bb_auth_contract.conversation import direct_id
 
+from . import call_state
 from .avatars import default_version
 from .chat_store import authorize, group_ref, missing
 from .storage import connection
@@ -253,7 +254,9 @@ def latest_direct_message(db, account, peer):
     return json.loads(row[0]) if row else None
 
 
-def event_head(db, account, *, include_groups, include_notice_changes=False):
+def event_head(
+    db, account, *, include_groups, include_notice_changes=False, include_calls=False
+):
     original = db.execute(
         "SELECT COALESCE(MAX(event_id),0) FROM events WHERE account=?"
         " AND (notification_changed=0 OR ?)"
@@ -278,11 +281,26 @@ def event_head(db, account, *, include_groups, include_notice_changes=False):
         if include_groups
         else 0
     )
-    return max(original, recalled, recall_attempt, announcement)
+    calls = (
+        db.execute(
+            "SELECT coalesce(max(event_id),0) FROM audio_call_events WHERE account=?",
+            (account,),
+        ).fetchone()[0]
+        if include_calls
+        else 0
+    )
+    return max(original, recalled, recall_attempt, announcement, calls)
 
 
 def event_page(
-    path, account, after, limit, *, include_groups=False, include_notice_changes=False
+    path,
+    account,
+    after,
+    limit,
+    *,
+    include_groups=False,
+    include_notice_changes=False,
+    call_scope=None,
 ):
     group_filter = (
         """
@@ -343,6 +361,12 @@ def event_page(
                 limit + 1,
             ),
         ).fetchall()
+        call_items = (
+            _call_events(db, account, after, limit, call_scope) if call_scope else []
+        )
+        rows = sorted(
+            [*(dict(row) for row in rows), *call_items], key=lambda row: row["event_id"]
+        )
         more = len(rows) > limit
         if more:
             cursor = rows[limit - 1]["event_id"]
@@ -354,10 +378,14 @@ def event_page(
                     account,
                     include_groups=include_groups,
                     include_notice_changes=include_notice_changes,
+                    include_calls=call_scope is not None,
                 ),
             )
     items = []
     for row in rows[:limit]:
+        if "call" in row:
+            items.append(row)
+            continue
         item = {
             "version": 1,
             "event_id": row["event_id"],
@@ -419,3 +447,55 @@ def event_page(
             )
         items.append(item)
     return {"items": items, "next_event_id": cursor, "has_more": more}
+
+
+def _call_events(db, account, after, limit, scope):
+    actor, session, now, may_receive, origin_for = scope
+    if actor is None:
+        return []
+    rows = db.execute(
+        """SELECT e.event_id,e.type,e.occurred_at,c.*
+        FROM audio_call_events e JOIN audio_calls c ON c.id=e.call_id
+        WHERE e.account=? AND e.event_id>? AND
+              (e.type!='call.incoming' OR (c.state='ringing' AND c.caller_deadline>?))
+        AND (c.state='ended' OR min(c.caller_deadline,coalesce(c.callee_deadline,c.caller_deadline))>?)
+        ORDER BY e.event_id""",
+        (account, after, now, now),
+    )
+    items = []
+    for row in rows:
+        caller, callee = call_state.participants(row)
+        if actor not in (caller, callee) or not may_receive(row):
+            continue
+        if (
+            row["type"] == "call.incoming"
+            and caller.instance_id == actor.instance_id
+            and not call_state.online(db, row, caller, "caller", now)
+        ):
+            continue
+
+        peer = callee if actor == caller else caller
+        peer_account = None
+        if peer.instance_id == actor.instance_id:
+            peer_account = call_state.account(db, peer.user_id)
+            if peer_account is None:
+                # A retired local peer no longer has an addressable conversation.
+                continue
+            cid = direct_id(account, peer_account)
+        else:
+            # Both the authority and replica validate this canonical pair ID.
+            cid = "dm:" + row["pair_id"]
+        items.append(
+            {
+                "version": 1,
+                "event_id": row["event_id"],
+                "type": row["type"],
+                "occurred_at": row["occurred_at"],
+                "conversation": {"type": "direct", "id": cid},
+                "peer_account": peer_account,
+                "call": call_state.status(row, actor, session, origin_for).model_dump(),
+            }
+        )
+        if len(items) > limit:
+            break
+    return items

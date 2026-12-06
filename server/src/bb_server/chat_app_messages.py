@@ -72,6 +72,8 @@ class AppMessages:
                 with connection(self.path) as db:
                     require_remote_user(db, peer)
                 return peer
+        if peer := self.directory.call_peer(viewer, pair_id=sid):
+            return peer
         fail(404, "not_found")
 
     def direct_capability(self, peer):

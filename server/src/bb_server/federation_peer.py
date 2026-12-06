@@ -17,7 +17,15 @@ class PeerExchange:
         self.federation = federation
 
     def call(
-        self, peer, purpose, body, output_type, response_limit, *, generation=None
+        self,
+        peer,
+        purpose,
+        body,
+        output_type,
+        response_limit,
+        *,
+        generation=None,
+        missing_code=None,
     ):
         key, local, _ = self.federation.store.local()
         identity = peer.identity
@@ -41,6 +49,7 @@ class PeerExchange:
             sign_payload(key, purpose, call),
             Signed[PeerResult[output_type]],
             response_limit=response_limit,
+            **({"missing_code": missing_code} if missing_code else {}),
         )
         verify_signature(
             identity, purpose + "-reply", signed.payload.model_dump(), signed.signature

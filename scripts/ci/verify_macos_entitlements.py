@@ -10,12 +10,13 @@ def verify(path):
         "com.apple.security.app-sandbox",
         "com.apple.security.network.client",
         "com.apple.security.files.user-selected.read-write",
+        "com.apple.security.network.server",
     ):
         if entitlements.get(key) is not True:
             raise ValueError(f"{key} must be the Boolean true")
-    for key in ("com.apple.security.network.server", "com.apple.security.cs.allow-jit"):
-        if key in entitlements:
-            raise ValueError(f"{key} must be absent from the release signature")
+    key = "com.apple.security.cs.allow-jit"
+    if key in entitlements:
+        raise ValueError(f"{key} must be absent from the release signature")
 
 
 if __name__ == "__main__":

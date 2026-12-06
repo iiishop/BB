@@ -9,6 +9,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from . import (
     announcements,
+    calls,
     chat_alerts,
     chat_app,
     cover,
@@ -19,7 +20,7 @@ from . import (
 )
 from . import chat as v1
 from . import chat_query as query
-from .conversation import AppConversationRef, GroupConversationRef
+from .conversation import AppConversationRef, GroupConversationRef, LocalConversationRef  # noqa: F401 - preserve the existing export
 
 VERSION = "dea467-local-v2"
 Opaque = Annotated[
@@ -154,10 +155,6 @@ class ListDirectReplies(Protected, replies.DirectRepliesQuery):
 
 class SendReply(Protected, replies.SendReply):
     pass
-
-
-class LocalConversationRef(AppConversationRef):
-    type: Literal["direct", "group"] = "direct"
 
 
 class Peer(Protected):
@@ -494,6 +491,23 @@ class DownloadFailed(EventBase):
     error_code: Opaque
 
 
+class VoiceCallEvent(EventBase, calls.CallEventAddress):
+    type: Literal["call.incoming", "call.changed"]
+    call: calls.CallStatus
+
+
+class ReadVoiceCall(Protected, calls.CallLookup):
+    pass
+
+
+class ControlVoiceCall(Protected, calls.CallControl):
+    pass
+
+
+class ReadVoiceCallOperation(Protected, calls.CallOperationQuery):
+    pass
+
+
 LocalEvent = (
     MessageEvent
     | GroupMessageEvent
@@ -520,6 +534,55 @@ class EventPage(v1.Wire):
 
 class EventWait(EventPage):
     reason: Literal["events", "timeout", "cancelled", "disconnected"]
+
+
+class VoiceEventsRead(EventsRead):
+    """A supplied selector defines this pull even with other active subscriptions.
+
+    Advance the cursor past unmatched calls. Preserve consumer events such as
+    download.* regardless of the call selector.
+    """
+
+    include_calls: Literal[True]
+    peer_account: v1.Account | None = Field(
+        default=None,
+        description="Match only same-server voice events for this local peer account.",
+    )
+    conversation: LocalConversationRef | None = Field(
+        default=None,
+        description="Match the exact direct conversation ID, local or cross-server.",
+    )
+
+    @model_validator(mode="after")
+    def voice_selection(self):
+        viewer = self.expected_identity.account
+        if self.peer_account is not None and self.conversation is not None:
+            raise ValueError("select at most one peer account or conversation")
+        if self.peer_account == viewer:
+            raise ValueError("self conversation is unsupported")
+        if self.conversation is not None:
+            if self.conversation.type != "direct":
+                raise ValueError("voice selection requires a direct conversation")
+            accounts = self.conversation.id.split(":")[1:]
+            if len(accounts) == 2 and viewer not in accounts:
+                raise ValueError("conversation does not belong to the current account")
+        return self
+
+
+class VoiceEventsWait(VoiceEventsRead, EventsWait):
+    """Continue the same wait after advancing past a page of only unmatched calls."""
+
+
+class VoiceEventEntry(EventEntry):
+    event: LocalEvent | VoiceCallEvent
+
+
+class VoiceEventPage(EventPage):
+    items: list[VoiceEventEntry]
+
+
+class VoiceEventWait(EventWait):
+    items: list[VoiceEventEntry]
 
 
 class WaitResult(LocalReadResult):
@@ -961,7 +1024,73 @@ BUSINESS.update(
         ),
     }
 )
+# Exported as an opt-in overlay until the local client implements voice.
+VOICE_BUSINESS = {
+    "read_voice_call": (
+        "/v2/calls/status",
+        ReadVoiceCall,
+        Reply[calls.CallStatus],
+        200,
+        True,
+    ),
+    "control_voice_call": (
+        "/v2/calls/control",
+        ControlVoiceCall,
+        Reply[calls.CallOperation],
+        200,
+        True,
+    ),
+    "read_voice_call_operation": (
+        "/v2/calls/operation",
+        ReadVoiceCallOperation,
+        Reply[calls.CallOperation],
+        200,
+        True,
+    ),
+    "voice_events_read": (
+        "/v2/events/read",
+        VoiceEventsRead,
+        Reply[VoiceEventPage],
+        200,
+        True,
+    ),
+    "voice_events_wait": (
+        "/v2/events/wait",
+        VoiceEventsWait,
+        Reply[VoiceEventWait],
+        200,
+        True,
+    ),
+}
 OPERATIONS = BOOTSTRAP | BUSINESS | GROUP_BUSINESS
+VOICE_ERRORS = {
+    "call_protocol_unsupported": (
+        426,
+        "Voice calls are unavailable on the peer instance.",
+    ),
+    "call_not_found": (404, "The call is absent or outside this identity's scope."),
+    "call_operation_not_found": (
+        404,
+        "No operation is visible under this session and peer.",
+    ),
+    "call_stale": (
+        409,
+        "Read current state and ICE generation before attempting a new operation.",
+    ),
+    "call_ended": (409, "The call has reached a terminal state."),
+    "call_expired": (409, "The signaling lease expired."),
+    "call_action_conflict": (
+        409,
+        "The current role or state does not allow this action.",
+    ),
+    "call_device_not_selected": (403, "The call belongs to another device session."),
+    "call_idempotency_conflict": (
+        409,
+        "Reuse only the original intent with this operation ID.",
+    ),
+    "pairing_changed": (409, "The direct pair generation changed."),
+}
+
 ERRORS = {
     "validation_error": (
         422,

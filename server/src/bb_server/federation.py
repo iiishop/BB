@@ -135,8 +135,18 @@ class FederationHTTPS:
             public_connection=self.connect,
         )
 
-    def post(self, domain, path, payload, response_type, *, response_limit=BODY_LIMIT):
+    def post(
+        self,
+        domain,
+        path,
+        payload,
+        response_type,
+        *,
+        response_limit=BODY_LIMIT,
+        missing_code=None,
+    ):
         refused = False
+        all_missing = True
         try:
             addresses = public_addresses(domain, self.resolver)
         except PublicFailure:
@@ -151,6 +161,7 @@ class FederationHTTPS:
                     headers={"Content-Type": "application/json", **_NO_STORE},
                 )
                 response = connection.getresponse()
+                all_missing = all_missing and response.status == 404
                 if response.status != 200:
                     if response.status in (403, 409):
                         refused = True
@@ -159,9 +170,12 @@ class FederationHTTPS:
                 if len(body) <= response_limit:
                     return response_type.model_validate_json(body)
             except (OSError, http.client.HTTPException, ValidationError):
+                all_missing = False
                 continue
             finally:
                 connection.close()
+        if all_missing and missing_code:
+            raise ContractError(426, missing_code, "对方实例不支持语音通话")
         if refused:
             raise conflict("peer_rejected", "对方实例拒绝确认请求")
         raise _unreachable()

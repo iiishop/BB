@@ -1,5 +1,6 @@
 """Business launcher for a prepared SHA. The parent exclusively controls admission."""
 
+import inspect
 import ipaddress
 import os
 import socket
@@ -81,6 +82,12 @@ def main():
             os.environ["BB_DATABASE_PATH"],
             os.environ["BB_AVATAR_DIRECTORY"],
             media_directory=os.environ["BB_MEDIA_DIRECTORY"],
+            **(
+                {"admin_database": os.environ["BB_VOICE_ADMIN_DATABASE_PATH"]}
+                if os.environ.get("BB_VOICE_ADMIN_DATABASE_PATH")
+                and "admin_database" in inspect.signature(create_app).parameters
+                else {}
+            ),
             maintenance_interval=float(
                 os.environ.get("BB_SESSION_MAINTENANCE_SECONDS", "5")
             ),

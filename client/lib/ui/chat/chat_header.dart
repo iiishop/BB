@@ -22,6 +22,8 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.onAvatarTap,
     required this.onRefresh,
     this.onAnnouncements,
+    this.showVoiceActions = false,
+    this.onVoiceCall,
     this.groupNumber,
     this.groupCounts,
     this.groupCountsLoading = false,
@@ -48,6 +50,8 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onAvatarTap;
   final VoidCallback? onRefresh;
   final VoidCallback? onAnnouncements;
+  final bool showVoiceActions;
+  final VoidCallback? onVoiceCall;
   final String? groupNumber;
   final GroupMemberCounts? groupCounts;
   final bool groupCountsLoading;
@@ -175,6 +179,23 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
           loading: isGroup && groupCountsLoading,
           onPressed: onRefresh,
         ),
+        if (showVoiceActions) ...[
+          Tooltip(
+            message: '视频通话 · 待上线',
+            child: ExcludeSemantics(
+              child: IconButton(
+                onPressed: null,
+                icon: const Icon(Icons.videocam_outlined),
+              ),
+            ),
+          ),
+          IconButton.filledTonal(
+            tooltip: '语音通话',
+            onPressed: onVoiceCall,
+            icon: const Icon(Icons.call_outlined),
+          ),
+          const SizedBox(width: 6),
+        ],
       ],
     );
   }

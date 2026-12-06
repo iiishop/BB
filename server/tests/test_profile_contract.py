@@ -68,6 +68,9 @@ def test_status_normalization_preserves_contract_changes():
 
 def test_openapi_snapshot_and_security_do_not_drift():
     from bb_auth_contract.announcements import PEER as ANNOUNCEMENT_PEER
+    from bb_auth_contract.call_federation import PEER_OPERATIONS as CALL_PEER
+    from bb_auth_contract.calls import PEER_PREFIX as CALL_PEER_PREFIX
+
     schema = create_app(Path("unused-schema-database")).openapi()
     expected = json.loads((ROOT / "openapi.json").read_text(encoding="utf-8"))
     assert canonical_status_descriptions(schema) == canonical_status_descriptions(
@@ -81,6 +84,7 @@ def test_openapi_snapshot_and_security_do_not_drift():
         CHAT_PEER_PREFIX + "/" + operation
         for operation in CHAT_PEER | RECOVERY_PEER | LIFECYCLE_PEER | ANNOUNCEMENT_PEER
     )
+    peer_routes.update(PUBLIC_PREFIX + "/" + CALL_PEER_PREFIX + op for op in CALL_PEER)
     assert peer_routes <= schema["paths"].keys()
     for path, operations in schema["paths"].items():
         if path in peer_routes:

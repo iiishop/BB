@@ -7,9 +7,24 @@ from verify_macos_entitlements import verify
 
 
 class ReleaseEntitlementsTest(unittest.TestCase):
-    def test_release_entitlements_allow_outgoing_connections_and_selected_folders(self):
-        project = Path(__file__).resolve().parents[2]
-        verify(project / "client/macos/Runner/Release.entitlements")
+    release = Path(__file__).resolve().parents[2] / "client/macos/Runner/Release.entitlements"
+
+    def test_release_entitlements_allow_incoming_and_outgoing_connections(self):
+        verify(self.release)
+
+    def test_rejects_missing_or_added_entitlements(self):
+        for key, replacement in (
+            ("com.apple.security.app-sandbox", False),
+            ("com.apple.security.network.server", False),
+            ("com.apple.security.cs.allow-jit", True),
+        ):
+            with self.subTest(key=key), TemporaryDirectory() as directory:
+                entitlements = plistlib.loads(self.release.read_bytes())
+                entitlements[key] = replacement
+                path = Path(directory) / "signed.plist"
+                path.write_bytes(plistlib.dumps(entitlements))
+                with self.assertRaisesRegex(ValueError, key):
+                    verify(path)
 
     def test_rejects_a_signature_without_the_outgoing_entitlement(self):
         with TemporaryDirectory() as directory:

@@ -7,7 +7,11 @@ import json
 from pathlib import Path
 
 from bb_auth_contract import chat_v2 as v2
+from bb_auth_contract.conversation import direct_id
+from bb_auth_contract.federation import UserRef, signing_bytes
 from pydantic import TypeAdapter
+
+from bb_server.chat_app_ids import user_id
 
 ROOT = Path(__file__).parent
 AUTH = {"account": "10000001", "auth_generation": "generation-A-1"}
@@ -49,31 +53,36 @@ def schema(*, include_groups=True):
         return {"$ref": f"#/components/schemas/{name}"}
 
     error = model(v2.ErrorEnvelope)
-    paths = {}
-    for name, (path, request, response, status, owner) in operations.items():
-        paths[path] = {
-            "post": {
-                "operationId": name,
-                "security": [{"consumerOwner": []}] if owner else [],
-                "requestBody": {
-                    "required": True,
-                    "content": {"application/json": {"schema": model(request)}},
-                },
-                "responses": {
-                    str(status): {
-                        "description": "Success",
-                        "content": {"application/json": {"schema": model(response)}},
+    def operations_paths(operations, errors):
+        paths = {}
+        for name, (path, request, response, status, owner) in operations.items():
+            paths[path] = {
+                "post": {
+                    "operationId": name,
+                    "security": [{"consumerOwner": []}] if owner else [],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": model(request)}},
                     },
-                    **{
-                        str(code): {
-                            "description": "See x-bb-errors; no input or capability echo",
-                            "content": {"application/json": {"schema": error}},
-                        }
-                        for code in sorted({e[0] for e in errors.values()})
+                    "responses": {
+                        str(status): {
+                            "description": "Success",
+                            "content": {"application/json": {"schema": model(response)}},
+                        },
+                        **{
+                            str(code): {
+                                "description": "See x-bb-errors; no input or capability echo",
+                                "content": {"application/json": {"schema": error}},
+                            }
+                            for code in sorted({e[0] for e in errors.values()})
+                        },
                     },
-                },
+                }
             }
-        }
+        return paths
+
+    paths = operations_paths(operations, errors)
+    voice_paths = operations_paths(v2.VOICE_BUSINESS, errors | v2.VOICE_ERRORS)
     return {
         "openapi": "3.1.0",
         "info": {"title": "BB local client guarded chat", "version": v2.VERSION},
@@ -95,10 +104,171 @@ def schema(*, include_groups=True):
             name: {"status": code, "recovery": recovery}
             for name, (code, recovery) in errors.items()
         },
+        "x-bb-voice": {
+            "protocol": v2.calls.PROTOCOL,
+            "paths": voice_paths,
+            "errors": {
+                name: {"status": code, "recovery": recovery}
+                for name, (code, recovery) in v2.VOICE_ERRORS.items()
+            },
+        },
         "x-bb-contract": "https://multica.ai/deardeer/docs/a7d6102a-46e5-496c-9c95-25c5dc4bbf55",
         "x-bb-local-business-policy": "Only protected /v2 business routes; no unguarded fallback or legacy alias migration.",
         "x-bb-auth-bootstrap": ["/auth/register", "/auth/login"],
         "x-bb-retired-local-routes": RETIRED_ROUTES,
+    }
+
+
+def voice_fixtures():
+    caller = {"instance_id": "1" * 64, "user_id": "a" * 32}
+    callee = {"instance_id": "2" * 64, "user_id": "b" * 32}
+    def peer_address(peer, domain):
+        return {
+            "peer_user_id": user_id(UserRef.model_validate(peer)),
+            "peer_origin": {"instance_id": peer["instance_id"], "domain": domain},
+        }
+
+    call_target = {"peer": caller, "call_id": "c" * 32}
+    call_status = {
+        "call_id": call_target["call_id"],
+        "caller": caller,
+        "callee": callee,
+        **peer_address(caller, "remote.example.net"),
+        "state": "ringing",
+        "state_version": 1,
+        "ice_generation": 0,
+        "expires_at": 1767225645.0,
+        "selected": False,
+        "accepted_here": False,
+    }
+    call_operation = {
+        "operation_id": "call-accept-1",
+        "collision": False,
+        "call": {
+            **call_status,
+            "state": "connecting",
+            "state_version": 2,
+            "selected": True,
+            "accepted_here": True,
+        },
+    }
+
+    def incoming(cursor, status, cid, peer_account):
+        domain = "home.example.net" if peer_account is not None else "remote.example.net"
+        return {
+            "cursor": cursor,
+            "event": {
+                "event_id": f"voice-event-{cursor}",
+                "type": "call.incoming",
+                "version": 2,
+                "origin_identity": IDENTITY,
+                "call": {**status, **peer_address(status["caller"], domain)},
+                "conversation": {"type": "direct", "id": cid},
+                "peer_account": peer_account,
+            },
+        }
+
+    bob, cathy = "10000002", "10000003"
+    bob_incoming = incoming(
+        1,
+        {
+            **call_status,
+            "call_id": "d" * 32,
+            "caller": {**caller, "instance_id": callee["instance_id"]},
+        },
+        direct_id(AUTH["account"], bob),
+        bob,
+    )
+    cathy_incoming = incoming(
+        2,
+        {**call_status, "call_id": "e" * 32, "caller": {**callee, "user_id": "f" * 32}},
+        direct_id(AUTH["account"], cathy),
+        cathy,
+    )
+    download = {
+        "cursor": 3,
+        "event": {
+            "version": 2,
+            "event_id": "download-event-3",
+            "origin_identity": IDENTITY,
+            "type": "download.succeeded",
+            "task_id": "synthetic-download",
+            "operation_id": "download-one",
+            "actual_path": "/synthetic/download.bin",
+        },
+    }
+    pair_id = hashlib.sha256(
+        signing_bytes("direct-session", {"users": [caller, callee]})
+    ).hexdigest()
+    remote_incoming = incoming(4, call_status, "dm:" + pair_id, None)
+    cross_conversation = remote_incoming["event"]["conversation"]
+    inputs = {
+        "read_voice_call": call_target,
+        "control_voice_call": {
+            **call_target,
+            "operation_id": call_operation["operation_id"],
+            "action": "accept",
+            "state_version": 1,
+            "ice_generation": 0,
+            "expires_at": call_status["expires_at"],
+        },
+        "read_voice_call_operation": {
+            "peer": caller,
+            "operation_id": call_operation["operation_id"],
+        },
+        "voice_events_read": {"include_calls": True, "peer_account": bob},
+        "voice_events_wait": {
+            "include_calls": True,
+            "conversation": cross_conversation,
+        },
+    }
+    results = {
+        "read_voice_call": call_status,
+        "control_voice_call": call_operation,
+        "read_voice_call_operation": call_operation,
+        "voice_events_read": {
+            "items": [bob_incoming],
+            "next_cursor": 1,
+            "has_more": False,
+        },
+        "voice_events_wait": {
+            "items": [download, remote_incoming],
+            "next_cursor": 4,
+            "has_more": False,
+            "reason": "events",
+        },
+    }
+    return {
+        "peer_selection": {
+            "entries": [bob_incoming, cathy_incoming, download, remote_incoming],
+            "remote_account_collision": bob,
+            "switch_to_cathy": {
+                "input": v2.VoiceEventsRead(
+                    expected_identity=v2.ExpectedIdentity(**IDENTITY),
+                    include_calls=True,
+                    peer_account=cathy,
+                ).model_dump(),
+                "scanned_cursors": [1, 2, 3, 4],
+                "returned_cursors": [2, 3],
+                "next_cursor": 4,
+            },
+            "wait_for_cross_server": {
+                "scanned_cursors_by_page": [[1, 2], [3, 4]],
+                "continue_after_cursor": 2,
+            },
+        },
+        "inputs": {
+            name: request.model_validate(
+                {**inputs[name], "expected_identity": IDENTITY}
+            ).model_dump()
+            for name, (_, request, _, _, _) in v2.VOICE_BUSINESS.items()
+        },
+        "outputs": {
+            name: response.model_validate(
+                {"identity": IDENTITY, "result": results[name]}
+            ).model_dump()
+            for name, (_, _, response, _, _) in v2.VOICE_BUSINESS.items()
+        },
     }
 
 
@@ -738,6 +908,7 @@ def fixtures():
             {"path": path, "status": 404} for path in RETIRED_ROUTES
         ],
         "synthetic_only": True,
+        "voice": voice_fixtures(),
         "owner_header": {"name": v2.OWNER_HEADER, "value": "A" * 43},
         "inputs": {
             n: v2.OPERATIONS[n][1]

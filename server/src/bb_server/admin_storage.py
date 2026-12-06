@@ -42,27 +42,31 @@ class AdminStore:
         with connection(self.path, write=True) as db:
             app_id = db.execute("PRAGMA application_id").fetchone()[0]
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if app_id == APPLICATION_ID and version == 1:
-                return
             if (
-                app_id
-                or version
-                or db.execute("SELECT 1 FROM sqlite_schema").fetchone()
+                not app_id
+                and not version
+                and not db.execute("SELECT 1 FROM sqlite_schema").fetchone()
             ):
+                self._apply_migration(db, 1)
+                db.execute(
+                    "INSERT INTO administrator VALUES (1, ?, 1, 1)",
+                    (self.hasher.hash("admin"),),
+                )
+                db.execute("INSERT INTO admin_attempts VALUES (1, 0, 0)")
+                db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            elif app_id != APPLICATION_ID or version not in (1, 2):
                 raise RuntimeError("Not an empty or supported management database")
-            sql = (Path(__file__).parent / "migrations/admin_001.sql").read_text(
-                encoding="utf-8"
-            )
-            for statement in sql.split(";"):
-                if statement.strip():
-                    db.execute(statement)
-            db.execute(
-                "INSERT INTO administrator VALUES (1, ?, 1, 1)",
-                (self.hasher.hash("admin"),),
-            )
-            db.execute("INSERT INTO admin_attempts VALUES (1, 0, 0)")
-            db.execute(f"PRAGMA application_id={APPLICATION_ID}")
-            db.execute("PRAGMA user_version=1")
+            if version < 2:
+                self._apply_migration(db, 2)
+
+    @staticmethod
+    def _apply_migration(db, version):
+        directory = Path(__file__).parent / "migrations"
+        sql = (directory / f"admin_{version:03}.sql").read_text(encoding="utf-8")
+        for statement in sql.split(";"):
+            if statement.strip():
+                db.execute(statement)
+        db.execute(f"PRAGMA user_version={version}")
 
     def _reserve_attempt(self, db, now):
         row = db.execute("SELECT * FROM admin_attempts WHERE id=1").fetchone()
@@ -105,13 +109,16 @@ class AdminStore:
         # Serialize with logout/password changes until the separate business
         # transaction commits. This transaction changes no management rows.
         with connection(self.path, write=True) as db:
-            session = self._session(db, token, self.clock())
-            self._csrf(session, csrf)
-            if session["must_change_password"]:
-                raise ContractError(
-                    403, "password_change_required", "请先修改管理员初始密码"
-                )
+            self.authorize_write(db, token, csrf)
             yield
+
+    def authorize_write(self, db, token, csrf):
+        session = self._session(db, token, self.clock())
+        self._csrf(session, csrf)
+        if session["must_change_password"]:
+            raise ContractError(
+                403, "password_change_required", "请先修改管理员初始密码"
+            )
 
     def login(self, username, password):
         with connection(self.path, write=True) as db:

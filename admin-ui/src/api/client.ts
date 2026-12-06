@@ -22,6 +22,9 @@ import type {
   PeerQueueCounts,
   PeerSelector,
   HomeMetrics,
+  IceProbeResult,
+  IceSettingsView,
+  SaveIceSettings,
   ManualVerification,
   PublicConfig,
   SignedInvitation,
@@ -360,7 +363,16 @@ export function createAdminApi(
       }),
   };
 
+  const ice = {
+    get: (signal?: AbortSignal) => request<IceSettingsView>('/call-ice', { signal }),
+    save: (body: SaveIceSettings, signal?: AbortSignal) =>
+      request<IceSettingsView>('/call-ice', { method: 'PUT', body, signal, csrf: getCsrf() }),
+    probe: (signal?: AbortSignal) =>
+      request<IceProbeResult>('/call-ice/probe', { method: 'POST', body: {}, signal, csrf: getCsrf() }),
+  };
+
   return {
+    ice,
     ...admin,
     listChatRecalls: (conversationId: string, before: number | null, signal: AbortSignal) => {
       const query = new URLSearchParams({ conversation_id: conversationId });

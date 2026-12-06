@@ -372,7 +372,14 @@ def validated_upload(file):
 
 
 def install(
-    app, path, directory, group_avatar_directory, current_session, clock, local_identity
+    app,
+    path,
+    directory,
+    group_avatar_directory,
+    current_session,
+    clock,
+    local_identity,
+    voice_calls,
 ):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
@@ -632,6 +639,7 @@ def install(
     def event_head(
         include_groups: bool = False,
         include_notice_changes: bool = False,
+        include_calls: bool = False,
         identity=identity_dep,
     ):
         with connection(path) as db:
@@ -641,6 +649,7 @@ def install(
                     identity["account"],
                     include_groups=include_groups,
                     include_notice_changes=include_notice_changes,
+                    include_calls=include_calls,
                 )
             }
 
@@ -650,6 +659,7 @@ def install(
         limit: int = Query(100, ge=1, le=500),
         include_groups: bool = False,
         include_notice_changes: bool = False,
+        include_calls: bool = False,
         identity=identity_dep,
     ):
         return chat_queries.event_page(
@@ -659,12 +669,17 @@ def install(
             limit,
             include_groups=include_groups,
             include_notice_changes=include_notice_changes,
+            call_scope=voice_calls.event_scope(identity) if include_calls else None,
         )
 
     @app.websocket("/events")
     async def events(socket: WebSocket):
         auth = socket.headers.get("authorization", "")
         params = sorted(socket.query_params.multi_items())
+        calls = ("include_calls", "true")
+        include_calls = calls in params
+        if include_calls:
+            params.remove(calls)
         groups = [("include_groups", "true")]
         groups_and_changes = [*groups, ("include_notice_changes", "true")]
         if params not in ([], groups, groups_and_changes) or not auth.startswith(
@@ -693,6 +708,14 @@ def install(
                     500,
                     include_groups=bool(params),
                     include_notice_changes=params == groups_and_changes,
+                    call_scope=(
+                        await run_in_threadpool(
+                            voice_calls.event_scope,
+                            {"account": session["account"], "digest": digest},
+                        )
+                    )
+                    if include_calls
+                    else None,
                 )
                 for item in page["items"]:
                     await socket.send_json(item)

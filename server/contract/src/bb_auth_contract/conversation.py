@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from .wire import Wire
 
+Account = Annotated[str, Field(pattern=r"^[1-9][0-9]{7}$")]
 DIRECT_PATTERN = r"dm:[1-9][0-9]{7}:[1-9][0-9]{7}"
 GROUP_PATTERN = r"group:[a-f0-9]{32}"
 CONVERSATION_PATTERN = rf"^({DIRECT_PATTERN}|{GROUP_PATTERN})$"
@@ -54,6 +55,10 @@ class AppConversationRef(ConversationRef):
         ):
             return self
         return super().canonical()
+
+
+class LocalConversationRef(AppConversationRef):
+    type: Literal["direct", "group"] = "direct"
 
 
 def direct_id(first: str, second: str) -> str:

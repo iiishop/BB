@@ -8,6 +8,7 @@ import '../models/auth_models.dart';
 import '../models/chat_models.dart';
 import '../models/mention_models.dart';
 import '../models/reply_models.dart';
+import '../models/voice_call.dart';
 import 'http_transport.dart';
 
 /// HTTP/WebSocket client for the server's STEP-3 chat REST surface.
@@ -22,10 +23,12 @@ class ChatApiClient {
     this.mediaTimeout = const Duration(seconds: 120),
     this.transport,
     this.application = false,
+    this.voiceHistory = false,
   });
 
   final Uri baseUri;
   final bool application;
+  final bool voiceHistory;
   final Duration timeout;
 
   /// Large media transfers get a longer bound than JSON calls.
@@ -96,6 +99,12 @@ class ChatApiClient {
     _requireSuccess(response, const {200});
     return _decode(response.body);
   }
+
+  Future<Map<String, dynamic>> voiceRequest(
+    String token,
+    String action,
+    Map<String, dynamic> body,
+  ) => _applicationCommand('/chat/app/calls/$action', token, body);
 
   Future<int> eventHead({required String token}) async {
     final _RawResponse response = await _send(
@@ -395,6 +404,7 @@ class ChatApiClient {
     final Uri url = _query(
       '${application ? '/chat/app' : '/chat'}/conversations/${Uri.encodeComponent(conversation.id)}/messages',
       <String, String>{
+          if (application && voiceHistory) 'include_calls': 'true',
         if (beforePosition != null)
           'before_position': '$beforePosition'
         else if ((afterPosition ?? 0) > 0)
@@ -419,6 +429,7 @@ class ChatApiClient {
     final Uri url = _query(
       '${application ? '/chat/app' : '/chat'}/conversations',
       <String, String>{
+          if (application && voiceHistory) 'include_calls': 'true',
         if (afterId.isNotEmpty) 'after_id': afterId,
         if (limit != 50) 'limit': '$limit',
       },
@@ -630,7 +641,8 @@ class ChatApiClient {
   }) async {
     final _RawResponse response = await _send(
       'GET',
-      _query('$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}'),
+      _query('$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}',
+        {if (application && voiceHistory) 'include_calls': 'true'}),
       token: token,
     );
     if (response.status == 404) {
@@ -665,6 +677,7 @@ class ChatApiClient {
       _query(
         '$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}/context',
         <String, String>{
+          if (application && voiceHistory) 'include_calls': 'true',
           if (beforeLimit != 10) 'before_limit': '$beforeLimit',
           if (afterLimit != 10) 'after_limit': '$afterLimit',
           if (conversation != null) 'conversation_id': conversation.id,
@@ -901,12 +914,14 @@ class ChatApiClient {
     int afterEventId = 0,
     int limit = 100,
     bool includeGroups = false,
+    bool includeCalls = false,
     bool includeNoticeChanges = false,
   }) async {
     final Uri url = _query('/events', <String, String>{
       if (afterEventId > 0) 'after_event_id': '$afterEventId',
       if (limit != 100) 'limit': '$limit',
       if (includeGroups) 'include_groups': 'true',
+      if (includeCalls) 'include_calls': 'true',
       if (includeNoticeChanges) 'include_notice_changes': 'true',
     });
     final _RawResponse response = await _send('GET', url, token: token);
@@ -1203,6 +1218,8 @@ class ServerEvent {
     this.announcementId,
     this.action,
     this.errorCode,
+    this.call,
+    this.voiceAddress,
   });
 
   final int eventId;
@@ -1219,6 +1236,8 @@ class ServerEvent {
   final String? announcementId;
   final String? action;
   final String? errorCode;
+  final VoiceCall? call;
+  final VoiceEventAddress? voiceAddress;
 
   bool get invalidatesMessageMedia =>
       type == 'message.deleted' || type == 'message.recalled';
@@ -1251,6 +1270,18 @@ class ServerEvent {
     final DateTime? timestamp = DateTime.tryParse(occurredAt);
     if (timestamp == null) {
       throw const FormatException('event occurred_at is invalid');
+    }
+
+    if (type == 'call.incoming' || type == 'call.changed') {
+      final address = VoiceEventAddress.fromJson(json);
+      return ServerEvent(
+        eventId: eventId,
+        type: type,
+        occurredAt: timestamp.toUtc(),
+        call: VoiceCall.fromJson(json['call'] as Map<String, dynamic>),
+        conversation: address.conversation,
+        voiceAddress: address,
+      );
     }
 
     if (type == 'notification.available' || type == 'notification.changed') {

@@ -1,3 +1,6 @@
+import 'services/voice_call_controller.dart';
+import 'ui/chat/voice_call_view.dart';
+
 import 'package:flutter/material.dart';
 
 import 'config/app_colors.dart';
@@ -353,6 +356,8 @@ class BbClientApp extends StatelessWidget {
     this.groups,
     this.shared,
     this.space,
+    this.calls,
+    this.callNavigator,
   });
 
   final AuthGateway authGateway;
@@ -369,12 +374,23 @@ class BbClientApp extends StatelessWidget {
 
   /// Space capability. Null keeps the pre-Space signed-in surface.
   final SpaceGateway? space;
+  final VoiceCallController? calls;
+  final GlobalKey<NavigatorState>? callNavigator;
 
   @override
   Widget build(BuildContext context) {
     final bool reduceMotion = AppMotion.isReduced(context);
     return MaterialApp(
       title: 'BB',
+      navigatorKey: callNavigator,
+      builder: calls == null
+          ? null
+          : (context, child) => VoiceCallLayer(
+              key: ObjectKey(calls),
+              calls: calls!,
+              navigator: callNavigator,
+              child: child!,
+            ),
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(reduceMotion: reduceMotion),
       themeAnimationDuration: AppMotion.instant,

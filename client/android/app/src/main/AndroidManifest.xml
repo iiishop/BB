@@ -3,6 +3,7 @@
          release build needs INTERNET too; the Flutter template only declares it
          for debug/profile, which silently breaks installed release APKs. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Saving a chat image/video into the system gallery (DEA-471). Android
          10+ writes through MediaStore without a storage permission; 9 and
          below still need the legacy write grant, requested at runtime. -->

@@ -155,3 +155,31 @@ test("Space plans reconcile through scoped Space receipts after restart, never r
   await assert.rejects(reopened.prepare(exec),/do not redispatch/);
   assert.deepEqual(paths,["space/get_operation","space/get_operation"]);
 });
+
+test("voice action recovery reads the original peer and ID without redispatch", async (t) => {
+  const f = await fixture(t, new TypeError("lost response"));
+  f.client.identity.auth_generation = "generation-one";
+  const peer = {instance_id: "1".repeat(64), user_id: "2".repeat(32)};
+  const exec = {
+    ...f.exec, callId: "voice-control", name: "mcp__bb__control_voice_call",
+    arguments: {peer, call_id: "a".repeat(32), action: "accept"},
+  };
+  const plan = await f.operations.prepare(exec, ["10000003"]);
+  await f.operations.query(plan);
+  assert.equal(f.operations.rows.get(plan.key).state, "uncertain");
+  assert.equal(f.operations.blocks("10000003"), false);
+
+  const reopened = new Operations(f.client, f.root);
+  await reopened.open();
+  f.client.call = async (path, args) => {
+    f.calls.push({path, args});
+    return {operation_id: args.operation_id, call: {call_id: exec.arguments.call_id}};
+  };
+  await assert.rejects(reopened.prepare(exec), /do not redispatch/);
+  assert.equal(reopened.rows.get(plan.key).state, "succeeded");
+  f.client.identity.auth_generation = "generation-two";
+  await reopened.query(reopened.rows.get(plan.key));
+  assert.deepEqual(f.calls, [0, 1].map(() => ({
+    path: "calls/operation", args: {peer, operation_id: plan.operation_id},
+  })));
+});

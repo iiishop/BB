@@ -65,6 +65,7 @@ from bb_server import (
     groups,
     space,
     space_media,
+    voice_calls,
 )
 from bb_server.account_deletion import delete_account
 from bb_server.avatars import (
@@ -103,6 +104,7 @@ def create_app(
     clock=time.time,
     maintenance_interval: float = 5.0,
     federation_https=None,
+    admin_database=None,
 ) -> FastAPI:
     path = Path(database_path)
     federation = Federation(path, clock, federation_https)
@@ -136,6 +138,7 @@ def create_app(
         except (sqlite3.Error, OSError) as error:
             storage_failure(error)
         cleanup_sessions(path, clock())
+        await run_in_threadpool(calls.maintain, restart=True)
         stop = asyncio.Event()
         federation_admitted = getattr(app.state, "federation_admitted", lambda: True)
 
@@ -202,6 +205,7 @@ def create_app(
                     (cross_chat.lifecycle.sync_next,), "federation_lifecycle"
                 )
             ),
+            asyncio.create_task(recover_federation((calls.maintain,), "voice_calls")),
         ]
         try:
             yield
@@ -506,6 +510,8 @@ def create_app(
 
     from .chat import install
 
+    directory = federation_directory.Directory(federation, avatars / "groups")
+    calls = voice_calls.VoiceCalls(directory, admin_database)
     native_media = install(
         app,
         path,
@@ -514,16 +520,17 @@ def create_app(
         current_session,
         clock,
         lambda: federation.store.local()[1].instance_id,
+        calls,
     )
     chat_alerts.install(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
     )
     space.install(app, path, media_root / "space", current_session, clock)
-    directory = federation_directory.Directory(federation, avatars / "groups")
     cross_chat = federation_chat.FederationChat(directory, media_root)
     recovery = federation_recovery.Recovery(cross_chat)
     native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
     app_directory = AppDirectory(cross_chat, recovery, native_groups)
+    voice_calls.install(app, calls, current_session, no_query, app_directory)
     peer_profile_errors = {code: {"model": ErrorResponse} for code in (403, 409, 502)}
 
     @app.get(

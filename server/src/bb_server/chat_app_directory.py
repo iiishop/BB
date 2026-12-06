@@ -19,7 +19,7 @@ from bb_auth_contract.federation_directory import (
 )
 from bb_auth_contract.group import GroupInvite, GroupRemove
 
-from . import avatars, chat_queries, chat_store, groups
+from . import avatars, call_state, chat_queries, chat_store, groups
 from .chat import fail
 from .chat_app_ids import group_address, user_id
 from .federation_direct_chat import conversation_id
@@ -126,10 +126,41 @@ class AppDirectory:
                 username=row["username"],
             )
 
+    def call_peer(self, viewer, *, app_id=None, pair_id=None):
+        actor = viewer.user
+        with connection(self.path) as db:
+            sql = """SELECT caller_instance, caller_id, callee_instance, callee_id, pair_generation
+                     FROM audio_calls
+                     WHERE ((caller_instance=? AND caller_id=?) OR
+                            (callee_instance=? AND callee_id=?))"""
+            args = (actor.instance_id, actor.user_id) * 2
+            if pair_id is not None:
+                sql += " AND pair_id=? AND pair_generation IS NOT NULL"
+                args += (pair_id,)
+            for row in db.execute(sql, args):
+                caller, callee = call_state.participants(row)
+                peer = callee if actor == caller else caller
+                if app_id is not None and user_id(peer) != app_id:
+                    continue
+                if peer.instance_id == actor.instance_id:
+                    if call_state.account(db, peer.user_id) is not None:
+                        return peer
+                elif (
+                    row["pair_generation"]
+                    and self.recovery._generation(peer.instance_id)
+                    == row["pair_generation"]
+                ):
+                    require_remote_user(db, peer)
+                    return peer
+        return None
+
     def selected_user(self, viewer, id):
         card = self.stored_user(id)
         if card is None:
-            fail(404, "not_found")
+            peer = self.call_peer(viewer, app_id=id)
+            card = self.user_card(viewer.user.instance_id, peer)
+            if card is None:
+                fail(404, "not_found")
         if card.user.instance_id == viewer.user.instance_id:
             # Resolve the immutable user ID again before an account-based native write.
             card = self.remote.data.user(viewer.user.instance_id, card.user)

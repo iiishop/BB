@@ -15,6 +15,7 @@ from bb_auth_contract.federation import (
     InstanceBinding,
     InstanceIdentity,
     Invitation,
+    Origin,
     instance_id,
 )
 
@@ -432,6 +433,19 @@ class FederationStore:
             if row is None or (not include_inactive and not row["active"]):
                 raise ContractError(403, "peer_required", "该实例尚未配对")
             return _binding(row)
+
+    def origin(self, local_id, instance_id):
+        with self._connection() as db:
+            if instance_id == local_id:
+                row = db.execute(
+                    "SELECT domain FROM instance WHERE singleton=1"
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT domain FROM peer WHERE instance_id=? AND active=1",
+                    (instance_id,),
+                ).fetchone()
+        return Origin(instance_id=instance_id, domain=row["domain"] if row else None)
 
     def generation(self, instance_id):
         with self._connection() as db:

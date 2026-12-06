@@ -40,6 +40,21 @@ export class Operations {
   async query(row, result) {
     try {
       let fact;
+      if (row.kind === "voice") {
+        // These receipts belong to the original authenticated device session.
+        if (row.authGeneration !== this.client.identity.auth_generation) return null;
+        fact = await this.client.call("calls/operation", {
+          peer: row.callPeer,
+          operation_id: row.operation_id,
+        });
+        if (
+          fact.operation_id !== row.operation_id ||
+          fact.call?.call_id !== row.voiceCallId
+        )
+          throw new Error("Voice operation identity mismatch");
+        await this.put({ ...row, state: "succeeded" });
+        return fact;
+      }
       if (row.kind === "download") {
         let taskId = row.task_id ?? result?.task_id;
         if (!taskId) {
@@ -91,7 +106,8 @@ export class Operations {
     } catch (error) {
       // Only an authoritative send lookup can terminate as locally absent.
       // This is not proof of remote failure and never permits redispatch.
-      const absent = row.kind !== "download" && error.status === 404;
+      const absent = error.status === 404 &&
+        (row.kind === "voice" ? error.code === "call_operation_not_found" : row.kind !== "download");
       if (
         !absent &&
         error.status !== 404 &&
@@ -143,19 +159,25 @@ export class Operations {
     )
       throw new Error("Operation ID already planned: query it");
     const operation_id = exec.arguments.operation_id ?? "bb-" + key;
+    const voice = exec.name === "mcp__bb__control_voice_call";
     const row = await this.put({
       key,
       operation_id,
       session: exec.agent.session.id,
       sessionCreatedAt: exec.agent.session.header.createdAt,
-      kind: exec.name.startsWith("mcp__bb__space_") ? "space" : exec.name === "mcp__bb__start_download" ? "download" : "send",
+      kind: voice ? "voice" : exec.name.startsWith("mcp__bb__space_") ? "space" : exec.name === "mcp__bb__start_download" ? "download" : "send",
+      ...(voice ? {
+        callPeer: exec.arguments.peer,
+        voiceCallId: exec.arguments.call_id,
+        authGeneration: this.client.identity.auth_generation,
+      } : {}),
       peer: exec.arguments.conversation?.type === "group"
         ? exec.arguments.conversation.id
         : exec.arguments.conversation?.type === "direct"
           ? exec.arguments.conversation.id.split(":").slice(1)
             .find(member => member !== this.client.identity.account)
           : exec.arguments.target_account,
-      sourcePeers: [...new Set(sourcePeers)],
+      sourcePeers: voice ? [] : [...new Set(sourcePeers)],
       payloadDigest,
       state: "dispatching",
     });

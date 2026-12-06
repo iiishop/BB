@@ -445,7 +445,7 @@ def test_management_migration_rejects_business_and_newer_database(tmp_path):
     store = AdminStore(admin, lambda: 0)
     store.migrate()
     with connection(admin, write=True) as db:
-        db.execute("PRAGMA user_version=2")
+        db.execute("PRAGMA user_version=3")
     with pytest.raises(RuntimeError, match="supported management"):
         store.migrate()
 

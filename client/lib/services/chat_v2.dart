@@ -7,6 +7,7 @@ import '../models/group_models.dart';
 import '../models/mention_models.dart';
 import '../models/profile_models.dart';
 import '../models/reply_models.dart';
+import '../models/voice_call.dart';
 import 'auth_session.dart';
 import 'chat_api_client.dart';
 import 'chat_query.dart';
@@ -36,8 +37,21 @@ class ChatV2Router {
   static const String _contract = v2Contract;
   static const String _ownerHeader = v2OwnerHeader;
 
+  static const _voiceLookup = <String>{'expected_identity', 'peer', 'call_id'};
+  static const _voiceActions = {'accept', 'reject', 'busy', 'cancel', 'hangup'};
+  static const _voiceRoutes = {
+    '/v2/calls/status': 'status',
+    '/v2/calls/control': 'control',
+    '/v2/calls/operation': 'operation',
+  };
   static const Map<String, Set<String>> _fields = <String, Set<String>>{
     ..._groupFields,
+    '/v2/calls/status': _voiceLookup,
+    '/v2/calls/control': {
+      ..._voiceLookup, 'operation_id', 'action', 'state_version',
+      'ice_generation', 'expires_at',
+    },
+    '/v2/calls/operation': {'expected_identity', 'peer', 'operation_id'},
     '/v2/protocol/negotiate': <String>{'supported_versions'},
     '/v2/status': <String>{},
     '/v2/consumers/create': <String>{'expected_auth', 'session_id'},
@@ -178,11 +192,17 @@ class ChatV2Router {
     '/v2/notifications/changes': <String>{'expected_identity', 'after_cursor', 'through_cursor', 'limit', 'retry_cursors'},
     '/v2/events/subscribe': <String>{'expected_identity', 'peer_account', 'conversation', 'discover'},
     '/v2/events/read': <String>{
+      'include_calls',
+      'peer_account',
+      'conversation',
       'expected_identity',
       'after_cursor',
       'limit',
     },
     '/v2/events/wait': <String>{
+      'include_calls',
+      'peer_account',
+      'conversation',
       'expected_identity',
       'after_cursor',
       'limit',
@@ -191,6 +211,16 @@ class ChatV2Router {
   };
 
   static const Map<String, int> _statusByCode = <String, int>{
+    'call_protocol_unsupported': 426,
+    'call_not_found': 404,
+    'call_operation_not_found': 404,
+    'call_stale': 409,
+    'call_ended': 409,
+    'call_expired': 409,
+    'call_action_conflict': 409,
+    'call_device_not_selected': 403,
+    'call_idempotency_conflict': 409,
+    'pairing_changed': 409,
     'validation_error': 422,
     'unsupported_version': 426,
     'unauthenticated': 401,
@@ -213,6 +243,16 @@ class ChatV2Router {
   };
 
   static const Map<String, String> _messageByCode = <String, String>{
+    'call_protocol_unsupported': '对方服务暂不支持语音通话',
+    'call_not_found': '当前范围内不存在该通话',
+    'call_operation_not_found': '当前范围内不存在该操作',
+    'call_stale': '请重新读取通话状态',
+    'call_ended': '通话已结束',
+    'call_expired': '通话信令已过期',
+    'call_action_conflict': '当前通话状态无法执行此操作',
+    'call_device_not_selected': '通话已由其他设备处理',
+    'call_idempotency_conflict': '同一操作 ID 的意图已改变',
+    'pairing_changed': '服务配对已变化',
     'validation_error': '输入有误',
     'unsupported_version': '没有共同协议版本',
     'unauthenticated': '请重新登录',
@@ -374,6 +414,31 @@ class ChatV2Router {
     if (context.binding.ownerKeyHash.isEmpty ||
         context.binding.ownerKeyHash != ownerHash) {
       throw staleBinding('消费者能力或归属不匹配');
+    }
+
+    if (_voiceRoutes[path] case final action?) {
+      return _queryReply(expected, service, context.identity, context.binding,
+        (_) async {
+          final response = await service.api.voiceRequest(
+            context.identity.token, action, args.values,
+          );
+          try {
+            if (action == 'status') return VoiceCall.fromJson(response).toJson();
+            final operationId = response['operation_id'];
+            final collision = response['collision'];
+            if (operationId != args.values['operation_id'] || collision is! bool) {
+              throw const FormatException('Invalid call operation');
+            }
+            return {
+              'operation_id': operationId,
+              'call': VoiceCall.fromJson(response['call'] as Map<String, dynamic>).toJson(),
+              'collision': collision,
+            };
+          } catch (_) {
+            throw upstreamMalformed;
+          }
+        },
+      );
     }
 
     if (_groupFields.containsKey(path)) {
@@ -875,6 +940,8 @@ class ChatV2Router {
         });
       case '/v2/events/read':
         final LocalEventPage page = await service.readEventsFor(
+          includeCalls: args.values['include_calls'] as bool,
+          callSelector: args.values['call_selector'] as VoiceEventSelector?,
           expectedIdentity: expected,
           afterCursor: (args.values['after_cursor'] as int?) ?? 0,
           limit: (args.values['limit'] as int?) ?? 50,
@@ -882,6 +949,8 @@ class ChatV2Router {
         return _reply(expected, _eventPage(page));
       case '/v2/events/wait':
         final LocalEventPage page = await service.waitEventsFor(
+          includeCalls: args.values['include_calls'] as bool,
+          callSelector: args.values['call_selector'] as VoiceEventSelector?,
           expectedIdentity: expected,
           afterCursor: (args.values['after_cursor'] as int?) ?? 0,
           limit: (args.values['limit'] as int?) ?? 50,
@@ -946,6 +1015,36 @@ class ChatV2Router {
     }
 
     args.expectedIdentity = _expectedIdentity(request);
+    if (_voiceRoutes[path] case final action?) {
+      final peer = request.object('peer', {'instance_id', 'user_id'});
+      try {
+        args.values['peer'] = voicePeerJson(voicePeerFromJson(peer));
+      } on FormatException {
+        throw _validation('peer');
+      }
+      if (action != 'operation') {
+        args.values['call_id'] = request.pattern('call_id', voiceCallId);
+      }
+      if (action != 'status') {
+        args.values['operation_id'] = request.operationId('operation_id');
+      }
+      if (action == 'control') {
+        final control = request.raw['action'];
+        final expires = request.raw['expires_at'];
+        if (!_voiceActions.contains(control)) throw _validation('action');
+        if (expires is! num || !expires.isFinite || expires <= 0) {
+          throw _validation('expires_at');
+        }
+        args.values.addAll({
+          'action': control,
+          'expires_at': expires,
+          'state_version': request.integer('state_version', 1, maxBindingRevision),
+          'ice_generation': request.integer('ice_generation', 0, maxBindingRevision),
+        });
+      }
+      return args;
+    }
+
     if (_groupFields.containsKey(path)) {
       _parseGroupRequest(path, request, args);
       return args;
@@ -1196,6 +1295,11 @@ class ChatV2Router {
         args.values['peer_account'] = target;
         args.values['discover'] = discover;
       case '/v2/events/read':
+        if (request.contains('include_calls') && request.raw['include_calls'] != true) {
+          throw _validation('include_calls');
+        }
+        args.values['include_calls'] = request.contains('include_calls');
+        args.values['call_selector'] = _voiceSelector(request, args.expectedIdentity!);
         args.values['after_cursor'] = request.optionalInteger(
           'after_cursor',
           0,
@@ -1203,6 +1307,11 @@ class ChatV2Router {
         );
         args.values['limit'] = request.optionalInteger('limit', 1, 100);
       case '/v2/events/wait':
+        if (request.contains('include_calls') && request.raw['include_calls'] != true) {
+          throw _validation('include_calls');
+        }
+        args.values['include_calls'] = request.contains('include_calls');
+        args.values['call_selector'] = _voiceSelector(request, args.expectedIdentity!);
         args.values['after_cursor'] = request.optionalInteger(
           'after_cursor',
           0,
@@ -1214,6 +1323,35 @@ class ChatV2Router {
         throw _V2Error(404, 'not_found', _messageByCode['not_found']!);
     }
     return args;
+  }
+
+  VoiceEventSelector? _voiceSelector(_Request request, ExpectedIdentity identity) {
+    if (!request.contains('include_calls') &&
+        (request.contains('peer_account') || request.contains('conversation'))) {
+      throw _validation(request.contains('peer_account') ? 'peer_account' : 'conversation');
+    }
+    final byAccount = request.raw['peer_account'] != null;
+    final byConversation = request.raw['conversation'] != null;
+    if (!byAccount && !byConversation) return null;
+    if (byAccount && byConversation) throw _validation('conversation');
+    if (byAccount) {
+      final account = request.account('peer_account');
+      if (account == identity.account) throw _validation('peer_account');
+      return (peerAccount: account, conversation: null);
+    }
+    try {
+      final conversation = ConversationRef.fromJson(
+        request.object('conversation', {'type', 'id'}),
+      );
+      if (!conversation.isDirect ||
+          (!opaqueDirectConversationIdPattern.hasMatch(conversation.id) &&
+           !conversation.containsDirectAccount(identity.account))) {
+        throw _validation('conversation');
+      }
+      return (peerAccount: null, conversation: conversation);
+    } on FormatException {
+      throw _validation('conversation');
+    }
   }
 
   ProfileGateway _profileGateway() {
@@ -1477,6 +1615,14 @@ class ChatV2Router {
       'origin_identity': origin.toJson(),
     };
     switch (event.type) {
+      case LocalEventType.callIncoming:
+      case LocalEventType.callChanged:
+        return {
+          ...base,
+          'type': event.type.wire,
+          ...event.voiceAddress!.toJson(),
+          'call': event.call!.toJson(),
+        };
       case LocalEventType.messageRecalled:
       case LocalEventType.messageRecallPending:
       case LocalEventType.messageRecallFailed:

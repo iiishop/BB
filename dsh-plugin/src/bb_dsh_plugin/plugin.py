@@ -163,10 +163,13 @@ def create_server(client: LocalClient, guarded=None) -> Server:
                     "delete_group_announcement": "As group owner, remove an announcement by announcement ID using command.action delete and an operation ID. Reuse its operation ID and intent when reconciling an uncertain mutation.",
                     "send_message": "Send one Markdown chat message. The ordered content array is one bubble. Text parts accept Markdown, including external image links and Mermaid fences. BB prepares snapshots before delivery. Query get_operation with the original operation ID if the outcome is uncertain.",
                     "send_reply": "Send one Markdown reply to a message in the specified conversation. Supply the original message ID and ordered body parts. Query get_operation with the original operation ID if the outcome is uncertain.",
+                    "read_voice_call": "Read the current state of an authorized BB voice call by call_id and peer. For an incoming call, use the caller as peer. Read current state before choosing a signaling action.",
+                    "control_voice_call": "Explicitly accept, reject, decline as busy, cancel, or hang up an authorized BB voice call. Use the call's current state_version, ice_generation and expires_at. Reconcile an uncertain result with read_voice_call_operation using the original peer and operation ID.",
+                    "read_voice_call_operation": "Look up a previous BB call action using its original peer and operation ID within the bound session. Use the same operation ID for the same intent only.",
                 }.get(name, "BB guarded client: only explicit send tools send. Full successful model presentation, not query invocation, permits read confirmation."),
                 inputSchema=model.model_json_schema(),
                 annotations=ToolAnnotations(readOnlyHint=True)
-                if name in mention_queries
+                if name in mention_queries or name in {"read_voice_call", "read_voice_call_operation"}
                 else None,
             )
             for name, model in TOOL_MODELS.items()

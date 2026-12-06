@@ -21,6 +21,7 @@ def main(*, federation_https=None):
             media_directory=os.environ["BB_MEDIA_DIRECTORY"],
             maintenance_interval=interval,
             federation_https=federation_https,
+            admin_database=os.environ.get("BB_ADMIN_DATABASE_PATH"),
         ),
         host=host,
         port=port,

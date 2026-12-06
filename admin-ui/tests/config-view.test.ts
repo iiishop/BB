@@ -25,7 +25,7 @@ describe('ConfigView unsaved domain boundary', () => {
     const wrapper = mount(ConfigView, {
       global: {
         provide: { [ADMIN_STATE]: state },
-        stubs: { teleport: true, Teleport: true },
+        stubs: { teleport: true, Teleport: true, CallIceCard: true },
       },
     });
     await flushPromises();
@@ -62,7 +62,7 @@ describe('ConfigView manual verification', () => {
   it('keeps a completed check when an earlier refresh returns its unchecked snapshot', async () => {
     const { api, state } = setup();
     await state.restoreSession();
-    const wrapper = mount(ConfigView, { global: { provide: { [ADMIN_STATE]: state } } });
+    const wrapper = mount(ConfigView, { global: { provide: { [ADMIN_STATE]: state }, stubs: { CallIceCard: true } } });
     try {
       await flushPromises();
       const manual = wrapper.get('section[aria-labelledby="manual-title"]');
@@ -122,7 +122,7 @@ describe('ConfigView specific timing reachability', () => {
     const { api, state } = setup();
     await state.restoreSession();
     const wrapper = mount(ConfigView, {
-      global: { provide: { [ADMIN_STATE]: state }, stubs: { teleport: true, Teleport: true } },
+      global: { provide: { [ADMIN_STATE]: state }, stubs: { teleport: true, Teleport: true, CallIceCard: true } },
     });
     try {
       await flushPromises();
@@ -175,7 +175,7 @@ describe('ConfigView specific timing reachability', () => {
     const wrapper = mount(ConfigView, {
       global: {
         provide: { [ADMIN_STATE]: state },
-        stubs: { teleport: true, Teleport: true },
+        stubs: { teleport: true, Teleport: true, CallIceCard: true },
       },
     });
     await flushPromises();
