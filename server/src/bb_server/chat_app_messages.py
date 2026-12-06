@@ -1038,45 +1038,67 @@ class AppMessages:
             if tail is None:
                 fail(404, "not_found")
             missed = call_records.missed_positions(db, viewer.user, address)
+            newest_missed = next(
+                (position for position, unread in missed.items() if unread), None
+            )
             activity = chat_queries.summary_activity(db, source, params)
-            row = _preview_row(
-                db,
-                source,
-                params,
-                hidden=lambda item: (
-                    missed.get(item["position"]) is False
-                    or (
-                        remote
-                        and recall_attempts.hidden(
-                            db, viewer.account, address, item["id"], None
+
+            def select_preview(skip_position):
+                row = _preview_row(
+                    db,
+                    source,
+                    params,
+                    hidden=lambda item: (
+                        skip_position(item["position"])
+                        or (
+                            remote
+                            and recall_attempts.hidden(
+                                db, viewer.account, address, item["id"], None
+                            )
                         )
-                    )
-                ),
+                    ),
+                )
+                if row is None:
+                    return None
+                payload = row["payload"]
+                if remote:
+                    return payload
+                item = json.loads(payload)
+                return chat_queries.project_messages(
+                    db, viewer.account, [item], association
+                )[0]
+
+            selected = select_preview(lambda position: missed.get(position) is False)
+            fallback = (
+                select_preview(
+                    lambda position: position >= newest_missed or position in missed
+                )
+                if newest_missed is not None
+                else None
             )
-            if row is not None and not remote:
-                item = json.loads(row["payload"])
-                chat_queries.project_messages(db, viewer.account, [item], association)
-        preview = None
-        if row is not None:
+
+        def project_preview(payload):
+            if payload is None:
+                return None
             preview = (
-                self._listed_direct_message(viewer, row["payload"])
+                self._listed_direct_message(viewer, payload)
                 if remote
-                else self.native_message(viewer, item)
+                else self.native_message(viewer, payload)
             )
-            if preview is not None and preview.get("status") == "recalled":
-                preview = None
-        if preview is not None:
-            preview = call_records.project(self.path, [preview], viewer.user)[0]
-        newest_missed = next(
-            (position for position, unread in missed.items() if unread), None
-        )
+            if preview is None or preview.get("status") == "recalled":
+                return None
+            return call_records.project(self.path, [preview], viewer.user)[0]
+
         return {
-            "preview_message": preview,
+            "preview_message": project_preview(selected),
             "last_activity_at": activity or last["created_at"],
             "latest_position": tail["last_position"],
             **(
-                {"missed_call_unread": {"position": newest_missed}}
-                if newest_missed
+                {
+                    "missed_call_unread": {"position": newest_missed},
+                    "fallback_preview": project_preview(fallback),
+                }
+                if newest_missed is not None
                 else {}
             ),
         }
@@ -1515,7 +1537,12 @@ class AppMessages:
                     "last_message": preview,
                     "preview_message": preview,
                     **(
-                        {"missed_call_unread": summary["missed_call_unread"]}
+                        {
+                            "missed_call_unread": summary["missed_call_unread"],
+                            "fallback_preview": _contact_preview(
+                                summary["fallback_preview"]
+                            ),
+                        }
                         if "missed_call_unread" in summary
                         else {}
                     ),

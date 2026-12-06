@@ -39,6 +39,23 @@ def test_generated_contract_is_current_and_all_refs_resolve():
     assert len(document["paths"]) == len(v2.OPERATIONS)
 
 
+@pytest.mark.parametrize("has_content", [False, True])
+def test_direct_discovery_preserves_fallback_preview_with_missed_marker(has_content):
+    row = CASES["outputs"]["list_conversations"]["result"]["items"][0]
+    fallback = row["last_message"] if has_content else None
+    data = {**row, "fallback_preview": fallback}
+    model = v2.DirectConversationDiscovery
+    assert "fallback_preview" not in model.model_validate(data).model_dump(mode="json")
+
+    data["missed_call_unread"] = {"position": row["latest_position"]}
+    output = model.model_validate(data).model_dump(mode="json")
+    if fallback is None:
+        assert output["fallback_preview"] is None
+    else:
+        assert output["fallback_preview"]["id"] == fallback["id"]
+    assert "preview_message" not in output
+
+
 @pytest.mark.parametrize("name", v2.VOICE_BUSINESS)
 def test_voice_overlay_keeps_existing_route_and_consumer_contracts(name):
     document = exporter.schema()

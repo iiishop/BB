@@ -10859,6 +10859,22 @@
               }
             ],
             "default": null
+          },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker.",
+            "title": "Fallback Preview"
           }
         },
         "required": [
@@ -11911,6 +11927,18 @@
               }
             ],
             "default": null
+          },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker."
           },
           "user_ref": {
             "anyOf": [

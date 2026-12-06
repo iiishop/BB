@@ -272,6 +272,19 @@ class DirectConversationDiscovery(query.ConsumerConversation, ConversationPrevie
     missed_call_unread: query.MissedCallMarker | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    fallback_preview: (
+        chat_app.AppDirectMessage | chat_app.AppCallRecordMessage | None
+    ) = Field(
+        default=None,
+        description="Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker.",
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_preview(self, handler):
+        output = super().serialize_preview(handler)
+        if self.missed_call_unread is None:
+            output.pop("fallback_preview", None)
+        return output
 
 
 class GroupConversationDiscovery(query.ConsumerGroupConversation, ConversationPreview):

@@ -892,6 +892,7 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
             lambda item: "missed_call_unread" in item,
         )
         assert row["preview_message"]["call_record"]["call_id"] == missed["call_id"]
+        assert row["fallback_preview"]["call_record"]["call_id"] == active["call_id"]
         assert "missed_call_unread" not in read_row(origin_api, origin_auth)
         seen = {
             "conversation_id": row["conversation"]["id"],
@@ -997,6 +998,106 @@ def test_expired_rings_and_restart_never_restore_media(tmp_path):
         assert db.execute("SELECT count(*) FROM audio_call_records").fetchone()[0] == 2
 
 
+@pytest.mark.parametrize("history", ["visible", "recalled", "calls-only", "newer-only"])
+def test_missed_summary_includes_the_preview_after_viewing(tmp_path, history):
+    path = tmp_path / "bb.sqlite"
+    now = [1_800_000_000.0]
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, bh, br = user(api, path, "Bobby")
+        cid = direct_id(alice, bob)
+        conversation = {"id": cid, "type": "direct"}
+
+        def send(nonce, body):
+            response = api.post(
+                "/chat/app/messages",
+                headers=ah,
+                json={
+                    "conversation": conversation,
+                    "client_nonce": nonce,
+                    "content": [{"type": "text", "text": body}],
+                },
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["id"]
+
+        def row(route, headers):
+            response = api.get(f"/chat/app/{route}", headers=headers)
+            assert response.status_code == 200, response.text
+            return next(
+                item
+                for item in response.json()["items"]
+                if item["conversation"] == conversation
+            )
+
+        original = send("visible", "先发的可见正文") if history == "visible" else None
+        if history in ("visible", "recalled"):
+            recalled = send("recalled", "recalled")
+            response = api.post(
+                f"/chat/app/messages/{recalled}/recall",
+                headers=ah,
+                json={"conversation": conversation},
+            )
+            assert response.status_code == 200, response.text
+
+        seen_url = "/chat/app/conversations/missed-calls/seen"
+        for index in range(2):
+            call = invite(api, ah, br, f"missed-{index}")["call"]
+            now[0] = call["expires_at"]
+            assert api.post("/auth/heartbeat", headers=ah).status_code == 200
+            assert api.post("/auth/heartbeat", headers=bh).status_code == 200
+            assert (
+                request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
+                    "end_reason"
+                ]
+                == "missed"
+            )
+        marker = row("conversations", bh)["missed_call_unread"]
+        newer = send("newer", "漏接之后的正文") if history == "newer-only" else None
+
+        fallbacks = {}
+        for route in ("conversations", "users"):
+            summary = row(route, bh)
+            assert summary["missed_call_unread"] == marker
+            if newer is not None:
+                assert summary["preview_message"]["id"] == newer
+            elif route == "conversations":
+                assert (
+                    summary["preview_message"]["call_record"]["call_id"]
+                    == call["call_id"]
+                )
+            else:
+                assert summary["preview_message"]["preview_body"] == "未接听"
+            fallback = summary["fallback_preview"]
+            fallbacks[route] = fallback
+            if original is None:
+                assert fallback is None
+            else:
+                assert fallback["id"] == original
+                if route == "users":
+                    assert fallback["preview_body"] == "先发的可见正文"
+                else:
+                    assert fallback["content"] == [
+                        {"type": "text", "text": "先发的可见正文"}
+                    ]
+            caller = row(route, ah)
+            assert "missed_call_unread" not in caller
+            assert "fallback_preview" not in caller
+
+        response = api.post(
+            seen_url, headers=bh, json={"conversation_id": cid, **marker}
+        )
+        assert response.status_code == 200, response.text
+        for route, fallback in fallbacks.items():
+            cleared = row(route, bh)
+            assert "missed_call_unread" not in cleared
+            assert "fallback_preview" not in cleared
+            if newer is None:
+                assert cleared["preview_message"] == fallback
+            else:
+                assert cleared["preview_message"]["id"] == newer
+
+
 def test_missed_summary_recipient_watermark_is_account_scoped_monotonic_and_durable(
     tmp_path,
 ):
@@ -1063,6 +1164,7 @@ def test_missed_summary_recipient_watermark_is_account_scoped_monotonic_and_dura
             "seen_through_position": older,
         }
         assert summary(api, other_device)["missed_call_unread"]["position"] == newer
+        assert summary(api, other_device)["fallback_preview"]["id"] == original
         before = {
             key: events(api, headers)
             for key, headers in (("caller", ah), ("callee", bh))

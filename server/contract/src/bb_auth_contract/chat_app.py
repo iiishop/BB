@@ -199,6 +199,10 @@ class AppDirectConversation(chat_query.DirectConversation):
     missed_call_unread: chat_query.MissedCallMarker | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    fallback_preview: AppDirectMessage | AppCallRecordMessage | None = Field(
+        default=None,
+        description="Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker.",
+    )
     peer_user_id: UserId
     avatar_url: str
     avatar_version: str
@@ -210,6 +214,8 @@ class AppDirectConversation(chat_query.DirectConversation):
         output = handler(self)
         if "preview_message" not in self.model_fields_set:
             output.pop("preview_message", None)
+        if self.missed_call_unread is None:
+            output.pop("fallback_preview", None)
         return output
 
 
@@ -234,6 +240,10 @@ class AppContact(chat.User, UserIdentity):
     missed_call_unread: chat_query.MissedCallMarker | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    fallback_preview: AppContactPreview | None = Field(
+        default=None,
+        description="Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker.",
+    )
     user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_serializer(mode="wrap")
@@ -241,6 +251,8 @@ class AppContact(chat.User, UserIdentity):
         output = handler(self)
         if "preview_message" not in self.model_fields_set:
             output.pop("preview_message", None)
+        if self.missed_call_unread is None:
+            output.pop("fallback_preview", None)
         return output
 
 

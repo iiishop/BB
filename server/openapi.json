@@ -25319,6 +25319,17 @@
               }
             ]
           },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppContactPreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker."
+          },
           "user_ref": {
             "anyOf": [
               {
@@ -25514,6 +25525,21 @@
                 "type": "null"
               }
             ]
+          },
+          "fallback_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDirectMessage"
+              },
+              {
+                "$ref": "#/components/schemas/AppCallRecordMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Preview",
+            "description": "Latest visible content before the newest unread missed call, skipping missed calls for this viewer. Null if none, omitted without a missed call marker."
           },
           "peer_user_id": {
             "type": "string",
