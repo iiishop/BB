@@ -591,9 +591,10 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
 
 
 def test_existing_databases_upgrade_in_place(tmp_path, monkeypatch):
+    from test_migrations import migrate_through
+
     from bb_server.admin_storage import AdminStore
     from bb_server.storage import SCHEMA_VERSION, migrate
-    from test_migrations import migrate_through
 
     path, admin_db = tmp_path / "bb.sqlite", tmp_path / "admin.db"
     migrate_through(path, monkeypatch, 24)
