@@ -107,12 +107,13 @@ class FederatedSpace:
             committed = current["scanned_through"] if current else 0
             if committed != after:
                 return committed >= page.scanned_through and not page.has_more
+            # index_seq marks when the post entered this pair generation’s feed.
             db.executemany(
                 """INSERT INTO space_federation_index(
                       instance_id,generation,post_id,published_at,source_seq,revision,public
                    ) VALUES (?,?,?,?,?,?,?)
                    ON CONFLICT(instance_id,generation,post_id) DO UPDATE SET
-                     index_seq=excluded.index_seq, source_seq=excluded.source_seq,
+                     source_seq=excluded.source_seq,
                      revision=excluded.revision, public=excluded.public
                    WHERE excluded.source_seq>space_federation_index.source_seq""",
                 [
@@ -221,9 +222,22 @@ class FederatedSpace:
     def _feed(self, actor, query):
         key, identity, _ = self.federation.store.local()
         current_pairs = self.peers()
-        if query.cursor is None:
-            complete = _one_hop(self._poll_peer, list(current_pairs.items()))
-            partial = not all(complete)
+        fresh = query.cursor is None
+        if fresh:
+            pairs, before = current_pairs, ("\U0010ffff", "f" * 64, "z")
+            expires = int(self.federation.clock()) + CURSOR_TTL
+        else:
+            cursor = self._cursor(key, identity, actor, query.cursor)
+            local_head, index_head = cursor.local_head, cursor.index_head
+            pairs, before, expires = cursor.pairs, cursor.before, cursor.expires_at
+        sources = {
+            instance: generation
+            for instance, generation in pairs.items()
+            if current_pairs.get(instance) == generation
+        }
+        complete = _one_hop(self._poll_peer, list(sources.items()))
+        partial = pairs != current_pairs or not all(complete)
+        if fresh:
             with connection(self.path) as db:
                 local_head = db.execute(
                     "SELECT coalesce(max(seq),0) FROM space_posts"
@@ -231,41 +245,7 @@ class FederatedSpace:
                 index_head = db.execute(
                     "SELECT coalesce(max(index_seq),0) FROM space_federation_index"
                 ).fetchone()[0]
-            pairs, before = current_pairs, ("\U0010ffff", "f" * 64, "z")
-            expires = int(self.federation.clock()) + CURSOR_TTL
-        else:
-            cursor = self._cursor(key, identity, actor, query.cursor)
-            local_head, index_head = cursor.local_head, cursor.index_head
-            pairs, before, expires = cursor.pairs, cursor.before, cursor.expires_at
-            partial = pairs != current_pairs
-        sources = {
-            instance: generation
-            for instance, generation in pairs.items()
-            if current_pairs.get(instance) == generation
-        }
         local = actor.instance_id
-        with connection(self.path) as db:
-            db.create_function(
-                "active_space_source",
-                2,
-                lambda i, g: int(sources.get(i) == g),
-                deterministic=True,
-            )
-            rows = db.execute(
-                """SELECT * FROM (
-                     SELECT created_at AS published_at,? AS instance_id,id AS post_id FROM space_posts
-                       WHERE seq<=? AND deleted=0 AND visibility IN ('public','followers')
-                     UNION ALL
-                     SELECT published_at,instance_id,post_id FROM space_federation_index
-                       WHERE index_seq<=? AND active_space_source(instance_id,generation)
-                   ) WHERE (published_at,instance_id,post_id)<(?,?,?)
-                   ORDER BY published_at DESC,instance_id DESC,post_id DESC LIMIT ?""",
-                (local, local_head, index_head, *before, query.limit + 1),
-            ).fetchall()
-        page_rows = rows[: query.limit]
-        by_source = {}
-        for row in page_rows:
-            by_source.setdefault(row["instance_id"], []).append(row["post_id"])
 
         def read(batch):
             instance, ids = batch
@@ -292,22 +272,71 @@ class FederatedSpace:
                     raise
                 return instance, None
 
-        results = dict(_one_hop(read, list(by_source.items())))
-        items = [
-            cards[row["post_id"]]
-            for row in page_rows
-            if (cards := results[row["instance_id"]]) is not None
-            and row["post_id"] in cards
-        ]
+        items = []
+        selected_tail = before
+        failed_sources = set()
+        has_more = False
+        batch_size = max(10, query.limit)
+        # Bound the number of peer reads even if a stale index is mostly hidden.
+        for _ in range(8):
+            with connection(self.path) as db:
+                db.create_function(
+                    "active_space_source",
+                    2,
+                    lambda i, g: int(i not in failed_sources and sources.get(i) == g),
+                    deterministic=True,
+                )
+                rows = db.execute(
+                    """SELECT * FROM (
+                         SELECT created_at AS published_at,? AS instance_id,id AS post_id FROM space_posts
+                           WHERE seq<=? AND deleted=0 AND visibility IN ('public','followers')
+                         UNION ALL
+                         SELECT published_at,instance_id,post_id FROM space_federation_index
+                           WHERE index_seq<=? AND active_space_source(instance_id,generation)
+                             AND (public=1 OR ?)
+                       ) WHERE (published_at,instance_id,post_id)<(?,?,?)
+                       ORDER BY published_at DESC,instance_id DESC,post_id DESC LIMIT ?""",
+                    (local, local_head, index_head, fresh, *before, batch_size),
+                ).fetchall()
+            by_source = {}
+            for row in rows:
+                by_source.setdefault(row["instance_id"], []).append(row["post_id"])
+            results = dict(_one_hop(read, list(by_source.items())))
+            failed_sources.update(
+                source for source, cards in results.items() if cards is None
+            )
+            for row in rows:
+                before = tuple(row)
+                cards = results[row["instance_id"]]
+                card = cards.get(row["post_id"]) if cards is not None else None
+                # A fresh Square can show the approved followers-only card.
+                # Continuations use the current public remote index.
+                if card is None or (
+                    not fresh
+                    and row["instance_id"] != local
+                    and card.visibility != "public"
+                ):
+                    continue
+                if len(items) == query.limit:
+                    has_more = True
+                    break
+                items.append(card)
+                selected_tail = before
+            if has_more or len(rows) < batch_size:
+                break
+        else:
+            has_more = True
+            selected_tail = before
+            partial = True
+
         next_cursor = None
-        if len(rows) > query.limit:
-            tail = page_rows[-1]
+        if has_more:
             cursor = wire.SpacePageCursor(
                 viewer=actor,
                 local_head=local_head,
                 index_head=index_head,
                 pairs=pairs,
-                before=tuple(tail),
+                before=selected_tail,
                 expires_at=expires,
             )
             signed = sign_payload(key, "space/feed-cursor", cursor)
@@ -317,7 +346,7 @@ class FederatedSpace:
         return wire.SpaceFeedPage(
             items=self._references(actor, items),
             next_cursor=next_cursor,
-            partial=partial or any(cards is None for cards in results.values()),
+            partial=partial or bool(failed_sources),
         )
 
     def receive(self, operation, signed):
@@ -480,25 +509,11 @@ class FederatedSpace:
             return wire.SpaceLockedCard(
                 post=ref, author=author, published_at=row["created_at"], can_follow=True
             )
-        like_count = db.execute(
-            """SELECT (SELECT count(*) FROM space_likes WHERE post_id=? AND active=1)
-                    + (SELECT count(*) FROM space_federation_likes WHERE post_id=?)""",
-            (post_id, post_id),
-        ).fetchone()[0]
+        like_count = space_queries.count(db, "space_like_rows", post_id)
         liked = db.execute(
-            """SELECT 1 FROM space_likes l JOIN users u ON u.account=l.account
-               WHERE ?=? AND l.post_id=? AND u.federation_id=? AND l.active=1
-               UNION ALL SELECT 1 FROM space_federation_likes
-               WHERE (post_id,actor_instance,actor_id)=(?,?,?) LIMIT 1""",
-            (
-                viewer.instance_id,
-                local,
-                post_id,
-                viewer.user_id,
-                post_id,
-                viewer.instance_id,
-                viewer.user_id,
-            ),
+            """SELECT 1 FROM space_like_rows WHERE post_id=? AND user_id=?
+               AND coalesce(instance_id,?)=? LIMIT 1""",
+            (post_id, viewer.user_id, local, viewer.instance_id),
         ).fetchone()
         images = db.execute(
             "SELECT id AS image_id,filename,mime AS mime_type,size AS byte_size FROM space_images WHERE post_id=? ORDER BY position,id",
@@ -610,34 +625,41 @@ class FederatedSpace:
         )
 
     def _like(self, db, local, body, generation):
-        _, _, allowed = self._post(
+        post, _, allowed = self._post(
             db, local, body.viewer, body.post.post_id, generation
         )
         if not allowed:
             space_queries.fail(404, "not_found")
 
         def mutate():
+            timestamp = space_store.now(self.federation.clock)
             if body.viewer.instance_id == local:
                 account = db.execute(
                     "SELECT account FROM users WHERE federation_id=?",
                     (body.viewer.user_id,),
                 ).fetchone()[0]
-                db.execute(
-                    """INSERT INTO space_likes VALUES (?,?,?)
-                       ON CONFLICT(post_id,account) DO UPDATE SET active=excluded.active""",
-                    (body.post.post_id, account, int(body.liked)),
-                )
+                space_store.set_like(db, timestamp, post, account, body.liked)
             else:
-                key = (body.post.post_id, body.viewer.instance_id, body.viewer.user_id)
-                if body.liked:
+                actor = (body.viewer.instance_id, body.viewer.user_id)
+                prior = db.execute(
+                    """SELECT active FROM space_federation_likes
+                       WHERE (post_id,actor_instance,actor_id)=(?,?,?)""",
+                    (post["id"], *actor),
+                ).fetchone()
+                if bool(prior and prior[0]) != body.liked:
                     db.execute(
-                        "INSERT OR IGNORE INTO space_federation_likes VALUES (?,?,?)",
-                        key,
+                        """INSERT INTO space_federation_likes(post_id,actor_instance,actor_id,active)
+                           VALUES (?,?,?,?) ON CONFLICT(post_id,actor_instance,actor_id)
+                           DO UPDATE SET active=excluded.active""",
+                        (post["id"], *actor, int(body.liked)),
                     )
-                else:
-                    db.execute(
-                        "DELETE FROM space_federation_likes WHERE (post_id,actor_instance,actor_id)=(?,?,?)",
-                        key,
+                    space_store.like_changed(
+                        db,
+                        timestamp,
+                        post,
+                        None,
+                        new=body.liked and prior is None,
+                        remote_actor=actor,
                     )
             return wire.SpaceLikeReceipt(post=body.post, liked=body.liked)
 
@@ -654,18 +676,18 @@ class FederatedSpace:
             ),
             author=wire.SpaceAuthor(
                 user=UserRef(
-                    instance_id=row["actor_instance"], user_id=row["actor_id"]
+                    instance_id=row["instance_id"] or local, user_id=row["user_id"]
                 ),
                 username=row["username"],
             ),
             root_id=row["root_id"],
-            reply_to=row["parent_id"],
+            reply_to=row["reply_to_id"],
             text=row["text"],
             created_at=row["created_at"],
         )
 
     def _comment_create(self, db, local, body, generation):
-        _, _, allowed = self._post(
+        post, _, allowed = self._post(
             db, local, body.viewer, body.post.post_id, generation
         )
         if not allowed:
@@ -674,35 +696,63 @@ class FederatedSpace:
             space_queries.fail(422, "validation_error")
 
         def mutate():
-            id = uuid4().hex
-            root_id = id
-            if body.reply_to:
-                parent = db.execute(
-                    """SELECT root_id FROM space_federation_comments WHERE (post_id,id)=(?,?)
-                       UNION ALL SELECT root_id FROM space_comments WHERE (post_id,id)=(?,?)""",
+            comment_id = uuid4().hex
+            parent = space_store.comment_parent(db, post["id"], body.reply_to)
+            root_id = parent["root_id"] if parent else comment_id
+            timestamp = space_store.now(self.federation.clock)
+            actor = (body.viewer.instance_id, body.viewer.user_id)
+            account = None
+            if body.viewer.instance_id == local:
+                account = db.execute(
+                    "SELECT account FROM users WHERE federation_id=?",
+                    (body.viewer.user_id,),
+                ).fetchone()[0]
+                db.execute(
+                    "INSERT INTO space_comments VALUES (?,?,?,?,?,?,?,0)",
                     (
-                        body.post.post_id,
-                        body.reply_to,
-                        body.post.post_id,
+                        comment_id,
+                        post["id"],
+                        account,
+                        timestamp,
+                        body.text,
+                        root_id,
                         body.reply_to,
                     ),
-                ).fetchone()
-                if parent is None:
-                    space_queries.fail(404, "not_found")
-                root_id = parent["root_id"]
+                )
+            else:
+                db.execute(
+                    """INSERT INTO space_federation_comments(
+                         id,post_id,actor_instance,actor_id,username,root_id,parent_id,created_at,text
+                       ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (
+                        comment_id,
+                        post["id"],
+                        *actor,
+                        body.author_name,
+                        root_id,
+                        body.reply_to,
+                        timestamp,
+                        body.text,
+                    ),
+                )
+            local_parent = (
+                space_queries.interaction_account(db, parent, local) if parent else None
+            )
+            space_store.notify(
+                db,
+                timestamp,
+                "reply" if parent else "comment",
+                account,
+                local_parent or post["author"],
+                post["id"],
+                comment_id=comment_id,
+                remote_actor=actor if account is None else None,
+                actor_name=body.author_name if account is None else None,
+            )
+            space_store.post_event(db, timestamp, post)
             row = db.execute(
-                "INSERT INTO space_federation_comments VALUES (?,?,?,?,?,?,?,?,?) RETURNING *",
-                (
-                    id,
-                    body.post.post_id,
-                    body.viewer.instance_id,
-                    body.viewer.user_id,
-                    body.author_name,
-                    root_id,
-                    body.reply_to,
-                    space_store.now(self.federation.clock),
-                    body.text,
-                ),
+                "SELECT * FROM space_comment_rows WHERE post_id=? AND id=?",
+                (post["id"], comment_id),
             ).fetchone()
             return self._comment_view(local, body.post, row)
 
@@ -717,18 +767,10 @@ class FederatedSpace:
         if not allowed:
             space_queries.fail(404, "not_found")
         rows = db.execute(
-            """SELECT * FROM (
-                 SELECT id,actor_instance,actor_id,username,root_id,parent_id,created_at,text
-                 FROM space_federation_comments WHERE post_id=?
-                 UNION ALL
-                 SELECT c.id,?,u.federation_id,u.username,c.root_id,c.reply_to_id,c.created_at,
-                   CASE WHEN c.deleted THEN NULL ELSE c.text END
-                 FROM space_comments c JOIN users u ON u.account=c.author WHERE c.post_id=?
-               ) WHERE ((? IS NULL AND parent_id IS NULL) OR (root_id=? AND id!=root_id))
+            """SELECT * FROM space_comment_rows WHERE post_id=?
+               AND ((? IS NULL AND reply_to_id IS NULL) OR (root_id=? AND reply_to_id IS NOT NULL))
                AND (created_at,id)>(?,?) ORDER BY created_at,id LIMIT ?""",
             (
-                body.post.post_id,
-                local,
                 body.post.post_id,
                 body.root_id,
                 body.root_id,

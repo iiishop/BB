@@ -545,3 +545,49 @@ def test_upgrade_standalone_dea538_layout_preserves_deletions(
         )
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_space_interaction_upgrade_keeps_v29_likes_comments_and_ack(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "v29-space.db"
+    migrate_through(path, monkeypatch, 29)
+    with connection(path, write=True) as db:
+        db.execute(
+            "INSERT INTO users(account,username,password) VALUES ('12345678','Author','$argon2id$fixture')"
+        )
+        db.execute(
+            """INSERT INTO space_posts(id,author,created_at,text,seq,visibility)
+               VALUES ('post','12345678','time','body',1,'public')"""
+        )
+        db.execute("INSERT INTO space_likes VALUES ('post','12345678',1)")
+        db.execute("INSERT INTO space_federation_likes VALUES ('post','peer','reader')")
+        db.execute(
+            """INSERT INTO space_federation_comments VALUES
+               ('comment','post','peer','reader','Remote reader','comment',NULL,'time','root')"""
+        )
+        db.execute(
+            """INSERT INTO space_notifications VALUES
+               ('notice','12345678','like','post',NULL,'post','12345678',3,2,'time')"""
+        )
+    migrate(path)
+    migrate(path)
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert [
+            tuple(row)
+            for row in db.execute(
+                "SELECT account,instance_id FROM space_like_rows WHERE post_id='post' ORDER BY sort_key"
+            )
+        ] == [("12345678", None), (None, "peer")]
+        assert tuple(
+            db.execute(
+                "SELECT instance_id,username,text,deleted FROM space_comment_rows WHERE id='comment'"
+            ).fetchone()
+        ) == ("peer", "Remote reader", "root", 0)
+        assert tuple(
+            db.execute(
+                "SELECT actor,version,ack_version FROM space_notifications WHERE id='notice'"
+            ).fetchone()
+        ) == ("12345678", 3, 2)

@@ -542,6 +542,7 @@ def create_app(
         current_session,
         clock,
         federated_space.notify_change,
+        lambda: federation.store.local()[1].instance_id,
     )
     directory = federation_directory.Directory(federation, avatars / "groups")
     cross_chat = federation_chat.FederationChat(directory, media_root)
