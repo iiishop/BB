@@ -8624,7 +8624,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/operate": {
@@ -8732,7 +8733,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/read": {
@@ -8840,7 +8842,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/operation": {
@@ -8948,7 +8951,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/signals": {
@@ -9056,7 +9060,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/push": {
@@ -9164,7 +9169,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/ice": {
@@ -9272,7 +9278,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/federation/v1/calls/issue-turn": {
@@ -9380,7 +9387,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/chat/app/users/{user_id}/profile": {

@@ -530,6 +530,7 @@ def install(app, service, current_session, no_query, app_directory):
             response_model=Signed[PeerResult[output_model]],
             responses=errors,
             dependencies=[Depends(no_query)],
+            openapi_extra={"security": []},
             name="peer_voice_" + action,
         )(endpoint)
 
