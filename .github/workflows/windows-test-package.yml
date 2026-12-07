@@ -176,6 +176,12 @@ jobs:
           BB_UPDATER_PACKAGE_DIR: dist
         run: python -m unittest discover -s scripts/ci -p test_windows_updater.py -v
 
+      - name: ZIP 解压后的 Windows 用户态 Toast 注册与激活载荷
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem -Path dist -Filter '*.zip' -File).FullName
+          ./client/windows/notification_probe_test.ps1 -Zip $zip
+
       - name: 复核 artifact 与校验和
         shell: bash
         run: |

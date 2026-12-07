@@ -27,6 +27,36 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/notification_probe")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "canUseFullScreen") {
+                    result.success(NotificationProbeService.canUseFullScreen(this))
+                    return@setMethodCallHandler
+                }
+                if (call.method == "status") {
+                    result.success(NotificationProbeService.status(this))
+                    return@setMethodCallHandler
+                }
+                if (call.method != "start" && call.method != "stop") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val generation = (call.argument<Number>("authGeneration"))?.toLong()
+                if (generation == null || generation <= 0) {
+                    result.error("invalid_generation", null, null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val accepted = if (call.method == "start") {
+                        NotificationProbeService.start(this, generation)
+                    } else {
+                        NotificationProbeService.stop(this, generation)
+                    }
+                    result.success(accepted)
+                } catch (error: RuntimeException) {
+                    result.error("foreground_service_unavailable", error.javaClass.simpleName, null)
+                }
+            }
         // DEA-479 self-update: only the install hand-off lives on the Android
         // side; version selection, download and checksum live in the Dart
         // update contract. The channel is recreated with the engine, so a

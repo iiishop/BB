@@ -52,6 +52,8 @@ fi
 [[ -n "$VERSION" ]] || die "缺少 --version"
 [[ -d "$BUNDLE" ]] || die "bundle 目录不存在: $BUNDLE"
 [[ -x "$BUNDLE/$BIN_NAME" ]] || die "bundle 里没有可执行文件: $BUNDLE/$BIN_NAME"
+tray_dynamic="$(readelf -d "$BUNDLE/lib/libtray_manager_plugin.so")"
+[[ "$tray_dynamic" == *"[libayatana-appindicator3.so.1]"* ]] || die "托盘库未链接 Ayatana SONAME"
 
 BUNDLE="$(cd -- "$BUNDLE" && pwd -P)"
 mkdir -p -- "$OUT"
@@ -115,12 +117,14 @@ Architecture: $DEB_ARCH
 Installed-Size: $SIZE
 Maintainer: $MAINTAINER
 Homepage: $HOMEPAGE
-Depends: libgtk-3-0, libblkid1, liblzma5, libstdc++6, libgbm1, libdrm2, libx11-xcb1, libpulse0, pulseaudio-utils, libasound2t64 | libasound2, libgl1, libegl1, libgles2, libgl1-mesa-dri
+Depends: libgtk-3-0, libayatana-appindicator3-1, libblkid1, liblzma5, libstdc++6, libgbm1, libdrm2, libx11-xcb1, libpulse0, pulseaudio-utils, libasound2t64 | libasound2, libgl1, libegl1, libgles2, libgl1-mesa-dri
 Description: $SUMMARY
  Flutter 桌面客户端。装完用 $PKG 启动。
 EOF
   DEB_FILE="$OUT/${PKG}_${VERSION}_${DEB_ARCH}.deb"
   dpkg-deb --root-owner-group -Zxz --build "$ROOT" "$DEB_FILE" >/dev/null
+  [[ "$(dpkg-deb -f "$DEB_FILE" Depends)" == *libayatana-appindicator3-1* ]] ||
+    die "deb 缺少 Ayatana 运行时依赖"
   echo "OK deb: $DEB_FILE"
 fi
 
@@ -144,6 +148,7 @@ URL:            $HOMEPAGE
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      $RPM_ARCH
 Requires:       gtk3
+Requires:       libayatana-appindicator-gtk3
 Requires:       libblkid
 Requires:       xz-libs
 Requires:       libstdc++
@@ -182,6 +187,8 @@ EOF
       echo "---- rpmbuild 输出 ----" >&2; tail -40 "$WORK/rpmbuild.log" >&2; die "rpmbuild 失败"; }
   RPM_BUILT="$(find "$TOP/RPMS" -name "*.rpm" -type f | head -1)"
   [[ -n "$RPM_BUILT" ]] || die "rpmbuild 没有产出 rpm"
+  rpm -qp --requires "$RPM_BUILT" | grep -Fx 'libayatana-appindicator-gtk3' ||
+    die "rpm 缺少 Ayatana 运行时依赖"
   cp -a "$RPM_BUILT" "$OUT/"
   echo "OK rpm: $OUT/$(basename "$RPM_BUILT")"
 fi

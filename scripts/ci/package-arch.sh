@@ -75,7 +75,7 @@ pkgdesc="${DESC}"
 arch=('${PKGARCH}')
 url="https://github.com/iiishop/BB"
 license=('MIT')
-depends=('gtk3' 'blkid' 'xz' 'gcc-libs' 'mesa' 'libdrm' 'libx11' 'libpulse' 'alsa-lib' 'libglvnd')
+depends=('gtk3' 'libayatana-appindicator' 'blkid' 'xz' 'gcc-libs' 'mesa' 'libdrm' 'libx11' 'libpulse' 'alsa-lib' 'libglvnd')
 options=('!strip' '!debug' '!emptydirs')
 _bundle='${BUNDLE}'
 _bin='${BIN_NAME}'
@@ -106,5 +106,7 @@ EOF
 
 BUILT="$(find "$BUILD" -maxdepth 1 -name '*.pkg.tar.zst' -type f | head -1)"
 [[ -n "$BUILT" ]] || die "makepkg 没有产出 .pkg.tar.zst"
+bsdtar -xOf "$BUILT" .PKGINFO | grep -Fx 'depend = libayatana-appindicator' ||
+  die "Arch 包缺少 Ayatana 运行时依赖"
 cp -a "$BUILT" "$OUT/"
 echo "OK arch pkg: $OUT/$(basename "$BUILT")"
