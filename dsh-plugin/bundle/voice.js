@@ -68,6 +68,7 @@ export class VoiceEvents {
     const key = digest(["voice", event.call.call_id, event.type]);
     await b.serial(async () => {
       await b.check();
+      if (b.journal.unreadable.has(key)) return;
       const saved = b.journal.get(key);
       const prior = saved?.state === "awaiting_read" ? undefined : saved;
       if (prior && (prior.session !== b.agent.session.id ||

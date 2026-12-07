@@ -157,7 +157,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Empty"
+                "$ref": "#/components/schemas/StatusRequest"
               }
             }
           }
@@ -8456,6 +8456,7 @@
               }
             ],
             "default": null,
+            "description": "Optional feature names. Ignore names that are not supported.",
             "title": "Want Features"
           }
         },
@@ -8500,6 +8501,7 @@
               }
             ],
             "default": null,
+            "description": "Negotiated optional features. Consumers ignore unknown names.",
             "title": "Features"
           }
         },
@@ -8511,10 +8513,17 @@
         "title": "Negotiated",
         "type": "object"
       },
-      "Empty": {
+      "StatusRequest": {
         "additionalProperties": false,
-        "properties": {},
-        "title": "Empty",
+        "properties": {
+          "include_server_readiness": {
+            "default": false,
+            "description": "Request the remote readiness passthrough after negotiating server_readiness.",
+            "title": "Include Server Readiness",
+            "type": "boolean"
+          }
+        },
+        "title": "StatusRequest",
         "type": "object"
       },
       "AuthIdentity": {
@@ -8540,6 +8549,56 @@
         "title": "AuthIdentity",
         "type": "object"
       },
+      "ServerReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "bridge_contract_version": {
+            "description": "Version of the server contract required by the v2 bridge.",
+            "minimum": 1,
+            "title": "Bridge Contract Version",
+            "type": "integer"
+          },
+          "current_schema_version": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Schema Version"
+          },
+          "expected_schema_version": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Expected Schema Version",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "migration_pending",
+              "migration_in_progress",
+              "schema_version_ahead",
+              "storage_busy",
+              "storage_unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bridge_contract_version",
+          "current_schema_version",
+          "expected_schema_version",
+          "state"
+        ],
+        "title": "ServerReadiness",
+        "type": "object"
+      },
       "Status": {
         "additionalProperties": false,
         "properties": {
@@ -8557,6 +8616,18 @@
                 "type": "null"
               }
             ]
+          },
+          "server_readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerReadiness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When server_readiness was negotiated, pass through GET /health/schema. Use null only for an older server without that route (404). On transport failure surface the local upstream error with retry semantics. Legacy v2 clients may omit the field."
           }
         },
         "required": [
@@ -19242,6 +19313,23 @@
     }
   },
   "x-bb-contract": "https://multica.ai/deardeer/docs/a7d6102a-46e5-496c-9c95-25c5dc4bbf55",
+  "x-bb-server-readiness": {
+    "feature": "server_readiness",
+    "server": {
+      "method": "GET",
+      "path": "/health/schema",
+      "auth": "HTTPBearer"
+    },
+    "local": {
+      "method": "POST",
+      "path": "/v2/status",
+      "request_field": "include_server_readiness",
+      "field": "server_readiness"
+    },
+    "bridge_contract_version": 1,
+    "legacy": "Negotiate the feature when supported by the local client. Emit null for a server without the route. The field may be omitted by legacy local clients.",
+    "non_ready": "Wait and recheck any non-ready state or incompatible bridge contract version."
+  },
   "x-bb-local-business-policy": "Only protected /v2 business routes; no unguarded fallback or legacy alias migration.",
   "x-bb-auth-bootstrap": [
     "/auth/register",

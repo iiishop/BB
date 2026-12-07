@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { digest, readJson, writeJson } from "./store.js";
+import { digest, nonempty, positiveInt, readJson, record, writeJson } from "./store.js";
 import { ClientFailure, federationOptions } from "./client.js";
 import { refKey } from "./conversation.js";
 
 const maxGroupPreviews = 20;
+const cursorNumber = (value) => Number.isSafeInteger(value) && value >= 0;
+const validPreview = (item) => record(item) && record(item.conversation) &&
+  ["direct", "group"].includes(item.conversation.type) && nonempty(item.conversation.id) &&
+  record(item.last_message) && positiveInt(item.last_message.position);
+const validBatch = (batch, cursor) => record(batch) && nonempty(batch.id) &&
+  nonempty(batch.nativeId) && nonempty(batch.session) && record(batch.items) &&
+  ["collecting", "dispatching", "uncertain"].includes(batch.state) &&
+  positiveInt(batch.revision) && Number.isFinite(batch.readyAt) &&
+  batch.from === cursor && cursorNumber(batch.scanned) && cursorNumber(batch.through) &&
+  batch.through >= batch.scanned && batch.scanned >= cursor;
+
 const targetRef = (item) => item.group_ref ?? item.peer_ref;
 const previewKey = (item) => JSON.stringify([item.conversation.type,
   item.conversation.id, refKey(targetRef(item)), item.membership_revision ?? null]);
@@ -43,23 +54,55 @@ export class Notifications {
       bridge.client.identity.account, bridge.client.identity.consumer_id,
     ]) + ".json");
     this.tail = Promise.resolve();
+    this.degradations = new Map();
   }
   async open() {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const identity = this.bridge.client.identity;
-    this.state = await readJson(this.path, {
-      version: 1, account: identity.account, consumer: identity.consumer_id,
-      cursor: 0, batch: null,
+    let state;
+    try {
+      state = await readJson(this.path, {
+        version: 1, account: identity.account, consumer: identity.consumer_id,
+        cursor: 0, batch: null,
+      });
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (!record(state) || state.version !== 1 || state.account !== identity.account ||
+        state.consumer !== identity.consumer_id || !cursorNumber(state.cursor)) {
+      this.degradations.set("notification_state_unreadable", 1);
+      return; // Unknown committed cursor. Keep the file and pause passive replay.
+    }
+    let {batch} = state;
+    if (batch != null && !validBatch(batch, state.cursor)) {
+      if (batch.state !== "collecting") {
+        this.degradations.set("notification_state_unreadable", 1);
+        return; // An unknown dispatch may already have reached the native session.
+      }
+      this.degradations.set("notification_batch_expired", 1);
+      batch = null; // Definitely undispatched. Resume scanning at the committed cursor.
+    }
+    if (batch) {
+      const entries = Object.entries(batch.items);
+      const usable = entries.filter(([, item]) => validPreview(item));
+      if (usable.length !== entries.length) {
+        this.degradations.set("notification_previews_expired", entries.length - usable.length);
+        batch.items = Object.fromEntries(usable);
+      }
+    }
+    const deferred = Array.isArray(state.deferred) ? state.deferred : [];
+    const retries = this.retriesWithinScan({
+      ...state, batch, deferred: deferred.filter(entry => positiveInt(entry?.cursor)),
     });
-    if (this.state.version !== 1 || this.state.account !== identity.account ||
-        this.state.consumer !== identity.consumer_id ||
-        !Number.isSafeInteger(this.state.cursor) || this.state.cursor < 0)
-      throw new Error("Unsupported notification journal");
-    // Older writers could leave forward retries after discarding a batch.
-    // Persist the repair before the first request; ordinary scanning still
-    // owns every event beyond the restored scan position.
-    if (this.retriesWithinScan(this.state).length !== (this.state.deferred ?? []).length)
-      await this.save(this.state);
+    if (retries.length !== deferred.length || (state.deferred !== undefined && !Array.isArray(state.deferred)))
+      this.degradations.set("notification_retries_expired", deferred.length - retries.length || 1);
+    const abandoned = Array.isArray(state.abandoned) ? state.abandoned : [];
+    const history = abandoned.filter(entry => record(entry) && nonempty(entry.id));
+    if (history.length !== abandoned.length || (state.abandoned !== undefined && !Array.isArray(state.abandoned)))
+      this.degradations.set("notification_history_expired", abandoned.length - history.length || 1);
+    if (this.degradations.size)
+      await this.save({...state, batch, deferred: retries, abandoned: history});
+    else this.state = state;
   }
   retriesWithinScan(value) {
     const scanned = value.batch?.scanned ?? value.cursor;
@@ -127,8 +170,9 @@ export class Notifications {
     if (!message.id?.startsWith("bb-notice-")) return null;
     try {
       const value = JSON.parse(message.content[0].text);
+      const identity = this.bridge.client.identity;
       return value.type === "conversation_notification" &&
-        value.account === this.state.account && value.consumer_id === this.state.consumer
+        value.account === identity.account && value.consumer_id === identity.consumer_id
         ? value : null;
     } catch { return null; }
   }
@@ -190,7 +234,7 @@ export class Notifications {
   }
   async resumePending() {
     const b = this.bridge, agent = b.agent;
-    if (agent.status !== "idle") return;
+    if (!this.state || agent.status !== "idle") return;
     const owned = agent.inbox.nextTurn.filter(m => this.owned(m));
     if (!owned.length) return;
     // Stock resume restores durable inbox entries without starting a driver.
@@ -235,7 +279,7 @@ export class Notifications {
     return {page, deferred: [...new Map(deferred.map(d => [d.cursor, d])).values()]};
   }
   tick(peer) {
-    const run = this.tail.then(() => this.advance(peer));
+    const run = this.tail.then(() => this.state && this.advance(peer));
     this.tail = run.catch(() => {});
     return run;
   }

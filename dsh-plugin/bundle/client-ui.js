@@ -42,12 +42,12 @@ window.__ModuleLoader__.load({
         status: "Connection status",
         refresh: "Refresh status",
         disabled: "Disabled",
-        blocked: "Binding stopped by a recovery or identity fence",
+        blocked: "Binding stopped by an ownership conflict",
         connection_unavailable:
-          "Client connection unavailable; automatic rebinding is paused",
+          "Client connection unavailable; retrying automatically",
         stopped: "Bridge stopped; manual recovery is required",
         connectionHelp:
-          "Start the BB client and check its loopback URL and port. Save a corrected URL, or uncheck Enable bridge and save, then check it and save again. Existing uncertain work is retained.",
+          "Start the BB client and check its loopback URL and port. The bridge retries automatically.",
         blockedHelp:
           "Resolve the diagnostic before rebinding. Keep the original account/session and recovery records; do not delete uncertain work. After resolving it, disable and save, then enable and save.",
         stoppedHelp:
@@ -57,8 +57,9 @@ window.__ModuleLoader__.load({
         session_unavailable:
           "Target session is not running; open or resume it in DSH",
         login_required:
-          "Log in using BB client or the registration/login MCP tools; then disable/save and enable/save to rebind",
+          "Log in using BB client or the registration/login MCP tools. The bridge retries automatically.",
         connecting: "Connecting / waiting for client",
+        degraded: "Limited mode; checking for recovery every five minutes",
         statusUnavailable: "Status unavailable",
         recovery: "Resume the original session before rebinding:",
         error: "Diagnostic code",
@@ -95,11 +96,11 @@ window.__ModuleLoader__.load({
         status: "连接状态",
         refresh: "刷新状态",
         disabled: "已停用",
-        blocked: "身份或恢复围栏已停止绑定",
-        connection_unavailable: "客户端连接不可用；自动重绑已暂停",
+        blocked: "绑定因所有权冲突而停止",
+        connection_unavailable: "客户端连接不可用，正在自动重试",
         stopped: "桥接已停止，需要手动恢复",
         connectionHelp:
-          "请启动 BB 客户端并检查本机地址和端口。修正地址后保存，或取消“启用桥接”并保存，再勾选并保存。既有不确定任务会保留。",
+          "请启动 BB 客户端并检查本机地址和端口。桥接会自动重试。",
         blockedHelp:
           "请先解决诊断指出的限制，保留原账号、会话及恢复记录，不得删除不确定任务。解决后停用并保存，再启用并保存。",
         stoppedHelp:
@@ -108,8 +109,9 @@ window.__ModuleLoader__.load({
         choose_session: "请选择目标会话",
         session_unavailable: "目标会话尚未运行，请在 DSH 中打开或恢复",
         login_required:
-          "请通过 BB 客户端或注册/登录 MCP 工具登录，再停用并保存、启用并保存以重新绑定",
+          "请通过 BB 客户端或注册/登录 MCP 工具登录，桥接会自动重试。",
         connecting: "正在连接或等待客户端",
+        degraded: "受限模式，每五分钟检查一次是否恢复",
         statusUnavailable: "暂时无法读取状态",
         recovery: "重新绑定前请恢复原会话：",
         error: "诊断代码",

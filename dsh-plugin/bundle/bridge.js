@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Notifications } from "./notifications.js";
 import { History } from "./history.js";
 import { Operations } from "./operations.js";
-import { digest, Journal } from "./store.js";
+import { digest, Journal, validConsumptionScope } from "./store.js";
 import { VoiceEvents } from "./voice.js";
 import { ClientFailure, federationOptions } from "./client.js";
+import { diagnostic, reportDiagnostic } from "./status.js";
 import { legacyPeer, queryTarget, refKey, rowTarget, scopeKey } from "./conversation.js";
 
 const recallEvents = new Set([
@@ -62,18 +63,16 @@ export class Bridge {
   }
   async consumption(selector) {
     const cursor = await this.client.call("chat/consumption", selector);
+    if (!Number.isSafeInteger(cursor?.consumed_through) || cursor.consumed_through < 0)
+      throw new ClientFailure("invalid_consumption_cursor", 502);
     const scope = cursor.consumption_key;
-    if (this.federated && (
-      !scope || !this.owns({origin_identity: scope.identity}) ||
-      !/^[a-f0-9]{64}$/.test(scope.home_instance_id) ||
-      !scope.conversation?.id || !/^[a-f0-9]{64}$/.test(scope.target_ref?.instance_id) ||
-      (scope.conversation.type === "group"
-        ? !/^group:[a-f0-9]{32}$/.test(scope.target_ref.group_id) || !Number.isSafeInteger(scope.membership_revision)
-        : scope.conversation.type !== "direct" || !scope.target_ref.user_id || scope.membership_revision !== null) ||
+    if (scope === undefined && this.federated) this.keylessConsumption = true;
+    if (scope !== undefined && (
+      !validConsumptionScope(scope) || !this.owns({origin_identity: scope.identity}) ||
       (selector.conversation && (scope.conversation.id !== selector.conversation.id ||
         scope.conversation.type !== selector.conversation.type)) ||
       (selector.target_ref && refKey(scope.target_ref) !== refKey(selector.target_ref))
-    )) throw new Error("Invalid BB consumption scope");
+    )) throw new ClientFailure("invalid_consumption_scope", 502);
     return cursor;
   }
   async currentConsumption(row) {
@@ -82,7 +81,9 @@ export class Bridge {
       if (!row.scope || (cursor.consumption_key &&
           scopeKey(row.scope) === scopeKey(cursor.consumption_key))) return cursor;
     } catch (error) {
-      if (!row.scope || error.status !== 404) throw error;
+      if (error.status !== 404 ||
+          (!row.scope && !((row.keylessRef?.group_id || row.peer?.startsWith("group:")) && error.code === "not_found")))
+        throw error;
     }
     return null;
   }
@@ -108,6 +109,10 @@ export class Bridge {
     await this.journal.open();
     await this.operations.open();
     await this.notifications.open();
+    this.persistedRows = {
+      journal: this.journal.rows.size, operations: this.operations.rows.size,
+      notifications: this.notifications.state !== undefined,
+    };
     const self = this;
     this.fiber = await this.ctx.plugin({
       name: "bb-chat-consumption",
@@ -214,7 +219,7 @@ export class Bridge {
                   row.state === "presented" &&
                   event.data.reason.kind === "completed"
                 )
-                  await self.settle(row);
+                  await self.settlePersisted(row);
                 else
                   await self.serial(() =>
                     self.journal.put({ ...row, state: "uncertain" }),
@@ -222,7 +227,11 @@ export class Bridge {
               }
             })
             .catch((error) => {
-              self.errors.push(error.code ?? "settlement_unavailable");
+              const code = diagnostic(error, "settlement_failed");
+              if (!self.errors.includes(code)) {
+                self.errors.push(code);
+                reportDiagnostic(self.ctx, "error", {stage: "settlement", code});
+              }
             });
         });
         ctx.on("tools/pre-execute", async (exec, next) => {
@@ -242,7 +251,7 @@ export class Bridge {
             const selector = ref ? {target_ref: ref}
               : args.conversation ? {conversation: args.conversation} : queryTarget(peer);
             const cursor = await self.consumption(selector);
-            const target = cursor.consumption_key ? scopeKey(cursor.consumption_key) : peer;
+            const target = cursor.consumption_key ? scopeKey(cursor.consumption_key) : refKey(ref) ?? peer;
             if (
               self.waiting(target) ||
               self.inputBlocked(target, cursor.consumption_key) ||
@@ -484,12 +493,13 @@ export class Bridge {
       const scope = cursor?.consumption_key;
       if (scope && conversation && conversation.id !== scope.conversation.id)
         throw new Error("BB message conversation mismatch");
-      const peer = scope ? scopeKey(scope) : legacy;
+      const peer = scope ? scopeKey(scope) : refKey(targetRef) ?? legacy;
       if ((cursor && cursor.consumed_through >= m.position) ||
           (!callId && this.waiting(peer)) ||
           (this.waiters.has(callId) && this.waiters.get(callId) !== peer) ||
           this.inputBlocked(peer, scope)) return;
       const key = digest([identity.account, identity.consumer_id, peer, m.id]);
+      if (this.journal.unreadable.has(key)) return;
       const prior = this.journal.get(key);
       if (prior) {
         // A model query wins over an as-yet-unprojected passive inbox item.
@@ -532,7 +542,9 @@ export class Bridge {
         account: identity.account,
         consumer: identity.consumer_id,
         peer,
-        ...(scope ? {scope} : {}),
+        ...(scope ? {scope} : targetRef ? {
+          keylessRef: targetRef, keylessConversation: conversation,
+        } : {}),
         position: m.position,
         messageId: m.id,
         receiptId: item.presentation.receipt_id,
@@ -678,7 +690,7 @@ export class Bridge {
         end?.data.reason.kind !== "completed" ||
         row.state !== "presented"
       )
-        throw new Error("BB turn evidence incomplete");
+        throw new ClientFailure("journal_turn_evidence_missing");
       await this.flush();
       await this.checkpoint("turn-success");
       if (!isConsumerEvent(row)) {
@@ -695,7 +707,7 @@ export class Bridge {
         } catch (error) {
           // Membership-scoped proof cannot be used again, even after rejoining.
           // Close the local work item without advancing any BB watermark.
-          if (!(row.scope?.conversation.type === "group" || row.peer?.startsWith("group:")) || error.status !== 404 ||
+          if (!(row.scope?.conversation.type === "group" || row.keylessRef?.group_id || row.peer?.startsWith("group:")) || error.status !== 404 ||
               error.code !== "group_receipt_expired") throw error;
           await this.journal.put({ ...row, state: "completed", settlement: error.code });
           return;
@@ -725,6 +737,32 @@ export class Bridge {
       await this.check();
       await this.journal.put({ ...row, state: "completed" });
     });
+  }
+  async settlePersisted(row) {
+    try {
+      await this.settle(row);
+    } catch (error) {
+      if (error.code !== "journal_turn_evidence_missing") throw error;
+      await this.serial(async () => {
+        await this.check();
+        const current = this.journal.get(row.key);
+        if (current?.state === "presented")
+          await this.journal.put({...current, state: "completed", settlement: error.code});
+      });
+    }
+  }
+  compatibilityDegradations() {
+    const counts = new Map([
+      ["keyless_consumption", this.keylessConsumption ? 1 : 0],
+      ["journal_rows_expired", this.journal.unreadable.size],
+      ["operation_rows_expired", this.operations.unreadable.size],
+      ...this.notifications.degradations,
+    ]);
+    for (const row of this.journal.rows.values()) {
+      if (["journal_turn_evidence_missing", "conversation_access_changed", "group_receipt_expired"].includes(row.settlement))
+        counts.set(row.settlement, (counts.get(row.settlement) ?? 0) + 1);
+    }
+    return [...counts].filter(([, count]) => count > 0);
   }
   async findItem(row) {
     const page = await this.client.call("chat/read_messages", {
@@ -830,7 +868,7 @@ export class Bridge {
               e.data.reason.kind === "completed",
           );
         if (row.session === this.agent.session.id && end)
-          await this.settle(row);
+          await this.settlePersisted(row);
         else await this.journal.put({ ...row, state: "uncertain" });
         continue;
       }
@@ -864,6 +902,7 @@ export class Bridge {
     const key = digest(["download", event.event_id]);
     await this.serial(async () => {
       await this.check();
+      if (this.journal.unreadable.has(key)) return;
       const prior = this.journal.get(key);
       if (prior)
         return this.resumeDelivery(prior, { message: prior.event, blocks: [] });
@@ -925,8 +964,9 @@ export class Bridge {
         if (row.messageId !== message_id ||
             !["claimed", "prepared"].includes(row.state) || row.callId ||
             row.session !== this.agent.session.id) continue;
-        const address = row.scope?.conversation;
-        const group = address?.type === "group" ? row.scope.target_ref : null;
+        const address = row.scope?.conversation ?? row.keylessConversation;
+        const group = address?.type === "group"
+          ? row.scope?.target_ref ?? row.keylessRef : null;
         if (source && group && source !== group.instance_id) continue;
         const matches = address
           ? (address.type === conversation.type && address.id === conversation.id) ||
@@ -947,7 +987,8 @@ export class Bridge {
     await this.serial(async () => {
       await this.check();
       for (const row of this.journal.list()) {
-        if (row.scope?.conversation.id !== event.conversation.id ||
+        const conversation = row.scope?.conversation ?? row.keylessConversation;
+        if (conversation?.id !== event.conversation.id ||
             !["claimed", "prepared", "awaiting_read"].includes(row.state) ||
             row.session !== this.agent.session.id ||
             await this.currentConsumption(row)) continue;
@@ -974,7 +1015,7 @@ export class Bridge {
             e.data.turn === row.turn &&
             e.data.reason.kind === "completed",
         );
-      if (completed) await this.settle(row);
+      if (completed) await this.settlePersisted(row);
     }
     const ref = this.federated && peer ? await this.resolvePeer(peer) : null;
     this.peerFilter = ref ? {number: peer, ref} : null;
@@ -1051,6 +1092,7 @@ export class Bridge {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    if (!this.fiber) return;
     if (
       this.waiters.size ||
       this.operations.uncertain() ||

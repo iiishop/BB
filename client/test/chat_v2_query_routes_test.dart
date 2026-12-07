@@ -76,21 +76,10 @@ void main() {
   Map<String, dynamic> withIdentity(Map<String, dynamic> body) =>
       <String, dynamic>{'expected_identity': identity, ...body};
 
-  setUp(() async {
-    backend = await FakeChatBackend.start(
-      users: <String, String>{
-        _account: 'alice',
-        _peer: 'bob',
-        _third: 'carol',
-        _fourth: 'dave',
-      },
-    );
-    root = await Directory.systemTemp.createTemp('bb-v2-query-routes-');
-    ledgerPath = '${root.path}/ledger.json';
-    session = AuthSession()
-      ..establish(token: backend.tokenFor(_account), user: user(_account));
+  Future<void> startServer({ChatApiClient? applicationApi}) async {
     chat = ChatService(
       api: ChatApiClient(baseUri: backend.baseUri),
+      applicationApi: applicationApi,
       session: session,
       ledger: ChatLedger.atPath(ledgerPath),
       cacheRoot: Directory('${root.path}/cache'),
@@ -105,6 +94,22 @@ void main() {
       port: 0,
     );
     address = await server.start();
+  }
+
+  setUp(() async {
+    backend = await FakeChatBackend.start(
+      users: <String, String>{
+        _account: 'alice',
+        _peer: 'bob',
+        _third: 'carol',
+        _fourth: 'dave',
+      },
+    );
+    root = await Directory.systemTemp.createTemp('bb-v2-query-routes-');
+    ledgerPath = '${root.path}/ledger.json';
+    session = AuthSession()
+      ..establish(token: backend.tokenFor(_account), user: user(_account));
+    await startServer();
     final Map<String, dynamic> auth =
         (await ok('/v2/status', <String, dynamic>{}))['body']['auth']
             as Map<String, dynamic>;
@@ -172,6 +177,77 @@ void main() {
     expect(await chat.ledger.displayedMessageIds(_account), isEmpty, reason: 'HTTP query prepares but does not confirm');
     final disabled = await ok('/v2/notifications/changes', withIdentity({}));
     expect(disabled['body']['result']['items'], isEmpty);
+  });
+
+  test('federated notifications attach only the same-server ref', () async {
+    await server.close();
+    await chat.dispose();
+    await startServer(
+      applicationApi: ChatApiClient(
+        baseUri: backend.baseUri,
+        application: true,
+      ),
+    );
+    Map<String, dynamic> candidate(
+      String number,
+      String instance,
+      String user, {
+      bool self = false,
+    }) => {
+      'number': number,
+      'name': number,
+      'ref': {'instance_id': instance, 'user_id': user},
+      'origin': {'instance_id': instance, 'domain': null},
+      'source_label': instance.substring(0, 8),
+      'short_instance_id': instance.substring(0, 8),
+      'stale': false,
+      'conversation': self ? null : {'type': 'direct', 'id': 'dm:${'d' * 64}'},
+    };
+
+    final local = 'a' * 64;
+    final remote = 'b' * 64;
+    final localPeer = candidate(_peer, local, '1' * 32);
+    final remotePeer = candidate(_peer, remote, '2' * 32);
+    backend.directoryCandidates.addAll({
+      _account: [candidate(_account, local, '0' * 32, self: true)],
+      _peer: [remotePeer, localPeer],
+      _third: [candidate(_third, remote, '3' * 32)],
+    });
+    await ok('/v2/events/subscribe', withIdentity({'discover': true}));
+    const path = '/v2/notifications/changes';
+    Future<Map<String, dynamic>> changes(Map<String, dynamic> args) async =>
+        (await ok(path, withIdentity(args)))['body']['result'];
+    Map<String, dynamic> row(Map<String, dynamic> result, String peer) =>
+        (result['items'] as List).singleWhere(
+          (item) => item['peer_account'] == peer,
+        );
+
+    final first = await changes({'federation': true});
+    expect(row(first, _peer)['peer_ref'], localPeer['ref']);
+    expect(row(first, _third), isNot(contains('peer_ref')));
+
+    backend.unavailableHistories.add(_peer);
+    final failed = await changes({'federation': true});
+    final deferred = failed['deferred'] as List;
+    expect(deferred, isNotEmpty);
+    for (final item in deferred) {
+      expect(item['peer_account'], _peer);
+      expect(item['peer_ref'], localPeer['ref']);
+      expect(item['error_code'], 'upstream_unavailable');
+    }
+    backend.unavailableHistories.clear();
+    final recovered = await changes({
+      'federation': true,
+      'after_cursor': failed['next_cursor'],
+      'retry_cursors': deferred.map((item) => item['cursor']).toList(),
+    });
+    expect(row(recovered, _peer)['peer_ref'], localPeer['ref']);
+    expect(recovered['deferred'], isEmpty);
+
+    expect(row(await changes({}), _peer), isNot(contains('peer_ref')));
+    backend.directoryCandidates.clear();
+    final legacy = await changes({'federation': true});
+    expect(row(legacy, _peer), isNot(contains('peer_ref')));
   });
 
   test('query routes are strict, owner checked and identity checked', () async {

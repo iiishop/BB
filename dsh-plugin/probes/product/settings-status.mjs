@@ -53,8 +53,12 @@ export async function runStatus({
     });
     const s = await status();
     assert.deepEqual(Object.keys(s).sort(), [
+      "compatibility_degradations",
       "error",
       "required_sessions",
+      "retry_count",
+      "retry_in_ms",
+      "startup_check",
       "state",
     ]);
     if (code)
@@ -112,19 +116,10 @@ export async function runStatus({
       .waitFor();
     await screenshot("status-01-initial-refused");
     await listen(port);
-    await p.waitForTimeout(850);
-    assert.equal((await status()).state, "connection_unavailable");
-    assert.equal(
-      bindCount(),
-      0,
-      "fence still stops automatic binding after TCP recovery",
-    );
-    await toggle();
     metrics.initial_restored = await state("bound");
+    assert.equal(bindCount(), 1);
     await screenshot("status-07-restored-bound");
-    facts.push(
-      "closed non-reserved high port: accurate paused state; UI disable/save enable/save restores bound",
-    );
+    facts.push("closed high port recovers initial binding automatically after TCP is restored");
 
     await close();
     metrics.bound_refusal = await state(
@@ -134,14 +129,9 @@ export async function runStatus({
     await screenshot("status-02-check-refused");
     const count = bindCount();
     await listen(port);
-    await p.waitForTimeout(850);
-    assert.equal(bindCount(), count);
-    assert.equal((await status()).state, "connection_unavailable");
-    await toggle();
     metrics.check_restored = await state("bound");
-    facts.push(
-      "connected client.check ECONNREFUSED remains paused, no automatic rebind; same explicit recovery works",
-    );
+    assert.equal(bindCount(), count);
+    facts.push("an established binding recovers from TCP loss without another CAS");
 
     await input("clientUrl").fill("http://127.0.0.1:1");
     await save(p);
@@ -158,8 +148,6 @@ export async function runStatus({
     );
 
     await login(config.switched);
-    metrics.stale_identity = await state("blocked", "stale_identity");
-    await toggle();
     metrics.session_identity = await state(
       "blocked",
       "session_identity_mismatch",
@@ -215,9 +203,9 @@ export async function runStatus({
     const calls = (await probe()).calls;
     await input("targetSession").fill("settings-replacement");
     await save(p);
-    metrics.recovery = await state("blocked", "recovery_session_required");
+    metrics.recovery = await state("connecting", "recovery_session_required");
     assert.deepEqual(metrics.recovery.required_sessions, ["settings-fixture"]);
-    await screenshot("status-06-recovery-fence");
+    await screenshot("status-06-recovery-wait");
     await p.waitForTimeout(850);
     assert.deepEqual(
       await journal(),

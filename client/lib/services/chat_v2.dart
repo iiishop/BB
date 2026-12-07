@@ -36,6 +36,7 @@ class ChatV2Router {
 
   static const String _contract = v2Contract;
   static const String _ownerHeader = v2OwnerHeader;
+  static const String _serverReadinessFeature = 'server_readiness';
 
   static const _voiceLookup = <String>{'expected_identity', 'peer', 'call_id'};
   static const _voiceActions = {'accept', 'reject', 'busy', 'cancel', 'hangup'};
@@ -53,7 +54,7 @@ class ChatV2Router {
     },
     '/v2/calls/operation': {'expected_identity', 'peer', 'operation_id'},
     '/v2/protocol/negotiate': <String>{'supported_versions', 'want_features'},
-    '/v2/status': <String>{},
+    '/v2/status': <String>{'include_server_readiness'},
     '/v2/consumers/create': <String>{'expected_auth', 'session_id'},
     '/v2/consumers/get': <String>{'expected_auth', 'consumer_id'},
     '/v2/consumers/bind': <String>{
@@ -401,6 +402,8 @@ class ChatV2Router {
           'owner_header': _ownerHeader,
           if (requested != null)
             'features': [
+              if (chat != null && requested.contains(_serverReadinessFeature))
+                _serverReadinessFeature,
               if (chat?.applicationApi != null)
                 for (final feature in const {
                   'directory_refs',
@@ -414,7 +417,17 @@ class ChatV2Router {
     }
 
     if (path == '/v2/status') {
-      final AuthIdentity? identity = session.identity;
+      final inspect = request.boolean('include_server_readiness', false);
+      final identity = inspect ? _requireLogin() : session.identity;
+      Map<String, dynamic>? readiness;
+      if (inspect) {
+        final api = _requireChat().api;
+        try {
+          readiness = await api.serverReadiness(token: identity!.token);
+        } finally {
+          if (!session.isCurrent(identity)) throw staleIdentity;
+        }
+      }
       return (
         status: 200,
         body: <String, dynamic>{
@@ -425,6 +438,7 @@ class ChatV2Router {
                   'account': identity.account,
                   'auth_generation': identity.authGeneration,
                 },
+          if (inspect) _serverReadinessFeature: readiness,
         },
       );
     }

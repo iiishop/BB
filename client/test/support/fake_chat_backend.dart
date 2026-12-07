@@ -45,6 +45,10 @@ class FakeChatBackend {
   final List<Map<String, dynamic>> bodySendRequests = [];
   final messageProjectionOverrides = <String, Map<String, dynamic>>{};
   final conversationProjectionOverrides = <String, Map<String, dynamic>>{};
+  final directoryCandidates = <String, List<Map<String, dynamic>>>{};
+  final unavailableHistories = <String>{};
+  FutureOr<({int status, Object body})> Function(String account)?
+  schemaReadiness;
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -184,8 +188,32 @@ class FakeChatBackend {
         await _error(request, 401, 'unauthenticated');
         return;
       }
+      final readiness = schemaReadiness;
+      if (request.method == 'GET' &&
+          path == '/health/schema' &&
+          readiness != null) {
+        final result = await readiness(account);
+        await _write(request, result.status, result.body);
+        return;
+      }
       if (request.method == 'GET' && path == '/users') {
         await _listUsers(request, account);
+        return;
+      }
+      if (request.method == 'POST' &&
+          path == '/chat/app/directory/resolve-number') {
+        if (directoryCandidates.isEmpty) {
+          await _write(request, 404, {'detail': 'Not Found'});
+          return;
+        }
+        final body = await _json(request);
+        final candidates = directoryCandidates[body['number']] ?? [];
+        await _write(request, 200, {
+          'candidates': candidates,
+          'multiple': candidates.length > 1,
+          'incomplete': false,
+          'unavailable': [],
+        });
         return;
       }
       if (request.method == 'POST' && path == '/messages') {
@@ -228,7 +256,12 @@ class FakeChatBackend {
       final RegExp conversation = RegExp(r'^/conversations/([^/]+)/messages$');
       final Match? conversationMatch = conversation.firstMatch(path);
       if (request.method == 'GET' && conversationMatch != null) {
-        await _conversation(request, account, conversationMatch.group(1)!);
+        final peer = conversationMatch.group(1)!;
+        if (unavailableHistories.contains(peer)) {
+          await _error(request, 503, 'upstream_unavailable');
+          return;
+        }
+        await _conversation(request, account, peer);
         return;
       }
       final RegExp operation = RegExp(r'^/operations/([^/]+)$');

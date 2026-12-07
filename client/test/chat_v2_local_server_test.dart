@@ -286,6 +286,93 @@ void main() {
     await call('/v2/status', <String, dynamic>{'x': 1}, status: 422);
   });
 
+  test('readiness is opt-in and forwards the live server contract', () async {
+    final negotiated = await call('/v2/protocol/negotiate', {
+      'supported_versions': [2],
+      'want_features': ['unknown_optional_feature', 'server_readiness'],
+    });
+    expect(negotiated['features'], ['server_readiness']);
+
+    final queriedAccounts = <String>[];
+    final upstream = <String, Object?>{
+      'bridge_contract_version': 1,
+      'current_schema_version': null,
+      'expected_schema_version': 32,
+      'state': 'migration_in_progress',
+    };
+    backend.schemaReadiness = (account) {
+      queriedAccounts.add(account);
+      return (status: 200, body: upstream);
+    };
+
+    const path = '/v2/status';
+    const inspect = {'include_server_readiness': true};
+    for (final body in <Map<String, dynamic>>[
+      {},
+      {'include_server_readiness': false},
+    ]) {
+      expect(await call(path, body), isNot(contains('server_readiness')));
+    }
+    for (final value in [null, 'true', 1]) {
+      final invalid = await call(path, {
+        'include_server_readiness': value,
+      }, status: 422);
+      expect(invalid['error']['fields'], ['include_server_readiness']);
+    }
+    expect(queriedAccounts, isEmpty);
+
+    final pending = await call(path, inspect);
+    expect(pending['server_readiness'], upstream);
+    expect(pending['auth']['account'], _account);
+    upstream.addAll({
+      'bridge_contract_version': 2,
+      'current_schema_version': 32,
+      'state': 'ready',
+    });
+    expect((await call(path, inspect))['server_readiness'], upstream);
+    expect(queriedAccounts, [_account, _account]);
+
+    backend.schemaReadiness = null;
+    final legacy = await call(path, inspect);
+    expect(legacy, containsPair('server_readiness', null));
+    expect(legacy['auth'], pending['auth']);
+  });
+
+  test('readiness errors preserve failure and identity semantics', () async {
+    const path = '/v2/status';
+    const inspect = {'include_server_readiness': true};
+    backend.schemaReadiness = (_) => (status: 503, body: {});
+    expect(
+      (await call(path, inspect, status: 502))['error']['code'],
+      'upstream_unavailable',
+    );
+    backend.schemaReadiness = (_) => (status: 200, body: {});
+    expect(
+      (await call(path, inspect, status: 502))['error']['code'],
+      'upstream_unavailable',
+    );
+
+    final started = Completer<void>();
+    final release = Completer<void>();
+    backend.schemaReadiness = (_) async {
+      started.complete();
+      await release.future;
+      return (status: 401, body: {});
+    };
+    final pending = call(path, inspect, status: 409);
+    await started.future.timeout(const Duration(seconds: 3));
+    session.establish(token: backend.tokenFor(_account), user: user(_account));
+    release.complete();
+    expect((await pending)['error']['code'], 'stale_identity');
+
+    session.clear();
+    expect((await call(path, {}))['auth'], isNull);
+    expect(
+      (await call(path, inspect, status: 401))['error']['code'],
+      'unauthenticated',
+    );
+  });
+
   test('owner capability enrollment is idempotent and hash-only', () async {
     await call(
       '/v2/consumers/create',

@@ -201,9 +201,23 @@ def cleanup_sessions(path: Path, now: float):
         maintain_sessions(db, now)
 
 
-def find_session(path: Path, token_hash: str, now: float | None = None):
+def find_session(
+    path: Path, token_hash: str, now: float | None = None, *, read_only=False
+):
     timestamp = time.time() if now is None else now
-    with connection(path) as db:
+    with connection(path, existing=read_only) as db:
+        if read_only:
+            # Apply the same expiry as maintenance without acquiring a writer
+            # or changing the online/offline state during a readiness probe.
+            return db.execute(
+                """SELECT users.account, users.username
+                   FROM sessions JOIN users USING(account)
+                   WHERE token_hash=? AND (
+                     (CASE WHEN status='online' THEN last_seen_at+90
+                           ELSE offline_since END) < ?
+                   ) IS NOT TRUE""",
+                (token_hash, timestamp - 86400),
+            ).fetchone()
         # Authentication is normally read-only. Taking the sole writer lock for
         # every lookup competes with message commits even when no session is due.
         # Do not retain a read transaction while acquiring the writer lock: the

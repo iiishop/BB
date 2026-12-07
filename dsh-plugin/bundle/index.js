@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { unlink } from "node:fs/promises";
 import { Client } from "./client.js";
 import { Bridge } from "./bridge.js";
-import { diagnostic, stoppedState } from "./status.js";
+import { diagnostic, ownerConflict, reportDiagnostic, retryDelay, stoppedState } from "./status.js";
 
 export const name = "bb-bridge";
 export const inject = [
@@ -52,6 +52,9 @@ export async function apply(ctx, config) {
   let client,
     bridge,
     mcpFiber,
+    mcpBound = false,
+    mounted = false,
+    selectedAgent,
     timer,
     closed = false,
     pending = Promise.resolve(),
@@ -59,9 +62,16 @@ export async function apply(ctx, config) {
     lastError,
     stopReason,
     requiredSessions,
+    startupCheck,
+    failures = 0,
+    retryAt = 0,
+    compatibility = new Map(),
     fenced = false,
     ready = false;
   const get = (key) => config[key].get();
+  const desiredConfig = () => JSON.stringify([
+    get("enabled"), get("clientUrl"), get("targetSession"),
+  ]);
   const connectionStatus = () => ({
     state: !get("enabled")
       ? "disabled"
@@ -73,11 +83,19 @@ export async function apply(ctx, config) {
             ? "choose_session"
             : !ctx.agents.get(get("targetSession"))
               ? "session_unavailable"
-              : lastError === "unauthenticated"
-                ? "login_required"
-                : "connecting",
+              : failures >= 20
+                ? "degraded"
+                : lastError === "unauthenticated"
+                  ? "login_required"
+                  : stoppedState(lastError) === "connection_unavailable"
+                    ? "connection_unavailable"
+                    : "connecting",
     error: (fenced ? stopReason : lastError) ?? null,
     required_sessions: requiredSessions ?? [],
+    retry_count: failures,
+    retry_in_ms: retryAt ? Math.max(0, retryAt - Date.now()) : null,
+    startup_check: startupCheck ?? null,
+    compatibility_degradations: [...compatibility.values()],
   });
   // Optional browser carrier; headless profiles keep the existing tool interface.
   // This owns only a read-only status endpoint, never a replacement settings store.
@@ -95,26 +113,39 @@ export async function apply(ctx, config) {
       }),
     );
   });
-  async function stop() {
+  async function disposeBridge() {
     ready = false;
-    const oldBridge = bridge,
-      oldMcp = mcpFiber,
-      oldClient = client;
+    mounted = false;
+    const previous = bridge;
     bridge = undefined;
+    await previous?.close();
+  }
+  async function disposeMcp() {
+    const previous = mcpFiber;
     mcpFiber = undefined;
+    mcpBound = false;
+    await previous?.dispose();
+  }
+  async function stop() {
+    const previous = client;
     client = undefined;
-    oldClient?.close();
+    previous?.close();
     try {
-      if (oldBridge) await oldBridge.close();
+      await disposeBridge();
     } finally {
-      if (oldMcp) await oldMcp.dispose();
-      if (oldClient?.stateFile)
-        await unlink(oldClient.stateFile).catch((e) => {
-          if (e.code !== "ENOENT") throw e;
-        });
+      try {
+        await disposeMcp();
+      } finally {
+        if (previous?.stateFile)
+          await unlink(previous.stateFile).catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+      }
     }
   }
-  async function connectMcp() {
+  async function connectMcp(bound) {
+    if (mcpFiber && mcpBound === bound) return;
+    await disposeMcp();
     mcpFiber = await ctx.plugin(mcp, {
       serverName: "bb",
       transport: "stdio",
@@ -122,105 +153,139 @@ export async function apply(ctx, config) {
       args: ["run", "--project", project, "--locked", "bb-dsh-plugin"],
       env: {
         BB_CLIENT_BASE_URL: get("clientUrl"),
-        ...(client?.stateFile
-          ? { BB_CONSUMER_STATE_FILE: client.stateFile }
-          : {}),
+        ...(bound ? { BB_CONSUMER_STATE_FILE: client.stateFile } : {}),
       },
       toolCallTimeoutMs: 135000,
       failOnStartupError: true,
     });
+    mcpBound = bound;
+  }
+  function selfCheck(stage, state, error = null) {
+    startupCheck = {
+      stage, state, error,
+      features: client?.features ?? null,
+      ignored_features: client?.ignoredFeatures ?? 0,
+      server_readiness: client?.serverReadiness ?? null,
+      persisted_rows: bridge?.persistedRows ?? null,
+    };
+  }
+  function recordDegradation(code, count = 1) {
+    if (compatibility.get(code)?.count === count) return;
+    compatibility.set(code, {code, count});
+    reportDiagnostic(ctx, "compatibility", {code, count});
+  }
+  function recordFailure(error, stage) {
+    if (closed) return;
+    lastError = diagnostic(error, `${stage}_failed`);
+    requiredSessions = error?.required_sessions;
+    ready = false;
+    failures += 1;
+    fenced = ownerConflict(error);
+    stopReason = fenced ? lastError : undefined;
+    retryAt = fenced ? 0 : Date.now() + retryDelay(failures);
+    if (stage !== "poll" || startupCheck?.state !== "passed")
+      selfCheck(stage, "waiting", lastError);
+    reportDiagnostic(ctx, "error", {
+      stage, code: lastError, retry_count: failures,
+      retry_in_ms: fenced ? null : retryDelay(failures),
+    });
   }
   async function refresh() {
     if (closed) return;
-    const desired = JSON.stringify([
-      get("enabled"),
-      get("clientUrl"),
-      get("targetSession"),
-    ]);
-    if (desired !== configuration) {
+    const desired = desiredConfig();
+    const changed = desired !== configuration;
+    if (changed) {
       await stop();
       configuration = desired;
+      selectedAgent = undefined;
       fenced = false;
       stopReason = undefined;
+      lastError = undefined;
+      requiredSessions = undefined;
+      startupCheck = undefined;
+      failures = 0;
+      retryAt = 0;
+      compatibility = new Map();
     }
-    if (!get("enabled")) return;
-    const target = get("targetSession"),
-      agent = target ? ctx.agents.get(target) : undefined;
-    if (bridge && (!agent || bridge.agent !== agent)) await stop();
-    if (client) {
-      try {
-        await client.check();
-      } catch (error) {
-        lastError = diagnostic(error, "client_unavailable");
-        // Connection loss is retryable without CAS/rebinding. Same-account
-        // re-login gets a fresh generation; owner conflicts never auto-steal.
-        if (!["stale_identity", "unauthenticated", "stale_binding"].includes(error.code)) {
-          ready = false;
-          return;
-        }
-        stopReason = lastError;
-        fenced = error.code === "stale_binding";
-        await stop();
+    if (!get("enabled") || fenced) return;
+    const target = get("targetSession");
+    const agent = target ? ctx.agents.get(target) : undefined;
+    if (selectedAgent && agent !== selectedAgent) {
+      await stop();
+      retryAt = 0;
+    }
+    selectedAgent = agent;
+    if (Date.now() < retryAt) return;
+    let stage = "bind";
+    try {
+      if (!agent) {
+        stage = "mcp_start";
+        await connectMcp(false);
+        retryAt = 0;
+        return;
       }
-    }
-    if (!client && agent && !fenced) {
-      const candidate = new Client(get("clientUrl"), root);
-      try {
-        await candidate.bind(agent.session.id);
-        // Adopt the binding before any further await so stop() also owns
-        // its state file if MCP replacement fails or teardown is pending.
-        client = candidate;
-        if (closed) return;
-        if (mcpFiber) {
-          await mcpFiber.dispose();
-          mcpFiber = undefined;
-        }
-        bridge = await new Bridge(ctx, agent, client, root).mount();
+      client ??= new Client(get("clientUrl"), root);
+      if (client.identity) {
+        stage = "binding_check";
+        await client.check({readiness: true});
+      } else {
+        await client.bind(agent.session.id);
+      }
+      if (closed || desired !== desiredConfig()) return;
+      if (!mounted) {
+        if (client.ignoredFeatures)
+          recordDegradation("unknown_optional_features_ignored", client.ignoredFeatures);
+        if (client.features && client.serverReadiness == null)
+          recordDegradation(client.features.includes("server_readiness")
+            ? "legacy_server_without_readiness" : "legacy_client_without_readiness");
+        stage = "mount";
+        bridge = new Bridge(ctx, agent, client, root);
+        await bridge.mount();
         bridge.notifications.scope = () => get("peerAccount");
-        await connectMcp();
+        for (const [code, count] of bridge.compatibilityDegradations())
+          recordDegradation(code, count);
+        stage = "mcp_start";
+        await connectMcp(true);
         bridge.installOperations();
+        stage = "recover";
         await bridge.recover();
-        lastError = undefined;
-        requiredSessions = undefined;
-      } catch (error) {
-        candidate.close();
-        // A pre-bind 401 has no bound resources to tear down. Keep the
-        // login MCP alive while polling; failures after adoption still stop it.
-        if (client || error.status !== 401) await stop();
-        lastError = diagnostic(error, "binding_unavailable");
-        requiredSessions = error.required_sessions;
-        if (error.status !== 401) {
-          fenced = true;
-          stopReason = lastError;
-        }
+        for (const [code, count] of bridge.compatibilityDegradations())
+          recordDegradation(code, count);
+        mounted = true;
+      }
+      stage = "poll";
+      const peer = get("peerAccount");
+      if (peer && !/^[1-9][0-9]{7}$/.test(peer))
+        throw new Error("Invalid peer account");
+      await bridge.tick(peer);
+      for (const [code, count] of bridge.compatibilityDegradations())
+        recordDegradation(code, count);
+      ready = !closed && desired === desiredConfig();
+      if (startupCheck?.state !== "passed") selfCheck("recover", "passed");
+      lastError = undefined;
+      requiredSessions = undefined;
+      failures = 0;
+      retryAt = 0;
+    } catch (error) {
+      if (closed || desired !== desiredConfig()) return;
+      recordFailure(error, stage);
+      try {
+        if (fenced || error.code === "stale_identity" ||
+            (error.code === "unauthenticated" && client?.identity))
+          await stop();
+        else if (!mounted && bridge)
+          await disposeBridge();
+        if (!mcpFiber && !fenced)
+          await connectMcp(false);
+      } catch (cleanupError) {
+        reportDiagnostic(ctx, "error", {
+          stage: "retry_cleanup", code: diagnostic(cleanupError, "retry_cleanup_failed"),
+        });
       }
     }
-    if (!mcpFiber) await connectMcp();
-    if (bridge) bridge.installOperations();
-    const peer = get("peerAccount");
-    if (peer && !/^[1-9][0-9]{7}$/.test(peer))
-      throw new Error("Invalid peer account");
-    if (bridge) await bridge.tick(peer);
-    ready =
-      !!bridge &&
-      configuration ===
-        JSON.stringify([
-          get("enabled"),
-          get("clientUrl"),
-          get("targetSession"),
-        ]);
   }
   function queue() {
-    pending = pending.then(refresh).catch((error) => {
-      lastError = diagnostic(error, "bridge_unavailable");
-      ctx.emit("bb-bridge/error", {
-        type: error.name,
-        code: lastError,
-        frames: String(error.stack ?? "")
-          .split("\n")
-          .slice(1, 4),
-      });
-    });
+    pending = pending.then(refresh).catch((error) => recordFailure(error, "refresh")).finally(schedule);
     return pending;
   }
   ctx.effect(() =>
@@ -266,7 +331,7 @@ export async function apply(ctx, config) {
   ctx.on("tools/pre-execute", async (exec, next) => {
     const auth = ["mcp__bb__register_account", "mcp__bb__login_account"];
     if (exec.name.startsWith("mcp__bb__") && !auth.includes(exec.name)) {
-      if (!bridge || exec.agent !== bridge.agent)
+      if (!ready || !bridge || exec.agent !== bridge.agent)
         return {
           kind: "deny",
           reason:
@@ -280,12 +345,11 @@ export async function apply(ctx, config) {
     void queue();
   });
   ctx.on("agent/disposed", ({ agent }) => {
-    if (bridge?.agent === agent) void queue();
+    if (selectedAgent === agent) void queue();
   });
   ctx.on("loader/volatile-update", () => {
     if (
-      configuration !==
-      JSON.stringify([get("enabled"), get("clientUrl"), get("targetSession")])
+      configuration !== desiredConfig()
     ) {
       ready = false;
       client?.close();
@@ -300,12 +364,13 @@ export async function apply(ctx, config) {
     }
     void queue();
   });
-  const schedule = () => {
-    if (closed) return;
+  function schedule() {
+    clearTimeout(timer);
+    if (closed || fenced) return;
     timer = setTimeout(() => {
-      void queue().finally(schedule);
-    }, get("pollMs"));
-  };
+      void queue();
+    }, retryAt ? Math.max(0, retryAt - Date.now()) : get("pollMs"));
+  }
   // Register teardown before starting owned work; disposal cancels network waits,
   // joins the serial runner, removes owned registrations and closes MCP children.
   ctx.effect(() => async () => {
@@ -316,5 +381,4 @@ export async function apply(ctx, config) {
     await stop();
   });
   await queue();
-  schedule();
 }
