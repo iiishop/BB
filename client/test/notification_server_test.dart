@@ -9,7 +9,6 @@ import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_delivery_remote.dart';
 import 'package:bb_client/services/notification_checkpoint.dart';
 import 'package:bb_client/services/notification_preferences.dart';
-import 'package:bb_client/services/notification_preferences.dart';
 import 'package:bb_client/services/notification_replay.dart';
 import 'package:bb_client/services/notification_runtime.dart';
 import 'package:bb_client/services/os_notification_platform.dart';
@@ -524,20 +523,18 @@ uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])
 }
 
 class _RecordingPlatform extends OsNotificationPlatform {
-  _RecordingPlatform({String? initialId})
-    : _initialId = initialId,
-      super(prepareExit: () async {});
-  String? _initialId;
+  _RecordingPlatform({this.initialId}) : super(prepareExit: () async {});
+  String? initialId;
   final shown = <PresentedNotification>[];
   final cancelled = <String>[];
 
   @override
-  String? get pendingInitialActivation => _initialId;
+  String? get pendingInitialActivation => initialId;
 
   @override
   String? takeInitialActivation() {
-    final id = _initialId;
-    _initialId = null;
+    final id = initialId;
+    initialId = null;
     return id;
   }
 
