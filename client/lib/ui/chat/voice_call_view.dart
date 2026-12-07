@@ -171,6 +171,7 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
     }
     final route = DialogRoute<VoiceDevice>(
       context: context,
+      barrierColor: const Color(0x5c000000),
       barrierDismissible: true,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       animationStyle: _animation(context),
@@ -689,6 +690,7 @@ class _CallPanelState extends State<_CallPanel> {
                   ],
                 ),
                 Flexible(
+                  fit: mobile ? FlexFit.tight : FlexFit.loose,
                   child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
