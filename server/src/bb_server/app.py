@@ -79,6 +79,7 @@ from bb_server.avatars import (
 )
 from bb_server.chat_app_directory import AppDirectory
 from bb_server.chat_app_notices import AppNotices
+from bb_server.chat_notification_preferences import NotificationPreferences
 from bb_server.covers import Display, read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
@@ -528,6 +529,11 @@ def create_app(
     directory = federation_directory.Directory(federation, avatars / "groups")
     calls = voice_calls.VoiceCalls(directory, admin_database)
     federated_space = space_federation.FederatedSpace(federation, media_root / "space")
+    cross_chat = federation_chat.FederationChat(directory, media_root)
+    recovery = federation_recovery.Recovery(cross_chat)
+    native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
+    app_directory = AppDirectory(cross_chat, recovery, native_groups)
+    preferences = NotificationPreferences(app_directory, federated_space.peers)
     native_media = install(
         app,
         path,
@@ -538,6 +544,7 @@ def create_app(
         lambda: federation.store.local()[1].instance_id,
         calls,
         federated_space.peers,
+        preferences,
     )
     chat_alerts.install(
         app, path, current_session, no_query, chat_mentions.ROUTES | chat_replies.ROUTES
@@ -551,10 +558,6 @@ def create_app(
         federated_space.notify_change,
         lambda: federation.store.local()[1].instance_id,
     )
-    cross_chat = federation_chat.FederationChat(directory, media_root)
-    recovery = federation_recovery.Recovery(cross_chat)
-    native_groups = groups.Groups(path, media_root, avatars / "groups", clock)
-    app_directory = AppDirectory(cross_chat, recovery, native_groups)
     voice_calls.install(app, calls, current_session, no_query, app_directory)
     peer_profile_errors = {code: {"model": ErrorResponse} for code in (403, 409, 502)}
 
@@ -655,6 +658,12 @@ def create_app(
     federation_chat.install(app, cross_chat, current_session, no_query)
     federation_recovery.install(app, recovery, current_session, no_query)
     chat_app.install(
-        app, current_session, no_query, app_directory, app_notices, native_media
+        app,
+        current_session,
+        no_query,
+        app_directory,
+        app_notices,
+        native_media,
+        preferences,
     )
     return app

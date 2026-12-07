@@ -7,6 +7,7 @@ from uuid import uuid4
 from bb_auth_contract.federation_chat import (
     REPLY_LIMIT,
     EnrollmentResult,
+    EnrollmentStatus,
     FederatedGroupMember,
     FederatedGroupMessage,
     GroupGrant,
@@ -320,6 +321,21 @@ class GroupChat:
             else None,
         )
 
+    def enrollment_status(self, local, body):
+        with connection(self.path) as db:
+            row = db.execute(
+                """SELECT r.state,g.status FROM federation_group_requests r JOIN chat_groups g
+                   ON r.group_id=g.conversation_id
+                   WHERE (r.id,r.group_id,r.user_instance,r.user_id)= (?,?,?,?)
+                     AND r.kind='application'""",
+                (body.request_id, body.group.group_id, *_ref_key(body.viewer)),
+            ).fetchone()
+        if row is None:
+            fail(404, "not_found")
+        return EnrollmentStatus(
+            state=row["state"] if row["status"] == "active" else "superseded"
+        )
+
     def enrollment_kind(self, local, body):
         with connection(self.path) as db:
             return _enrollment(db, local, body.group.group_id, body.request_id)["kind"]
@@ -360,6 +376,7 @@ class GroupChat:
                     row["native_account"],
                     body.accept,
                     now,
+                    row["id"],
                 )
                 return EnrollmentResult(request=group_request(local, row), state=state)
             if body.accept:

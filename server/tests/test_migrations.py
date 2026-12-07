@@ -623,3 +623,59 @@ def test_space_interaction_upgrade_keeps_v29_likes_comments_and_ack(
                 "SELECT actor,version,ack_version FROM space_notifications WHERE id='notice'"
             ).fetchone()
         ) == ("12345678", 3, 2)
+
+
+@pytest.mark.parametrize("starting_version", [0, 32])
+def test_notification_preference_migration_preserves_users_and_rolls_back(
+    tmp_path, monkeypatch, starting_version
+):
+    path = tmp_path / "notification-migration.db"
+    if starting_version:
+        migrate_through(path, monkeypatch, starting_version)
+        with connection(path, write=True) as db:
+            db.execute(
+                "INSERT INTO users(account,username,password) VALUES ('12345678','Alice','$argon2id$fixture')"
+            )
+        original = Path.read_text
+
+        def broken_script(source, **kwargs):
+            script = original(source, **kwargs)
+            if source.name == "033_conversation_notification_preferences.sql":
+                return script + "\nINSERT INTO missing_migration_table VALUES (1);\n"
+            return script
+
+        with monkeypatch.context() as failed:
+            failed.setattr(Path, "read_text", broken_script)
+            with pytest.raises(
+                sqlite3.OperationalError, match="missing_migration_table"
+            ):
+                migrate(path)
+        with connection(path) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 32
+            assert not db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='conversation_notification_preferences'"
+            ).fetchone()
+
+    migrate(path)
+    migrate(path)
+    with connection(path, write=True) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 33
+        if starting_version:
+            assert (
+                db.execute(
+                    "SELECT username FROM users WHERE account='12345678'"
+                ).fetchone()[0]
+                == "Alice"
+            )
+        else:
+            db.execute(
+                "INSERT INTO users(account,username,password) VALUES ('12345678','Alice','$argon2id$fixture')"
+            )
+        db.execute(
+            "INSERT INTO conversation_notification_preferences VALUES ('12345678','test',1,1,'now','local')"
+        )
+        db.execute("UPDATE users SET deleted_at='now' WHERE account='12345678'")
+        assert not db.execute(
+            "SELECT * FROM conversation_notification_preferences"
+        ).fetchall()
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()

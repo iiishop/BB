@@ -6,7 +6,7 @@ from itertools import pairwise
 from bb_auth_contract import ContractError
 from bb_auth_contract.conversation import direct_id
 
-from . import call_state
+from . import call_state, os_notification_events
 from .avatars import default_version
 from .chat_app_ids import projected_group_id
 from .chat_media_metadata import project_native_images
@@ -300,6 +300,7 @@ def event_head(
     include_notice_changes=False,
     include_calls=False,
     pairs=None,
+    include_notification_preferences=False,
 ):
     original = db.execute(
         "SELECT COALESCE(MAX(event_id),0) FROM events WHERE account=?"
@@ -345,7 +346,25 @@ def event_head(
                   JOIN users u ON u.federation_id=e.viewer_id WHERE u.account=?))""",
             (account, account),
         ).fetchone()[0]
-    return max(original, recalled, recall_attempt, announcement, calls, remote_head)
+    preference_head = (
+        db.execute(
+            """SELECT max(
+                 (SELECT coalesce(max(event_id),0) FROM conversation_notification_events WHERE account=?),
+                 (SELECT coalesce(max(event_id),0) FROM os_notification_events WHERE account=?))""",
+            (account, account),
+        ).fetchone()[0]
+        if include_notification_preferences
+        else 0
+    )
+    return max(
+        original,
+        recalled,
+        recall_attempt,
+        announcement,
+        calls,
+        remote_head,
+        preference_head,
+    )
 
 
 def event_page(
@@ -358,6 +377,8 @@ def event_page(
     include_notice_changes=False,
     call_scope=None,
     pairs=None,
+    notification_preferences=None,
+    notification_pairs=None,
 ):
     group_filter = (
         """
@@ -386,6 +407,25 @@ def event_page(
         FROM chat_announcement_events WHERE account=? AND event_id>?
     """
         if include_groups
+        else ""
+    )
+    preference_union = (
+        """
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,
+          json_object('type','conversation.notification_preference_changed',
+            'conversation',json_object('id',conversation_id,'type',
+                 CASE WHEN conversation_id LIKE 'group:%' THEN 'group' ELSE 'direct' END),
+            'muted',json(CASE WHEN muted THEN 'true' ELSE 'false' END),'revision',revision)
+        FROM conversation_notification_events WHERE account=? AND event_id>?
+          AND notification_preference_visible(conversation_id,authority,membership_revision)
+        UNION ALL
+        SELECT event_id,occurred_at,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,
+            json_object('source',source,'notice_id',notice_id,'action',action,
+                        'first_event_id',first_event_id,'first_occurred_at',first_occurred_at)
+        FROM os_notification_events WHERE account=? AND event_id>?
+        """
+        if notification_preferences is not None
         else ""
     )
     federation_union = (
@@ -430,6 +470,8 @@ def event_page(
     )
     with connection(path) as db:
         _space_sources(db, pairs)
+        if notification_preferences is not None:
+            notification_preferences.replay_filter(db, account, notification_pairs)
         rows = db.execute(
             f"""SELECT e.event_id,e.occurred_at,e.notification_id,e.notification_changed,
                        e.message_id,e.position,e.peer,e.conversation_id,e.membership_revision,
@@ -447,6 +489,7 @@ def event_page(
                 FROM chat_recall_attempt_events WHERE account=? AND event_id>? {recall_filter}
                 {announcement_union}
                 {federation_union}
+                {preference_union}
                 ORDER BY event_id LIMIT ?""",
             (
                 account,
@@ -460,6 +503,11 @@ def event_page(
                 *(
                     (after, after, account, after, account, after)
                     if pairs is not None
+                    else ()
+                ),
+                *(
+                    (account, after, account, after)
+                    if notification_preferences is not None
                     else ()
                 ),
                 limit + 1,
@@ -484,8 +532,25 @@ def event_page(
                     include_notice_changes=include_notice_changes,
                     include_calls=call_scope is not None,
                     pairs=pairs,
+                    include_notification_preferences=notification_preferences
+                    is not None,
                 ),
             )
+        if notification_preferences is not None:
+            local = notification_preferences.directory.chat._local()
+            _project_chat_notification_facts(db, rows[:limit], account, local)
+            for row in rows[:limit]:
+                if row.get("federation_payload"):
+                    payload = json.loads(row["federation_payload"])
+                    if "source" in payload:
+                        row["projected_notice"] = os_notification_events.project(
+                            db,
+                            {**row, **payload},
+                            account,
+                            local,
+                            notification_pairs,
+                            after,
+                        )
     items = []
     for row in rows[:limit]:
         if "call" in row:
@@ -496,7 +561,9 @@ def event_page(
             "event_id": row["event_id"],
             "occurred_at": row["occurred_at"],
         }
-        if row["federation_payload"]:
+        if "projected_notice" in row:
+            item.update(row["projected_notice"])
+        elif row["federation_payload"]:
             item.update(json.loads(row["federation_payload"]))
         elif row["announcement_action"]:
             item.update(
@@ -552,8 +619,86 @@ def event_page(
                 membership_revision=row["membership_revision"],
                 history_through=row["position"],
             )
+        item.update(row.get("notification_facts", {}))
         items.append(item)
     return {"items": items, "next_event_id": cursor, "has_more": more}
+
+
+def _project_chat_notification_facts(db, rows, account, local):
+    for row in rows:
+        if row.get("call") or row["recalled"]:
+            continue
+        if row["federation_payload"]:
+            event = json.loads(row["federation_payload"])
+            if event.get("type") != "federation.message_available":
+                continue
+            direction, mention = _federated_chat_notification_facts(
+                db, event, account, local
+            )
+            row["notification_facts"] = {"direction": direction, "mention": mention}
+        elif row["message_id"] and row["announcement_action"] is None:
+            source = db.execute(
+                """SELECT m.sender,json_extract(m.payload,'$.kind') AS kind,
+                       EXISTS(SELECT 1 FROM json_each(m.payload,'$.mention_spans')
+                              WHERE json_extract(value,'$.account')=?)
+                       OR EXISTS(SELECT 1 FROM json_each(m.payload,'$.content')
+                                 WHERE json_extract(value,'$.type')='mention'
+                                   AND json_extract(value,'$.account')=?) AS mentioned
+                   FROM messages m WHERE m.conversation_id=? AND m.position=?""",
+                (account, account, row["conversation_id"], row["position"]),
+            ).fetchone()
+            if source:
+                facts = {
+                    "direction": _message_direction(
+                        source["kind"], source["sender"], account
+                    )
+                }
+                if row["peer"] is None:
+                    facts["mention"] = (
+                        "self"
+                        if source["mentioned"] and facts["direction"] == "incoming"
+                        else "none"
+                    )
+                row["notification_facts"] = facts
+
+
+def _message_direction(kind, sender, viewer):
+    if kind in ("system", "call_record") or sender is None:
+        return "system"
+    return "outgoing" if sender == viewer else "incoming"
+
+
+def _federated_chat_notification_facts(db, event, account, local):
+    viewer = db.execute(
+        "SELECT federation_id FROM users WHERE account=?", (account,)
+    ).fetchone()[0]
+    if event["conversation"]["type"] == "direct":
+        row = db.execute(
+            "SELECT payload FROM federation_direct_messages WHERE (session_id,id)=(?,?)",
+            (event["conversation"]["id"][3:], event["message_id"]),
+        ).fetchone()
+        payload = json.loads(row["payload"])
+        sender = payload["sender"]
+        return _message_direction(
+            payload.get("kind"),
+            (sender["instance_id"], sender["user_id"]),
+            (local, viewer),
+        ), "none"
+    target = event["target_ref"]
+    row = db.execute(
+        """SELECT payload FROM federation_group_cache
+           WHERE (viewer_id,group_instance,group_id,position)=(?,?,?,?)""",
+        (viewer, target["instance_id"], target["group_id"], event["position"]),
+    ).fetchone()
+    payload = json.loads(row["payload"])
+    author = payload.get("author")
+    sender = (author["instance_id"], author["user_id"]) if author else None
+    direction = _message_direction(payload["kind"], sender, (local, viewer))
+    mentioned = direction == "incoming" and any(
+        target["instance_id"] == local and target["user_id"] == viewer
+        for target in payload.get("mentions", ())
+    )
+    return direction, "self" if mentioned else "none"
 
 
 def _call_events(db, account, after, limit, scope):

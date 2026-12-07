@@ -407,6 +407,8 @@ class FederationChat:
             return self.group.decide(local, body, owner=body.actor.user, card=card)
         if body.viewer.instance_id != sender:
             raise wrong_identity()
+        if operation == "enrollment-status":
+            return self.group.enrollment_status(local, body)
         if operation == "group-recall":
             return federation_recall.group_commit(
                 self.federation.database,

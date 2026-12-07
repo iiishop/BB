@@ -1,6 +1,7 @@
 """User and group address projection over the local and authenticated directories."""
 
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from bb_auth_contract import ContractError
@@ -156,9 +157,22 @@ class AppDirectory:
                 username=row["username"],
             )
 
-    def call_peer(self, viewer, *, app_id=None, pair_id=None):
+    def call_peer(
+        self,
+        viewer,
+        *,
+        app_id=None,
+        pair_id=None,
+        connection_db=None,
+        generation_for=None,
+    ):
         actor = viewer.user
-        with connection(self.path) as db:
+        generation_for = generation_for or self.recovery._generation
+        with (
+            connection(self.path)
+            if connection_db is None
+            else nullcontext(connection_db)
+        ) as db:
             sql = """SELECT caller_instance, caller_id, callee_instance, callee_id, pair_generation
                      FROM audio_calls
                      WHERE ((caller_instance=? AND caller_id=?) OR
@@ -177,8 +191,7 @@ class AppDirectory:
                         return peer
                 elif (
                     row["pair_generation"]
-                    and self.recovery._generation(peer.instance_id)
-                    == row["pair_generation"]
+                    and generation_for(peer.instance_id) == row["pair_generation"]
                 ):
                     require_remote_user(db, peer)
                     return peer
@@ -315,24 +328,28 @@ class AppDirectory:
         return id
 
     def resolve_group(self, viewer, id):
-        local = viewer.user.instance_id
         with connection(self.path) as db:
-            native = db.execute(
-                "SELECT 1 FROM chat_groups WHERE conversation_id=?", (id,)
-            ).fetchone()
-            if native:
-                return GroupRef(instance_id=local, group_id=id)
-            remote = db.execute(
-                "SELECT instance_id,group_id FROM chat_app_groups WHERE id=?", (id,)
-            ).fetchone()
-            if remote:
-                return GroupRef(**dict(remote))
-            # Existing installs may have bookmarks created before the projection.
-            rows = db.execute(
-                """SELECT group_instance,group_id FROM federation_group_cache_grants
-                   WHERE viewer_id=?""",
-                (viewer.user.user_id,),
-            ).fetchall()
+            return self.resolve_group_in_snapshot(db, viewer, id)
+
+    @staticmethod
+    def resolve_group_in_snapshot(db, viewer, id):
+        local = viewer.user.instance_id
+        native = db.execute(
+            "SELECT 1 FROM chat_groups WHERE conversation_id=?", (id,)
+        ).fetchone()
+        if native:
+            return GroupRef(instance_id=local, group_id=id)
+        remote = db.execute(
+            "SELECT instance_id,group_id FROM chat_app_groups WHERE id=?", (id,)
+        ).fetchone()
+        if remote:
+            return GroupRef(**dict(remote))
+        # Existing installs may have bookmarks created before the projection.
+        rows = db.execute(
+            """SELECT group_instance,group_id FROM federation_group_cache_grants
+               WHERE viewer_id=?""",
+            (viewer.user.user_id,),
+        ).fetchall()
         for row in rows:
             ref = GroupRef(instance_id=row["group_instance"], group_id=row["group_id"])
             if group_address(local, ref) == id:

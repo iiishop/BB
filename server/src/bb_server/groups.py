@@ -177,6 +177,7 @@ def start_request(db, group, account, initiator, kind, now, *, inviter_name=None
         now,
         link=link(group),
         request_id=request_id,
+        enrollment_target=conversation_id if kind == notices.APPLICATION else None,
         initiator=initiator,
     )
     return request_id
@@ -388,7 +389,7 @@ def join_member(db, conversation_id, target, now):
         )
 
 
-def application_result(db, group, account, accepted, now):
+def application_result(db, group, account, accepted, now, request_id):
     result = "同意" if accepted else "拒绝"
     notices.insert(
         db,
@@ -398,6 +399,9 @@ def application_result(db, group, account, accepted, now):
         f"群主{result}了你的「{group['name']}」入群申请",
         now,
         link=link(group),
+        enrollment_request_id=request_id,
+        enrollment_target=group["conversation_id"],
+        enrollment_decision="accepted" if accepted else "rejected",
     )
 
 
@@ -442,7 +446,7 @@ def settle(db, account, body, now):
             link=link(group),
         )
     elif not invitation:
-        application_result(db, group, row["initiator"], accepted, now)
+        application_result(db, group, row["initiator"], accepted, now, request["id"])
     return notices.view(notices.get(db, account, row["id"]))
 
 
@@ -663,7 +667,9 @@ class Groups:
 
     def mark_notice_read(self, account, body):
         with connection(self.path, write=True) as db:
-            return notices.mark_read(db, account, body.notification_id)
+            return notices.mark_read(
+                db, account, body.notification_id, chat_store.timestamp(self.clock)
+            )
 
     def execute_notice_action(self, account, body):
         with connection(self.path, write=True) as db:

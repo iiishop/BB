@@ -54,6 +54,14 @@ class GroupViewer(FederatedGroupTarget):
     viewer: UserRef
 
 
+class EnrollmentStatusQuery(GroupViewer):
+    request_id: RequestId
+
+
+class EnrollmentStatus(FederationModel):
+    state: Literal["pending", "accepted", "rejected", "superseded"]
+
+
 class GroupInvitationAccess(FederationModel):
     role: Literal["owner", "member"] | None
     can_invite: bool
@@ -314,6 +322,7 @@ class ChatPeerAnswer[Body](FederationModel):
 
 PEER = {
     "enrollment": (PeerEnrollmentDecision, EnrollmentResult),
+    "enrollment-status": (EnrollmentStatusQuery, EnrollmentStatus),
     "group-send": (PeerGroupSend, FederatedGroupMessage),
     "group-history": (PeerGroupHistory, GroupHistoryPage),
     "group-members": (PeerGroupMembers, GroupRoster),

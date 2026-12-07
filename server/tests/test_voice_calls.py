@@ -1329,7 +1329,10 @@ def test_public_ice_and_managed_groups_are_ordered_and_separate(tmp_path):
 
 def test_upgrade_from_31_and_admin_002_preserves_existing_configuration_and_history(
     tmp_path,
+    monkeypatch,
 ):
+    from test_migrations import migrate_through
+
     from bb_server.admin_storage import AdminStore
     from bb_server.call_ice_store import PUBLIC_STUN_URLS, load
     from bb_server.storage import migrate
@@ -1360,17 +1363,23 @@ def test_upgrade_from_31_and_admin_002_preserves_existing_configuration_and_hist
             ).fetchone()
         ) == (3, "legacy-admin-secret", "[]")
 
-    with TestClient(create_app(path, clock=lambda: now[0])) as api:
-        alice, ah, ar = user(api, path, "Alice")
-        bob, bh, br = user(api, path, "Bobby")
-        call = invite(api, ah, br)["call"]
-        now[0] = call["expires_at"]
-        assert (
-            request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
-                "end_reason"
-            ]
-            == "missed"
+    # Seed the real call flow on the v32 schema, before reconstructing v31.
+    with monkeypatch.context() as historical_startup:
+        historical_startup.setattr(
+            "bb_server.app.migrate",
+            lambda db_path: migrate_through(db_path, monkeypatch, 32),
         )
+        with TestClient(create_app(path, clock=lambda: now[0])) as api:
+            alice, ah, ar = user(api, path, "Alice")
+            bob, bh, br = user(api, path, "Bobby")
+            call = invite(api, ah, br)["call"]
+            now[0] = call["expires_at"]
+            assert (
+                request(api, bh, "status", {"peer": ar, "call_id": call["call_id"]})[
+                    "end_reason"
+                ]
+                == "missed"
+            )
     # Reconstruct the v31 schema with the terminal call and its original
     # message still intact. Only the schema and tables introduced by v32 differ.
     with connection(path, write=True) as db:

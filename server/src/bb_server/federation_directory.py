@@ -38,7 +38,7 @@ from bb_auth_contract.federation_directory import (
 from fastapi import Depends, Response
 
 from .chat import fail
-from .chat_store import next_event_id, timestamp
+from .chat_store import next_event_id, require_active_account, timestamp
 from .covers import Display, cover_version
 from .federation_directory_store import DirectoryStore
 from .federation_peer import PeerExchange
@@ -60,13 +60,14 @@ class Directory:
         self.exchange = PeerExchange(federation)
         self.data = DirectoryStore(federation.database, group_avatars, federation.clock)
 
-    def _call(self, peer, operation, body):
+    def _call(self, peer, operation, body, *, generation=None):
         return self.exchange.call(
             peer,
             "directory/" + operation,
             body,
             PEER[operation][1],
             _LARGE_REPLIES.get(operation, _DIRECTORY_REPLY_LIMIT),
+            generation=generation,
         )
 
     def receive(self, operation, signed):
@@ -336,9 +337,13 @@ class Directory:
         if body.group.instance_id == local:
             raise ContractError(409, "local_group_operation", "同服申请使用单服入口")
         peer = self.federation.store.peer(body.group.instance_id)
+        generation = self.federation.store.generation(body.group.instance_id)
         actor = self.data.viewer(local, account)
         result = self._call(
-            peer, "apply", FederatedGroupInvite(group=body.group, user=actor)
+            peer,
+            "apply",
+            FederatedGroupInvite(group=body.group, user=actor),
+            generation=generation,
         )
         if result is None:
             fail(404, "not_found")
@@ -349,6 +354,19 @@ class Directory:
             or result.kind != "application"
         ):
             raise wrong_identity()
+        with connection(self.federation.database, write=True) as db:
+            require_active_account(db, account)
+            db.execute(
+                """INSERT INTO outgoing_group_applications(account,group_instance,group_id,request_id,generation)
+                   VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                (
+                    account,
+                    body.group.instance_id,
+                    body.group.group_id,
+                    result.request_id,
+                    generation,
+                ),
+            )
         return result
 
     def inbox(self, account, body):
