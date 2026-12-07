@@ -5,7 +5,7 @@ import { Operations } from "./operations.js";
 import { digest, Journal, validConsumptionScope } from "./store.js";
 import { VoiceEvents } from "./voice.js";
 import { ClientFailure, federationOptions } from "./client.js";
-import { diagnostic } from "./status.js";
+import { diagnostic, reportDiagnostic } from "./status.js";
 import { legacyPeer, queryTarget, refKey, rowTarget, scopeKey } from "./conversation.js";
 
 const recallEvents = new Set([
@@ -228,8 +228,10 @@ export class Bridge {
             })
             .catch((error) => {
               const code = diagnostic(error, "settlement_failed");
-              if (!self.errors.includes(code)) self.errors.push(code);
-              self.ctx.emit?.("bb-bridge/error", {stage: "settlement", code});
+              if (!self.errors.includes(code)) {
+                self.errors.push(code);
+                reportDiagnostic(self.ctx, "error", {stage: "settlement", code});
+              }
             });
         });
         ctx.on("tools/pre-execute", async (exec, next) => {

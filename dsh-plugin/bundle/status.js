@@ -23,6 +23,7 @@ const diagnostics = new Set([
   "not_found",
   "storage_unavailable",
   "storage_busy",
+  "storage_io_error",
   "migration_pending",
   "migration_in_progress",
   "schema_version_ahead",
@@ -38,6 +39,7 @@ const diagnostics = new Set([
   "sender_server_offline",
   "upstream_unavailable",
   "upstream_timeout",
+  "network_error",
   "payload_too_large",
   "unsupported_media_type",
 ]);
@@ -65,6 +67,11 @@ export function diagnostic(error, fallback) {
   if (["EACCES", "EPERM", "ENOSPC", "EIO", "EROFS"].includes(error?.code))
     return `local_storage_${error.code.toLowerCase()}`;
   return fallback;
+}
+export function reportDiagnostic(ctx, category, fields) {
+  const event = "bb-bridge/" + category;
+  console.warn("[" + event + "] " + JSON.stringify(fields));
+  ctx.emit?.(event, fields);
 }
 export function stoppedState(code) {
   if (restrictions.has(code)) return "blocked";

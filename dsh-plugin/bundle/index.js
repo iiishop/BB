@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { unlink } from "node:fs/promises";
 import { Client } from "./client.js";
 import { Bridge } from "./bridge.js";
-import { diagnostic, ownerConflict, retryDelay, stoppedState } from "./status.js";
+import { diagnostic, ownerConflict, reportDiagnostic, retryDelay, stoppedState } from "./status.js";
 
 export const name = "bb-bridge";
 export const inject = [
@@ -172,7 +172,7 @@ export async function apply(ctx, config) {
   function recordDegradation(code, count = 1) {
     if (compatibility.get(code)?.count === count) return;
     compatibility.set(code, {code, count});
-    ctx.emit("bb-bridge/compatibility", {code, count});
+    reportDiagnostic(ctx, "compatibility", {code, count});
   }
   function recordFailure(error, stage) {
     if (closed) return;
@@ -185,7 +185,7 @@ export async function apply(ctx, config) {
     retryAt = fenced ? 0 : Date.now() + retryDelay(failures);
     if (stage !== "poll" || startupCheck?.state !== "passed")
       selfCheck(stage, "waiting", lastError);
-    ctx.emit("bb-bridge/error", {
+    reportDiagnostic(ctx, "error", {
       stage, code: lastError, retry_count: failures,
       retry_in_ms: fenced ? null : retryDelay(failures),
     });
@@ -278,7 +278,7 @@ export async function apply(ctx, config) {
         if (!mcpFiber && !fenced)
           await connectMcp(false);
       } catch (cleanupError) {
-        ctx.emit("bb-bridge/error", {
+        reportDiagnostic(ctx, "error", {
           stage: "retry_cleanup", code: diagnostic(cleanupError, "retry_cleanup_failed"),
         });
       }

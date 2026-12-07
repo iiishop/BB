@@ -62,6 +62,7 @@ test("mount and recovery retry the existing binding, degrade after 20 failures, 
   let now = 0, intentionalFailure = true, conflict = false;
   t.mock.method(Date, "now", () => now);
   const waits = [], diagnostics = [];
+  const logger = t.mock.method(console, "warn", () => {});
   const listeners = {};
   const agent = { session: { id: "test" } };
   const bind = t.mock.method(Client.prototype, "bind", function () {
@@ -120,6 +121,10 @@ test("mount and recovery retry the existing binding, degrade after 20 failures, 
   assert.deepEqual(waits, [1000, 2000, 4000, 8000, 16000, ...Array(14).fill(30000), 300000]);
   assert.equal(recover.mock.callCount(), 19);
   assert.ok(diagnostics.every(item => !JSON.stringify(item).includes("private")));
+  const messages = logger.mock.calls.map(call => call.arguments[0]);
+  assert.ok(messages.some(message => message.includes('"code":"mount_failed"')));
+  assert.ok(messages.some(message => message.includes('"code":"recover_failed"')));
+  assert.ok(messages.every(message => !message.includes("private")));
   intentionalFailure = false;
   now += 299_999;
   await refresh();
