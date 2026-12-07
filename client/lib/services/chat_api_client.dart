@@ -199,10 +199,26 @@ class ChatApiClient {
     required String token,
     required String number,
     required ConversationType type,
-  }) => _applicationCommand('/chat/app/directory/resolve-number', token, {
-    'kind': type == ConversationType.group ? 'group' : 'user',
-    'number': number,
-  });
+  }) async {
+    final response = await _send(
+      'POST',
+      _query('/chat/app/directory/resolve-number'),
+      token: token,
+      payload: {
+        'kind': type == ConversationType.group ? 'group' : 'user',
+        'number': number,
+      },
+    );
+    if (response.status == 404) {
+      throw const AuthFailure(
+        status: 404,
+        code: 'not_found',
+        message: '服务器未提供号码目录',
+      );
+    }
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
+  }
 
   Future<bool> supportsSpaceFederation(String token) async {
     final response = await _send(

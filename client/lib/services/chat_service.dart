@@ -564,6 +564,16 @@ class ChatService {
         } while (true);
       }
     }
+    final projection = applicationApi;
+    final localRefs = includeFederation && projection != null
+        ? await _localNotificationRefs(context.identity, projection, {
+            ...changes.keys,
+            ...failedPeers.keys,
+          })
+        : const <String, FederationRef>{};
+    for (final entry in localRefs.entries) {
+      changes[entry.key]?['peer_ref'] = entry.value.toJson();
+    }
     final businessNotices = settings['enabled'] == true
         ? await _businessNoticeChanges(context.identity, entries, settings['skip_source_through'] as int)
         : null;
@@ -591,8 +601,17 @@ class ChatService {
     }
     for (final peer in failedPeers.keys) { changes.remove(peer); }
     for (final entry in entries) {
-      final code = failedPeers[entry.event.peerAccount];
-      if (code != null) deferred.add({'cursor': entry.cursor, 'peer_account': entry.event.peerAccount, 'error_code': code});
+      if (entry.event.type != LocalEventType.messageAvailable) continue;
+      final peer = entry.event.peerAccount;
+      final code = failedPeers[peer];
+      if (code != null) {
+        deferred.add({
+          'cursor': entry.cursor,
+          'peer_account': peer,
+          'peer_ref': ?localRefs[peer]?.toJson(),
+          'error_code': code,
+        });
+      }
     }
     await requireIdentity(expectedIdentity);
     final current = await ledger.notificationSettings(account);
@@ -608,6 +627,44 @@ class ChatService {
       'through_cursor': head,
       'has_more': next < head,
     };
+  }
+
+  Future<Map<String, FederationRef>> _localNotificationRefs(
+    AuthIdentity captured,
+    ChatApiClient projection,
+    Set<String> peers,
+  ) async {
+    if (peers.isEmpty) return {};
+    final refs = <String, FederationRef>{};
+    try {
+      final self = await projection.directorySelf(
+        token: captured.token,
+        account: captured.account,
+      );
+      // Legacy message events prove the peer is on this server. The display
+      // number can also belong to an unrelated user on another instance.
+      for (final peer in peers) {
+        if (!session.isCurrent(captured)) throw staleIdentity;
+        final resolution = await projection.resolveDirectoryNumber(
+          token: captured.token,
+          number: peer,
+          type: ConversationType.direct,
+        );
+        final matches = <FederationRef>{};
+        for (final row in resolution['candidates'] as List) {
+          if (row['stale'] != false || row['number'] != peer) continue;
+          final ref = FederationRef.fromJson(row['ref']);
+          if (ref.type == ConversationType.direct &&
+              ref.instanceId == self.instanceId) {
+            matches.add(ref);
+          }
+        }
+        if (matches.length == 1) refs[peer] = matches.single;
+      }
+    } on AuthFailure catch (failure) {
+      if (failure.status != 404) rethrow;
+    }
+    return refs;
   }
 
   Future<void> _projectedDirectNotifications(
