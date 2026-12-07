@@ -15,6 +15,7 @@ from bb_auth_contract import (
 )
 
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
+PRESENCE_WINDOW_SECONDS = 90
 
 
 class StrictRequest(BaseModel):

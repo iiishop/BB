@@ -28,6 +28,43 @@ def test_heartbeat_offline_recovery_and_logout(tmp_path):
             assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
 
 
+def test_app_directory_presence_ttl_uses_latest_fresh_session(tmp_path):
+    now = [2000.0]
+    with TestClient(create_app(tmp_path / "auth.db", clock=lambda: now[0])) as api:
+        _, viewer = login(api, "Viewer")
+        bob, first = login(api, "Bobby")
+        now[0] = 2030.0
+        second = api.post("/auth/login", json={"account": bob, "password": "Abc123"})
+        assert second.status_code == 200
+
+        def directory(expected, ttl):
+            contacts = api.get("/chat/app/users", headers=viewer)
+            search = api.post(
+                "/chat/app/users/search", headers=viewer, json={"query": bob}
+            )
+            legacy = api.get("/users", headers=viewer)
+            for reply in (contacts, search, legacy):
+                assert reply.status_code == 200, reply.text
+                (user,) = [
+                    item for item in reply.json()["items"] if item["account"] == bob
+                ]
+                assert user["presence"] == expected
+                if ttl is not None and reply is not legacy:
+                    assert user["presence_ttl_seconds"] == ttl
+                else:
+                    assert "presence_ttl_seconds" not in user
+
+        directory("online", 90)
+        now[0] = 2090.0
+        directory("online", 30)
+        now[0] = 2119.5
+        directory("online", 0)
+        now[0] = 2120.0
+        directory("offline", None)
+        assert api.post("/auth/heartbeat", headers=first).status_code == 200
+        directory("online", 90)
+
+
 def test_offline_expiration_boundary_and_active_session_isolation(tmp_path):
     now = [2_000_000_000.0]
     path = tmp_path / "auth.db"

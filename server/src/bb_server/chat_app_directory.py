@@ -19,6 +19,7 @@ from bb_auth_contract.federation_directory import (
     UserRef,
 )
 from bb_auth_contract.group import GroupInvite, GroupRemove
+from bb_auth_contract.profile import PRESENCE_WINDOW_SECONDS
 
 from . import avatars, call_state, chat_queries, chat_store, groups
 from .chat import fail
@@ -229,22 +230,25 @@ class AppDirectory:
         self.remember_people([card])
         return card
 
-    def display_card(self, card, local):
+    def display_card(self, card, local, *, directory_presence=False):
         if card.user.instance_id == local:
             with connection(self.path) as db:
+                now = self.clock()
                 row = db.execute(
-                    f"""SELECT a.*,{chat_queries._ACCOUNT_ONLINE} AS online
+                    f"""SELECT a.*,{chat_queries.ACCOUNT_LAST_SEEN} AS presence_last_seen
                        FROM users a WHERE a.federation_id=? AND a.deleted_at IS NULL""",
-                    (self.clock(), card.user.user_id),
+                    (now - PRESENCE_WINDOW_SECONDS, card.user.user_id),
                 ).fetchone()
             if row is not None:
-                return chat_queries.user_card(row)
+                return chat_queries.app_user_card(
+                    row, now, directory_presence=directory_presence
+                )
         return {
             "account": card.account,
             "username": card.username,
             "avatar_url": "",
             "avatar_version": avatars.default_version(card.account),
-            "presence": "offline",
+            "presence": "unknown" if directory_presence else "offline",
         }
 
     def search_users(self, account, body):
@@ -295,7 +299,7 @@ class AppDirectory:
         return {
             "items": [
                 {
-                    **self.display_card(card, local),
+                    **self.display_card(card, local, directory_presence=True),
                     "user_id": user_id(card.user),
                     **({"user_ref": card.user} if body.include_refs else {}),
                     "conversation": direct_address(viewer, card),

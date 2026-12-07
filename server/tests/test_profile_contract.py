@@ -77,6 +77,24 @@ def test_openapi_snapshot_and_security_do_not_drift():
     assert canonical_status_descriptions(schema) == canonical_status_descriptions(
         expected
     )
+    for route in ("invite", "invite-user"):
+        responses = schema["paths"][f"/chat/app/calls/{route}"]["post"]["responses"]
+        assert "call_local_heartbeat_stale" in responses["409"]["description"]
+        assert "call_peer_offline" in responses["409"]["description"]
+        assert responses["409"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+    models = schema["components"]["schemas"]
+    for name in ("AppContact", "AppDirectoryUser"):
+        model = models[name]
+        assert model["properties"]["presence"]["enum"] == [
+            "online",
+            "offline",
+            "unknown",
+        ]
+        ttl = model["properties"]["presence_ttl_seconds"]
+        assert {"type": "integer", "minimum": 0, "maximum": 90} in ttl["anyOf"]
+        assert "presence_ttl_seconds" not in model["required"]
     peer_routes = {
         PUBLIC_PREFIX + suffix for suffix in ("/proof", "/accept", "/rebind", "/unpair")
     }
