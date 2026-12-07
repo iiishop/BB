@@ -262,7 +262,11 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
                     if (!mobile && ringing)
                       Positioned(
                         key: const Key('voice-ringing'),
-                        top: safe.top + 80,
+                        top:
+                            safe.top +
+                            (MediaQuery.sizeOf(context).height * 0.25)
+                                .clamp(0, 80)
+                                .toDouble(),
                         right: 20,
                         child: _CallEntrance(
                           mobile: false,
@@ -611,7 +615,7 @@ class _CallPanelState extends State<_CallPanel> {
     super.dispose();
   }
 
-  Widget _controlDock(BuildContext context, double contentWidth) {
+  Widget _controlDock(double contentWidth, {required bool compact}) {
     final controls = <Widget>[
       _Control(
         Icons.mic_none,
@@ -619,6 +623,7 @@ class _CallPanelState extends State<_CallPanel> {
         calls.muted ? '取消静音' : '静音',
         calls.toggleMute,
         active: calls.muted,
+        compact: compact,
       ),
       _Control(
         Icons.volume_up_outlined,
@@ -631,6 +636,7 @@ class _CallPanelState extends State<_CallPanel> {
             : () => _devices(outputs: true),
         focusNode: _outputFocus,
         active: calls.speaker,
+        compact: compact,
       ),
       _Control(
         Icons.headphones_outlined,
@@ -640,7 +646,21 @@ class _CallPanelState extends State<_CallPanel> {
             ? () => _devices(outputs: false)
             : null,
         focusNode: _deviceFocus,
+        compact: compact,
       ),
+      if (compact) ...[
+        IconButton(
+          tooltip: '收起通话面板',
+          onPressed: () => calls.setCollapsed(true),
+          icon: const Icon(Icons.keyboard_arrow_down),
+        ),
+        IconButton.filled(
+          tooltip: '挂断',
+          onPressed: calls.end,
+          style: IconButton.styleFrom(backgroundColor: AppColors.danger),
+          icon: const Icon(Icons.call_end_rounded),
+        ),
+      ],
     ];
     final width = (contentWidth - 14) / 3;
     return Wrap(
@@ -648,7 +668,7 @@ class _CallPanelState extends State<_CallPanel> {
       runSpacing: 7,
       children: [
         for (final control in controls)
-          if (mobile && width >= 90)
+          if (!compact && mobile && width >= 90)
             SizedBox(width: width, child: control)
           else
             control,
@@ -672,6 +692,7 @@ class _CallPanelState extends State<_CallPanel> {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final compact = constraints.maxHeight < 190;
           final padding = constraints.maxHeight < 280 ? 8.0 : 16.0;
           return Padding(
             padding: EdgeInsets.all(padding),
@@ -679,16 +700,17 @@ class _CallPanelState extends State<_CallPanel> {
               mainAxisSize: mobile ? MainAxisSize.max : MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Expanded(child: Text('语音通话')),
-                    IconButton(
-                      tooltip: '收起通话面板',
-                      onPressed: () => calls.setCollapsed(true),
-                      icon: const Icon(Icons.keyboard_arrow_down),
-                    ),
-                  ],
-                ),
+                if (!compact)
+                  Row(
+                    children: [
+                      const Expanded(child: Text('语音通话')),
+                      IconButton(
+                        tooltip: '收起通话面板',
+                        onPressed: () => calls.setCollapsed(true),
+                        icon: const Icon(Icons.keyboard_arrow_down),
+                      ),
+                    ],
+                  ),
                 Flexible(
                   fit: mobile ? FlexFit.tight : FlexFit.loose,
                   child: SingleChildScrollView(
@@ -765,15 +787,8 @@ class _CallPanelState extends State<_CallPanel> {
                             VoiceCallController.publicTurnNotice,
                             style: theme.labelMedium,
                           ),
-                        if (calls.error case final error?)
+                        if ((compact ? calls.error : null) case final error?)
                           _CallError(message: error, calls: calls),
-                        const SizedBox(height: 12),
-                        _controlDock(
-                          context,
-                          constraints.maxWidth - padding * 2,
-                        ),
-                        if (!calls.audioReady) const Text('正在准备音频设备'),
-                        if (calls.routingAudio) const Text('正在切换音频设备'),
                         if (!mobile)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
@@ -787,16 +802,26 @@ class _CallPanelState extends State<_CallPanel> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    foregroundColor: AppColors.onAccent,
-                    minimumSize: const Size(48, 48),
-                  ),
-                  icon: const Icon(Icons.call_end_rounded),
-                  label: const Text('挂断'),
-                  onPressed: calls.end,
+                if ((!compact ? calls.error : null) case final error?)
+                  _CallError(message: error, calls: calls),
+                if (!compact && !calls.audioReady) const Text('正在准备音频设备'),
+                if (!compact && calls.routingAudio) const Text('正在切换音频设备'),
+                _controlDock(
+                  constraints.maxWidth - padding * 2,
+                  compact: compact,
                 ),
+                if (!compact) const SizedBox(height: 8),
+                if (!compact)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.danger,
+                      foregroundColor: AppColors.onAccent,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.call_end_rounded),
+                    label: const Text('挂断'),
+                    onPressed: calls.end,
+                  ),
               ],
             ),
           );
@@ -943,6 +968,7 @@ class _Control extends StatelessWidget {
     this.onTap, {
     this.active = false,
     this.focusNode,
+    this.compact = false,
   });
 
   final IconData icon;
@@ -951,27 +977,39 @@ class _Control extends StatelessWidget {
   final VoidCallback? onTap;
   final bool active;
   final FocusNode? focusNode;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => OutlinedButton(
-    focusNode: focusNode,
-    onPressed: onTap,
-    style: OutlinedButton.styleFrom(
-      backgroundColor: active ? AppColors.accentSoft : AppColors.surface,
-      side: const BorderSide(color: AppColors.border),
-      minimumSize: const Size(68, 54),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(active ? activeIcon : icon, size: 19),
-        const SizedBox(height: 3),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) => compact
+      ? IconButton(
+          focusNode: focusNode,
+          tooltip: label,
+          onPressed: onTap,
+          isSelected: active,
+          icon: Icon(icon),
+          selectedIcon: Icon(activeIcon),
+        )
+      : OutlinedButton(
+          focusNode: focusNode,
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            backgroundColor: active ? AppColors.accentSoft : AppColors.surface,
+            side: const BorderSide(color: AppColors.border),
+            minimumSize: const Size(68, 54),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(active ? activeIcon : icon, size: 19),
+              const SizedBox(height: 3),
+              Text(label, style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        );
 }
 
 class VoiceCallStrip extends StatelessWidget {

@@ -883,6 +883,7 @@ void main() {
   for (final size in [
     const Size(1280, 801),
     const Size(704, 260),
+    const Size(704, 212),
     const Size(390, 845),
   ]) {
     testWidgets('ring, collapse and expand at ${size.width} with 2x text', (
@@ -949,8 +950,14 @@ void main() {
       final panel = find.byKey(const Key('voice-expanded'));
       expect(panel, findsOneWidget);
       expect(find.text('视频 · 待上线'), findsNothing);
-      expect(find.text('挂断').hitTestable(), findsOneWidget);
-      final devices = find.text('音频设备');
+      final compact = size.height == 212;
+      Finder control(String name) => compact
+          ? find.byWidgetPredicate(
+              (widget) => widget is IconButton && widget.tooltip == name,
+            )
+          : find.text(name);
+      expect(control('挂断').hitTestable(), findsOneWidget);
+      final devices = control('音频设备');
       await tester.ensureVisible(devices);
       await tester.tap(devices);
       await tester.pumpAndSettle();
@@ -970,16 +977,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(dialog, findsNothing);
       expect(panel, findsOneWidget);
-      final trigger = find.ancestor(
-        of: devices,
-        matching: find.byType(OutlinedButton),
-      );
-      expect(
-        tester.widget<OutlinedButton>(trigger).focusNode?.hasFocus,
-        isTrue,
-      );
-      await tester.ensureVisible(find.text('扬声器'));
-      await tester.tap(find.text('扬声器'));
+      final trigger = compact
+          ? devices
+          : find.ancestor(of: devices, matching: find.byType(OutlinedButton));
+      final triggerWidget = tester.widget(trigger);
+      final restoredFocus = triggerWidget is IconButton
+          ? triggerWidget.focusNode
+          : (triggerWidget as OutlinedButton).focusNode;
+      expect(restoredFocus?.hasFocus, isTrue);
+      await tester.ensureVisible(control('扬声器'));
+      await tester.tap(control('扬声器'));
       await tester.pumpAndSettle();
       expect(find.text('输入 · Microphone'), findsNothing);
       await tester.ensureVisible(find.text('输出 · Headset'));
