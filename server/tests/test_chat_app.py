@@ -382,7 +382,14 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
             },
         )
         hit, second = local["items"][0], other["items"][0]
-        assert hit.keys() == second.keys()
+        by_id = {row["user_id"]: row for row in (hit, second)}
+        local_hit = by_id[me]
+        remote_hit = second if hit is local_hit else hit
+        assert local_hit.keys() == remote_hit.keys() | {"presence_ttl_seconds"}
+        assert local_hit["presence"] == "online"
+        assert 0 <= local_hit["presence_ttl_seconds"] <= 90
+        assert remote_hit["presence"] == "unknown"
+        assert "presence_ttl_seconds" not in remote_hit
         assert hit["account"] == second["account"] == ACCOUNT
         assert hit["user_id"] != second["user_id"]
         assert other["next_cursor"] is None
@@ -410,6 +417,8 @@ def test_application_search_and_direct_identity_with_colliding_accounts(tmp_path
             if row["conversation"] == peer["conversation"]
         )
         assert contact["last_message"]["sender_id"] == me
+        assert contact["presence"] == "unknown"
+        assert "presence_ttl_seconds" not in contact
 
 
 def test_application_reads_selected_contact_profiles_at_each_home(tmp_path):
