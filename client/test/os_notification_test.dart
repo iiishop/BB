@@ -144,6 +144,35 @@ void main() {
   });
 
   test(
+    'consecutive replay pages quietly update a single conversation handle',
+    () async {
+      final f = _Fixture();
+      addTearDown(f.dispose);
+      await f.login('a');
+      await f.bus.dispatch([_message(1)], 'a');
+      await f.bus.dispatch([_message(2)], 'a');
+      expect(f.sink.shown, hasLength(2));
+      expect(f.sink.shown.first.silent, isFalse);
+      expect(f.sink.shown.last.silent, isTrue);
+      expect(f.sink.shown.last.id, f.sink.shown.first.id);
+      await f.bus.dispatch([
+        _fact(3, 'message.recalled', {
+          'conversation': _group.toJson(),
+          'message_id': 'message-1',
+        }),
+      ], 'a');
+      expect(f.sink.cancelled, isEmpty);
+      await f.bus.dispatch([
+        _fact(4, 'message.recalled', {
+          'conversation': _group.toJson(),
+          'message_id': 'message-2',
+        }),
+      ], 'a');
+      expect(f.sink.cancelled, [f.sink.shown.last.id]);
+    },
+  );
+
+  test(
     'group access revocation and policy changes retract outstanding notices',
     () async {
       final f = _Fixture();

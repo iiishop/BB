@@ -90,9 +90,11 @@ bool FlutterWindow::OnCreate() {
       const auto* id = get("id");
       const auto* body = get("body");
       const auto* urgent = get("urgent");
+      const auto* silent = get("silent");
       if (id && body && urgent && std::holds_alternative<std::string>(*id) &&
           std::holds_alternative<std::string>(*body) && std::holds_alternative<bool>(*urgent)) {
-        status = ShowBbToast(std::get<std::string>(*id), std::get<std::string>(*body), std::get<bool>(*urgent));
+        status = ShowBbToast(std::get<std::string>(*id), std::get<std::string>(*body),
+            std::get<bool>(*urgent), silent && std::holds_alternative<bool>(*silent) && std::get<bool>(*silent));
       } else status = E_INVALIDARG;
     } else {
       result->NotImplemented();

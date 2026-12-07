@@ -270,10 +270,13 @@ class OsNotificationPlatform
     if (Platform.isLinux) {
       await _showLinux(notification);
     } else {
+      // macOS local requests can display a new banner even with the same ID.
+      if (Platform.isMacOS && notification.silent) return;
       await _invoke<void>('show', {
         'id': notification.id,
         'body': notification.body,
         'urgent': notification.urgent,
+        'silent': notification.silent,
         'expiresAt': notification.expiresAt?.millisecondsSinceEpoch,
       });
     }
@@ -310,7 +313,7 @@ class OsNotificationPlatform
           urgency: value.urgent
               ? LinuxNotificationUrgency.critical
               : LinuxNotificationUrgency.normal,
-          suppressSound: value.urgent,
+          suppressSound: value.urgent || value.silent,
           sound: value.urgent ? null : ThemeLinuxSound('message-new-instant'),
         ),
       );

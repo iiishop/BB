@@ -68,6 +68,7 @@ Future<void> _exerciseNotifications() async {
       id: 'probe-open',
       body: 'Test body',
       urgent: false,
+      silent: false,
       expiresAt: null,
     ));
     expect(fixture.shown, 1);
@@ -75,6 +76,7 @@ Future<void> _exerciseNotifications() async {
       id: 'probe-open',
       body: 'Updated body',
       urgent: false,
+      silent: true,
       expiresAt: null,
     ));
     expect(fixture.replaced, _NotificationFixture.id);

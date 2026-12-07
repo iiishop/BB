@@ -200,7 +200,7 @@ std::wstring EscapeText(const std::string& utf8) {
 }
 
 HRESULT ShowToast(const std::wstring& xml, PCWSTR aumid,
-                  const std::wstring& tag = L"") {
+                  const std::wstring& tag = L"", bool silent = false) {
   Microsoft::WRL::Wrappers::RoInitializeWrapper winrt(RO_INIT_SINGLETHREADED);
   HRESULT result = winrt;
   if (FAILED(result)) return result;
@@ -234,7 +234,8 @@ HRESULT ShowToast(const std::wstring& xml, PCWSTR aumid,
     ComPtr<IToastNotification2> identified;
     if (FAILED(result = toast.As(&identified)) ||
         FAILED(result = identified->put_Tag(Reference(tag).Get())) ||
-        FAILED(result = identified->put_Group(HStringReference(kGroup).Get()))) return result;
+        FAILED(result = identified->put_Group(HStringReference(kGroup).Get())) ||
+        (silent && FAILED(result = identified->put_SuppressPopup(true)))) return result;
   }
   return notifier->Show(toast.Get());
 }
@@ -260,15 +261,15 @@ std::string BbToastActivation(const std::vector<std::string>& arguments) {
   return IsBbNotificationId(id) ? id : std::string();
 }
 
-HRESULT ShowBbToast(const std::string& id, const std::string& body, bool urgent) {
+HRESULT ShowBbToast(const std::string& id, const std::string& body, bool urgent, bool silent) {
   if (!IsBbNotificationId(id)) return E_INVALIDARG;
   const std::wstring uri(id.begin(), id.end());
   return ShowToast(
       L"<toast activationType=\"protocol\" launch=\"bb-notification:" + uri +
       L"\"><visual><binding template=\"ToastGeneric\"><text>BB</text><text>" +
       EscapeText(body) + L"</text></binding></visual>" +
-      (urgent ? L"<audio silent=\"true\"/>" : L"") + L"</toast>",
-      kProductAumid, ToastTag(id));
+      (urgent || silent ? L"<audio silent=\"true\"/>" : L"") + L"</toast>",
+      kProductAumid, ToastTag(id), silent);
 }
 
 HRESULT CancelBbToast(const std::string& id) {

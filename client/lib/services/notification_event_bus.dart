@@ -83,6 +83,8 @@ class NotificationEventBus {
       <NotificationKey, ({String id, NotifyEvent event, Timer? expiry})>{};
   final _retiredThrough = <String, int>{};
   final _shownAt = Queue<DateTime>();
+  final _recentConversations = <ConversationRef, (NotificationKey, DateTime)>{};
+  static const _rateWindow = Duration(seconds: 20);
   late final StreamSubscription<String> _activations;
   Future<void> _serial = Future.value();
   NotificationAccount? _account;
@@ -102,6 +104,7 @@ class NotificationEventBus {
       _versions.clear();
       _retiredThrough.clear();
       _shownAt.clear();
+      _recentConversations.clear();
     });
   }
 
@@ -131,6 +134,9 @@ class NotificationEventBus {
     if (account == null || generation != _generation) return;
     final latest = <String, (NotificationKey, NotifyEvent)>{};
     final now = _now();
+    _recentConversations.removeWhere(
+      (_, item) => now.difference(item.$2) >= _rateWindow,
+    );
     for (final fact in facts) {
       if (generation != _generation) return;
       for (final adapter in _adapters) {
@@ -156,6 +162,7 @@ class NotificationEventBus {
           latest.removeWhere((_, item) => item.$2.conversation == conversation);
           continue;
         }
+        if (previous != null && !event.cancel && _isMessage(event)) continue;
         if (previous != null &&
             (previous.revision > event.revision ||
                 (previous.revision == event.revision &&
@@ -214,11 +221,26 @@ class NotificationEventBus {
       );
       if (body == null) continue;
       while (_shownAt.isNotEmpty &&
-          now.difference(_shownAt.first) >= const Duration(seconds: 20)) {
+          now.difference(_shownAt.first) >= _rateWindow) {
         _shownAt.removeFirst();
       }
-      final existing = _visible[key];
+      final recent = ref != null && _isMessage(event)
+          ? _recentConversations[ref]
+          : null;
+      final previousKey = recent?.$1;
+      final matched = _visible[key];
+      final coalesced = matched == null ? _visible[previousKey] : null;
+      final existing = matched ?? coalesced;
       if (!event.urgent && existing == null && _shownAt.length >= 4) continue;
+      if (coalesced != null && previousKey != key) {
+        _visible.remove(previousKey);
+      }
+      if (ref != null && _isMessage(event)) {
+        _recentConversations[ref] = (
+          key,
+          existing == null ? now : recent?.$2 ?? now,
+        );
+      }
       if (!event.urgent && existing == null) _shownAt.add(now);
       if (existing == null && _visible.length >= 64) {
         await _cancel(_visible.keys.first);
@@ -239,10 +261,15 @@ class NotificationEventBus {
         id: id,
         body: settings().hideDetails ? event.category.summary : body,
         urgent: event.urgent,
+        silent: existing != null,
         expiresAt: expiresAt,
       ));
     }
   });
+
+  bool _isMessage(NotifyEvent event) =>
+      event.category == NotifyCategory.direct ||
+      event.category == NotifyCategory.group;
 
   Timer? _expiry(NotificationKey key, String id, DateTime? until) {
     if (until == null) return null;

@@ -96,5 +96,6 @@ typedef PresentedNotification = ({
   String id,
   String body,
   bool urgent,
+  bool silent,
   DateTime? expiresAt,
 });
