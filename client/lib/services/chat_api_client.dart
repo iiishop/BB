@@ -183,6 +183,39 @@ class ChatApiClient {
     return value;
   }
 
+  Future<Map<String, dynamic>> notificationPreference({
+    required String token,
+    required ConversationRef conversation,
+    Map<String, dynamic>? update,
+  }) async {
+    final response = await _send(
+      update == null ? 'GET' : 'PUT',
+      _query(
+        '/chat/app/conversations/${Uri.encodeComponent(conversation.id)}/notification-preference',
+      ),
+      token: token,
+      payload: update,
+    );
+    if (response.status == 409) {
+      final decoded = _decode(response.body);
+      if (decoded['error'] case {'code': 'revision_conflict'}) return decoded;
+    }
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
+  }
+
+  Future<Map<String, dynamic>> notificationPreferenceSnapshot({
+    required String token,
+  }) async {
+    final response = await _send(
+      'GET',
+      _query('/chat/app/conversations/notification-preferences'),
+      token: token,
+    );
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
+  }
+
   Future<String> applicationUserId({required String token}) async {
     final _RawResponse response = await _send(
       'GET',
@@ -583,7 +616,7 @@ class ChatApiClient {
     final Uri url = _query(
       '${application ? '/chat/app' : '/chat'}/conversations/${Uri.encodeComponent(conversation.id)}/messages',
       <String, String>{
-          if (application && voiceHistory) 'include_calls': 'true',
+        if (application && voiceHistory) 'include_calls': 'true',
         if (beforePosition != null)
           'before_position': '$beforePosition'
         else if ((afterPosition ?? 0) > 0)
@@ -821,8 +854,9 @@ class ChatApiClient {
   }) async {
     final _RawResponse response = await _send(
       'GET',
-      _query('$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}',
-        {if (application && voiceHistory) 'include_calls': 'true'}),
+      _query('$_applicationPrefix/messages/${Uri.encodeComponent(messageId)}', {
+        if (application && voiceHistory) 'include_calls': 'true',
+      }),
       token: token,
     );
     if (response.status == 404) {
@@ -1121,6 +1155,8 @@ class ChatApiClient {
     bool includeGroups = true,
     bool includeNoticeChanges = false,
     bool includeFederation = false,
+    bool includeCalls = false,
+    bool includeNotificationPreferences = false,
   }) async {
     final Uri ws = baseUri.replace(
       scheme: baseUri.scheme == 'https' ? 'wss' : 'ws',
@@ -1129,6 +1165,9 @@ class ChatApiClient {
         if (includeGroups) 'include_groups': 'true',
         if (includeNoticeChanges) 'include_notice_changes': 'true',
         if (includeFederation) 'include_federation': 'true',
+        if (includeCalls) 'include_calls': 'true',
+        if (includeNotificationPreferences)
+          'include_notification_preferences': 'true',
       },
     );
     // Dedicated handshake client: unlike Future.timeout alone this closes a

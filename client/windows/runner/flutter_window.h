@@ -3,6 +3,8 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <string>
 
 #include <cstdint>
 #include <memory>
@@ -13,7 +15,7 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project, std::string notification_activation);
   virtual ~FlutterWindow();
 
  protected:
@@ -33,6 +35,10 @@ class FlutterWindow : public Win32Window {
       RegisterWindowMessageW(L"TaskbarButtonCreated");
   bool taskbar_button_ready_ = false;
   int64_t badge_count_ = 0;
+  std::string notification_activation_;
+  bool receives_activations_ = false;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notification_channel_;
+
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

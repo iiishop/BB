@@ -69,8 +69,8 @@ jobs:
     name: Flutter 三层 QA
     needs: plan
     if: needs.plan.outputs.flutter == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -80,21 +80,65 @@ jobs:
           channel: stable
           cache: true
 
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+
       - name: 系统依赖（Linux 桌面构建 + 无头显示）
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            libstdc++-12-dev xvfb ffmpeg
+          set -euo pipefail
+          apt=(sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30)
+          packages=(clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+            libstdc++-12-dev libayatana-appindicator3-dev dbus-daemon xvfb ffmpeg rpm)
+          fetch_packages() {
+            timeout 2m "${apt[@]}" update &&
+              timeout 10m "${apt[@]}" install -y --no-install-recommends --download-only "${packages[@]}"
+          }
+          # Only time out downloads. Leave dpkg to complete once installation starts.
+          if ! fetch_packages; then
+            sudo sed -i 's|azure.archive.ubuntu.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/ubuntu.sources
+            fetch_packages
+          fi
+          "${apt[@]}" install -y --no-install-recommends --no-download "${packages[@]}"
+          pkg-config --exists ayatana-appindicator3-0.1
 
       - name: 三层 QA runner（analyze / widget / Linux integration）
         env:
           QA_REQUIRE_INTEGRATION: '1'
           QA_REQUIRE_WIDGET_TESTS: '1'
+          QA_REQUIRE_NOTIFICATION_SERVER: '1'
+          BB_RUN_DESKTOP_NOTIFICATION_PROBE: '1'
+          BB_DISABLE_DESKTOP_INTEGRATION: '1'
         run: |
           set -euo pipefail
-          xvfb-run -a --server-args="-screen 0 1280x1024x24" \
+          dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x1024x24" \
             bash scripts/run_flutter_tests.sh client
+
+      - name: Linux 原生桌面通知探针
+        working-directory: client
+        env:
+          BB_RUN_DESKTOP_NOTIFICATION_PROBE: '1'
+          # The fixture renders no notification and MDK plays silent PCM.
+          ALSA_CONFIG_PATH: '${{ runner.temp }}/bb-probe-asound.conf'
+        run: |
+          set -euo pipefail
+          printf 'pcm.!default { type null }\n' > "$ALSA_CONFIG_PATH"
+          dbus-run-session -- xvfb-run -a \
+            flutter test integration_test/auth_flow_test.dart -d linux \
+              --plain-name 'desktop notification integration follows the headless guard'
+
+      - name: Linux Release 托盘链接与安装包依赖
+        run: |
+          set -euo pipefail
+          (cd client && flutter build linux --release)
+          bundle=client/build/linux/x64/release/bundle
+          ldd "$bundle/lib/libtray_manager_plugin.so" | tee /tmp/bb-tray-ldd
+          grep -F 'libayatana-appindicator3.so.1 =>' /tmp/bb-tray-ldd
+          if grep -F 'not found' /tmp/bb-tray-ldd; then exit 1; fi
+          bash scripts/ci/package-linux.sh --bundle "$bundle" \
+            --out dist --version "$(python3 scripts/ci/release_meta.py --version)" --deb --rpm
 
       - name: 上传 QA 结果
         if: always()
@@ -135,7 +179,7 @@ jobs:
           set -euo pipefail
           flutter pub get
           flutter build apk --release --target-platform android-arm64
-          (cd android && ./gradlew :app:testUpdateInstaller)
+          (cd android && ./gradlew :app:testUpdateInstaller :app:testNotificationProbe :app:verifyNotificationProbeManifest)
 
       - name: 上传 Android 可安装验收包
         uses: actions/upload-artifact@v4

@@ -37,6 +37,7 @@ class GroupProfilePanel extends StatefulWidget {
     this.membersError,
     this.profileGateway,
     this.announcementSummary,
+    this.conversationPreference,
     this.onApply,
     this.onInvite,
     this.onEdit,
@@ -62,6 +63,7 @@ class GroupProfilePanel extends StatefulWidget {
   final String? membersError;
   final ProfileGateway? profileGateway;
   final Widget? announcementSummary;
+  final Widget? conversationPreference;
   final VoidCallback? onApply;
   final VoidCallback? onInvite;
   final VoidCallback? onEdit;
@@ -196,6 +198,7 @@ class _GroupProfilePanelState extends State<GroupProfilePanel> {
                   onCopyNumber: _copyNumber,
                 ),
                 ?widget.announcementSummary,
+                ?widget.conversationPreference,
                 if (widget.dissolved)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),

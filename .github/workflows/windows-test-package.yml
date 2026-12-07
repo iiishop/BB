@@ -171,6 +171,13 @@ jobs:
           --name bb-${{ steps.version.outputs.version }}-windows-x64-dea477
           --expected-ffmpeg-sha256 ${{ steps.ffmpeg.outputs.sha }}
 
+      # The updater's first-frame case starts BB and registers Toast for this user.
+      - name: ZIP 解压后的 Windows 用户态 Toast 注册与激活载荷
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem -Path dist -Filter '*.zip' -File).FullName
+          ./client/windows/notification_probe_test.ps1 -Zip $zip
+
       - name: Windows 更新执行器原生事务与恢复回归（隔离安装夹具）
         env:
           BB_UPDATER_PACKAGE_DIR: dist

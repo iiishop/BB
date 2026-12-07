@@ -1,4 +1,7 @@
 import com.flutter.gradle.FlutterPluginConstants
+import com.android.build.api.artifact.SingleArtifact
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
 
 plugins {
     id("com.android.application")
@@ -99,6 +102,7 @@ val gradleKotlinLib = fileTree("${gradle.gradleHomeDir}/lib") { include("*.jar")
 val gradleKotlinStdlib = fileTree("${gradle.gradleHomeDir}/lib") { include("kotlin-stdlib-*.jar") }
 val updaterTestSources = files(
     file("src/main/kotlin/ai/bb/bb_mobile/UpdateInstaller.kt"),
+    file("src/main/kotlin/ai/bb/bb_mobile/NotificationProbeSession.kt"),
     fileTree("../updater_test") { include("*.kt") },
 )
 val compileUpdateInstallerTest by tasks.registering(JavaExec::class) {
@@ -116,4 +120,54 @@ val testUpdateInstaller by tasks.registering(JavaExec::class) {
     classpath = files(updaterTestJar, gradleKotlinStdlib)
     mainClass.set("ai.bb.bb_mobile.ProbeKt")
 }
-tasks.named("check") { dependsOn(testUpdateInstaller) }
+val testNotificationProbe by tasks.registering(JavaExec::class) {
+    dependsOn(compileUpdateInstallerTest)
+    classpath = files(updaterTestJar, gradleKotlinStdlib)
+    mainClass.set("ai.bb.bb_mobile.NotificationProbeTestKt")
+}
+tasks.named("check") { dependsOn(testUpdateInstaller, testNotificationProbe) }
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
+    val configuredCompileSdk = android.compileSdk
+    tasks.register("verifyNotificationProbeManifest") {
+        inputs.property("compileSdk", configuredCompileSdk)
+        inputs.file(manifest)
+        doLast {
+            val androidNs = "http://schemas.android.com/apk/res/android"
+            val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+                .newDocumentBuilder().parse(manifest.get().asFile)
+            fun elements(tag: String) = xml.getElementsByTagName(tag).let { nodes ->
+                List(nodes.length) { nodes.item(it) as Element }
+            }
+            fun Element.attr(name: String) = getAttributeNS(androidNs, name)
+            val sdk = elements("uses-sdk").single()
+            check(sdk.attr("minSdkVersion") == "24" && sdk.attr("targetSdkVersion") == "36")
+            check(configuredCompileSdk == 36)
+            val permissions = elements("uses-permission").map { it.attr("name") }.toSet()
+            val required = listOf(
+                "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "POST_NOTIFICATIONS",
+                "USE_FULL_SCREEN_INTENT", "VIBRATE", "WAKE_LOCK",
+            )
+            check(required.all { "android.permission.$it" in permissions })
+            val service = elements("service").single {
+                it.attr("name") == "ai.bb.bb_mobile.BbNotificationService"
+            }
+            check(service.attr("exported") == "false" && service.attr("foregroundServiceType") == "specialUse")
+            check(elements("property").any {
+                it.parentNode == service &&
+                    it.attr("name") == "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" &&
+                    it.attr("value").isNotBlank()
+            })
+            val mainActivity = elements("activity").single {
+                it.attr("name") == "ai.bb.bb_mobile.MainActivity"
+            }
+            check(elements("meta-data").any {
+                it.parentNode == mainActivity &&
+                    it.attr("name") == "flutter_deeplinking_enabled" &&
+                    it.attr("value") == "false"
+            })
+            println("PASS merged Android release manifest: SDK 24/36/36, specialUse, permissions and authenticated activation")
+        }
+    }
+}

@@ -6,12 +6,14 @@
 #include <optional>
 #include <shellapi.h>
 #include <string>
+#include <utility>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "taskbar_badge.h"
+#include "notification_probe.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, std::string activation)
+    : project_(project), notification_activation_(std::move(activation)) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -56,6 +58,52 @@ bool FlutterWindow::OnCreate() {
     result->Success();
   });
 
+  using flutter::EncodableValue;
+  notification_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "bb/os_notifications",
+      &flutter::StandardMethodCodec::GetInstance());
+  notification_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    HRESULT status = S_OK;
+    const auto* args = call.arguments();
+    const auto& method = call.method_name();
+    if (method == "activatePending") {
+      receives_activations_ = true;
+      if (notification_activation_.empty()) result->Success();
+      else result->Success(EncodableValue(std::exchange(notification_activation_, std::string())));
+      return;
+    }
+    if (method == "reveal") {
+      ShowWindow(GetHandle(), IsIconic(GetHandle()) ? SW_RESTORE : SW_SHOW);
+      SetForegroundWindow(GetHandle());
+    } else if (method == "attention" && args && std::holds_alternative<bool>(*args)) {
+      const DWORD mode = std::get<bool>(*args) ? FLASHW_TRAY | FLASHW_TIMER : FLASHW_STOP;
+      FLASHWINFO flags{sizeof(FLASHWINFO), GetHandle(), mode, 0, 0};
+      FlashWindowEx(&flags);
+    } else if (method == "cancel" && args && std::holds_alternative<std::string>(*args)) {
+      status = CancelBbToast(std::get<std::string>(*args));
+    } else if (method == "show" && args && std::holds_alternative<flutter::EncodableMap>(*args)) {
+      const auto& map = std::get<flutter::EncodableMap>(*args);
+      auto get = [&map](const char* key) -> const EncodableValue* {
+        const auto value = map.find(EncodableValue(key));
+        return value == map.end() ? nullptr : &value->second;
+      };
+      const auto* id = get("id");
+      const auto* body = get("body");
+      const auto* urgent = get("urgent");
+      const auto* silent = get("silent");
+      if (id && body && urgent && std::holds_alternative<std::string>(*id) &&
+          std::holds_alternative<std::string>(*body) && std::holds_alternative<bool>(*urgent)) {
+        status = ShowBbToast(std::get<std::string>(*id), std::get<std::string>(*body),
+            std::get<bool>(*urgent), silent && std::holds_alternative<bool>(*silent) && std::get<bool>(*silent));
+      } else status = E_INVALIDARG;
+    } else {
+      result->NotImplemented();
+      return;
+    }
+    if (SUCCEEDED(status)) result->Success();
+    else result->Error("notification_unavailable");
+  });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
     // Acknowledges that the new payload rendered before the updater commits.
@@ -86,6 +134,7 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   taskbar_button_ready_ = false;
   badge_count_ = 0;
+  notification_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -97,6 +146,21 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA) {
+    const auto* copy = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (copy && copy->dwData == kBbNotificationCopyData && copy->lpData && copy->cbData < 96) {
+      const std::string id(static_cast<const char*>(copy->lpData), copy->cbData);
+      if (IsBbNotificationId(id)) {
+        if (notification_channel_ && receives_activations_) {
+          notification_channel_->InvokeMethod("activate", std::make_unique<flutter::EncodableValue>(id));
+        } else {
+          notification_activation_ = id;
+        }
+        return TRUE;
+      }
+    }
+  }
+
   // Explorer sends this for the initial button and after a taskbar restart.
   if (taskbar_button_created_ && message == taskbar_button_created_) {
     taskbar_button_ready_ = true;

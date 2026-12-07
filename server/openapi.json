@@ -3127,6 +3127,16 @@
               "default": false,
               "title": "Include Federation"
             }
+          },
+          {
+            "name": "include_notification_preferences",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Notification Preferences"
+            }
           }
         ],
         "responses": {
@@ -3283,6 +3293,16 @@
               "default": false,
               "title": "Include Federation"
             }
+          },
+          {
+            "name": "include_notification_preferences",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Notification Preferences"
+            }
           }
         ],
         "responses": {
@@ -3297,6 +3317,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/bb_auth_contract__chat__EventPage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NotificationReplayPage"
                     }
                   ],
                   "title": "Response Replay Events Get"
@@ -11997,6 +12020,115 @@
         "security": []
       }
     },
+    "/federation/v1/space/interaction-notices": {
+      "post": {
+        "summary": "Space Peer Interaction Notices",
+        "operationId": "space_peer_interaction_notices_federation_v1_space_interaction_notices_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_SpaceIndexScan__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_SpacePeerAnswer_SpacePeerNoticePage___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/chat/groups/create": {
       "post": {
         "summary": "Create Group",
@@ -16874,6 +17006,115 @@
         "security": []
       }
     },
+    "/federation/v1/chat/enrollment-status": {
+      "post": {
+        "summary": "Peer Chat Enrollment Status",
+        "operationId": "peer_chat_enrollment_status_federation_v1_chat_enrollment_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signed_PeerCall_EnrollmentStatusQuery__"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Signed_PeerResult_ChatPeerAnswer_EnrollmentStatus___"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/federation/v1/chat/group-send": {
       "post": {
         "summary": "Peer Chat Group Send",
@@ -20512,6 +20753,325 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/chat/app/conversations/notification-preferences": {
+      "get": {
+        "summary": "Notification Preferences",
+        "operationId": "notification_preferences_chat_app_conversations_notification_preferences_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferenceSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/chat/app/conversations/{conversation_id}/notification-preference": {
+      "get": {
+        "summary": "Notification Preference",
+        "operationId": "notification_preference_chat_app_conversations__conversation_id__notification_preference_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreference"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "put": {
+        "summary": "Set Notification Preference",
+        "operationId": "set_notification_preference_chat_app_conversations__conversation_id__notification_preference_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(dm:[1-9][0-9]{7}:[1-9][0-9]{7}|group:[a-f0-9]{32}|dm:[a-f0-9]{64})$",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreferencePut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreference"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/NotificationPreferenceConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 409 Set Notification Preference Chat App Conversations  Conversation Id  Notification Preference Put"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
       }
     },
     "/chat/app/me": {
@@ -29716,6 +30276,33 @@
         "type": "object",
         "title": "ChatPeerAnswer[EnrollmentResult]"
       },
+      "ChatPeerAnswer_EnrollmentStatus_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnrollmentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ChatPeerAnswer[EnrollmentStatus]"
+      },
       "ChatPeerAnswer_FederatedGroupMessage_": {
         "properties": {
           "body": {
@@ -31828,6 +32415,91 @@
         ],
         "title": "EnrollmentDecision"
       },
+      "EnrollmentNotification": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version"
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "notice_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Notice Id"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "show",
+              "update",
+              "cancel"
+            ],
+            "title": "Action"
+          },
+          "type": {
+            "type": "string",
+            "const": "group.enrollment_notice",
+            "title": "Type"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Request Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "group_application",
+              "group_join_result"
+            ],
+            "title": "Kind"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected",
+              "processed",
+              "invalidated",
+              "read"
+            ],
+            "title": "State"
+          },
+          "target": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "event_id",
+          "occurred_at",
+          "notice_id",
+          "revision",
+          "action",
+          "type",
+          "request_id",
+          "kind",
+          "state",
+          "target"
+        ],
+        "title": "EnrollmentNotification"
+      },
       "EnrollmentResult": {
         "properties": {
           "request": {
@@ -31849,6 +32521,49 @@
           "state"
         ],
         "title": "EnrollmentResult"
+      },
+      "EnrollmentStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected",
+              "superseded"
+            ],
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "EnrollmentStatus"
+      },
+      "EnrollmentStatusQuery": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/UserRef"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Request Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group",
+          "viewer",
+          "request_id"
+        ],
+        "title": "EnrollmentStatusQuery"
       },
       "ErrorDetail": {
         "properties": {
@@ -35804,6 +36519,63 @@
         ],
         "title": "NotificationChangedEvent"
       },
+      "NotificationDirectMessage": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "message.available",
+            "title": "Type",
+            "default": "message.available"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "peer_account": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "title": "Peer Account"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "incoming",
+              "outgoing",
+              "system"
+            ],
+            "title": "Direction"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "message_id",
+          "peer_account",
+          "position",
+          "direction"
+        ],
+        "title": "NotificationDirectMessage"
+      },
       "NotificationEvent": {
         "properties": {
           "version": {
@@ -35840,6 +36612,382 @@
           "notification_id"
         ],
         "title": "NotificationEvent"
+      },
+      "NotificationFederatedMessage": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "type": {
+            "type": "string",
+            "const": "federation.message_available",
+            "title": "Type"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupRef"
+              },
+              {
+                "$ref": "#/components/schemas/UserRef"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Message Id"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Position"
+          },
+          "membership_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Revision"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "incoming",
+              "outgoing",
+              "system"
+            ],
+            "title": "Direction"
+          },
+          "mention": {
+            "type": "string",
+            "enum": [
+              "none",
+              "self"
+            ],
+            "title": "Mention"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "type",
+          "conversation",
+          "target_ref",
+          "message_id",
+          "position",
+          "membership_revision",
+          "direction",
+          "mention"
+        ],
+        "title": "NotificationFederatedMessage"
+      },
+      "NotificationGroupMessage": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "message.available",
+            "title": "Type",
+            "default": "message.available"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/GroupConversationRef"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "membership_revision": {
+            "type": "integer",
+            "title": "Membership Revision"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "incoming",
+              "outgoing",
+              "system"
+            ],
+            "title": "Direction"
+          },
+          "mention": {
+            "type": "string",
+            "enum": [
+              "none",
+              "self"
+            ],
+            "title": "Mention"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_id",
+          "occurred_at",
+          "message_id",
+          "conversation",
+          "position",
+          "membership_revision",
+          "direction",
+          "mention"
+        ],
+        "title": "NotificationGroupMessage"
+      },
+      "NotificationPreference": {
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "muted": {
+            "type": "boolean",
+            "title": "Muted"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversation",
+          "muted",
+          "revision"
+        ],
+        "title": "NotificationPreference"
+      },
+      "NotificationPreferenceChanged": {
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/AppConversationRef"
+          },
+          "muted": {
+            "type": "boolean",
+            "title": "Muted"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "type": {
+            "type": "string",
+            "const": "conversation.notification_preference_changed",
+            "title": "Type"
+          },
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version"
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conversation",
+          "muted",
+          "revision",
+          "type",
+          "version",
+          "event_id",
+          "occurred_at"
+        ],
+        "title": "NotificationPreferenceChanged"
+      },
+      "NotificationPreferenceConflict": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "current": {
+            "$ref": "#/components/schemas/NotificationPreference"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "current"
+        ],
+        "title": "NotificationPreferenceConflict"
+      },
+      "NotificationPreferencePut": {
+        "properties": {
+          "muted": {
+            "type": "boolean",
+            "title": "Muted"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "operation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Operation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "muted",
+          "expected_revision",
+          "operation_id"
+        ],
+        "title": "NotificationPreferencePut"
+      },
+      "NotificationPreferenceSnapshot": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreference"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "event_id": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Event Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "event_id"
+        ],
+        "title": "NotificationPreferenceSnapshot"
+      },
+      "NotificationReplayPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/bb_auth_contract__chat__Event"
+                },
+                {
+                  "$ref": "#/components/schemas/GroupMessageEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/ConversationAccessEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationChangedEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/MessageRecalledEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/MessageRecallAttemptEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/AnnouncementChangedEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/SpaceFederationEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/ProfileFederationEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/FederatedMessageAvailable"
+                },
+                {
+                  "$ref": "#/components/schemas/CallEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationPreferenceChanged"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationDirectMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationGroupMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/NotificationFederatedMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/EnrollmentNotification"
+                },
+                {
+                  "$ref": "#/components/schemas/SpaceNotification"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_event_id": {
+            "type": "integer",
+            "title": "Next Event Id"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "next_event_id",
+          "has_more"
+        ],
+        "title": "NotificationReplayPage"
       },
       "Notifications": {
         "properties": {
@@ -36847,6 +37995,66 @@
           "body"
         ],
         "title": "PeerCall[DirectoryChangeScan]"
+      },
+      "PeerCall_EnrollmentStatusQuery_": {
+        "properties": {
+          "sender": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sender"
+          },
+          "recipient": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Recipient"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Nonce"
+          },
+          "expires_at": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expires At"
+          },
+          "body": {
+            "$ref": "#/components/schemas/EnrollmentStatusQuery"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "legacy"
+              },
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            ],
+            "title": "Generation",
+            "default": "legacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sender",
+          "recipient",
+          "nonce",
+          "expires_at",
+          "body"
+        ],
+        "title": "PeerCall[EnrollmentStatusQuery]"
       },
       "PeerCall_FederatedGroupInvite_": {
         "properties": {
@@ -40273,6 +41481,27 @@
         ],
         "title": "PeerResult[ChatPeerAnswer[EnrollmentResult]]"
       },
+      "PeerResult_ChatPeerAnswer_EnrollmentStatus__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/ChatPeerAnswer_EnrollmentStatus_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[ChatPeerAnswer[EnrollmentStatus]]"
+      },
       "PeerResult_ChatPeerAnswer_FederatedGroupMessage__": {
         "properties": {
           "request_digest": {
@@ -40839,6 +42068,27 @@
           "body"
         ],
         "title": "PeerResult[SpacePeerAnswer[SpaceLikeReceipt]]"
+      },
+      "PeerResult_SpacePeerAnswer_SpacePeerNoticePage__": {
+        "properties": {
+          "request_digest": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Request Digest"
+          },
+          "body": {
+            "$ref": "#/components/schemas/SpacePeerAnswer_SpacePeerNoticePage_"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_digest",
+          "body"
+        ],
+        "title": "PeerResult[SpacePeerAnswer[SpacePeerNoticePage]]"
       },
       "PeerResult_SpacePeerAnswer_SpacePostCards__": {
         "properties": {
@@ -43381,6 +44631,27 @@
         ],
         "title": "Signed[PeerCall[DirectoryChangeScan]]"
       },
+      "Signed_PeerCall_EnrollmentStatusQuery__": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerCall_EnrollmentStatusQuery_"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerCall[EnrollmentStatusQuery]]"
+      },
       "Signed_PeerCall_FederatedGroupInvite__": {
         "properties": {
           "payload": {
@@ -44536,6 +45807,27 @@
         ],
         "title": "Signed[PeerResult[ChatPeerAnswer[EnrollmentResult]]]"
       },
+      "Signed_PeerResult_ChatPeerAnswer_EnrollmentStatus___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_ChatPeerAnswer_EnrollmentStatus__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[ChatPeerAnswer[EnrollmentStatus]]]"
+      },
       "Signed_PeerResult_ChatPeerAnswer_FederatedGroupMessage___": {
         "properties": {
           "payload": {
@@ -45102,6 +46394,27 @@
           "signature"
         ],
         "title": "Signed[PeerResult[SpacePeerAnswer[SpaceLikeReceipt]]]"
+      },
+      "Signed_PeerResult_SpacePeerAnswer_SpacePeerNoticePage___": {
+        "properties": {
+          "payload": {
+            "$ref": "#/components/schemas/PeerResult_SpacePeerAnswer_SpacePeerNoticePage__"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 128,
+            "pattern": "^[0-9a-f]{128}$",
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "title": "Signed[PeerResult[SpacePeerAnswer[SpacePeerNoticePage]]]"
       },
       "Signed_PeerResult_SpacePeerAnswer_SpacePostCards___": {
         "properties": {
@@ -46014,6 +47327,104 @@
         ],
         "title": "SpaceLockedCard"
       },
+      "SpaceNotification": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version"
+          },
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          },
+          "notice_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Notice Id"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "show",
+              "update",
+              "cancel"
+            ],
+            "title": "Action"
+          },
+          "type": {
+            "type": "string",
+            "const": "space.interaction_notice",
+            "title": "Type"
+          },
+          "interaction_kind": {
+            "type": "string",
+            "enum": [
+              "like",
+              "comment",
+              "reply",
+              "repost",
+              "follow"
+            ],
+            "title": "Interaction Kind"
+          },
+          "post_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpacePostRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpaceCommentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actor_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "event_id",
+          "occurred_at",
+          "notice_id",
+          "revision",
+          "action",
+          "type",
+          "interaction_kind",
+          "post_ref",
+          "comment_ref",
+          "actor_ref"
+        ],
+        "title": "SpaceNotification"
+      },
       "SpacePeerAnswer_SpaceCommentPage_": {
         "properties": {
           "body": {
@@ -46202,6 +47613,33 @@
         "additionalProperties": false,
         "type": "object",
         "title": "SpacePeerAnswer[SpaceLikeReceipt]"
+      },
+      "SpacePeerAnswer_SpacePeerNoticePage_": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpacePeerNoticePage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatDenial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SpacePeerAnswer[SpacePeerNoticePage]"
       },
       "SpacePeerAnswer_SpacePostCards_": {
         "properties": {
@@ -46468,6 +47906,87 @@
           "liked"
         ],
         "title": "SpacePeerLikeChange"
+      },
+      "SpacePeerNotice": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Seq"
+          },
+          "recipient_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Recipient Id"
+          },
+          "notice_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "title": "Notice Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "reply",
+              "repost"
+            ],
+            "title": "Kind"
+          },
+          "post": {
+            "$ref": "#/components/schemas/SpacePostRef"
+          },
+          "original_post_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,200}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Post Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "occurred_at": {
+            "type": "string",
+            "title": "Occurred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "recipient_id",
+          "notice_id",
+          "kind",
+          "post",
+          "original_post_id",
+          "active",
+          "occurred_at"
+        ],
+        "title": "SpacePeerNotice"
+      },
+      "SpacePeerNoticePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpacePeerNotice"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SpacePeerNoticePage"
       },
       "SpacePostBatch": {
         "properties": {

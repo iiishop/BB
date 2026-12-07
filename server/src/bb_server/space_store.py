@@ -7,7 +7,8 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
-from . import space_media
+from . import os_notification_events, space_media
+from .chat_store import next_event_id
 from .space_queries import (
     can_view,
     fail,
@@ -52,7 +53,38 @@ def set_follow(db, account, body, timestamp):
             (account,),
         )
         event(db, timestamp, "follow.changed", recipient=account)
+        actor = db.execute(
+            "SELECT federation_id FROM users WHERE account=?", (account,)
+        ).fetchone()[0]
+        follow_notification(
+            db, timestamp, body.target_account, "", actor, "local", body.following
+        )
+        if not body.following:
+            for row in db.execute(
+                """SELECT n.id FROM space_notifications n JOIN space_posts p
+                   ON p.id IN (n.post_id,n.target_post_id)
+                   WHERE n.recipient=? AND p.author=? AND p.visibility='followers'""",
+                (account, body.target_account),
+            ).fetchall():
+                os_notification_events.publish(
+                    db, account, "space", row["id"], "cancel", timestamp
+                )
     return {"target_account": body.target_account, "following": body.following}
+
+
+def follow_notification(
+    db, timestamp, recipient, instance, actor, generation, following
+):
+    row = db.execute(
+        """INSERT INTO space_follow_notifications VALUES (?,?,?,?,?,?)
+           ON CONFLICT(recipient,actor_instance,actor_id) DO UPDATE SET
+              generation=excluded.generation, active=excluded.active
+           RETURNING id""",
+        (uuid.uuid4().hex, recipient, instance, actor, generation, following),
+    ).fetchone()
+    os_notification_events.publish(
+        db, recipient, "follow", row["id"], "show" if following else "cancel", timestamp
+    )
 
 
 def event(
@@ -64,14 +96,21 @@ def event(
     post_id=None,
     comment_id=None,
     notification_id=None,
+    notification_action=None,
 ):
     db.execute(
         "INSERT INTO space_events(recipient,type,post_id,comment_id,notification_id,occurred_at) VALUES (?,?,?,?,?,?)",
         (recipient, kind, post_id, comment_id, notification_id, timestamp),
     )
+    if notification_action:
+        os_notification_events.publish(
+            db, recipient, "space", notification_id, notification_action, timestamp
+        )
 
 
 def post_event(db, timestamp, post, kind="post.changed", comment_id=None):
+    if kind in ("post.deleted", "comment.deleted"):
+        cancel_notifications(db, timestamp, post["id"], comment_id)
     visibility = post["visibility"]
     if visibility == "public":
         event(db, timestamp, kind, post_id=post["id"], comment_id=comment_id)
@@ -92,10 +131,71 @@ def post_event(db, timestamp, post, kind="post.changed", comment_id=None):
         )
 
 
+def cancel_notifications(
+    db, timestamp, post_id, comment_id=None, *, restricted_only=False
+):
+    if comment_id is None:
+        predicate = "post_id=? OR target_post_id=?"
+        args = (post_id, post_id)
+    else:
+        predicate = "comment_id=?"
+        args = (comment_id,)
+    for row in db.execute(
+        "SELECT id,recipient FROM space_notifications WHERE " + predicate, args
+    ).fetchall():
+        if restricted_only:
+            post = db.execute(
+                "SELECT * FROM space_posts WHERE id=?", (post_id,)
+            ).fetchone()
+            if can_view(db, post, row["recipient"]):
+                continue
+        os_notification_events.publish(
+            db, row["recipient"], "space", row["id"], "cancel", timestamp
+        )
+
+    if comment_id is None and not restricted_only:
+        for row in db.execute(
+            "SELECT notice_id,account FROM space_remote_notices WHERE original_post_id=?",
+            (post_id,),
+        ).fetchall():
+            os_notification_events.publish(
+                db,
+                row["account"],
+                "remote_space",
+                row["notice_id"],
+                "cancel",
+                timestamp,
+            )
+    if comment_id is None:
+        _refresh_peer_notices(db, timestamp, post_id)
+    else:
+        rows = db.execute(
+            "SELECT id FROM space_peer_notices WHERE kind='reply' AND (id=? OR parent_id=?)",
+            (comment_id, comment_id),
+        ).fetchall()
+        _advance_peer_notices(db, timestamp, rows)
+
+
+def _refresh_peer_notices(db, timestamp, post_id):
+    rows = db.execute(
+        "SELECT id FROM space_peer_notices WHERE post_id=?", (post_id,)
+    ).fetchall()
+    _advance_peer_notices(db, timestamp, rows)
+
+
+def _advance_peer_notices(db, timestamp, rows):
+    for (notice_id,) in rows:
+        db.execute(
+            "UPDATE space_peer_notices SET sequence=?,occurred_at=? WHERE id=?",
+            (next_event_id(db), timestamp, notice_id),
+        )
+
+
 def visibility_events(db, timestamp, post, new_visibility):
     order = ("private", "followers", "public")
     previous = post["visibility"]
     if order.index(new_visibility) < order.index(previous):
+        cancel_notifications(db, timestamp, post["id"], restricted_only=True)
         db.execute(
             """INSERT INTO space_events(recipient,type,post_id,occurred_at)
                SELECT u.account, 'post.access_revoked', ?, ? FROM users u
@@ -181,6 +281,72 @@ def notify(
         recipient=recipient,
         post_id=post_id,
         notification_id=nid,
+        notification_action="show" if row is None else "update",
+    )
+
+
+def comment_notification(
+    db,
+    timestamp,
+    local,
+    post,
+    comment_id,
+    parent,
+    actor,
+    *,
+    remote_actor=None,
+    actor_name=None,
+):
+    if parent and parent["instance_id"] and parent["instance_id"] != local:
+        recipient = (parent["instance_id"], parent["user_id"])
+        if remote_actor != recipient:
+            peer_notice(
+                db,
+                timestamp,
+                "reply",
+                comment_id,
+                post["id"],
+                recipient,
+                parent_id=parent["id"],
+            )
+        return
+    recipient = interaction_account(db, parent, local) if parent else post["author"]
+    notify(
+        db,
+        timestamp,
+        "reply" if parent else "comment",
+        actor,
+        recipient,
+        post["id"],
+        comment_id=comment_id,
+        remote_actor=remote_actor,
+        actor_name=actor_name,
+    )
+
+
+def peer_notice(
+    db,
+    timestamp,
+    kind,
+    notice_id,
+    post_id,
+    recipient,
+    *,
+    parent_id=None,
+    original_post_id=None,
+):
+    db.execute(
+        "INSERT INTO space_peer_notices VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            notice_id,
+            kind,
+            post_id,
+            parent_id,
+            original_post_id,
+            *recipient,
+            next_event_id(db),
+            timestamp,
+        ),
     )
 
 
@@ -208,6 +374,7 @@ def like_changed(db, timestamp, post, actor, *, new, remote_actor=None):
                 recipient=post["author"],
                 post_id=post["id"],
                 notification_id=notice["id"],
+                notification_action="update",
             )
     post_event(db, timestamp, post)
 
@@ -479,16 +646,8 @@ def mutate(db, directory, account, action, body, timestamp, upload=None, *, inst
                 body.reply_to_id,
             ),
         )
-        notify(
-            db,
-            timestamp,
-            "reply" if parent else "comment",
-            account,
-            (interaction_account(db, parent, instance) or post["author"])
-            if parent
-            else post["author"],
-            post["id"],
-            comment_id=resource_id,
+        comment_notification(
+            db, timestamp, instance, post, resource_id, parent, account
         )
         post_event(db, timestamp, post)
     elif action == "delete_comment":

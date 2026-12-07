@@ -16,7 +16,7 @@ from bb_auth_contract.federation_directory import PeerCall, PeerResult, UserRef
 from bb_auth_contract.resource_refs import SpaceCommentRef, SpacePostRef
 from fastapi import Depends, Request, Response
 
-from . import space, space_queries, space_store
+from . import os_notification_events, space, space_queries, space_store
 from .avatars import etag_matches
 from .chat_store import next_event_id
 from .federation import sign_payload, signing_bytes, verify_signature
@@ -152,9 +152,141 @@ class FederatedSpace:
                 )
         return not page.has_more
 
+    def _poll_interaction_notices(self, source):
+        instance, generation = source
+        with connection(self.path) as db:
+            after = self._notification_cursor(db, source)
+        try:
+            page = self._call(
+                instance,
+                "interaction-notices",
+                wire.SpaceIndexScan(after=after),
+                generation,
+            )
+        except ContractError:
+            return
+        if not page.items:
+            return
+        sequences = [item.seq for item in page.items]
+        if (
+            sequences != sorted(set(sequences))
+            or sequences[0] <= after
+            or any(
+                item.post.instance_id != instance
+                or (item.kind == "repost") != (item.original_post_id is not None)
+                for item in page.items
+            )
+        ):
+            return
+        with connection(self.path, write=True) as db:
+            if self._notification_cursor(db, source) != after:
+                return
+            for item in page.items:
+                self._store_interaction_notice(db, source, item)
+            db.execute(
+                """INSERT INTO space_remote_sources VALUES (?,?,?)
+                   ON CONFLICT(instance_id,generation) DO UPDATE SET scanned_through=excluded.scanned_through""",
+                (*source, sequences[-1]),
+            )
+
+    @staticmethod
+    def _store_interaction_notice(db, source, item):
+        recipient = db.execute(
+            "SELECT account FROM users WHERE federation_id=? AND deleted_at IS NULL",
+            (item.recipient_id,),
+        ).fetchone()
+        if recipient is None:
+            return
+        account = recipient["account"]
+        if (
+            item.kind == "repost"
+            and not db.execute(
+                "SELECT 1 FROM space_posts WHERE id=? AND author=? AND deleted=0",
+                (item.original_post_id, account),
+            ).fetchone()
+        ):
+            return
+        instance, generation = source
+        prior = db.execute(
+            """SELECT notice_id FROM space_remote_notices
+               WHERE (instance_id,peer_notice_id,account)=(?,?,?)""",
+            (instance, item.notice_id, account),
+        ).fetchone()
+        notice_id = prior["notice_id"] if prior else uuid4().hex
+        db.execute(
+            """INSERT INTO space_remote_notices VALUES (?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(instance_id,peer_notice_id,account) DO UPDATE SET
+               generation=excluded.generation, active=excluded.active""",
+            (
+                instance,
+                item.notice_id,
+                account,
+                item.post.post_id,
+                item.notice_id if item.kind == "reply" else None,
+                item.original_post_id,
+                item.kind,
+                generation,
+                item.active,
+                notice_id,
+            ),
+        )
+        action = "update" if prior else "show"
+        os_notification_events.publish(
+            db,
+            account,
+            "remote_space",
+            notice_id,
+            action if item.active else "cancel",
+            item.occurred_at,
+        )
+
+    @staticmethod
+    def _notification_cursor(db, source):
+        row = db.execute(
+            "SELECT scanned_through FROM space_remote_sources WHERE (instance_id,generation)=(?,?)",
+            source,
+        ).fetchone()
+        return row[0] if row else 0
+
+    def _interaction_notices(self, local, sender, generation, after):
+        with connection(self.path) as db:
+            rows = db.execute(
+                """SELECT n.*,c.deleted AS comment_deleted,p.user_id AS parent_user
+                   FROM space_peer_notices n
+                   LEFT JOIN space_comment_rows c ON n.kind='reply' AND c.id=n.id
+                   LEFT JOIN space_comment_rows p ON p.id=n.parent_id AND p.deleted=0
+                   WHERE n.recipient_instance=? AND n.sequence>?
+                   ORDER BY n.sequence LIMIT 100""",
+                (sender, after),
+            ).fetchall()
+            items = []
+            for row in rows:
+                viewer = UserRef(instance_id=sender, user_id=row["recipient_id"])
+                active = row["kind"] == "repost" or (
+                    row["comment_deleted"] == 0 and row["parent_user"] == viewer.user_id
+                )
+                if active:
+                    active = self._post(db, local, viewer, row["post_id"], generation)[
+                        2
+                    ]
+                items.append(
+                    wire.SpacePeerNotice(
+                        seq=row["sequence"],
+                        recipient_id=viewer.user_id,
+                        notice_id=row["id"],
+                        kind=row["kind"],
+                        post=SpacePostRef(instance_id=local, post_id=row["post_id"]),
+                        original_post_id=row["original_post_id"],
+                        active=active,
+                        occurred_at=row["occurred_at"],
+                    )
+                )
+            return wire.SpacePeerNoticePage(items=items)
+
     def sync(self):
         sources = list(self.peers().items())
         _one_hop(self._poll_peer, sources)
+        _one_hop(self._poll_interaction_notices, sources)
         if not sources:
             return
         with connection(self.path) as db:
@@ -351,7 +483,7 @@ class FederatedSpace:
         # This route is terminal at the authoritative instance. No handler
         # forwards a signed viewer identity or follows a third-party reference.
         if (
-            operation not in ("index", "hint")
+            operation not in ("index", "hint", "interaction-notices")
             and body.viewer.instance_id != call.sender
         ):
             space_queries.fail(403, "wrong_identity")
@@ -364,6 +496,12 @@ class FederatedSpace:
                 if self.wake is not None:
                     self.wake()
                 result = model(body=wire.SpaceHintReceipt())
+            elif operation == "interaction-notices":
+                result = model(
+                    body=self._interaction_notices(
+                        local, call.sender, call.generation, body.after
+                    )
+                )
             else:
                 result = model(
                     body=self._source(local, operation, body, call.generation)
@@ -610,6 +748,16 @@ class FederatedSpace:
                         version,
                     ),
                 )
+                if current != body.following:
+                    space_store.follow_notification(
+                        db,
+                        space_store.now(self.federation.clock),
+                        writer["account"],
+                        body.viewer.instance_id,
+                        body.viewer.user_id,
+                        generation,
+                        body.following,
+                    )
             return wire.SpaceFollowReceipt(
                 author=body.author, following=body.following, revision=version
             )
@@ -733,17 +881,14 @@ class FederatedSpace:
                         body.text,
                     ),
                 )
-            local_parent = (
-                space_queries.interaction_account(db, parent, local) if parent else None
-            )
-            space_store.notify(
+            space_store.comment_notification(
                 db,
                 timestamp,
-                "reply" if parent else "comment",
+                local,
+                post,
+                comment_id,
+                parent,
                 account,
-                local_parent or post["author"],
-                post["id"],
-                comment_id=comment_id,
                 remote_actor=actor if account is None else None,
                 actor_name=body.author_name if account is None else None,
             )
@@ -869,8 +1014,9 @@ class FederatedSpace:
                 "SELECT 1 FROM space_federation_operations WHERE (actor_instance,actor_id,operation_id)=(?,?,?)",
                 key,
             ).fetchone()
+        original = payload.original
+        original_author = None
         if previous is None:
-            original = payload.original
             visible = self._dispatch(
                 actor,
                 original.instance_id,
@@ -883,6 +1029,7 @@ class FederatedSpace:
                 or visible.items[0].visibility != "public"
             ):
                 space_queries.fail(404, "not_found")
+            original_author = visible.items[0].author.user
         with connection(self.path, write=True) as db:
             space.authorize(db, identity)
 
@@ -907,6 +1054,32 @@ class FederatedSpace:
                         "visibility": payload.visibility,
                     },
                 )
+                if original_author is not None and original_author != actor:
+                    if original_author.instance_id == actor.instance_id:
+                        recipient = db.execute(
+                            "SELECT account FROM users WHERE federation_id=? AND deleted_at IS NULL",
+                            (original_author.user_id,),
+                        ).fetchone()
+                        if recipient:
+                            space_store.notify(
+                                db,
+                                now,
+                                "repost",
+                                identity["account"],
+                                recipient["account"],
+                                original.post_id,
+                                target_post_id=id,
+                            )
+                    elif original_author.instance_id == original.instance_id:
+                        space_store.peer_notice(
+                            db,
+                            now,
+                            "repost",
+                            id,
+                            id,
+                            (original_author.instance_id, original_author.user_id),
+                            original_post_id=original.post_id,
+                        )
                 return wire.SpaceRepostReceipt(
                     post=SpacePostRef(instance_id=actor.instance_id, post_id=id),
                     original=payload.original,

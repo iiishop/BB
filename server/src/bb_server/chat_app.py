@@ -37,6 +37,12 @@ from bb_auth_contract.conversation import GroupConversationId
 from bb_auth_contract.federation_directory import FederatedGroupTarget
 from bb_auth_contract.group import PROFILE_REVISION_HEADER, PROFILE_REVISION_PATTERN
 from bb_auth_contract.media import MediaVariant
+from bb_auth_contract.notification_preferences import (
+    NotificationPreference,
+    NotificationPreferenceConflict,
+    NotificationPreferencePut,
+    NotificationPreferenceSnapshot,
+)
 from fastapi import Depends, File, Form, Header, Query, Request, Response, UploadFile
 
 from . import call_records, chat_announcements, chat_recall, federation_recall
@@ -49,7 +55,9 @@ from .chat_media_gc import collect_committed
 from .storage import connection
 
 
-def install(app, current_session, no_query, directory, notices, native_media):
+def install(
+    app, current_session, no_query, directory, notices, native_media, preferences
+):
     media = AppMedia(directory, *native_media)
     messages = AppMessages(directory, media)
     alerts = AppAlerts(directory, messages)
@@ -77,6 +85,44 @@ def install(app, current_session, no_query, directory, notices, native_media):
     )
     def capabilities(identity=auth):
         return {"capabilities": list(FEDERATION_CAPABILITIES)}
+
+    preference_path = (
+        PREFIX + "/conversations/{conversation_id}/notification-preference"
+    )
+
+    @app.get(
+        PREFIX + "/conversations/notification-preferences",
+        response_model=NotificationPreferenceSnapshot,
+        responses=errors,
+    )
+    def notification_preferences(response: Response, identity=auth):
+        response.headers["Cache-Control"] = "private, no-store"
+        return preferences.snapshot(identity["account"])
+
+    @app.get(preference_path, response_model=NotificationPreference, responses=errors)
+    def notification_preference(
+        conversation_id: AppConversationId, response: Response, identity=auth
+    ):
+        response.headers["Cache-Control"] = "private, no-store"
+        return preferences.get(identity["account"], conversation_id)
+
+    @app.put(
+        preference_path,
+        response_model=NotificationPreference,
+        responses={
+            **errors,
+            409: {"model": NotificationPreferenceConflict | ErrorResponse},
+        },
+        dependencies=[Depends(no_query)],
+    )
+    def set_notification_preference(
+        conversation_id: AppConversationId,
+        body: NotificationPreferencePut,
+        response: Response,
+        identity=auth,
+    ):
+        response.headers["Cache-Control"] = "private, no-store"
+        return preferences.put(identity["account"], conversation_id, body)
 
     @app.get(PREFIX + "/me", response_model=UserIdentity, responses=errors)
     def me(identity=auth):

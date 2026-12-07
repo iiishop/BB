@@ -8,7 +8,7 @@ from .chat import ChatReplayEvent, EventPage, OpaqueId, OperationId
 from .conversation import AppConversationRef
 from .federation import Hex32
 from .federation_chat import ChatDenial
-from .federation_directory import GroupRef, UserRef
+from .federation_directory import GroupRef, LocalUserId, UserRef
 from .media import MediaVariant
 from .resource_refs import SpaceCommentRef, SpacePostRef
 from .wire import Wire
@@ -37,6 +37,21 @@ class SpaceIndexChange(Wire):
 
 class SpaceIndexScan(Wire):
     after: int = Field(default=0, ge=0)
+
+
+class SpacePeerNotice(Wire):
+    seq: Annotated[int, Field(gt=0)]
+    recipient_id: LocalUserId
+    notice_id: OpaqueId
+    kind: Literal["reply", "repost"]
+    post: SpacePostRef
+    original_post_id: OpaqueId | None
+    active: bool
+    occurred_at: str
+
+
+class SpacePeerNoticePage(Wire):
+    items: list[SpacePeerNotice] = Field(max_length=100)
 
 
 class SpaceIndexHint(Wire):
@@ -83,13 +98,16 @@ class FederatedMessageAvailable(Wire):
     membership_revision: int | None
 
 
+FederationReplayEvent = (
+    ChatReplayEvent
+    | SpaceFederationEvent
+    | ProfileFederationEvent
+    | FederatedMessageAvailable
+)
+
+
 class FederationEventPage(EventPage):
-    items: list[
-        ChatReplayEvent
-        | SpaceFederationEvent
-        | ProfileFederationEvent
-        | FederatedMessageAvailable
-    ]
+    items: list[FederationReplayEvent]
 
 
 class SpaceViewer(Wire):
@@ -304,4 +322,5 @@ PEER = {
     "create-comment": (SpacePeerCommentCreate, SpaceComment),
     "list-comments": (SpacePeerCommentList, SpaceCommentPage),
     "image": (SpacePeerImage, SpaceImageBytes),
+    "interaction-notices": (SpaceIndexScan, SpacePeerNoticePage),
 }

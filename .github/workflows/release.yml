@@ -71,7 +71,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config libgtk-3-dev \
-            libblkid-dev liblzma-dev libstdc++-12-dev rpm
+            libblkid-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev rpm
+          pkg-config --exists ayatana-appindicator3-0.1
       - name: flutter build linux
         working-directory: client
         run: |
@@ -89,6 +90,9 @@ jobs:
           kb="$(du -sk "$bundle_dir" | cut -f1)"
           [ "$kb" -gt 5000 ] || { echo "::error::bundle 只有 ${kb}KB，明显不完整"; exit 1; }
           echo "bundle=$bundle_dir (${kb}KB)"
+          ldd "$bundle_dir/lib/libtray_manager_plugin.so" | tee /tmp/bb-tray-ldd
+          grep -F 'libayatana-appindicator3.so.1 =>' /tmp/bb-tray-ldd
+          if grep -F 'not found' /tmp/bb-tray-ldd; then exit 1; fi
           bash scripts/ci/package-linux.sh \
             --bundle "$bundle_dir" --out dist --version "$VERSION" --deb --rpm
       - name: 校验包体积（防"绿但空"）
@@ -259,7 +263,7 @@ jobs:
           # 54MB 里有大约 2/3 是用户设备根本用不到的那两个架构。
           flutter build apk --release --split-per-abi
           flutter build appbundle --release
-          (cd android && ./gradlew :app:testUpdateInstaller)
+          (cd android && ./gradlew :app:testUpdateInstaller :app:testNotificationProbe :app:verifyNotificationProbeManifest)
       - name: 收集产物
         run: |
           set -euo pipefail

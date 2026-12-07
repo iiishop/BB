@@ -74,6 +74,10 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Ayatana 0.6 still ships app_indicator_new, which tray_manager 0.5.3
+# uses. Keep other warnings fatal while the compatibility API is available.
+target_compile_options(tray_manager_plugin PRIVATE -Wno-error=deprecated-declarations)
+
 # The generated rules copy these shared libraries directly into bundle/lib
 # without an install-time relink. Resolve sibling libraries from that location.
 foreach(plugin ${FLUTTER_PLUGIN_LIST})

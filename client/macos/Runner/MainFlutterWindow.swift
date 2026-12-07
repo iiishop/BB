@@ -12,6 +12,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    (NSApp.delegate as? AppDelegate)?.notifications.attach(
+      flutterViewController.engine.binaryMessenger, window: self
+    )
     registerUpdater(with: flutterViewController.engine.binaryMessenger)
 
     let badgeChannel = FlutterMethodChannel(

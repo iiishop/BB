@@ -5,6 +5,7 @@ import uuid
 from bb_auth_contract import ContractError
 
 from .chat_store import missing
+from .os_notification_events import publish
 
 INVITATION = "group_invitation"
 APPLICATION = "group_application"
@@ -15,14 +16,30 @@ ACTIONS = {
 
 
 def insert(
-    db, recipient, kind, title, text, now, *, link=None, request_id=None, initiator=None
+    db,
+    recipient,
+    kind,
+    title,
+    text,
+    now,
+    *,
+    link=None,
+    request_id=None,
+    initiator=None,
+    enrollment_request_id=None,
+    enrollment_target=None,
+    enrollment_decision=None,
+    publish_legacy=True,
 ):
     notice_id = uuid.uuid4().hex
     link_type, link_id = link or (None, None)
+    if kind == APPLICATION and enrollment_request_id is None:
+        enrollment_request_id = request_id
     db.execute(
         """INSERT INTO bb_notices
-        (id,recipient,kind,title,text,created_at,link_type,link_id,request_id,initiator,state)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (id,recipient,kind,title,text,created_at,link_type,link_id,request_id,initiator,state,
+         enrollment_request_id,enrollment_target,enrollment_decision)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             notice_id,
             recipient,
@@ -35,12 +52,20 @@ def insert(
             request_id,
             initiator,
             "pending" if kind in ACTIONS else "informational",
+            enrollment_request_id,
+            enrollment_target,
+            enrollment_decision,
         ),
     )
-    db.execute(
-        "INSERT INTO events(account,occurred_at,notification_id) VALUES (?,?,?)",
-        (recipient, now, notice_id),
-    )
+    if publish_legacy:
+        db.execute(
+            "INSERT INTO events(account,occurred_at,notification_id) VALUES (?,?,?)",
+            (recipient, now, notice_id),
+        )
+    if enrollment_target and (
+        kind == APPLICATION and enrollment_request_id or enrollment_decision
+    ):
+        publish(db, recipient, "enrollment", notice_id, "show", now)
     return notice_id
 
 
@@ -110,12 +135,15 @@ def page(db, recipient, body):
     }
 
 
-def mark_read(db, recipient, notice_id):
-    db.execute(
+def mark_read(db, recipient, notice_id, now):
+    changed = db.execute(
         "UPDATE bb_notices SET is_read=1 WHERE id=? AND recipient=? AND is_read=0",
         (notice_id, recipient),
-    )
-    return view(get(db, recipient, notice_id))
+    ).rowcount
+    row = get(db, recipient, notice_id)
+    if changed and row["enrollment_request_id"]:
+        publish(db, recipient, "enrollment", notice_id, "cancel", now)
+    return view(row)
 
 
 def publish_changes(db, rows, now):
@@ -124,6 +152,17 @@ def publish_changes(db, rows, now):
         VALUES (?,?,?,1)""",
         ((row["recipient"], now, row["id"]) for row in rows),
     )
+
+    for row in rows:
+        _cancel_enrollment(db, row, now)
+
+
+def _cancel_enrollment(db, row, now):
+    if db.execute(
+        "SELECT enrollment_request_id FROM bb_notices WHERE id=?",
+        (row["id"],),
+    ).fetchone()[0]:
+        publish(db, row["recipient"], "enrollment", row["id"], "cancel", now)
 
 
 def process(db, row, action_id, now):
@@ -177,6 +216,7 @@ def forward_group_applications(db, group, new_owner, now):
             now,
             link=(row["link_type"], row["link_id"]),
             request_id=row["request_id"],
+            enrollment_target=row["enrollment_target"],
             initiator=row["initiator"],
         )
 

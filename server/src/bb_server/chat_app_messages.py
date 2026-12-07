@@ -111,31 +111,35 @@ class AppMessages:
         self.media = media
 
     def direct_peer(self, viewer, id):
-        sid = id.removeprefix("dm:")
         with connection(self.path) as db:
-            row = db.execute(
-                """SELECT peer_instance,peer_user_id FROM federation_direct_sessions
-                   WHERE id=? AND local_user_id=?""",
-                (sid, viewer.user.user_id),
-            ).fetchone()
-            if row:
-                peer = UserRef(
-                    instance_id=row["peer_instance"], user_id=row["peer_user_id"]
-                )
-                require_remote_user(db, peer)
-                return peer
-            cards = db.execute(
-                "SELECT instance_id,user_id FROM chat_app_people WHERE instance_id!=?",
-                (viewer.user.instance_id,),
-            ).fetchall()
+            return self.resolve_direct_peer(db, self.directory, viewer, id)
+
+    @staticmethod
+    def resolve_direct_peer(db, directory, viewer, id, *, generation_for=None):
+        sid = id.removeprefix("dm:")
+        row = db.execute(
+            """SELECT peer_instance,peer_user_id FROM federation_direct_sessions
+               WHERE id=? AND local_user_id=?""",
+            (sid, viewer.user.user_id),
+        ).fetchone()
+        if row:
+            peer = UserRef(
+                instance_id=row["peer_instance"], user_id=row["peer_user_id"]
+            )
+            require_remote_user(db, peer)
+            return peer
         # A search result may open a direct chat before its first message exists.
-        for row in cards:
+        for row in db.execute(
+            "SELECT instance_id,user_id FROM chat_app_people WHERE instance_id!=?",
+            (viewer.user.instance_id,),
+        ):
             peer = UserRef(**dict(row))
             if conversation_id(viewer.user, peer) == sid:
-                with connection(self.path) as db:
-                    require_remote_user(db, peer)
+                require_remote_user(db, peer)
                 return peer
-        if peer := self.directory.call_peer(viewer, pair_id=sid):
+        if peer := directory.call_peer(
+            viewer, pair_id=sid, connection_db=db, generation_for=generation_for
+        ):
             return peer
         fail(404, "not_found")
 

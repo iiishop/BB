@@ -65,6 +65,7 @@ import '../test/support/fake_space_gateway.dart';
 import 'chat_markdown_probe.dart';
 import 'application_chat_probe.dart';
 import 'conversation_recovery_probe.dart';
+import 'desktop_notification_probe.dart';
 
 /// Linux desktop end-to-end coverage of STEP-1 against a real HTTP upstream.
 ///
@@ -74,6 +75,7 @@ import 'conversation_recovery_probe.dart';
 /// every desktop integration case lives in this single `*_test.dart` file.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  registerDesktopNotificationProbe();
   testWidgets(
     'DEA-661 conversation previews, viewed missed call and weak network',
     runConversationRecoveryProbe,

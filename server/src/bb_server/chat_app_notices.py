@@ -1,7 +1,11 @@
 """Project group enrollment onto the existing recipient-owned notification stream."""
 
 from bb_auth_contract import ContractError
-from bb_auth_contract.federation_chat import EnrollmentDecision, GroupHistoryQuery
+from bb_auth_contract.federation_chat import (
+    EnrollmentDecision,
+    EnrollmentStatusQuery,
+    GroupHistoryQuery,
+)
 from bb_auth_contract.federation_directory import GroupRef, Inbox
 
 from . import chat_store, notices
@@ -38,6 +42,7 @@ class AppNotices:
         try:
             self.discover(account)
             self.refresh_pending(account)
+            self.refresh_application_results(account)
         except ContractError:
             # Session/peer changes may race with the scan; the ordinary list
             # path and the next cycle retry with the current identity.
@@ -121,6 +126,10 @@ class AppNotices:
                     text,
                     item.created_at,
                     link=("conversation", id.replace(":", "_", 1)),
+                    enrollment_request_id=item.request_id
+                    if kind == notices.APPLICATION
+                    else None,
+                    enrollment_target=id if kind == notices.APPLICATION else None,
                 )
                 db.execute(
                     "INSERT INTO chat_app_enrollment VALUES (?,?,?,?)",
@@ -205,6 +214,77 @@ class AppNotices:
                 viewer,
                 GroupRef(instance_id=row["group_instance"], group_id=row["group_id"]),
             )
+
+    def refresh_application_results(self, account):
+        viewer = self.directory.viewer(account)
+        now = self.clock()
+        with connection(self.path, write=True) as db:
+            rows = db.execute(
+                """UPDATE outgoing_group_applications SET retry_at=?
+                   WHERE (account,group_instance,group_id,request_id) IN (
+                     SELECT account,group_instance,group_id,request_id
+                     FROM outgoing_group_applications WHERE account=? AND retry_at<=?
+                     ORDER BY retry_at LIMIT 8) RETURNING *""",
+                (now + 15, account, now),
+            ).fetchall()
+        for row in rows:
+            group = GroupRef(
+                instance_id=row["group_instance"], group_id=row["group_id"]
+            )
+            generation = self.directory.recovery._generation(group.instance_id)
+            if generation != row["generation"]:
+                continue
+            try:
+                result = self.chat._call(
+                    group.instance_id,
+                    "enrollment-status",
+                    EnrollmentStatusQuery(
+                        group=group, viewer=viewer.user, request_id=row["request_id"]
+                    ),
+                    generation=generation,
+                )
+            except ContractError:
+                continue
+            if result.state == "pending":
+                continue
+            with connection(self.path, write=True) as db:
+                removed = db.execute(
+                    """DELETE FROM outgoing_group_applications
+                       WHERE (account,group_instance,group_id,request_id,generation)=(?,?,?,?,?)""",
+                    (
+                        account,
+                        group.instance_id,
+                        group.group_id,
+                        row["request_id"],
+                        generation,
+                    ),
+                ).rowcount
+                if not removed or result.state == "superseded":
+                    continue
+                chat_store.require_active_account(db, account)
+                target = group_address(viewer.user.instance_id, group)
+                message = (
+                    "群主同意了你的入群申请"
+                    if result.state == "accepted"
+                    else "群主拒绝了你的入群申请"
+                )
+                notice_id = notices.insert(
+                    db,
+                    account,
+                    "group_join_result",
+                    "入群结果",
+                    message,
+                    chat_store.timestamp(self.clock),
+                    link=("conversation", target.replace(":", "_", 1)),
+                    enrollment_request_id=row["request_id"],
+                    enrollment_target=target,
+                    enrollment_decision=result.state,
+                    publish_legacy=False,
+                )
+                db.execute(
+                    "INSERT INTO chat_app_enrollment VALUES (?,?,?,?)",
+                    (notice_id, group.instance_id, group.group_id, row["request_id"]),
+                )
 
 
 def _notice_exists(db, account, key):

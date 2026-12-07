@@ -1,3 +1,5 @@
+import '../notifications/os_notification_settings.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -1925,7 +1927,16 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
         ),
       );
     }
+    final notifications = NotificationScope.of(context);
     return GroupProfilePanel(
+      conversationPreference:
+          notifications == null || group.isDissolved || group.role == null
+          ? null
+          : ConversationMuteControl(
+              key: ValueKey(group.conversation),
+              preferences: notifications.preferences,
+              conversation: group.conversation,
+            ),
       number: group.groupNumber,
       name: group.name,
       description: group.description,

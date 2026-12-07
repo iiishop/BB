@@ -47,6 +47,11 @@ from bb_auth_contract.conversation import (
     direct_id,
 )
 from bb_auth_contract.media import THUMB_MIME, MediaVariant
+from bb_auth_contract.notification_preferences import (
+    QUERY_OPTION,
+    NotificationReplayEvent,
+    NotificationReplayPage,
+)
 from bb_auth_contract.space_federation import FederationEventPage
 from fastapi import (
     Depends,
@@ -62,6 +67,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 from PIL import ExifTags, UnidentifiedImageError
 from PIL import Image as PILImage
+from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
 from . import chat_alerts, chat_mentions, chat_queries, chat_replies, chat_store
@@ -378,6 +384,7 @@ def install(
     local_identity,
     voice_calls,
     federation_pairs,
+    preferences,
 ):
     identity_dep = Depends(current_session)
     errors = {s: {"model": ErrorResponse} for s in (401, 404, 409, 413, 415, 422, 503)}
@@ -633,12 +640,15 @@ def install(
                 "next_cursor": items[-1]["account"] if len(rows) > limit else None,
             }
 
+    notification_event = TypeAdapter(NotificationReplayEvent)
+
     @app.get("/events/head", responses=errors)
     def event_head(
         include_groups: bool = False,
         include_notice_changes: bool = False,
         include_calls: bool = False,
         include_federation: bool = False,
+        include_notification_preferences: bool = False,
         identity=identity_dep,
     ):
         pairs = federation_pairs() if include_federation else None
@@ -651,11 +661,14 @@ def install(
                     include_notice_changes=include_notice_changes,
                     include_calls=include_calls,
                     pairs=pairs,
+                    include_notification_preferences=include_notification_preferences,
                 )
             }
 
     @app.get(
-        "/events", response_model=FederationEventPage | EventPage, responses=errors
+        "/events",
+        response_model=FederationEventPage | EventPage | NotificationReplayPage,
+        responses=errors,
     )
     def replay(
         after_event_id: int = Query(0, ge=0),
@@ -664,8 +677,14 @@ def install(
         include_notice_changes: bool = False,
         include_calls: bool = False,
         include_federation: bool = False,
+        include_notification_preferences: bool = False,
         identity=identity_dep,
     ):
+        pairs = (
+            federation_pairs()
+            if include_federation or include_notification_preferences
+            else None
+        )
         return chat_queries.event_page(
             path,
             identity["account"],
@@ -674,7 +693,11 @@ def install(
             include_groups=include_groups,
             include_notice_changes=include_notice_changes,
             call_scope=voice_calls.event_scope(identity) if include_calls else None,
-            pairs=federation_pairs() if include_federation else None,
+            pairs=pairs if include_federation else None,
+            notification_preferences=preferences
+            if include_notification_preferences
+            else None,
+            notification_pairs=pairs,
         )
 
     @app.websocket("/events")
@@ -689,6 +712,10 @@ def install(
         include_federation = federation_opt_in in params
         if include_federation:
             params.remove(federation_opt_in)
+        notification_opt_in = (QUERY_OPTION, "true")
+        include_notification_preferences = notification_opt_in in params
+        if include_notification_preferences:
+            params.remove(notification_opt_in)
         groups = [("include_groups", "true")]
         groups_and_changes = [*groups, ("include_notice_changes", "true")]
         if params not in ([], groups, groups_and_changes) or not auth.startswith(
@@ -709,6 +736,11 @@ def install(
                 if await run_in_threadpool(find_session, path, digest, clock()) is None:
                     await socket.close(code=4401)
                     break
+                pairs = (
+                    await run_in_threadpool(federation_pairs)
+                    if include_federation or include_notification_preferences
+                    else None
+                )
                 page = await run_in_threadpool(
                     chat_queries.event_page,
                     path,
@@ -725,11 +757,17 @@ def install(
                     )
                     if include_calls
                     else None,
-                    pairs=await run_in_threadpool(federation_pairs)
-                    if include_federation
+                    pairs=pairs if include_federation else None,
+                    notification_preferences=preferences
+                    if include_notification_preferences
                     else None,
+                    notification_pairs=pairs,
                 )
                 for item in page["items"]:
+                    if include_notification_preferences:
+                        item = notification_event.validate_python(item).model_dump(
+                            mode="json"
+                        )
                     await socket.send_json(item)
                 after = page["next_event_id"]
                 # Receive permits immediate disconnect cleanup while idle.

@@ -84,3 +84,53 @@ Group creation and profile updates retain `/chat/groups/create` and `/chat/group
 Applications and invitations are ordinary `group_application` and `group_invitation` notices in `POST /chat/notices/list` and use the existing `mark_read`, `execute_action`, and notice event routes. The optional existing number-based link is complemented by `link:{type:"conversation",id:"group_…"}` for projected groups. Map that link to a group conversation by replacing the first underscore with a colon. Messages and pending snapshots are exposed only to the authenticated viewer allowed to read them.
 
 The app keeps the existing MCP/DSH tool schemas and permissions. Two updated peers are required for the new signed rich-message presentation and attachment transfer. Pairing, delivery positions, nonce replay, and synchronization retain their existing mechanisms.
+
+## Conversation notification preferences
+
+Use Bearer authentication for the routes below. The server resolves the
+conversation against the caller's current access and returns the canonical
+`AppConversationRef`. Inaccessible conversations return `404 not_found`.
+
+- `GET /chat/app/conversations/{conversation_id}/notification-preference` returns
+  `{conversation, muted, revision}`. The default is `muted: false, revision: 0`.
+- `PUT` on the same path accepts `{muted, expected_revision, operation_id}`.
+  A revision conflict returns `409 revision_conflict` with `current` in the
+  GET response shape. Retrying the same operation and request returns its
+  original receipt. Reusing the operation ID with a changed request returns
+  `409 idempotency_conflict`. An unchanged value returns the current revision.
+  Clearing a saved mute advances the revision and keeps a `muted: false` row.
+- `GET /chat/app/conversations/notification-preferences` returns
+  `{items, event_id}` from one snapshot. Authorized stored rows appear in
+  `items`. Missing entries use the default. To rebuild after a lost cursor,
+  replace the cache with the snapshot and replay after `event_id`.
+  Also refresh the relevant preference when access is regained. A new
+  federation pairing starts with the default for its remote conversations.
+
+Set `include_notification_preferences=true` on `GET /events/head`, `GET /events`
+and the `/events` WebSocket. Use the same options when obtaining the head and
+replaying. Keep `include_groups`, `include_federation` and `include_calls` enabled
+to receive their respective sources. Treat the socket as a replay hint and
+advance the durable cursor with the HTTP page's `next_event_id`.
+
+- `conversation.notification_preference_changed` adds
+  `{conversation, muted, revision}` to the usual event envelope.
+- Message events add `direction: incoming | outgoing | system`. Group
+  messages add `mention: self | none`, derived from committed member
+  selections. Federated direct messages report `mention: none`.
+- `group.enrollment_notice` adds `notice_id`, `request_id`, `kind`, `state`,
+  `revision`, `action` and the canonical group `target`. Use the request and
+  target to merge an application or result and use `action: cancel` to
+  withdraw it after read, processing or invalidation.
+- `space.interaction_notice` adds `notice_id`, `interaction_kind`,
+  `post_ref`, `comment_ref`, `actor_ref`, `revision` and `action`.
+  An aggregate may return `show` for its first delivery and `update` after
+  the initial delivery. A `cancel` uses the same notice ID and omits access
+  to the target. Both notice event families use the normal `occurred_at`
+  envelope field and support `show | update | cancel`.
+- Voice events retain `call.incoming` and `call.changed`. Apply the current
+  `call.state_version`, `state` and `expires_at` for the canonical
+  direct `conversation`. Continue to check authoritative call state when
+  accepting or recovering a call.
+
+The business API owns these preferences. The existing local Dart `/v2`
+contract and MCP tool set continue to expose their existing business actions.

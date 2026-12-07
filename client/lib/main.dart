@@ -13,6 +13,8 @@ import 'services/auth_api_client.dart';
 import 'services/auth_service.dart';
 import 'services/auth_session.dart';
 import 'services/voice_call_controller.dart';
+import 'services/notification_runtime.dart';
+import 'services/os_notification_platform.dart';
 import 'services/chat_api_client.dart';
 import 'services/chat_service.dart';
 import 'services/group_service.dart';
@@ -25,6 +27,7 @@ import 'services/space_api_client.dart';
 import 'services/space_service.dart';
 import 'services/session_store.dart';
 import 'ui/chat/chat_drafts.dart';
+import 'ui/notifications/os_notification_settings.dart';
 import 'ui/server_setup_page.dart';
 import 'ui/server_settings_scope.dart';
 import 'ui/space/space_gateway.dart';
@@ -70,6 +73,7 @@ class BbRoot extends StatefulWidget {
 
 class _BbRootState extends State<BbRoot> {
   _AppServices? _services;
+  OsNotificationPlatform? _notificationPlatform;
   Uri? _address;
   bool _loading = true;
   bool _changing = false;
@@ -86,6 +90,7 @@ class _BbRootState extends State<BbRoot> {
       if (services == null) return;
       services.auth.api.networkChanged();
       services.chat.networkChanged();
+      services.notifications?.networkChanged();
     },
     onResumed: () async {
       final services = _services;
@@ -93,6 +98,8 @@ class _BbRootState extends State<BbRoot> {
       await Future.wait([
         services.heartbeat.beatNow(),
         services.chat.resumeForCurrentSession(),
+        if (services.notifications case final notifications?)
+          notifications.refreshPermissions(),
       ]);
     },
   );
@@ -112,6 +119,14 @@ class _BbRootState extends State<BbRoot> {
   }
 
   Future<void> _restore() async {
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      final platform = _notificationPlatform = OsNotificationPlatform(
+        prepareExit: () async {
+          await _services?.dispose();
+        },
+      );
+      await platform.initialize();
+    }
     final Uri? saved = await widget.addressStore.read();
     final Uri? resolved = saved ?? widget.compiledAddress;
     if (resolved == null) {
@@ -123,6 +138,7 @@ class _BbRootState extends State<BbRoot> {
     final _AppServices services = await _AppServices.create(
       resolved,
       widget.sessionFile,
+      _notificationPlatform,
     );
     if (!mounted) {
       await services.dispose();
@@ -163,6 +179,7 @@ class _BbRootState extends State<BbRoot> {
     final _AppServices services = await _AppServices.create(
       address,
       widget.sessionFile,
+      _notificationPlatform,
     );
     if (!mounted) {
       await services.dispose();
@@ -182,19 +199,22 @@ class _BbRootState extends State<BbRoot> {
     if (services != null && !_changing) {
       return ServerSettingsScope(
         onChange: () => setState(() => _changing = true),
-        child: BbClientApp(
-          key: ValueKey<Uri>(services.baseUri),
-          authGateway: services.auth,
-          profile: services.profile,
-          heartbeat: services.heartbeat,
-          chat: services.chat,
-          groups: services.groups,
-          shared: services.shared,
-          calls: services.calls,
-          callNavigator: services.callNavigator,
-          space: SpaceServiceGateway(
-            services.space,
-            mediaDisk: services.chat.mediaDisk,
+        child: NotificationScope(
+          runtime: services.notifications,
+          child: BbClientApp(
+            key: ValueKey<Uri>(services.baseUri),
+            authGateway: services.auth,
+            profile: services.profile,
+            heartbeat: services.heartbeat,
+            chat: services.chat,
+            groups: services.groups,
+            shared: services.shared,
+            calls: services.calls,
+            callNavigator: services.callNavigator,
+            space: SpaceServiceGateway(
+              services.space,
+              mediaDisk: services.chat.mediaDisk,
+            ),
           ),
         ),
       );
@@ -236,6 +256,7 @@ class _AppServices {
     required this.shared,
     required this.space,
     required this.calls,
+    this.notifications,
   });
 
   final Uri baseUri;
@@ -247,9 +268,15 @@ class _AppServices {
   final SharedConversationService shared;
   final SpaceService space;
   final VoiceCallController calls;
+  final NotificationRuntime? notifications;
+  Future<void>? _disposal;
   final callNavigator = GlobalKey<NavigatorState>();
 
-  static Future<_AppServices> create(Uri baseUri, File sessionFile) async {
+  static Future<_AppServices> create(
+    Uri baseUri,
+    File sessionFile,
+    OsNotificationPlatform? platform,
+  ) async {
     final session = AuthSession();
     final store = SessionStore(sessionFile);
     final caches = ClientPrivateCaches(
@@ -278,6 +305,7 @@ class _AppServices {
         voiceHistory: true,
       ),
       session: session,
+      webSocketHints: platform == null,
       ledger: await caches.openLedger(claimLegacy: true),
       cacheRoot: caches.chatDirectory,
       mediaDisk: caches.media,
@@ -320,6 +348,7 @@ class _AppServices {
       session: session,
       api: chat.api,
       onCallEvent: chat.invalidateCallSummary,
+      externalEventReplay: platform != null,
       peerName: (token, userId) async =>
           (await profile.api.fetchDirectoryProfile(
             token: token,
@@ -327,6 +356,31 @@ class _AppServices {
           )).username,
     );
     calls.start();
+    final notifications = platform == null
+        ? null
+        : NotificationRuntime(
+            session: session,
+            api: chat.api,
+            platform: platform,
+            directory: sessionFile.parent,
+            onCall: calls.applyEvent,
+            recoverRinging: calls.recoverRinging,
+            isRinging: (id) =>
+                id != null &&
+                calls.call?.id == id &&
+                calls.incoming &&
+                calls.call?.state.name == 'ringing',
+          );
+    if (notifications != null) {
+      calls.addListener(() {
+        if (!calls.incoming ||
+            calls.call?.state.name != 'ringing' ||
+            calls.answering) {
+          unawaited(notifications.cancelCalls());
+        }
+      });
+      unawaited(notifications.refreshPermissions());
+    }
     return _AppServices._(
       baseUri: baseUri,
       auth: auth,
@@ -337,11 +391,15 @@ class _AppServices {
       shared: chat.sharedConversations,
       space: space,
       calls: calls,
+      notifications: notifications,
     );
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose() => _disposal ??= _dispose();
+
+  Future<void> _dispose() async {
     calls.dispose();
+    await notifications?.dispose();
     heartbeat.stop();
     // Teardown is not consent to discard unsaved content. Server changes are
     // refused above while drafts exist; account drafts remain isolated.
