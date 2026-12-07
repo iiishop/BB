@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { digest, readJson, writeJson, createJson, same } from "./store.js";
+import { digest, readJson, writeJson, createJson, same, record, positiveInt } from "./store.js";
 export class ClientFailure extends Error {
   constructor(code, status = 409) {
     super(code);
@@ -21,6 +21,36 @@ const readinessStates = new Set([
 const isBootstrap = path => path === "/v2/status" ||
   path === "/v2/protocol/negotiate" || path.startsWith("/v2/consumers/");
 const version = (value) => Number.isSafeInteger(value) && value >= 0;
+
+const opaque = value => typeof value === "string" && value.length > 0 &&
+  value.length <= 200 && !/[^A-Za-z0-9_-]/.test(value);
+
+function validAuth(auth) {
+  return record(auth) && typeof auth.account === "string" && auth.account.length === 8 &&
+    /^[1-9][0-9]{7}$/.test(auth.account) && opaque(auth.auth_generation);
+}
+
+function validIdentity(identity) {
+  return validAuth(identity) && opaque(identity.consumer_id) &&
+    positiveInt(identity.binding_revision);
+}
+
+function parseBinding(binding) {
+  if (!record(binding) || !validIdentity(binding.identity) ||
+      !opaque(binding.session_id) || typeof binding.active !== "boolean")
+    throw new ClientFailure("local_contract_mismatch", 502);
+  const {account, auth_generation, consumer_id, binding_revision} = binding.identity;
+  return {
+    identity: {account, auth_generation, consumer_id, binding_revision},
+    session_id: binding.session_id, active: binding.active,
+  };
+}
+
+function assertBinding(binding, expectedIdentity, sessionId, active = true) {
+  if (binding.active !== active || binding.session_id !== sessionId ||
+      !Object.entries(expectedIdentity).every(([key, value]) => binding.identity[key] === value))
+    throw new ClientFailure("stale_binding");
+}
 
 export const federationOptions = (client, feature = "federation_events") =>
   client.features?.includes(feature) ? {federation: true} : {};
@@ -95,10 +125,8 @@ export class Client {
     if (status?.protocol_version !== 2)
       throw new ClientFailure("local_contract_mismatch", 502);
     const {auth, server_readiness: readiness} = status;
-    if (!auth) throw new ClientFailure("unauthenticated", 401);
-    if (!/^[1-9][0-9]{7}$/.test(auth.account) ||
-        typeof auth.auth_generation !== "string" || !auth.auth_generation)
-      throw new ClientFailure("local_contract_mismatch", 502);
+    if (auth === null) throw new ClientFailure("unauthenticated", 401);
+    if (!validAuth(auth)) throw new ClientFailure("local_contract_mismatch", 502);
     if (inspect) {
       if (readiness === null) this.serverReadiness = null;
       else {
@@ -124,7 +152,7 @@ export class Client {
         if (state !== "ready") throw new ClientFailure(state, 503);
       }
     }
-    return auth;
+    return {account: auth.account, auth_generation: auth.auth_generation};
   }
   async bind(sessionId) {
     await this.negotiate();
@@ -144,42 +172,43 @@ export class Client {
         key: randomBytes(32).toString("base64url"),
       });
     }
-    if (this.bindAttempt && !same(this.bindAttempt.expected_auth, auth))
+    const pending = this.bindAttempt;
+    if (!pending) {
+      const previous = parseBinding(await this.raw(
+        "/v2/consumers/create", {expected_auth: auth, session_id: sessionId}, owner.key,
+      ));
+      if (previous.identity.account !== auth.account)
+        throw new ClientFailure("stale_binding");
+      this.bindAttempt = {
+        previous,
+        request: {
+          expected_auth: auth, consumer_id: previous.identity.consumer_id,
+          expected_binding_revision: previous.identity.binding_revision, session_id: sessionId,
+        },
+      };
+    } else if (!same(pending.request.expected_auth, auth)) {
       throw new ClientFailure("stale_identity");
+    }
+    const {request, previous} = this.bindAttempt;
+    const expected = {
+      ...auth, consumer_id: request.consumer_id,
+      binding_revision: request.expected_binding_revision + 1,
+    };
     let binding;
-    if (this.bindAttempt) {
-      // Reconcile a lost CAS result before retrying the same revision.
-      const attempt = this.bindAttempt;
-      const observed = await this.raw("/v2/consumers/get", {
-        expected_auth: auth, consumer_id: attempt.consumer_id,
-      }, owner.key);
-      if (!observed?.identity || !Number.isSafeInteger(observed.identity.binding_revision))
-        throw new ClientFailure("local_contract_mismatch", 502);
-      if (observed.identity.binding_revision !== attempt.expected_binding_revision) {
-        if (observed.identity.binding_revision !== attempt.expected_binding_revision + 1 ||
-            observed.session_id !== sessionId || observed.active !== true)
-          throw new ClientFailure("stale_binding");
+    if (pending) {
+      // Only the unchanged pre-CAS snapshot permits a second attempt.
+      const observed = parseBinding(await this.raw("/v2/consumers/get", {
+        expected_auth: auth, consumer_id: request.consumer_id,
+      }, owner.key));
+      if (observed.identity.binding_revision === request.expected_binding_revision) {
+        assertBinding(observed, previous.identity, previous.session_id, previous.active);
+      } else {
+        assertBinding(observed, expected, sessionId);
         binding = observed;
       }
-    } else {
-      const current = await this.raw(
-        "/v2/consumers/create", {expected_auth: auth, session_id: sessionId}, owner.key,
-      );
-      if (!current?.identity?.consumer_id || !Number.isSafeInteger(current.identity.binding_revision))
-        throw new ClientFailure("local_contract_mismatch", 502);
-      this.bindAttempt = {
-        expected_auth: auth, consumer_id: current.identity.consumer_id,
-        expected_binding_revision: current.identity.binding_revision, session_id: sessionId,
-      };
     }
-    binding ??= await this.raw("/v2/consumers/bind", this.bindAttempt, owner.key);
-    const expected = {
-      ...auth, consumer_id: this.bindAttempt.consumer_id,
-      binding_revision: this.bindAttempt.expected_binding_revision + 1,
-    };
-    if (!binding?.identity || !Object.entries(expected).every(([key, value]) => binding.identity[key] === value) ||
-        binding.session_id !== sessionId || binding.active !== true)
-      throw new ClientFailure("local_contract_mismatch", 502);
+    binding ??= parseBinding(await this.raw("/v2/consumers/bind", request, owner.key));
+    assertBinding(binding, expected, sessionId);
     this.stateFile ??= resolve(this.root, `binding-${randomUUID()}.json`);
     await writeJson(this.stateFile, {
       owner_key: owner.key,
@@ -187,6 +216,7 @@ export class Client {
       features: this.features,
     });
     this.identity = expected;
+    this.sessionId = sessionId;
     this.owner = owner.key;
     this.bindAttempt = undefined;
     return this.identity;
@@ -209,15 +239,12 @@ export class Client {
       auth.auth_generation !== this.identity.auth_generation
     )
       throw new ClientFailure("stale_identity");
-    const b = await this.raw(
+    const binding = parseBinding(await this.raw(
       "/v2/consumers/get",
       { expected_auth: auth, consumer_id: this.identity.consumer_id },
       this.owner,
-    );
-    if (!b?.identity || typeof b.identity !== "object" || !Object.keys(this.identity).every(key => key in b.identity))
-      throw new ClientFailure("local_contract_mismatch", 502);
-    if (b.active !== true || !Object.entries(this.identity).every(([key, value]) => b.identity[key] === value))
-      throw new ClientFailure("stale_binding");
+    ));
+    assertBinding(binding, this.identity, this.sessionId);
   }
   async call(path, body = {}) {
     const reply = await this.raw(
@@ -225,8 +252,7 @@ export class Client {
       { ...body, expected_identity: this.identity },
       this.owner,
     );
-    if (!reply?.identity || typeof reply.identity !== "object" || !("result" in reply) ||
-        !Object.keys(this.identity).every(key => key in reply.identity))
+    if (!record(reply) || !validIdentity(reply.identity) || !record(reply.result))
       throw new ClientFailure("local_contract_mismatch", 502);
     if (reply.identity.account !== this.identity.account ||
         reply.identity.auth_generation !== this.identity.auth_generation)

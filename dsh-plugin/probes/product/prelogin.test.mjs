@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setImmediate as settle } from 'node:timers/promises';
 import test from 'node:test';
 import { Client, ClientFailure } from '../../bundle/client.js';
@@ -146,4 +149,100 @@ test("mount and recovery retry the existing binding, degrade after 20 failures, 
   await refresh();
   assert.equal((await status()).state, "blocked");
   assert.equal(bind.mock.callCount(), 1);
+});
+
+test("a malformed binding lookup pauses work and retries the same binding when the contract recovers", async t => {
+  const { Bridge } = await import("../../bundle/bridge.js");
+  const root = await mkdtemp(join(tmpdir(), "bb-binding-contract-"));
+  let close;
+  t.after(async () => {
+    await close?.();
+    await rm(root, {recursive: true, force: true});
+  });
+  const auth = {account: "10000001", auth_generation: "generation"};
+  const identity = {...auth, consumer_id: "consumer", binding_revision: 2};
+  const binding = {identity, session_id: "session", active: true};
+  let lookup = binding, checks = 0, binds = 0, now = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(Client.prototype, "raw", async (path, body, owner) => {
+    switch (path) {
+      case "/v2/protocol/negotiate":
+        return {selected_version: 2, contract: "dea467-local-v2", owner_header: "X-BB-Consumer-Key"};
+      case "/v2/status":
+        return {protocol_version: 2, auth};
+      case "/v2/consumers/create":
+        assert.deepEqual(body, {expected_auth: auth, session_id: "session"});
+        return {...binding, identity: {...identity, binding_revision: 1}};
+      case "/v2/consumers/bind":
+        binds++;
+        assert.deepEqual(body, {expected_auth: auth, consumer_id: "consumer",
+          expected_binding_revision: 1, session_id: "session"});
+        return binding;
+      case "/v2/consumers/get":
+        checks++;
+        assert.match(owner, /^[A-Za-z0-9_-]{43}$/);
+        assert.deepEqual(body, {expected_auth: auth, consumer_id: "consumer"});
+        return lookup;
+      default:
+        assert.fail(path);
+    }
+  });
+  const tick = t.mock.method(Bridge.prototype, "tick", async () => {});
+  for (const method of ["mount", "installOperations", "recover", "close"])
+    t.mock.method(Bridge.prototype, method, async () => {});
+  const config = Object.fromEntries(Object.entries({
+    enabled: true, clientUrl: "http://127.0.0.1:9187", targetSession: "session",
+    peerAccount: "", pollMs: 30_000,
+  }).map(([key, value]) => [key, {get: () => value}]));
+  config.stateDirectory = root;
+  const agent = {session: {id: "session"}}, listeners = {};
+  let fetchStatus;
+  await apply({
+    profileContext: {dir: root}, agents: {get: () => agent},
+    on(event, fn) { listeners[event] = fn; },
+    inject(_, fn) {
+      fn({effect: register => register(), connection: {fetch: {register(route) { fetchStatus = route.fetch; }}}});
+    },
+    effect(fn) { const cleanup = fn(); if (cleanup) close = cleanup; },
+    tools: {register() {}}, systemPrompt: {section() {}},
+    plugin: () => ({dispose() {}}),
+  }, config);
+  const status = async () => (await fetchStatus()).json();
+  async function refresh() { listeners["loader/volatile-update"](); await settle(); }
+  assert.equal((await status()).state, "bound");
+
+  lookup = {identity, session_id: "session"};
+  await refresh();
+  const waiting = await status();
+  assert.equal(waiting.error, "local_contract_mismatch");
+  assert.equal(waiting.state, "connecting");
+  assert.equal(waiting.retry_in_ms, 1000);
+  assert.equal(tick.mock.callCount(), 1);
+  const tool = await listeners["tools/pre-execute"]({name: "mcp__bb__send_message", agent}, () => "allowed");
+  assert.equal(tool.kind, "deny");
+
+  lookup = binding;
+  now = 999;
+  await refresh();
+  assert.equal(checks, 1);
+  now = 1000;
+  await refresh();
+  assert.equal((await status()).state, "bound");
+  assert.equal((await status()).retry_count, 0);
+  assert.equal(checks, 2);
+  assert.equal(binds, 1);
+  assert.equal(tick.mock.callCount(), 2);
+
+  lookup = {...binding, active: false};
+  await refresh();
+  assert.equal((await status()).state, "blocked");
+  assert.equal((await status()).error, "stale_binding");
+  assert.equal((await status()).retry_in_ms, null);
+  lookup = binding;
+  now += 600_000;
+  await refresh();
+  assert.equal((await status()).state, "blocked");
+  assert.equal(checks, 3);
+  assert.equal(binds, 1);
 });
