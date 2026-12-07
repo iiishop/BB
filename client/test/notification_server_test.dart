@@ -9,6 +9,7 @@ import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/chat_delivery_remote.dart';
 import 'package:bb_client/services/notification_checkpoint.dart';
 import 'package:bb_client/services/notification_preferences.dart';
+import 'package:bb_client/services/notification_preferences.dart';
 import 'package:bb_client/services/notification_replay.dart';
 import 'package:bb_client/services/notification_runtime.dart';
 import 'package:bb_client/services/os_notification_platform.dart';
@@ -453,12 +454,92 @@ uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])
       await waitFor(() => platform.cancelled.contains(platform.shown.last.id));
     },
   );
+
+  test(
+    'cold runtime opens an authorized click after withdrawing its banner',
+    () async {
+      final alice = (await register('Cold notice Alice')).identity!;
+      final session = await register('Cold notice Bob');
+      final bob = session.identity!;
+      final direct = ConversationRef.direct(alice.account, bob.account);
+      await request(
+        '/messages',
+        owner: alice,
+        body: {
+          'conversation': direct.toJson(),
+          'client_nonce': 'cold-notice',
+          'content': [
+            {'type': 'text', 'text': 'cold notice fixture'},
+          ],
+        },
+      );
+      final preferences = NotificationPreferences(
+        session: session,
+        server: origin,
+        remote: remote,
+        directory: directory,
+      );
+      try {
+        await preferences.saveSettings(
+          const NotificationSettings(hideDetails: true),
+        );
+      } finally {
+        preferences.dispose();
+      }
+      final checkpoint = NotificationCheckpoint(directory, origin, bob);
+      await checkpoint.remember('detailed-before-privacy', (
+        event: NotifyEvent(
+          category: NotifyCategory.direct,
+          entityId: 'cold-notice',
+          revision: 1,
+          occurredAt: DateTime.now().toUtc(),
+          conversation: direct,
+        ),
+        mayShowDetails: true,
+      ));
+      await checkpoint.advance(await provider.head(bob));
+      final platform = _RecordingPlatform(initialId: 'detailed-before-privacy');
+      final runtime = NotificationRuntime(
+        session: session,
+        api: api,
+        platform: platform,
+        directory: directory,
+        onCall: (_, _) {},
+        recoverRinging: (_) async {},
+        isRinging: (_) => false,
+      );
+      addTearDown(() async {
+        await runtime.dispose();
+        platform.isViewing.dispose();
+      });
+
+      final opened = await runtime.activations.first.timeout(
+        const Duration(seconds: 12),
+      );
+      expect(opened.conversation, direct);
+      expect(platform.cancelled, ['detailed-before-privacy']);
+      expect(platform.shown, isEmpty);
+    },
+  );
 }
 
 class _RecordingPlatform extends OsNotificationPlatform {
-  _RecordingPlatform() : super(prepareExit: () async {});
+  _RecordingPlatform({String? initialId})
+    : _initialId = initialId,
+      super(prepareExit: () async {});
+  String? _initialId;
   final shown = <PresentedNotification>[];
   final cancelled = <String>[];
+
+  @override
+  String? get pendingInitialActivation => _initialId;
+
+  @override
+  String? takeInitialActivation() {
+    final id = _initialId;
+    _initialId = null;
+    return id;
+  }
 
   @override
   Future<void> show(PresentedNotification notification) async {

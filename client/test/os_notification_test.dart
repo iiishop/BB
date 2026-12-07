@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bb_client/models/auth_models.dart';
@@ -68,7 +69,7 @@ class _Sink implements PlatformNotificationSink {
 
 class _Fixture {
   _Fixture({
-    Future<void> Function(String, NotifyEvent)? remember,
+    Future<void> Function(String, NotificationTarget)? remember,
     Future<void> Function(String)? forget,
   }) {
     bus = NotificationEventBus(
@@ -82,6 +83,7 @@ class _Fixture {
       clock: () => _time,
       remember: remember,
       forget: forget,
+      pendingInitialActivation: () => pendingInitialId,
     );
   }
   final sink = _Sink();
@@ -89,6 +91,7 @@ class _Fixture {
   final opened = <NotifyEvent>[];
   Future<bool> Function(NotifyEvent) allowed = (_) async => true;
   ConversationRef? watching;
+  String? pendingInitialId;
   NotificationSettings settings = const NotificationSettings();
   late final NotificationEventBus bus;
   Future<void> login(String generation, [String user = 'stable-a']) =>
@@ -162,12 +165,14 @@ void main() {
       () async {
         final writing = Completer<void>();
         final resume = Completer<void>();
-        final saved = <String, NotifyEvent>{};
+        final saved = <String, NotificationTarget>{};
         final f = _Fixture(
-          remember: (id, event) async {
-            saved[id] = event;
-            writing.complete();
-            await resume.future;
+          remember: (id, target) async {
+            saved[id] = target;
+            if (!writing.isCompleted) {
+              writing.complete();
+              await resume.future;
+            }
           },
           forget: (id) async => saved.remove(id),
         );
@@ -183,7 +188,11 @@ void main() {
         if (scenario.body case final body?) {
           final notice = f.sink.shown.single;
           expect(notice.body, body);
-          expect(saved[notice.id]?.conversation, _group);
+          expect(saved[notice.id]?.event.conversation, _group);
+          expect(
+            saved[notice.id]?.mayShowDetails,
+            body != NotifyCategory.group.summary,
+          );
         } else {
           expect(f.sink.shown, isEmpty);
           expect(saved, isEmpty);
@@ -198,11 +207,11 @@ void main() {
     () async {
       final writing = Completer<void>();
       final resume = Completer<void>();
-      final saved = <String, NotifyEvent>{};
+      final saved = <String, NotificationTarget>{};
       final f = _Fixture(
-        remember: (id, event) async {
-          saved[id] = event;
-          if (event.entityId == '${_group.id}/message-2') {
+        remember: (id, target) async {
+          saved[id] = target;
+          if (target.event.entityId == '${_group.id}/message-2') {
             writing.complete();
             await resume.future;
           }
@@ -464,7 +473,7 @@ void main() {
       session.identity!,
     );
     final event = notificationSources.first(_message(1, group: false))!;
-    await checkpoint.remember('opaque', event);
+    await checkpoint.remember('opaque', (event: event, mayShowDetails: false));
     await checkpoint.advance(19);
     session.establish(token: 'different-test-credential', user: user);
     final different = NotificationCheckpoint(
@@ -491,6 +500,148 @@ void main() {
     );
     expect(await reloaded.load(), 19);
     expect(reloaded.lookup('opaque'), isNull);
+  });
+
+  for (final hide in [false, true]) {
+    test(
+      'cold activation opens the direct conversation (hideDetails=$hide)',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'bb-cold-notice-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final session = AuthSession()
+          ..establish(
+            token: 'cold-test-credential',
+            user: const AuthUser(account: _account, username: 'fixture'),
+          );
+        final settings = NotificationSettings(hideDetails: hide);
+        final checkpoint = NotificationCheckpoint(
+          directory,
+          _server,
+          session.identity!,
+        );
+        final before = _Fixture(remember: checkpoint.remember)
+          ..settings = settings;
+        addTearDown(before.dispose);
+        await before.login('before');
+        await before.bus.dispatch([_message(1, group: false)], 'before');
+        final shown = before.sink.shown.single;
+        expect(shown.body, hide ? NotifyCategory.direct.summary : '用户内容 1');
+
+        final restored = NotificationCheckpoint(
+          directory,
+          _server,
+          session.identity!,
+        );
+        await restored.load();
+        expect(restored.lookup(shown.id)?.conversation, _direct);
+        expect(restored.targets[shown.id]?.mayShowDetails, !hide);
+        final after = _Fixture(forget: restored.forget)
+          ..settings = settings
+          ..pendingInitialId = shown.id;
+        addTearDown(after.dispose);
+        await after.login('after');
+        await after.bus.restore(restored.targets, 'after');
+        await after.bus.refreshPolicy();
+        expect(after.sink.cancelled, isEmpty);
+        after.pendingInitialId = null;
+        await after.bus.openInitial(shown.id);
+        expect(after.opened.map((event) => event.conversation), [_direct]);
+      },
+    );
+  }
+
+  for (final allowed in [false, true]) {
+    test(
+      'withdrawn legacy initial click checks current access (allowed=$allowed)',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'bb-legacy-notice-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final session = AuthSession()
+          ..establish(
+            token: 'legacy-test-credential',
+            user: const AuthUser(account: _account, username: 'fixture'),
+          );
+        final checkpoint = NotificationCheckpoint(
+          directory,
+          _server,
+          session.identity!,
+        );
+        final event = notificationSources.first(_message(1, group: false))!;
+        await checkpoint.remember('legacy', (
+          event: event,
+          mayShowDetails: false,
+        ));
+        final file = directory.listSync().whereType<File>().single;
+        final saved =
+            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        (saved['targets']['legacy'] as Map<String, dynamic>).remove(
+          'may_show_details',
+        );
+        await file.writeAsString(jsonEncode(saved));
+
+        final restored = NotificationCheckpoint(
+          directory,
+          _server,
+          session.identity!,
+        );
+        await restored.load();
+        expect(restored.targets['legacy']?.mayShowDetails, isTrue);
+        final checked = <ConversationRef?>[];
+        final f = _Fixture(forget: restored.forget)
+          ..pendingInitialId = 'legacy'
+          ..settings = const NotificationSettings(hideDetails: true)
+          ..allowed = (event) async {
+            checked.add(event.conversation);
+            return allowed;
+          };
+        addTearDown(f.dispose);
+        await f.login('a');
+        await f.bus.restore(restored.targets, 'a');
+        await f.bus.refreshPolicy();
+        expect(f.sink.cancelled, ['legacy']);
+        expect(restored.lookup('legacy')?.conversation, _direct);
+        await f.bus.open('legacy');
+        expect(checked, isEmpty);
+        f.pendingInitialId = null;
+        await f.bus.openInitial('legacy');
+        expect(checked, [_direct]);
+        expect(restored.lookup('legacy'), isNull);
+        expect(f.opened.map((event) => event.conversation), [
+          if (allowed) _direct,
+        ]);
+        await f.bus.openInitial('legacy');
+        expect(checked, [_direct]);
+      },
+    );
+  }
+
+  test('a withdrawn initial click cannot cross an account rotation', () async {
+    final requested = Completer<void>();
+    final response = Completer<bool>();
+    final f = _Fixture()
+      ..pendingInitialId = 'legacy'
+      ..settings = const NotificationSettings(hideDetails: true)
+      ..allowed = (_) {
+        requested.complete();
+        return response.future;
+      };
+    addTearDown(f.dispose);
+    await f.login('a');
+    final event = notificationSources.first(_message(1, group: false))!;
+    await f.bus.restore({'legacy': (event: event, mayShowDetails: true)}, 'a');
+    await f.bus.refreshPolicy();
+    expect(f.sink.cancelled, ['legacy']);
+    f.pendingInitialId = null;
+    final opening = f.bus.openInitial('legacy');
+    await requested.future;
+    await f.login('b', 'stable-b');
+    response.complete(true);
+    await opening;
+    expect(f.opened, isEmpty);
   });
 
   test(

@@ -54,6 +54,8 @@ class OsNotificationPlatform
     _activationReady = false;
   }
 
+  String? get pendingInitialActivation => _initialActivation;
+
   String? takeInitialActivation() {
     _activationReady = true;
     final id = _initialActivation;

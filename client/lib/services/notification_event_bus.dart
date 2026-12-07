@@ -58,7 +58,7 @@ class NotificationEventBus {
     this.admitUrgent,
     this.remember,
     this.forget,
-    this.resolveActivation,
+    this.pendingInitialActivation,
     Iterable<SourceAdapter> adapters = const [],
     DateTime Function()? clock,
   }) : _adapters = adapters.toList(),
@@ -72,9 +72,9 @@ class NotificationEventBus {
   final bool Function(ConversationRef) muted;
   final NotificationActivation activate;
   final bool Function()? admitUrgent;
-  final Future<void> Function(String, NotifyEvent)? remember;
+  final Future<void> Function(String, NotificationTarget)? remember;
   final Future<void> Function(String)? forget;
-  final NotifyEvent? Function(String)? resolveActivation;
+  final String? Function()? pendingInitialActivation;
   final Future<bool> Function(NotifyEvent) activationAllowed;
   final DateTime Function() _now;
   final List<SourceAdapter> _adapters;
@@ -92,6 +92,8 @@ class NotificationEventBus {
   Future<void> _serial = Future.value();
   NotificationAccount? _account;
   String? _generation;
+  String? _openingInitialId;
+  ({String id, NotificationKey key, NotifyEvent event})? _withdrawnInitial;
   int _nextId = 0;
 
   void register(SourceAdapter adapter) => _adapters.add(adapter);
@@ -100,6 +102,8 @@ class NotificationEventBus {
     if (_account == account && _generation == generation) return _serial;
     _account = account;
     _generation = generation;
+    _openingInitialId = null;
+    _withdrawnInitial = null;
     return _enqueue(() async {
       for (final key in _visible.keys.toList()) {
         await _cancel(key);
@@ -111,25 +115,27 @@ class NotificationEventBus {
     });
   }
 
-  Future<void> restore(Map<String, NotifyEvent> targets, String generation) =>
-      _enqueue(() async {
-        final account = _account;
-        if (account == null || generation != _generation) return;
-        for (final entry in targets.entries) {
-          if (generation != _generation) return;
-          final event = entry.value;
-          final key = event.key(account);
-          _versions[key] = (revision: event.revision, terminal: false);
-          _visible[key] = (
-            id: entry.key,
-            event: event,
-            expiry: _expiry(key, entry.key, event.expiresAt),
-            // The checkpoint cannot tell what text the OS still displays.
-            mayShowDetails: true,
-          );
-          if (event.expiresAt?.isAfter(_now()) == false) await _cancel(key);
-        }
-      });
+  Future<void> restore(
+    Map<String, NotificationTarget> targets,
+    String generation,
+  ) => _enqueue(() async {
+    final account = _account;
+    if (account == null || generation != _generation) return;
+    for (final entry in targets.entries) {
+      if (generation != _generation) return;
+      final target = entry.value;
+      final event = target.event;
+      final key = event.key(account);
+      _versions[key] = (revision: event.revision, terminal: false);
+      _visible[key] = (
+        id: entry.key,
+        event: event,
+        expiry: _expiry(key, entry.key, event.expiresAt),
+        mayShowDetails: target.mayShowDetails,
+      );
+      if (event.expiresAt?.isAfter(_now()) == false) await _cancel(key);
+    }
+  });
 
   Future<void> dispatch(
     Iterable<NotificationFact> facts,
@@ -159,6 +165,9 @@ class NotificationEventBus {
         final conversation = event.conversation;
         if (event.cancelConversation && conversation != null) {
           _retiredThrough[conversation.id] = fact.eventId;
+          if (_withdrawnInitial?.event.conversation == conversation) {
+            await _discardWithdrawnInitial();
+          }
           for (final shown in _visible.entries.toList()) {
             if (shown.value.event.conversation == conversation) {
               await _cancel(shown.key);
@@ -211,7 +220,8 @@ class NotificationEventBus {
       if (generation != _generation) return;
       if (event.urgent && admitUrgent?.call() == false) continue;
       final ref = event.conversation;
-      if (_presentationBody(event, settings()) == null) continue;
+      var body = _presentationBody(event, settings());
+      if (body == null) continue;
       while (_shownAt.isNotEmpty &&
           now.difference(_shownAt.first) >= _rateWindow) {
         _shownAt.removeFirst();
@@ -228,12 +238,26 @@ class NotificationEventBus {
         if (generation != _generation) return;
       }
       final id = existing?.id ?? '$generation-${_nextId++}';
-      await remember?.call(id, event);
-      final body =
-          generation == _generation &&
-              (!event.urgent || admitUrgent?.call() != false)
-          ? _presentationBody(event, settings())
-          : null;
+      // A platform may leave the old text in place on a silent update.
+      final previouslyDetailed = existing?.mayShowDetails == true;
+      var mayShowDetails = previouslyDetailed || body != event.category.summary;
+      while (true) {
+        await remember?.call(id, (
+          event: event,
+          mayShowDetails: mayShowDetails,
+        ));
+        body =
+            generation == _generation &&
+                (!event.urgent || admitUrgent?.call() != false)
+            ? _presentationBody(event, settings())
+            : null;
+        if (body == null) break;
+        final currentDetails =
+            previouslyDetailed || body != event.category.summary;
+        if (currentDetails == mayShowDetails) break;
+        // Keep the saved privacy state aligned with the body before showing it.
+        mayShowDetails = currentDetails;
+      }
       if (body == null) {
         if (existing != null) {
           await _cancel(existingKey!);
@@ -256,9 +280,7 @@ class NotificationEventBus {
         id: id,
         event: event,
         expiry: _expiry(key, id, expiresAt),
-        // A platform may leave the old text in place on a silent update.
-        mayShowDetails:
-            existing?.mayShowDetails == true || body != event.category.summary,
+        mayShowDetails: mayShowDetails,
       );
       await sink.show((
         id: id,
@@ -301,6 +323,9 @@ class NotificationEventBus {
   }
 
   Future<void> cancelCalls() => _enqueue(() async {
+    if (_withdrawnInitial?.event.category == NotifyCategory.call) {
+      await _discardWithdrawnInitial();
+    }
     for (final key
         in _visible.keys
             .where((key) => key.category == NotifyCategory.call)
@@ -309,34 +334,73 @@ class NotificationEventBus {
     }
   });
 
-  Future<void> refreshPolicy() => _enqueue(() async {
-    for (final entry in _visible.entries.toList()) {
-      final preferences = settings();
-      final notice = entry.value;
-      if ((preferences.hideDetails && notice.mayShowDetails) ||
-          _presentationBody(notice.event, preferences, checkViewport: false) ==
+  Future<void> refreshPolicy() {
+    final generation = _generation;
+    return _enqueue(() async {
+      if (generation != _generation) return;
+      final withdrawn = _withdrawnInitial;
+      if (withdrawn != null &&
+          _presentationBody(
+                withdrawn.event,
+                settings(),
+                checkViewport: false,
+              ) ==
               null) {
-        await _cancel(entry.key);
+        await _discardWithdrawnInitial();
+      }
+      for (final entry in _visible.entries.toList()) {
+        if (generation != _generation) return;
+        final preferences = settings();
+        final notice = entry.value;
+        final allowed =
+            _presentationBody(
+              notice.event,
+              preferences,
+              checkViewport: false,
+            ) !=
+            null;
+        if (!allowed || (preferences.hideDetails && notice.mayShowDetails)) {
+          await _cancel(entry.key, forPrivacy: allowed);
+        }
+      }
+    });
+  }
+
+  Future<void> openInitial(String id) async {
+    final generation = _generation;
+    _openingInitialId = id;
+    try {
+      await _open(id, initial: true);
+    } finally {
+      if (generation == _generation && _openingInitialId == id) {
+        _openingInitialId = null;
+        await _discardWithdrawnInitial();
       }
     }
-  });
+  }
 
-  Future<void> open(String id) async {
+  NotifyEvent? _activationEvent(String id, bool initial) {
+    final withdrawn = _withdrawnInitial;
+    if (withdrawn != null && withdrawn.id == id) {
+      return initial ? withdrawn.event : null;
+    }
+    return _visible.values.where((item) => item.id == id).firstOrNull?.event;
+  }
+
+  Future<void> open(String id) => _open(id, initial: false);
+
+  Future<void> _open(String id, {required bool initial}) async {
     final generation = _generation;
-    final event =
-        _visible.values.where((item) => item.id == id).firstOrNull?.event ??
-        resolveActivation?.call(id);
-    if (generation == null ||
-        event == null ||
-        (event.expiresAt?.isBefore(_now()) ?? false)) {
+    final event = _activationEvent(id, initial);
+    if (generation == null || event == null || !_activationUnexpired(event)) {
       return;
     }
     try {
       final valid = await activationAllowed(event);
       if (valid &&
           generation == _generation &&
-          (_visible.values.any((item) => item.id == id) ||
-              resolveActivation?.call(id) != null)) {
+          _activationUnexpired(event) &&
+          _activationEvent(id, initial) != null) {
         await activate(event);
       }
     } on Exception {
@@ -344,16 +408,35 @@ class NotificationEventBus {
     }
   }
 
-  Future<void> _cancel(NotificationKey key) async {
+  bool _activationUnexpired(NotifyEvent event) =>
+      event.expiresAt?.isAfter(_now()) ?? true;
+
+  Future<void> _discardWithdrawnInitial() async {
+    final withdrawn = _withdrawnInitial;
+    _withdrawnInitial = null;
+    if (withdrawn != null) await forget?.call(withdrawn.id);
+  }
+
+  Future<void> _cancel(NotificationKey key, {bool forPrivacy = false}) async {
+    final generation = _generation;
+    if (_withdrawnInitial?.key == key) await _discardWithdrawnInitial();
     final previous = _visible.remove(key);
     if (previous == null) return;
     previous.expiry?.cancel();
+    final retainInitial =
+        forPrivacy &&
+        generation == _generation &&
+        (pendingInitialActivation?.call() == previous.id ||
+            _openingInitialId == previous.id);
+    if (retainInitial) {
+      _withdrawnInitial = (id: previous.id, key: key, event: previous.event);
+    }
     try {
       await sink.cancel(previous.id);
     } on Exception {
       // Other outstanding handles still need to be cancelled on logout.
     }
-    await forget?.call(previous.id);
+    if (!retainInitial) await forget?.call(previous.id);
   }
 
   Future<void> _enqueue(Future<void> Function() action) {

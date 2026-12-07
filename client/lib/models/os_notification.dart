@@ -26,6 +26,7 @@ typedef NotificationKey = ({
   NotifyCategory category,
   String entityId,
 });
+typedef NotificationTarget = ({NotifyEvent event, bool mayShowDetails});
 
 class NotifyEvent {
   const NotifyEvent({

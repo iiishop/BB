@@ -21,7 +21,7 @@ class NotificationCheckpoint {
 
   final File _file;
   final String _lineage;
-  final _targets = <String, NotifyEvent>{};
+  final _targets = <String, NotificationTarget>{};
   int? _cursor;
   Future<void> _writes = Future.value();
   bool _retired = false;
@@ -50,18 +50,21 @@ class NotificationCheckpoint {
               DateTime.now().difference(time) > const Duration(days: 1)) {
             continue;
           }
-          _targets[entry.key] = NotifyEvent(
-            category: kind,
-            entityId: target['entity'] as String,
-            revision: target['revision'] as int,
-            occurredAt: time,
-            conversation: target['conversation'] == null
-                ? null
-                : ConversationRef.parseId(target['conversation'] as String),
-            targetId: target['target'] as String?,
-            spacePostKey: target['space_post'] as String?,
-            spaceCommentKey: target['space_comment'] as String?,
-            expiresAt: DateTime.tryParse(target['expires'] as String? ?? ''),
+          _targets[entry.key] = (
+            event: NotifyEvent(
+              category: kind,
+              entityId: target['entity'] as String,
+              revision: target['revision'] as int,
+              occurredAt: time,
+              conversation: target['conversation'] == null
+                  ? null
+                  : ConversationRef.parseId(target['conversation'] as String),
+              targetId: target['target'] as String?,
+              spacePostKey: target['space_post'] as String?,
+              spaceCommentKey: target['space_comment'] as String?,
+              expiresAt: DateTime.tryParse(target['expires'] as String? ?? ''),
+            ),
+            mayShowDetails: target['may_show_details'] != false,
           );
         }
       }
@@ -74,9 +77,9 @@ class NotificationCheckpoint {
     return _cursor;
   }
 
-  Map<String, NotifyEvent> get targets => Map.unmodifiable(_targets);
+  Map<String, NotificationTarget> get targets => Map.unmodifiable(_targets);
 
-  NotifyEvent? lookup(String id) => _retired ? null : _targets[id];
+  NotifyEvent? lookup(String id) => _retired ? null : _targets[id]?.event;
 
   Future<void> advance(int cursor) {
     if (_retired || _cursor == cursor) return Future.value();
@@ -84,12 +87,12 @@ class NotificationCheckpoint {
     return _write();
   }
 
-  Future<void> remember(String id, NotifyEvent event) {
+  Future<void> remember(String id, NotificationTarget target) {
     if (_retired) return Future.value();
     if (!_targets.containsKey(id) && _targets.length >= 64) {
       _targets.remove(_targets.keys.first);
     }
-    _targets[id] = event;
+    _targets[id] = target;
     return _write();
   }
 
@@ -126,17 +129,18 @@ class NotificationCheckpoint {
             'lineage': _lineage,
             'cursor': _cursor,
             'targets': {
-              for (final entry in _targets.entries)
-                entry.key: {
-                  'category': entry.value.category.name,
-                  'entity': entry.value.entityId,
-                  'revision': entry.value.revision,
-                  'time': entry.value.occurredAt.toIso8601String(),
-                  'conversation': entry.value.conversation?.id,
-                  'target': entry.value.targetId,
-                  'space_post': entry.value.spacePostKey,
-                  'space_comment': entry.value.spaceCommentKey,
-                  'expires': entry.value.expiresAt?.toIso8601String(),
+              for (final MapEntry(key: id, value: target) in _targets.entries)
+                id: {
+                  'category': target.event.category.name,
+                  'entity': target.event.entityId,
+                  'revision': target.event.revision,
+                  'time': target.event.occurredAt.toIso8601String(),
+                  'conversation': target.event.conversation?.id,
+                  'target': target.event.targetId,
+                  'space_post': target.event.spacePostKey,
+                  'space_comment': target.event.spaceCommentKey,
+                  'expires': target.event.expiresAt?.toIso8601String(),
+                  'may_show_details': target.mayShowDetails,
                 },
             },
           }),

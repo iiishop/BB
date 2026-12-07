@@ -93,13 +93,13 @@ class NotificationRuntime {
       },
       adapters: notificationSources,
       admitUrgent: () => !Platform.isAndroid || !platform.isViewing.value,
-      remember: (id, event) async {
-        await _checkpoint?.remember(id, event);
+      remember: (id, target) async {
+        await _checkpoint?.remember(id, target);
       },
       forget: (id) async {
         await _checkpoint?.forget(id);
       },
-      resolveActivation: (id) => _checkpoint?.lookup(id),
+      pendingInitialActivation: () => platform.pendingInitialActivation,
     );
     preferences.addListener(_preferenceChanged);
     session.addIdentityListener(_identityChanged);
@@ -220,6 +220,8 @@ class NotificationRuntime {
           if (!_owns(owner)) return null;
           await preferences.loadSettings();
           if (!_owns(owner)) return null;
+          if (preferences.settingsLoaded) await _bus.refreshPolicy();
+          if (!_owns(owner)) return null;
           await recoverRinging(owner);
           if (_owns(owner)) {
             _snapshotted = true;
@@ -334,7 +336,9 @@ class NotificationRuntime {
   Future<bool> Function(NotifyEvent)? validateNotice;
 
   void _preferenceChanged() {
-    unawaited(_bus.refreshPolicy());
+    if (_snapshotted || preferences.settingsLoaded) {
+      unawaited(_bus.refreshPolicy());
+    }
     _syncLease();
   }
 
@@ -356,7 +360,7 @@ class NotificationRuntime {
     }
     _checkedPendingActivation = true;
     if (platform.takeInitialActivation() case final id?) {
-      unawaited(_bus.open(id));
+      unawaited(_bus.openInitial(id));
     }
   }
 
