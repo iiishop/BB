@@ -159,7 +159,15 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("release
                     it.attr("name") == "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" &&
                     it.attr("value").isNotBlank()
             })
-            println("PASS merged Android release manifest: SDK 24/36/36, specialUse and permissions")
+            val mainActivity = elements("activity").single {
+                it.attr("name") == "ai.bb.bb_mobile.MainActivity"
+            }
+            check(elements("meta-data").any {
+                it.parentNode == mainActivity &&
+                    it.attr("name") == "flutter_deeplinking_enabled" &&
+                    it.attr("value") == "false"
+            })
+            println("PASS merged Android release manifest: SDK 24/36/36, specialUse, permissions and authenticated activation")
         }
     }
 }
