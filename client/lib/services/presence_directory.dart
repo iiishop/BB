@@ -131,6 +131,7 @@ class PresenceDirectory extends ChangeNotifier {
 
   void _scheduleExpiry() {
     _expiryTimer?.cancel();
+    if (!hasListeners) return;
     final now = _elapsed();
     if (_values.isEmpty) return;
     final next = _values.values
@@ -142,6 +143,19 @@ class PresenceDirectory extends ChangeNotifier {
       _scheduleExpiry();
       notifyListeners();
     });
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    final alreadyObserved = hasListeners;
+    super.addListener(listener);
+    if (!alreadyObserved) _scheduleExpiry();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) _expiryTimer?.cancel();
   }
 
   void _identityChanged() {
