@@ -279,6 +279,7 @@ class AppNotices:
                     enrollment_request_id=row["request_id"],
                     enrollment_target=target,
                     enrollment_decision=result.state,
+                    publish_legacy=False,
                 )
                 db.execute(
                     "INSERT INTO chat_app_enrollment VALUES (?,?,?,?)",

@@ -29,6 +29,7 @@ def insert(
     enrollment_request_id=None,
     enrollment_target=None,
     enrollment_decision=None,
+    publish_legacy=True,
 ):
     notice_id = uuid.uuid4().hex
     link_type, link_id = link or (None, None)
@@ -56,10 +57,11 @@ def insert(
             enrollment_decision,
         ),
     )
-    db.execute(
-        "INSERT INTO events(account,occurred_at,notification_id) VALUES (?,?,?)",
-        (recipient, now, notice_id),
-    )
+    if publish_legacy:
+        db.execute(
+            "INSERT INTO events(account,occurred_at,notification_id) VALUES (?,?,?)",
+            (recipient, now, notice_id),
+        )
     if enrollment_target and (
         kind == APPLICATION and enrollment_request_id or enrollment_decision
     ):

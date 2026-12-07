@@ -299,6 +299,14 @@ def test_federated_preferences_replay_membership_and_pair_generation(tmp_path):
             bool,
         )[0]
         assert result["target"] == remote and result["state"] == "accepted"
+        legacy = ap.get(
+            "/events?include_groups=true&include_notice_changes=true", headers=ah
+        )
+        assert legacy.status_code == 200, legacy.text
+        assert all(
+            event.get("notification_id") != result["notice_id"]
+            for event in legacy.json()["items"]
+        )
 
         root = _chat(bp, bh, "/groups/members", {"conversation": home})["items"]
         member = next(m for m in root if m["user_id"] == me)
