@@ -57,6 +57,7 @@ class Negotiate(v1.Wire):
     supported_versions: list[int] = Field(min_length=1, max_length=8)
     want_features: list[Opaque] | None = Field(
         default=None,
+        description="Optional feature names. Ignore names that are not supported.",
         max_length=16,
         exclude_if=lambda v: v is None,
     )
@@ -68,14 +69,48 @@ class Negotiated(v1.Wire):
     owner_header: Literal[OWNER_HEADER]
     features: list[Opaque] | None = Field(
         default=None,
+        description="Negotiated optional features. Consumers ignore unknown names.",
         max_length=16,
         exclude_if=lambda v: v is None,
+    )
+
+
+SERVER_READINESS_FEATURE = "server_readiness"
+SERVER_READINESS_PATH = "/health/schema"
+BRIDGE_CONTRACT_VERSION = 1
+
+
+class ServerReadiness(v1.Wire):
+    bridge_contract_version: Annotated[int, Field(ge=1)] = Field(
+        description="Version of the server contract required by the v2 bridge."
+    )
+    current_schema_version: Position | None
+    expected_schema_version: Position
+    state: Literal[
+        "ready", "migration_pending", "migration_in_progress",
+        "schema_version_ahead", "storage_busy", "storage_unavailable",
+    ]
+
+
+class StatusRequest(v1.Wire):
+    include_server_readiness: bool = Field(
+        default=False,
+        description="Request the remote readiness passthrough after negotiating server_readiness.",
     )
 
 
 class Status(v1.Wire):
     protocol_version: Literal[2]
     auth: AuthIdentity | None
+    server_readiness: ServerReadiness | None = Field(
+        default=None,
+        description=(
+            "When server_readiness was negotiated, pass through GET /health/schema. "
+            "Use null only for an older server without that route (404). "
+            "On transport failure surface the local upstream error with retry semantics. "
+            "Legacy v2 clients may omit the field."
+        ),
+    )
 
 
 class CreateConsumer(v1.Wire):
@@ -837,7 +872,7 @@ class ErrorEnvelope(v1.Wire):
 # (route, request, response, success status, requires owner capability)
 BOOTSTRAP = {
     "negotiate": ("/v2/protocol/negotiate", Negotiate, Negotiated, 200, False),
-    "status": ("/v2/status", Empty, Status, 200, False),
+    "status": ("/v2/status", StatusRequest, Status, 200, False),
     "consumer_create": ("/v2/consumers/create", CreateConsumer, Binding, 200, True),
     "consumer_get": ("/v2/consumers/get", GetConsumer, Binding, 200, True),
     "consumer_bind": ("/v2/consumers/bind", BindConsumer, Binding, 200, True),

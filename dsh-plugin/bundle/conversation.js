@@ -29,5 +29,6 @@ export function scopeKey(scope) {
 }
 
 export function rowTarget(row) {
-  return row.scope ? {target_ref: row.scope.target_ref} : queryTarget(row.peer);
+  const target = row.scope?.target_ref ?? row.keylessRef;
+  return target ? {target_ref: target} : queryTarget(row.peer);
 }

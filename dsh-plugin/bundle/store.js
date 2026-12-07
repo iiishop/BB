@@ -56,6 +56,65 @@ export async function readJson(path, fallback) {
     throw error;
   }
 }
+export const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+export const nonempty = (value) => typeof value === "string" && value.length > 0;
+export const hexDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+export const positiveInt = (value) => Number.isSafeInteger(value) && value > 0;
+
+export async function openRows(root, accept, reject) {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const names = (await readdir(root)).filter(name => /^\d+-[a-f0-9]{64}\.json$/.test(name));
+  names.sort((first, second) => parseInt(first, 10) - parseInt(second, 10));
+  for (const name of names) {
+    const key = name.slice(name.indexOf("-") + 1, -5);
+    let row;
+    try {
+      row = await readJson(resolve(root, name));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    // Keep the original snapshot on disk. A broken newer snapshot must also
+    // supersede the previous revision, or recovery could replay a native turn.
+    if (!record(row) || row.key !== key || !accept(row)) reject(key, row);
+  }
+}
+
+export function validConsumptionScope(scope) {
+  return record(scope) && record(scope.identity) && record(scope.conversation) &&
+    hexDigest(scope.home_instance_id) && hexDigest(scope.target_ref?.instance_id) &&
+    nonempty(scope.conversation.id) && (
+      scope.conversation.type === "group"
+        ? /^group:[a-f0-9]{32}$/.test(scope.target_ref?.group_id) &&
+          positiveInt(scope.membership_revision)
+        : scope.conversation.type === "direct" && nonempty(scope.target_ref?.user_id) &&
+          scope.membership_revision === null
+    );
+}
+
+const journalStates = new Set([
+  "awaiting_read", "claimed", "prepared", "dispatching", "presented",
+  "uncertain", "completed",
+]);
+
+function validJournalRow(row, identity) {
+  if (row.version !== 1 || row.account !== identity.account ||
+      row.consumer !== identity.consumer_id || !journalStates.has(row.state) ||
+      !positiveInt(row.position) || !nonempty(row.session) || !nonempty(row.messageId))
+    return false;
+  if (row.state === "completed") return true;
+  if (row.kind === "download" || row.kind === "voice")
+    return record(row.event);
+  return (row.kind === undefined || row.kind === "message") &&
+    (row.keylessRef === undefined || (hexDigest(row.keylessRef?.instance_id) &&
+      (nonempty(row.keylessRef?.group_id) || nonempty(row.keylessRef?.user_id)))) &&
+    nonempty(row.peer) && (row.scope === undefined || (
+      validConsumptionScope(row.scope) && row.scope.identity.account === identity.account &&
+      row.scope.identity.consumer_id === identity.consumer_id
+    )) && (row.state !== "presented" ||
+      (nonempty(row.receiptId) && nonempty(row.attempt) && hexDigest(row.requestDigest)));
+}
+
 export class Journal {
   constructor(root, identity) {
     this.root = resolve(
@@ -65,30 +124,18 @@ export class Journal {
     );
     this.identity = identity;
     this.rows = new Map();
+    this.unreadable = new Set();
   }
   async open() {
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    for (const name of (await readdir(this.root))
-      .filter((x) => /^\d+-[a-f0-9]{64}\.json$/.test(x))
-      .sort((a, b) => Number(a.split("-")[0]) - Number(b.split("-")[0]))) {
-      const row = await readJson(resolve(this.root, name));
-      if (
-        row.version !== 1 ||
-        row.account !== this.identity.account ||
-        row.consumer !== this.identity.consumer_id ||
-        ![
-          "awaiting_read",
-          "claimed",
-          "prepared",
-          "dispatching",
-          "presented",
-          "uncertain",
-          "completed",
-        ].includes(row.state)
-      )
-        throw new Error("Unsupported or corrupt BB journal");
+    await openRows(this.root, (row) => {
+      if (!validJournalRow(row, this.identity)) return false;
+      this.unreadable.delete(row.key);
       this.rows.set(row.key, row);
-    }
+      return true;
+    }, (key) => {
+      this.rows.delete(key);
+      this.unreadable.add(key);
+    });
   }
   async put(row) {
     if (

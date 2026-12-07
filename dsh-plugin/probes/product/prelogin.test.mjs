@@ -23,9 +23,10 @@ test('repeated unbound 401s retry bind without recycling the login MCP', async (
   const agent = { session: { id: 'test' } };
   const listeners = {}, starts = [], disposals = [];
   const bind = t.mock.method(Client.prototype, 'bind', () => { throw new ClientFailure('unauthenticated', 401); });
-  let teardown, status;
+  let teardown, status, now = 0;
+  t.mock.method(Date, "now", () => now);
   await apply({
-    profileContext: { dir: '.' }, agents: { get: () => agent }, inject() {},
+    profileContext: { dir: '.' }, agents: { get: () => agent }, inject() {}, emit() {},
     on(event, fn) { listeners[event] = fn; },
     effect(fn) { const cleanup = fn(); if (cleanup) teardown = cleanup; },
     tools: { register(tool) { status = tool.execute; } }, systemPrompt: { section() {} },
@@ -33,7 +34,12 @@ test('repeated unbound 401s retry bind without recycling the login MCP', async (
   }, config);
   t.after(() => teardown());
   async function refresh() { listeners['loader/volatile-update'](); await settle(); }
-  await refresh(); await refresh();
+  await refresh();
+  assert.equal(bind.mock.callCount(), 1);
+  now = 1_000;
+  await refresh();
+  now = 3_000;
+  await refresh();
   assert.equal(bind.mock.callCount(), 3);
   assert.equal((await status()).state, 'login_required');
   assert.deepEqual(starts, [{ BB_CLIENT_BASE_URL: values.clientUrl }]);
@@ -49,4 +55,90 @@ test('repeated unbound 401s retry bind without recycling the login MCP', async (
   await refresh();
   assert.deepEqual(disposals, starts);
   assert.equal(starts.length, 2);
+});
+
+test("mount and recovery retry the existing binding, degrade after 20 failures, and still fence an owner conflict", async t => {
+  const { Bridge } = await import("../../bundle/bridge.js");
+  let now = 0, intentionalFailure = true, conflict = false;
+  t.mock.method(Date, "now", () => now);
+  const waits = [], diagnostics = [];
+  const listeners = {};
+  const agent = { session: { id: "test" } };
+  const bind = t.mock.method(Client.prototype, "bind", function () {
+    this.identity = {account: "10000001", auth_generation: "g", consumer_id: "c", binding_revision: 1};
+    this.features = [];
+  });
+  t.mock.method(Client.prototype, "check", () => {
+    if (conflict) throw new ClientFailure("stale_binding");
+  });
+  let startupMounts = 0;
+  t.mock.method(Bridge.prototype, "mount", () => {
+    if (++startupMounts === 1) throw new Error("private injected failure");
+  });
+  t.mock.method(Bridge.prototype, "close", async () => {});
+  t.mock.method(Bridge.prototype, "installOperations", () => {});
+  t.mock.method(Bridge.prototype, "tick", async () => {});
+  const recover = t.mock.method(Bridge.prototype, "recover", async () => {
+    if (intentionalFailure) throw new Error("private recovery failure");
+  });
+  const config = Object.fromEntries(Object.entries({
+    enabled: true, clientUrl: "http://127.0.0.1:1", targetSession: "test", peerAccount: "", pollMs: 60_000,
+  }).map(([key, value]) => [key, {get: () => value}]));
+  let close, fetchStatus;
+  await apply({
+    profileContext: {dir: "."}, agents: {get: () => agent},
+    on(event, fn) { listeners[event] = fn; },
+    emit(event, data) { if (event === "bb-bridge/error") diagnostics.push(data); },
+    inject(_, register) {
+      register({
+        effect: fn => fn(),
+        connection: {fetch: {register: ({fetch}) => { fetchStatus = fetch; }}},
+      });
+    },
+    effect(fn) { const cleanup = fn(); if (cleanup) close = cleanup; },
+    tools: {register() {}}, systemPrompt: {section() {}},
+    plugin: () => ({dispose() {}}),
+  }, config);
+  t.after(() => close());
+  const status = async () => (await fetchStatus()).json();
+  async function refresh() { listeners["loader/volatile-update"](); await settle(); }
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const snapshot = await status();
+    assert.equal(snapshot.state, attempt < 20 ? "connecting" : "degraded");
+    assert.equal(snapshot.error, attempt === 1 ? "mount_failed" : "recover_failed");
+    assert.equal(snapshot.retry_count, attempt);
+    assert.equal(snapshot.startup_check.state, "waiting");
+    assert.equal(bind.mock.callCount(), 1);
+    waits.push(snapshot.retry_in_ms);
+    if (attempt === 20) break;
+    now += snapshot.retry_in_ms - 1;
+    await refresh();
+    assert.equal(startupMounts, attempt, "deadline suppresses extra attempts");
+    now += 1;
+    await refresh();
+  }
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 16000, ...Array(14).fill(30000), 300000]);
+  assert.equal(recover.mock.callCount(), 19);
+  assert.ok(diagnostics.every(item => !JSON.stringify(item).includes("private")));
+  intentionalFailure = false;
+  now += 299_999;
+  await refresh();
+  assert.equal((await status()).state, "degraded");
+  now += 1;
+  await refresh();
+  assert.equal((await status()).state, "bound");
+  assert.equal((await status()).startup_check.state, "passed");
+  assert.equal((await status()).retry_count, 0);
+  assert.equal(bind.mock.callCount(), 1);
+
+  conflict = true;
+  await refresh();
+  assert.equal((await status()).state, "blocked");
+  assert.equal((await status()).error, "stale_binding");
+  assert.equal((await status()).retry_in_ms, null);
+  conflict = false;
+  now += 600_000;
+  await refresh();
+  assert.equal((await status()).state, "blocked");
+  assert.equal(bind.mock.callCount(), 1);
 });

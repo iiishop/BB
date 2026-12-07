@@ -9,9 +9,8 @@ from pathlib import Path
 from bb_auth_contract import chat_v2 as v2
 from bb_auth_contract.conversation import direct_id
 from bb_auth_contract.federation import UserRef, signing_bytes
-from pydantic import TypeAdapter
-
 from bb_server.chat_app_ids import user_id
+from pydantic import TypeAdapter
 
 ROOT = Path(__file__).parent
 AUTH = {"account": "10000001", "auth_generation": "generation-A-1"}
@@ -113,6 +112,14 @@ def schema(*, include_groups=True):
             },
         },
         "x-bb-contract": "https://multica.ai/deardeer/docs/a7d6102a-46e5-496c-9c95-25c5dc4bbf55",
+        "x-bb-server-readiness": {
+            "feature": v2.SERVER_READINESS_FEATURE,
+            "server": {"method": "GET", "path": v2.SERVER_READINESS_PATH, "auth": "HTTPBearer"},
+            "local": {"method": "POST", "path": v2.BOOTSTRAP["status"][0], "request_field": "include_server_readiness", "field": "server_readiness"},
+            "bridge_contract_version": v2.BRIDGE_CONTRACT_VERSION,
+            "legacy": "Negotiate the feature when supported by the local client. Emit null for a server without the route. The field may be omitted by legacy local clients.",
+            "non_ready": "Wait and recheck any non-ready state or incompatible bridge contract version.",
+        },
         "x-bb-local-business-policy": "Only protected /v2 business routes; no unguarded fallback or legacy alias migration.",
         "x-bb-auth-bootstrap": ["/auth/register", "/auth/login"],
         "x-bb-retired-local-routes": RETIRED_ROUTES,
@@ -914,7 +921,7 @@ def fixtures():
             n: v2.OPERATIONS[n][1]
             .model_validate(v)
             .model_dump(
-                exclude_unset=n == "update_avatar",
+                exclude_unset=n in {"update_avatar", "status"},
                 exclude={"conversation"}
                 if n
                 in {
@@ -933,6 +940,7 @@ def fixtures():
             n: v2.OPERATIONS[n][2]
             .model_validate(v)
             .model_dump(
+                exclude_unset=n == "status",
                 exclude={"result": {"business_notices"}}
                 if n == "notification_changes"
                 else None

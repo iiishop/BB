@@ -183,3 +183,25 @@ test("voice action recovery reads the original peer and ID without redispatch", 
     path: "calls/operation", args: {peer, operation_id: plan.operation_id},
   })));
 });
+
+test("a corrupt newer operation snapshot expires locally and cannot dispatch its old intent again", async t => {
+  const f = await fixture(t, new Error("unexpected request"));
+  const { writeFile, readFile } = await import("node:fs/promises");
+  const damaged = join(f.operations.root, `2-${f.row.key}.json`);
+  await writeFile(damaged, "{");
+  const second = {...f.exec, callId: "second", arguments: {...f.exec.arguments, operation_id: "separate"}};
+  await f.operations.prepare(second);
+  const reopened = new Operations(f.client, f.root);
+  await reopened.open();
+  assert.equal(reopened.unreadable.size, 1);
+  await assert.rejects(reopened.prepare(f.exec), {code: "operation_journal_row_expired"});
+  await assert.rejects(reopened.prepare({...f.exec, callId: "another"}), {code: "operation_journal_row_expired"});
+  f.client.call = async (path, body) => {
+    assert.equal(path, "operations/get");
+    assert.equal(body.operation_id, "separate");
+    return {status: "succeeded"};
+  };
+  await reopened.reconcile();
+  assert.deepEqual(reopened.status(), [{operation_id: "separate", state: "succeeded"}]);
+  assert.equal(await readFile(damaged, "utf8"), "{");
+});

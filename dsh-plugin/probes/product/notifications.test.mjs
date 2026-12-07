@@ -400,3 +400,33 @@ test('one batch bounds group previews and keeps the omitted counts', async t => 
   assert.equal(summary.conversations[0].conversation.id, groups.at(-1).conversation.id);
   assert.deepEqual(summary.omitted_groups, {count: 1, new_count: 2, incoming_unread: 5});
 });
+
+test("a malformed stored preview expires without dropping a neighboring preview", async t => {
+  const f = await fixture(t);
+  f.add();
+  await f.n.tick();
+  const original = f.n.state;
+  await writeFile(f.n.path, JSON.stringify({...original, batch: {
+    ...original.batch, items: {...original.batch.items, damaged: null},
+  }}));
+  await f.open();
+  assert.equal(f.n.degradations.get("notification_previews_expired"), 1);
+  f.now = 1000;
+  await f.n.tick();
+  assert.equal(f.sent.length, 1);
+  assert.equal(JSON.parse(f.sent[0].content[0].text).conversations.length, 1);
+  assert.equal(f.n.state.cursor, 1);
+});
+
+test("an unreadable committed notification cursor pauses replay and preserves the file", async t => {
+  const f = await fixture(t);
+  f.add();
+  await writeFile(f.n.path, "{");
+  await f.open();
+  assert.equal(f.n.degradations.get("notification_state_unreadable"), 1);
+  await f.n.resumePending();
+  await f.n.tick();
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.sent.length, 0);
+  assert.equal(await readFile(f.n.path, "utf8"), "{");
+});

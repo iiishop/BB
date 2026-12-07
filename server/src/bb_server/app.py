@@ -82,6 +82,7 @@ from bb_server.chat_app_notices import AppNotices
 from bb_server.covers import Display, read_cover, replace_cover
 from bb_server.federation import Federation, register_federation_public
 from bb_server.public_challenge import directory_for, install_challenge_route
+from bb_server.schema_readiness import install_schema_readiness
 from bb_server.storage import (
     cleanup_sessions,
     delete_session,
@@ -128,7 +129,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app):
-        migrate(path)
+        app.state.schema_migrating = True
+        try:
+            migrate(path)
+        finally:
+            app.state.schema_migrating = False
         await run_in_threadpool(federation.store.initialize)
         # Retry physical cleanup without undoing committed logical deletion.
         try:
@@ -296,14 +301,14 @@ def create_app(
             account=user["account"], username=user["username"], token=token
         )
 
-    def current_session(
-        credentials: Annotated[
-            HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
-        ],
-    ):
+    Credentials = Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ]
+
+    def verify_session(credentials, *, read_only=False):
         if credentials is not None:
             digest = hashlib.sha256(credentials.credentials.encode("utf-8")).hexdigest()
-            user = find_session(path, digest, clock())
+            user = find_session(path, digest, clock(), read_only=read_only)
             if user is not None:
                 return {
                     "account": user["account"],
@@ -311,6 +316,14 @@ def create_app(
                     "digest": digest,
                 }
         raise ContractError(401, "unauthenticated", "请重新登录")
+
+    def current_session(credentials: Credentials):
+        return verify_session(credentials)
+
+    def readiness_session(credentials: Credentials):
+        return verify_session(credentials, read_only=True)
+
+    install_schema_readiness(app, path, readiness_session)
 
     Identity = Annotated[dict, Depends(current_session)]
     protected_errors = {code: {"model": ErrorResponse} for code in (401, 404, 422, 503)}

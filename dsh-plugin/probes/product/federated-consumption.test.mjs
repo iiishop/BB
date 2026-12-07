@@ -54,7 +54,7 @@ test("same-number streams settle independently across host restart and group rej
     events.push({type: "user/message", data: {id: nativeId}}, {
       type: "turn/end", data: {turn, reason: {kind: "completed"}},
     });
-    return bridge.journal.put({...row, nativeId, turn, state: "presented", requestDigest: "proof"});
+    return bridge.journal.put({...row, nativeId, turn, state: "presented", requestDigest: "a".repeat(64)});
   };
   let bridge = await open();
   const a = await bridge.claim(item, {callId: "call-a", targetRef: first});
@@ -100,4 +100,39 @@ test("federated Space success is durable and a lost reply never falls through to
   assert.equal(operations.rows.get(unknown.key).state, "uncertain");
   await assert.rejects(operations.prepare({...tool, callId: "unknown", arguments: {operation_id: "unknown"}}),
     /do not redispatch/);
+});
+
+test("keyless lookups keep their explicit Ref and reject a present but malformed scope", async t => {
+  const root = await mkdtemp(join(tmpdir(), "bb-keyless-ref-"));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const turn = 1;
+  const events = [
+    {type: "user/message", data: {id: "native"}},
+    {type: "turn/end", data: {turn, reason: {kind: "completed"}}},
+  ];
+  const reads = [];
+  let result = {consumed_through: 0};
+  const client = {
+    identity, features: ["federation_events"], check: async () => {},
+    async call(path, body) {
+      if (path === "chat/confirm_presentation") return {};
+      assert.deepEqual(body.target_ref, first);
+      reads.push(path);
+      return result;
+    },
+  };
+  const agent = {session: {id: "s", header: {createdAt: 1}, snapshotEvents: () => events}};
+  const bridge = new Bridge({sessions: {flush: async () => true}}, agent, client, root);
+  await bridge.journal.open();
+  const row = await bridge.claim(item, {callId: "query", targetRef: first});
+  assert.deepEqual(row.keylessRef, first);
+  const presented = await bridge.journal.put({
+    ...row, nativeId: "native", turn, state: "presented", requestDigest: "a".repeat(64),
+  });
+  await bridge.settle(presented);
+  assert.deepEqual(reads, ["chat/consumption", "chat/consumption", "chat/ack_messages"]);
+  assert.equal(bridge.journal.get(row.key).state, "completed");
+
+  result = {consumed_through: 0, consumption_key: {membership_revision: 1}};
+  await assert.rejects(bridge.consumption({target_ref: first}), {code: "invalid_consumption_scope"});
 });

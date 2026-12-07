@@ -507,6 +507,50 @@
         }
       }
     },
+    "/health/schema": {
+      "get": {
+        "summary": "Schema Readiness",
+        "description": "Readiness of the database and bridge contract for polling clients.",
+        "operationId": "schema_readiness_health_schema_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerReadiness"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/auth/session": {
       "get": {
         "summary": "Session",
@@ -43052,6 +43096,56 @@
           "fields"
         ],
         "title": "SendUnavailableDetail"
+      },
+      "ServerReadiness": {
+        "properties": {
+          "bridge_contract_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Bridge Contract Version",
+            "description": "Version of the server contract required by the v2 bridge."
+          },
+          "current_schema_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Schema Version"
+          },
+          "expected_schema_version": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Schema Version"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "migration_pending",
+              "migration_in_progress",
+              "schema_version_ahead",
+              "storage_busy",
+              "storage_unavailable"
+            ],
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bridge_contract_version",
+          "current_schema_version",
+          "expected_schema_version",
+          "state"
+        ],
+        "title": "ServerReadiness"
       },
       "SetFollow": {
         "properties": {

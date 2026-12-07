@@ -1,8 +1,10 @@
-import { mkdir, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { digest, readJson, writeJson } from "./store.js";
-import { federationOptions } from "./client.js";
+import { digest, hexDigest, nonempty, openRows, writeJson } from "./store.js";
+import { ClientFailure, federationOptions } from "./client.js";
 import { legacyPeer, refKey } from "./conversation.js";
+const operationStates = new Set([
+  "dispatching", "pending", "running", "uncertain", "succeeded", "failed", "failed_absent",
+]);
 // Dispatch metadata, never a second message/result database. Client operations
 // remain authoritative. A replacement queries every persisted operation, never sends.
 export class Operations {
@@ -14,17 +16,27 @@ export class Operations {
       digest([client.identity.account, client.identity.consumer_id]),
     );
     this.rows = new Map();
+    this.unreadable = new Set();
+    this.unreadableOperationIds = new Set();
   }
   async open() {
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    for (const f of (await readdir(this.root))
-      .filter((f) => /^\d+-[a-f0-9]{64}\.json$/.test(f))
-      .sort((a, b) => Number(a.split("-")[0]) - Number(b.split("-")[0]))) {
-      const row = await readJson(resolve(this.root, f));
-      if (row.version !== 1 || typeof row.operation_id !== "string")
-        throw new Error("Invalid operation journal");
+    await openRows(this.root, (row) => {
+      if (row.version !== 1 || !nonempty(row.operation_id) ||
+          !nonempty(row.session) || !hexDigest(row.payloadDigest) || !operationStates.has(row.state) ||
+          (row.kind === "voice" && (!row.callPeer || !nonempty(row.authGeneration) || !nonempty(row.voiceCallId))) ||
+          (row.kind !== undefined && !["voice", "download", "send", "space", "federated_space"].includes(row.kind)) ||
+          (row.sourcePeers !== undefined && !Array.isArray(row.sourcePeers))) return false;
+      this.unreadable.delete(row.key);
       this.rows.set(row.key, row);
-    }
+      return true;
+    }, (key, row) => {
+      const previous = this.rows.get(key);
+      this.rows.delete(key);
+      this.unreadable.add(key);
+      // Preserve both the deterministic intent key and any recoverable explicit ID.
+      for (const id of [previous?.operation_id, row?.operation_id])
+        if (nonempty(id)) this.unreadableOperationIds.add(id);
+    });
   }
   async put(row) {
     const value = {
@@ -116,6 +128,8 @@ export class Operations {
           operation_id: row.operation_id,
         });
       }
+      if (!operationStates.has(fact?.status))
+        throw new ClientFailure("invalid_operation_status", 502);
       await this.put({ ...row, state: fact.status });
       return fact;
     } catch (error) {
@@ -124,11 +138,12 @@ export class Operations {
       const absent = error.status === 404 &&
         (row.kind === "voice" ? error.code === "call_operation_not_found" : row.kind !== "download");
       if (
-        !absent &&
+        error.code === "invalid_operation_status" ||
+        (!absent &&
         error.status !== 404 &&
         !(error.status >= 500 && error.status <= 599) &&
         !(error instanceof TypeError) &&
-        error.name !== "TimeoutError"
+        error.name !== "TimeoutError")
       )
         throw error;
       if (this.unresolved(row))
@@ -158,6 +173,8 @@ export class Operations {
         ordinal ?? exec.callId,
       ]),
       payloadDigest = digest([exec.name, exec.arguments]);
+    if (this.unreadable.has(key) || this.unreadableOperationIds.has(exec.arguments.operation_id))
+      throw new ClientFailure("operation_journal_row_expired");
     const existing = this.rows.get(key);
     if (existing) {
       if (existing.payloadDigest !== payloadDigest)
@@ -219,7 +236,7 @@ export class Operations {
     return [...this.rows.values()].some(
       (row) =>
         this.unresolved(row) &&
-        (row.peer === peer ||
+        (row.peer === peer || (row.targetRef && row.targetRef === peer) ||
           (scope && (row.targetRef
             ? row.targetRef === refKey(scope.target_ref)
             : row.conversation === scope.conversation.id ||

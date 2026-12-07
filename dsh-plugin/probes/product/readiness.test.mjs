@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Client, ClientFailure } from "../../bundle/client.js";
+
+test("the advertised readiness field delays binding through migration and contract drift", async t => {
+  const root = await mkdtemp(join(tmpdir(), "bb-schema-preflight-"));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const auth = {account: "10000001", auth_generation: "generation"};
+  const original = {...auth, consumer_id: "consumer", binding_revision: 1};
+  const negotiation = {
+    selected_version: 2, contract: "dea467-local-v2", owner_header: "X-BB-Consumer-Key",
+    features: ["directory_refs", "feature_from_the_future", "server_readiness"],
+  };
+  const binding = {identity: {...original, binding_revision: 2}, session_id: "session", active: true};
+  let status = {protocol_version: 2, auth};
+  let lost = true;
+  const requests = [];
+  const client = new Client("http://127.0.0.1:9187", root);
+  t.after(() => client.close());
+  t.mock.method(client, "raw", async (path, body, owner) => {
+    requests.push(path);
+    switch (path) {
+      case "/v2/protocol/negotiate":
+        assert.deepEqual(body.supported_versions, [2]);
+        assert.ok(body.want_features.includes("server_readiness"));
+        return negotiation;
+      case "/v2/status":
+        assert.deepEqual(body, {include_server_readiness: true});
+        return status;
+      case "/v2/consumers/create":
+        assert.ok(owner);
+        assert.deepEqual(body, {expected_auth: auth, session_id: "session"});
+        return {...binding, identity: original};
+      case "/v2/consumers/bind":
+        assert.deepEqual(body, {expected_auth: auth, consumer_id: "consumer", expected_binding_revision: 1, session_id: "session"});
+        if (lost) {
+          lost = false;
+          throw new ClientFailure("upstream_timeout", 504);
+        }
+        assert.fail("must reconcile the lost CAS result");
+        break;
+      case "/v2/consumers/get":
+        assert.deepEqual(body, {expected_auth: auth, consumer_id: "consumer"});
+        return binding;
+      default:
+        assert.fail(path);
+    }
+  });
+  await assert.rejects(client.bind("session"), {code: "invalid_server_readiness"});
+  status = {...status, server_readiness: {
+    bridge_contract_version: 1, current_schema_version: 31, expected_schema_version: 32,
+    state: "migration_pending",
+  }};
+  await assert.rejects(client.bind("session"), {code: "migration_pending"});
+  status.server_readiness = {...status.server_readiness, current_schema_version: 32,
+    bridge_contract_version: 2, state: "ready"};
+  await assert.rejects(client.bind("session"), {code: "server_contract_mismatch"});
+  assert.ok(requests.every(path => !path.includes("/consumers/")));
+  status.server_readiness.bridge_contract_version = 1;
+  await assert.rejects(client.bind("session"), {code: "upstream_timeout"});
+  await client.bind("session");
+  assert.deepEqual(client.identity, binding.identity);
+  assert.deepEqual(client.features, ["directory_refs", "server_readiness"]);
+  assert.equal(client.ignoredFeatures, 1);
+  assert.equal(requests.filter(path => path === "/v2/consumers/bind").length, 1);
+});
+
+test("legacy v2 can reject the feature request and still negotiate without readiness", async t => {
+  const client = new Client("http://127.0.0.1:9187", ".");
+  let rounds = 0;
+  t.mock.method(client, "raw", async (path, body) => {
+    assert.equal(path, "/v2/protocol/negotiate");
+    if (++rounds === 1) throw new ClientFailure("validation_error", 422);
+    assert.deepEqual(body, {supported_versions: [2]});
+    return {selected_version: 2, contract: "dea467-local-v2", owner_header: "X-BB-Consumer-Key"};
+  });
+  await client.negotiate();
+  assert.equal(rounds, 2);
+  assert.deepEqual(client.features, []);
+});
