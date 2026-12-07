@@ -25,3 +25,26 @@ internal class NotificationProbeSession {
 
 internal fun mayUseFullScreen(sdk: Int, granted: () -> Boolean): Boolean =
     sdk < 34 || granted()
+
+internal data class NotificationOwner(val server: String, val user: String, val generation: String)
+
+internal class NotificationLease {
+    var current: NotificationOwner? = null
+        private set
+    private val retired = mutableSetOf<String>()
+
+    fun retain(owner: NotificationOwner, start: () -> Unit): Boolean {
+        if (owner == current) return true
+        if (owner.generation in retired || current != null) return false
+        start()
+        current = owner
+        return true
+    }
+
+    fun release(owner: NotificationOwner, retire: Boolean = true): Boolean {
+        if (retire) retired.add(owner.generation)
+        if (owner != current) return false
+        current = null
+        return true
+    }
+}

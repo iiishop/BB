@@ -151,7 +151,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("release
             )
             check(required.all { "android.permission.$it" in permissions })
             val service = elements("service").single {
-                it.attr("name") == "ai.bb.bb_mobile.NotificationProbeService"
+                it.attr("name") == "ai.bb.bb_mobile.BbNotificationService"
             }
             check(service.attr("exported") == "false" && service.attr("foregroundServiceType") == "specialUse")
             check(elements("property").any {

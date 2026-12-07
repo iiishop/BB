@@ -19,6 +19,25 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+static void on_notification_method(FlMethodChannel* channel,
+                                   FlMethodCall* call,
+                                   gpointer user_data) {
+  auto* window = GTK_WINDOW(user_data);
+  const gchar* method = fl_method_call_get_name(call);
+  if (g_strcmp0(method, "attention") == 0) {
+    FlValue* value = fl_method_call_get_args(call);
+    const gboolean enabled = fl_value_get_type(value) == FL_VALUE_TYPE_BOOL &&
+                             fl_value_get_bool(value);
+    gtk_window_set_urgency_hint(window, enabled);
+  } else if (g_strcmp0(method, "reveal") == 0) {
+    gtk_window_present(window);
+  } else if (g_strcmp0(method, "activatePending") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  fl_method_call_respond_success(call, nullptr, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -76,6 +95,12 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) notifications = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "bb/os_notifications", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(notifications,
+      on_notification_method, window, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

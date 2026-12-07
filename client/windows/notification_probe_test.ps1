@@ -3,7 +3,10 @@ param([Parameter(Mandatory)][string]$Zip)
 $ErrorActionPreference = 'Stop'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'BB Notification Probe.lnk'
 $protocol = 'HKCU:\Software\Classes\bb-dea670-toast'
-if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $protocol)) {
+$productionLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'BB.lnk'
+$productionProtocol = 'HKCU:\Software\Classes\bb-notification'
+if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $protocol) -or
+    (Test-Path -LiteralPath $productionLink) -or (Test-Path -LiteralPath $productionProtocol)) {
     throw 'Use a clean Windows profile for the toast probe.'
 }
 $folder = Join-Path ([IO.Path]::GetTempPath()) "BB Toast $([guid]::NewGuid())"
@@ -26,6 +29,14 @@ try {
     Test-Exit $exe 1 @('--bb-toast-probe-verify')
     Test-Exit $exe 0 @('--bb-toast-probe-register')
     Test-Exit $exe 0 @('--bb-toast-probe-verify')
+    Test-Exit $exe 1 @('--bb-os-toast-verify')
+    Test-Exit $exe 0 @('--bb-os-toast-register')
+    Test-Exit $exe 0 @('--bb-os-toast-verify')
+    $productionWrite = (Get-Item -LiteralPath $productionLink).LastWriteTimeUtc
+    Test-Exit $exe 0 @('--bb-os-toast-register')
+    if ((Get-Item -LiteralPath $productionLink).LastWriteTimeUtc -ne $productionWrite) {
+        throw 'Unchanged production shortcut was rewritten'
+    }
     $firstWrite = (Get-Item -LiteralPath $link).LastWriteTimeUtc
     Test-Exit $exe 0 @('--bb-toast-probe-register')
     if ((Get-Item -LiteralPath $link).LastWriteTimeUtc -ne $firstWrite) {
@@ -40,6 +51,11 @@ try {
     Test-Exit $exe 1 @('--bb-toast-probe-verify')
     Test-Exit $exe 0 @('--bb-toast-probe-register')
     Test-Exit $exe 0 @('--bb-toast-probe-verify')
+    Test-Exit $exe 1 @('--bb-os-toast-verify')
+    Test-Exit $exe 0 @('--bb-os-toast-register')
+    Test-Exit $exe 0 @('--bb-os-toast-verify')
+    Test-Exit $exe 0 @('--bb-os-toast-decode', '--bb-notification', 'bb-notification:g-0123456789abcdef0123456789abcdef-1')
+    Test-Exit $exe 1 @('--bb-os-toast-decode', '--bb-notification', 'bb-notification:g-0123456789abcdef0123456789abcdef-1%22')
     Test-Exit $exe 0 @('--bb-toast-probe-decode', '--bb-toast-probe-activated', 'bb-dea670-toast:open')
     foreach ($uri in @('bb-dea670-toast:elsewhere', 'bb-dea670-toast:open%22', 'https://example.invalid/')) {
         Test-Exit $exe 1 @('--bb-toast-probe-decode', '--bb-toast-probe-activated', $uri)
@@ -49,5 +65,7 @@ try {
 } finally {
     if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link }
     if (Test-Path -LiteralPath $protocol) { Remove-Item -LiteralPath $protocol -Recurse }
+    if (Test-Path -LiteralPath $productionLink) { Remove-Item -LiteralPath $productionLink }
+    if (Test-Path -LiteralPath $productionProtocol) { Remove-Item -LiteralPath $productionProtocol -Recurse }
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse }
 }

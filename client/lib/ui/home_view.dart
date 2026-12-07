@@ -11,6 +11,9 @@ import 'package:flutter/services.dart'
 import '../app.dart';
 import '../models/auth_models.dart';
 import '../models/group_models.dart';
+import '../models/os_notification.dart';
+import '../models/space_models.dart';
+import '../services/notification_runtime.dart';
 import '../models/profile_models.dart';
 import '../services/auth_service.dart';
 import '../services/auth_session.dart';
@@ -27,6 +30,8 @@ import 'display_features.dart';
 import 'home_navigation.dart';
 import 'notifications/notification_center.dart';
 import 'notifications/pending_notice_count.dart';
+import 'notifications/os_notification_settings.dart';
+import 'chat/voice_call_view.dart';
 import 'chat/chat_page.dart';
 import 'chat/chat_workspace.dart';
 import 'chat/users_view.dart';
@@ -144,6 +149,11 @@ class _HomeViewState extends State<HomeView>
   Timer? _groupEventsTimer;
   WebSocket? _groupEventsSocket;
   StreamSubscription<dynamic>? _groupEventsSub;
+  StreamSubscription<(AuthIdentity, ServerEvent)>? _notificationEvents;
+  StreamSubscription<NotifyEvent>? _notificationClicks;
+  NotificationRuntime? _notifications;
+  SpaceNotification? _spaceNotificationTarget;
+  SpaceNotification? _validatedSpaceTarget;
   bool _groupSocketConnecting = false;
   int _lastGroupEventId = 0;
   bool _groupEventsInFlight = false;
@@ -170,8 +180,11 @@ class _HomeViewState extends State<HomeView>
     if (widget.shared != null) {
       _mentionAlerts = MentionRecipientController(shared: widget.shared!);
       unawaited(_mentionAlerts!.refreshSummary().catchError((Object _) {}));
-      unawaited(_pollGroupEvents());
-      unawaited(_ensureGroupEventSocket());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_pollGroupEvents());
+        unawaited(_ensureGroupEventSocket());
+      });
     }
     _groupEventsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       unawaited(_pendingNoticeCount?.retry());
@@ -179,6 +192,120 @@ class _HomeViewState extends State<HomeView>
       unawaited(_ensureGroupEventSocket());
     });
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final runtime = NotificationScope.of(context);
+    if (identical(_notifications, runtime)) return;
+    _notifications?.validateNotice = null;
+    unawaited(_notificationEvents?.cancel());
+    unawaited(_notificationClicks?.cancel());
+    _notifications = runtime;
+    if (runtime == null) return;
+    _notificationEvents = runtime.events
+        .asyncMap((entry) async {
+          final shared = widget.shared;
+          if (shared != null && _eventSessionIsCurrent(shared, entry.$1)) {
+            await _applySharedEvent(
+              shared,
+              entry.$1,
+              entry.$2,
+            ).catchError((Object _) {});
+          }
+          return entry;
+        })
+        .listen((_) {});
+    _notificationClicks = runtime.activations.listen(
+      (event) => unawaited(_openNotification(event).catchError((Object _) {})),
+    );
+    runtime.validateNotice = _validateNotification;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _notifications == runtime) runtime.openPending();
+    });
+  }
+
+  Future<bool> _validateNotification(NotifyEvent event) async {
+    final id = event.targetId;
+    if (id == null) return false;
+    if (!event.category.isSpace) {
+      final notice = await widget.groups?.findNoticeById(id);
+      return notice != null && !notice.isInvalidated;
+    }
+    final gateway = widget.space;
+    if (gateway == null) return false;
+    String? cursor;
+    while (mounted) {
+      final page = await gateway.listNotifications(cursor: cursor, limit: 100);
+      for (final item in page.items) {
+        if (item.notificationId == id && item.accessible && !item.deleted) {
+          _validatedSpaceTarget = item;
+          return true;
+        }
+      }
+      if (page.nextCursor == null || page.nextCursor == cursor) return false;
+      cursor = page.nextCursor;
+    }
+    return false;
+  }
+
+  Future<void> _openNotification(NotifyEvent event) async {
+    if (!mounted) return;
+    if (event.category == NotifyCategory.enrollment) {
+      _selectSectionFromDetail(2);
+      return;
+    }
+    if (event.category.isSpace) {
+      final target = _validatedSpaceTarget;
+      if (target?.notificationId != event.targetId) return;
+      _selectSectionFromDetail(1);
+      setState(() => _spaceNotificationTarget = target);
+      return;
+    }
+    if (event.category == NotifyCategory.call) {
+      final calls = VoiceCallScope.of(context);
+      if (calls?.call?.id == event.targetId) {
+        _selectSectionFromDetail(0);
+        calls?.setCollapsed(false);
+      }
+      return;
+    }
+    final chat = widget.chat;
+    final owner = chat?.session.identity;
+    final ref = event.conversation;
+    if (chat == null || owner == null || ref == null) return;
+    String cursor = '';
+    while (mounted && chat.session.isCurrent(owner)) {
+      final page = await chat.api.sharedConversations(
+        token: owner.token,
+        afterId: cursor,
+      );
+      if (!mounted || !chat.session.isCurrent(owner)) return;
+      for (final item in page.items) {
+        if (item.conversation != ref) continue;
+        _selectSectionFromDetail(0);
+        if (item is GroupConversationItem) {
+          await _openGroup(item);
+        } else if (item is DirectConversationItem) {
+          await _openChat(
+            ChatUser(
+              account: item.peerAccount,
+              username: item.displayName,
+              avatarUrl: '',
+              avatarVersion: '',
+              presence: Presence.offline,
+              userId: item.peerUserId,
+              userRef: item.peerRef,
+              conversation: ref,
+            ),
+          );
+        }
+        return;
+      }
+      if (page.nextCursor == null || page.nextCursor == cursor) return;
+      cursor = page.nextCursor!;
+    }
   }
 
   @override
@@ -218,6 +345,9 @@ class _HomeViewState extends State<HomeView>
     widget.heartbeat.removeListener(_onHeartbeatChanged);
     _groupEventsTimer?.cancel();
     unawaited(_groupEventsSub?.cancel());
+    unawaited(_notificationEvents?.cancel());
+    unawaited(_notificationClicks?.cancel());
+    _notifications?.validateNotice = null;
     unawaited(_groupEventsSocket?.close());
     _groupEventsSub = null;
     _groupEventsSocket = null;
@@ -325,6 +455,7 @@ class _HomeViewState extends State<HomeView>
   ) => mounted && widget.shared == shared && shared.session.isCurrent(identity);
 
   Future<void> _ensureGroupEventSocket() async {
+    if (_notifications != null) return;
     final SharedConversationService? shared = widget.shared;
     final AuthIdentity? identity = shared?.session.identity;
     if (shared == null ||
@@ -394,6 +525,7 @@ class _HomeViewState extends State<HomeView>
   }
 
   Future<void> _pollGroupEvents() async {
+    if (_notifications != null) return;
     final SharedConversationService? shared = widget.shared;
     if (shared == null || _groupEventsInFlight) {
       return;
@@ -605,12 +737,42 @@ class _HomeViewState extends State<HomeView>
   }
 
   Future<void> _openSettings() async {
+    final notifications = _notifications;
     final UpdateScopeData? updates = UpdateScope.maybeOf(context);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (BuildContext context) =>
-            updates?.buildSettingsPage() ??
-            const UpdateSettingsHost.unsupported(),
+        builder: (BuildContext context) {
+          Widget updatePage() =>
+              updates?.buildSettingsPage() ??
+              const UpdateSettingsHost.unsupported();
+          if (notifications == null) return updatePage();
+          return Scaffold(
+            appBar: AppBar(title: const Text('设置')),
+            body: SafeArea(
+              child: ListView(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.notifications_outlined),
+                    title: const Text('通知设置'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            OsNotificationSettingsPage(runtime: notifications),
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.system_update_outlined),
+                    title: const Text('软件更新'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => updatePage()),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -862,6 +1024,9 @@ class _HomeViewState extends State<HomeView>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (visible)
+                if (_notifications case final runtime?)
+                  AndroidNotificationGuidance(runtime: runtime),
               reconnecting
                   ? const _ReconnectBanner(key: HomeView.reconnectingBannerKey)
                   : const SizedBox.shrink(),
@@ -976,6 +1141,9 @@ class _HomeViewState extends State<HomeView>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            if (visible)
+              if (_notifications case final runtime?)
+                AndroidNotificationGuidance(runtime: runtime),
             reconnecting
                 ? const _ReconnectBanner(key: HomeView.reconnectingBannerKey)
                 : const SizedBox.shrink(),
@@ -1236,6 +1404,7 @@ class _HomeViewState extends State<HomeView>
         active: active,
         sourceLeadingInset: sourceLeadingInset,
         onDetailVisibilityChanged: _onSpaceDetailVisibilityChanged,
+        notificationTarget: _spaceNotificationTarget,
         detailNavigation: _detailNavigation,
         profile: widget.profile,
         onSessionExpired: widget.onSessionExpired,

@@ -51,6 +51,10 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
     final id = calls.incoming && calls.call?.state == VoiceCallState.ringing
         ? calls.call?.id
         : null;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (id == null) _rung = null;
+      return;
+    }
     if (id != null && _rung != id) {
       // The operating system owns audible notification preferences.
       unawaited(SystemSound.play(SystemSoundType.alert));
@@ -62,7 +66,10 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Flutter reports a system permission dialog as inactive. Leave the call
     // in place until the app actually leaves the visible foreground.
-    if (state == AppLifecycleState.resumed) widget.calls.setVisible(true);
+    if (state == AppLifecycleState.resumed) {
+      widget.calls.setVisible(true);
+      _ring();
+    }
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {

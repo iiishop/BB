@@ -11,20 +11,23 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.content.ContextCompat
 
-class NotificationProbeService : Service() {
+class BbNotificationService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val generation = intent?.getLongExtra(EXTRA_GENERATION, 0L)
-        if (generation == null || generation != session.activeGeneration) {
-            if (session.activeGeneration == null) stopSelfResult(startId)
+        val expectedOwner = intent?.getStringExtra(EXTRA_OWNER)
+        val owner = lease.current
+        val probe = expectedOwner == null && generation != null && generation == session.activeGeneration
+        if (!probe && (owner == null || expectedOwner != owner.generation)) {
+            if (owner == null && session.activeGeneration == null) stopSelfResult(startId)
             return START_NOT_STICKY
         }
 
         val manager = getSystemService(NotificationManager::class.java)
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "BB background connection", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "后台消息连接", NotificationManager.IMPORTANCE_LOW)
                     .apply { setShowBadge(false) },
             )
             Notification.Builder(this, CHANNEL_ID)
@@ -38,7 +41,7 @@ class NotificationProbeService : Service() {
         )
         val status = notification
             .setContentTitle("BB")
-            .setContentText("Background connection probe")
+            .setContentText("正在后台接收消息和语音来电")
             .setSmallIcon(R.drawable.ic_notification_probe)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOnlyAlertOnce(true)
@@ -55,6 +58,11 @@ class NotificationProbeService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        lease.current?.let { release(this, it, retire = false) }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         runningGeneration = null
@@ -63,7 +71,24 @@ class NotificationProbeService : Service() {
     }
 
     companion object {
-        internal const val CHANNEL_ID = "bb.background.probe"
+        internal const val CHANNEL_ID = "bb.background"
+        private const val EXTRA_OWNER = "notificationOwner"
+        private val lease = NotificationLease()
+        internal val retained: Boolean get() = lease.current != null
+
+        internal fun retain(context: Context, owner: NotificationOwner): Boolean =
+            lease.retain(owner) {
+                val service = Intent(context, BbNotificationService::class.java)
+                    .putExtra(EXTRA_OWNER, owner.generation)
+                ContextCompat.startForegroundService(context, service)
+            }
+
+        internal fun release(context: Context, owner: NotificationOwner, retire: Boolean = true): Boolean {
+            if (!lease.release(owner, retire)) return false
+            AndroidNotifications.clear(context)
+            context.stopService(Intent(context, BbNotificationService::class.java))
+            return true
+        }
         internal const val NOTIFICATION_ID = 670
         private const val EXTRA_GENERATION = "authGeneration"
         private val session = NotificationProbeSession()
@@ -83,7 +108,7 @@ class NotificationProbeService : Service() {
         }
 
         internal fun start(context: Context, generation: Long): Boolean {
-            val intent = Intent(context, NotificationProbeService::class.java)
+            val intent = Intent(context, BbNotificationService::class.java)
                 .putExtra(EXTRA_GENERATION, generation)
             try {
                 return session.start(generation) {
@@ -97,7 +122,7 @@ class NotificationProbeService : Service() {
 
         internal fun stop(context: Context, generation: Long): Boolean {
             if (!session.stop(generation)) return false
-            context.stopService(Intent(context, NotificationProbeService::class.java))
+            context.stopService(Intent(context, BbNotificationService::class.java))
             return true
         }
 

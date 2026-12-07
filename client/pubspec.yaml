@@ -6,6 +6,7 @@ environment:
   sdk: ^3.13.7
 
 dependencies:
+  dbus: 0.8.1
   crypto: ^3.0.8
   file_selector: ^1.1.0
   fvp: 0.40.0
@@ -27,7 +28,6 @@ dependencies:
   window_manager: 0.5.2
 dev_dependencies:
   characters: ^1.4.1
-  dbus: 0.8.1
   image: 4.13.1
   flutter_test:
     sdk: flutter
@@ -47,3 +47,6 @@ flutter:
     # Shared default cover crop (DEA-492): the server serves the same PNG for
     # accounts without an upload; the bundle copy bridges the first frames.
     - assets/profile/default-cover.png
+    - assets/icon.png
+    - assets/call-ring.wav
+    - windows/runner/resources/app_icon.ico

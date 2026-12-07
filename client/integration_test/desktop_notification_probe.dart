@@ -1,9 +1,8 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bb_client/services/os_notification_platform.dart';
 import 'package:dbus/dbus.dart';
-import 'package:flutter_local_notifications_linux/flutter_local_notifications_linux.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fvp/mdk.dart' as mdk;
 import 'package:tray_manager/tray_manager.dart';
@@ -63,28 +62,25 @@ Future<void> _exerciseNotifications() async {
     );
     await bus.registerObject(fixture);
 
-    final received = Completer<String?>();
-    final notifications = LinuxFlutterLocalNotificationsPlugin();
-    expect(
-      await notifications.initialize(
-        settings: const LinuxInitializationSettings(defaultActionName: 'Open'),
-        onDidReceiveNotificationResponse: (response) =>
-            received.complete(response.payload),
-      ),
-      isTrue,
-    );
-    expect((await notifications.getCapabilities()).actions, isTrue);
-    await notifications.show(id: 670, title: 'BB', payload: 'probe-open');
-    expect(
-      (await notifications.getSystemIdMap())[670],
-      _NotificationFixture.id,
-    );
+    final platform = OsNotificationPlatform(prepareExit: () async {});
+    final received = platform.activations.first;
+    await platform.show((
+      id: 'probe-open',
+      body: 'Test body',
+      urgent: false,
+      expiresAt: null,
+    ));
+    expect(fixture.shown, 1);
+    await platform.show((
+      id: 'probe-open',
+      body: 'Updated body',
+      urgent: false,
+      expiresAt: null,
+    ));
+    expect(fixture.replaced, _NotificationFixture.id);
     await fixture.activate();
-    expect(
-      await received.future.timeout(const Duration(seconds: 5)),
-      'probe-open',
-    );
-    await notifications.cancel(id: 670);
+    expect(await received.timeout(const Duration(seconds: 5)), 'probe-open');
+    await platform.cancel('probe-open');
     expect(fixture.closed, _NotificationFixture.id);
   } finally {
     await bus.close();
@@ -98,6 +94,8 @@ class _NotificationFixture extends DBusObject {
   static const id = 6700;
   final interface = 'org.freedesktop.Notifications';
   int? closed;
+  int? replaced;
+  int shown = 0;
 
   Future<void> activate() => emitSignal(interface, 'ActionInvoked', [
     DBusUint32(id),
@@ -113,6 +111,8 @@ class _NotificationFixture extends DBusObject {
           DBusArray.string(['actions']),
         ]);
       case 'Notify':
+        shown += 1;
+        replaced = (call.values[1] as DBusUint32).value;
         expect(call.values[3], const DBusString('BB'));
         expect(
           (call.values[5] as DBusArray).children,

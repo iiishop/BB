@@ -41,6 +41,7 @@ class SpacePage extends StatefulWidget {
     this.active = true,
     this.sourceLeadingInset = 0,
     this.onDetailVisibilityChanged,
+    this.notificationTarget,
     this.detailNavigation,
     this.profile,
     this.onSessionExpired,
@@ -62,6 +63,7 @@ class SpacePage extends StatefulWidget {
   /// Space given back by the shell rail while a detail is open.
   final double sourceLeadingInset;
   final ValueChanged<bool>? onDetailVisibilityChanged;
+  final SpaceNotification? notificationTarget;
   final HomeNavigationActions? detailNavigation;
 
   /// Existing authorized avatar entry. When absent, author avatars keep the
@@ -133,6 +135,19 @@ class _SpacePageState extends State<SpacePage> {
   @override
   void didUpdateWidget(SpacePage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final target = widget.notificationTarget;
+    if (target != null &&
+        widget.active &&
+        target != oldWidget.notificationTarget) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.active && target == widget.notificationTarget) {
+          _space.showNotifications();
+          if (target.kind != 'follow') {
+            unawaited(_space.openNotification(target));
+          }
+        }
+      });
+    }
     if (!oldWidget.active && widget.active) {
       // Re-entered the Space main area: default back to "all" and drop both
       // parked browse positions.

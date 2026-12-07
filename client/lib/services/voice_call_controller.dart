@@ -33,6 +33,7 @@ class VoiceCallController extends ChangeNotifier {
     required this.peerName,
     this.openMedia = WebRtcVoiceMedia.open,
     this.onCallEvent,
+    this.externalEventReplay = false,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now {
     session.addIdentityListener(_identityChanged);
@@ -44,6 +45,7 @@ class VoiceCallController extends ChangeNotifier {
   final OpenVoiceMedia openMedia;
   final DateTime Function() _now;
   final void Function(ServerEvent)? onCallEvent;
+  final bool externalEventReplay;
   final _dismissed = <String, num>{};
   Timer? _ticker;
   _VoiceSession? _active;
@@ -158,8 +160,10 @@ class VoiceCallController extends ChangeNotifier {
           !current.accepting) {
         // Ringing is foreground-only. An unhandled invitation can still reach
         // another device or be shown on return while its lease remains valid.
-        _release();
-        _eventsCursor = 0;
+        if (!externalEventReplay) {
+          _release();
+          _eventsCursor = 0;
+        }
       } else {
         unawaited(end());
       }
@@ -293,7 +297,7 @@ class VoiceCallController extends ChangeNotifier {
         _workerIdentity = identity;
         _eventsCursor = 0;
       }
-      if (_visible && !_now().isBefore(_nextEvents)) {
+      if (!externalEventReplay && _visible && !_now().isBefore(_nextEvents)) {
         _nextEvents = _now().add(const Duration(seconds: 1));
         try {
           await _replay(identity);
@@ -345,6 +349,8 @@ class VoiceCallController extends ChangeNotifier {
     }
   }
 
+  Future<void> recoverRinging(AuthIdentity identity) => _replay(identity);
+
   Future<void> _replay(AuthIdentity identity) async {
     final now = _now();
     _dismissed.removeWhere(
@@ -366,40 +372,48 @@ class VoiceCallController extends ChangeNotifier {
       _eventsCursor = page.nextEventId;
       more = page.hasMore;
       for (final event in page.items) {
-        final found = event.call;
-        if (found == null) continue;
-        onCallEvent?.call(event);
-        final current = _active;
-        if (current?.status.id == found.id) {
-          current!.conversation = event.conversation;
-          _apply(current, found);
-          continue;
-        }
-        if (event.type != 'call.incoming' ||
-            found.state != VoiceCallState.ringing ||
-            !found.validAt(_now()) ||
-            _dismissed.containsKey(found.id)) {
-          continue;
-        }
-        final ring = _VoiceSession(
-          identity,
-          found,
-          found.caller,
-          true,
-          event.conversation,
-          event.voiceAddress?.peerAccount ?? '语音来电',
-        );
-        if (current != null) {
-          _dismissed[found.id] = found.expiresAt;
-          unawaited(_finishRemote(ring, 'busy'));
-          continue;
-        }
-        _active = ring;
-        _error = null;
-        notifyListeners();
-        unawaited(_loadName(ring));
+        applyEvent(identity, event);
       }
     } while (more);
+  }
+
+  void applyEvent(AuthIdentity identity, ServerEvent event) {
+    if (_disposed || !session.isCurrent(identity)) return;
+    _dismissed.removeWhere(
+      (_, expires) => expires * 1000 <= _now().millisecondsSinceEpoch,
+    );
+    final found = event.call;
+    if (found == null) return;
+    onCallEvent?.call(event);
+    final current = _active;
+    if (current?.status.id == found.id) {
+      current!.conversation = event.conversation;
+      _apply(current, found);
+      return;
+    }
+    if (event.type != 'call.incoming' ||
+        found.state != VoiceCallState.ringing ||
+        !found.validAt(_now()) ||
+        _dismissed.containsKey(found.id)) {
+      return;
+    }
+    final ring = _VoiceSession(
+      identity,
+      found,
+      found.caller,
+      true,
+      event.conversation,
+      event.voiceAddress?.peerAccount ?? '语音来电',
+    );
+    if (current != null) {
+      _dismissed[found.id] = found.expiresAt;
+      unawaited(_finishRemote(ring, 'busy'));
+      return;
+    }
+    _active = ring;
+    _error = null;
+    notifyListeners();
+    unawaited(_loadName(ring));
   }
 
   Future<void> _loadName(_VoiceSession owner) async {

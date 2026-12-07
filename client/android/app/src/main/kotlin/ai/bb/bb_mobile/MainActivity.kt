@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.os.Build
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -19,6 +21,55 @@ import java.io.ByteArrayOutputStream
 class ChatAttachmentProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private var retainedEngine: FlutterEngine? = null
+    }
+
+    private var notifications: AndroidNotifications? = null
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine? =
+        retainedEngine.takeIf { BbNotificationService.retained }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = !BbNotificationService.retained
+
+    @Suppress("DEPRECATION")
+    internal fun showIncomingOverLockscreen(show: Boolean) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(show)
+            setTurnScreenOn(show)
+        } else {
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (show) window.addFlags(flags) else window.clearFlags(flags)
+        }
+    }
+
+    override fun onStop() {
+        showIncomingOverLockscreen(false)
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AndroidNotifications.handOffCall()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notifications?.receive(intent)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        notifications?.detachActivity()
+        notifications = null
+        if (!BbNotificationService.retained) {
+            retainedEngine = null
+            AndroidNotifications.resetChannel()
+        }
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     private val channelName = "bb/media_clipboard"
     private val maxClipboardBytes = 32 * 1024 * 1024
 
@@ -27,14 +78,18 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        retainedEngine = flutterEngine
+        notifications = AndroidNotifications(
+            this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/os_notifications"),
+        ).also { it.attach() }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bb/notification_probe")
             .setMethodCallHandler { call, result ->
                 if (call.method == "canUseFullScreen") {
-                    result.success(NotificationProbeService.canUseFullScreen(this))
+                    result.success(BbNotificationService.canUseFullScreen(this))
                     return@setMethodCallHandler
                 }
                 if (call.method == "status") {
-                    result.success(NotificationProbeService.status(this))
+                    result.success(BbNotificationService.status(this))
                     return@setMethodCallHandler
                 }
                 if (call.method != "start" && call.method != "stop") {
@@ -48,9 +103,9 @@ class MainActivity : FlutterActivity() {
                 }
                 try {
                     val accepted = if (call.method == "start") {
-                        NotificationProbeService.start(this, generation)
+                        BbNotificationService.start(this, generation)
                     } else {
-                        NotificationProbeService.stop(this, generation)
+                        BbNotificationService.stop(this, generation)
                     }
                     result.success(accepted)
                 } catch (error: RuntimeException) {

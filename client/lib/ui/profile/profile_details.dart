@@ -93,6 +93,7 @@ Future<void> openPersonProfile(
   required String account,
   required ProfileGateway gateway,
   ChatUser? directoryUser,
+  Widget? conversationPreference,
 }) => openProfileSurface<void>(
   context,
   label: '个人资料',
@@ -109,6 +110,7 @@ Future<void> openPersonProfile(
     account: account,
     gateway: gateway,
     directoryUser: directoryUser,
+    conversationPreference: conversationPreference,
   ),
 );
 
@@ -120,11 +122,13 @@ class PersonProfilePanel extends StatefulWidget {
     required this.account,
     required this.gateway,
     this.directoryUser,
+    this.conversationPreference,
   });
 
   final String account;
   final ProfileGateway gateway;
   final ChatUser? directoryUser;
+  final Widget? conversationPreference;
 
   static const Key plateKey = Key('person-profile-plate');
   static const Key readonlyPillKey = Key('person-profile-readonly-pill');
@@ -459,6 +463,7 @@ class _PersonProfilePanelState extends State<PersonProfilePanel> {
                           ],
                         ),
                       ),
+                      ?widget.conversationPreference,
                       Padding(
                         key: PersonProfilePanel.readonlyNoteKey,
                         padding: EdgeInsets.fromLTRB(

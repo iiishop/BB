@@ -31,6 +31,8 @@ import '../../services/presence_directory.dart';
 import '../../services/private_cache_scope.dart';
 import '../../services/profile_service.dart';
 import '../profile/group_profile_host.dart';
+import '../notifications/os_notification_settings.dart';
+import '../../services/notification_runtime.dart';
 import '../profile/profile_details.dart';
 import '../widgets/app_status.dart';
 import 'chat_avatars.dart';
@@ -244,6 +246,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// so a background poll cannot consume the other conversation's unread badge.
   final Map<String, ChatMessage> _pendingDisplayed = <String, ChatMessage>{};
   ModalRoute<dynamic>? _modalRoute;
+  NotificationRuntime? _notifications;
   late AuthIdentity? _viewIdentity;
   bool _missedCallCheckScheduled = false;
 
@@ -995,6 +998,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.didChangeDependencies();
     _settleReducedTimelineMotion();
     _modalRoute = ModalRoute.of(context);
+    final notifications = NotificationScope.of(context);
+    if (_notifications != notifications) {
+      _notifications?.viewport(this, null);
+      _notifications = notifications;
+      notifications?.viewport(
+        this,
+        () => _canConfirmDisplayed ? _alertConversation : null,
+      );
+    }
     _scheduleMissedCallView();
     final bool current = _modalRoute?.isCurrent ?? true;
     if (current != _routeCurrent) {
@@ -1187,6 +1199,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _notifications?.viewport(this, null);
     _cancelHistory();
     _groupAvatarObservation?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -1438,8 +1451,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_isGroup || group == null || groups == null || _revoked) {
       return;
     }
-    if (!widget.active || (_groupCountsInFlight &&
-        (!showLoading || _manualGroupCount))) {
+    if (!widget.active ||
+        (_groupCountsInFlight && (!showLoading || _manualGroupCount))) {
       return;
     }
     // An explicit refresh supersedes a background snapshot. Cancel the older
@@ -1456,11 +1469,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       setState(() => _groupCountsLoading = true);
     }
     try {
-      final GroupMemberPage page = await cancel.run(() => groups.listGroupMembers(
-        conversation: group.conversation,
-        limit: 1,
-        includeCounts: true,
-      ));
+      final GroupMemberPage page = await cancel.run(
+        () => groups.listGroupMembers(
+          conversation: group.conversation,
+          limit: 1,
+          includeCounts: true,
+        ),
+      );
       if (!_groupCountsRequestCurrent(ticket, epoch, scope)) {
         return;
       }
@@ -3524,6 +3539,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         account: peer.account,
         gateway: widget.profile,
         directoryUser: peer.userId == null ? null : peer,
+        conversationPreference: switch ((_notifications, _alertConversation)) {
+          (final runtime?, final ref?) => ConversationMuteControl(
+            key: ValueKey(ref),
+            preferences: runtime.preferences,
+            conversation: ref,
+          ),
+          _ => null,
+        },
       ),
     );
   }
