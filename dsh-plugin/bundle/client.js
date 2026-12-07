@@ -228,8 +228,12 @@ export class Client {
     if (!reply?.identity || typeof reply.identity !== "object" || !("result" in reply) ||
         !Object.keys(this.identity).every(key => key in reply.identity))
       throw new ClientFailure("local_contract_mismatch", 502);
-    if (!Object.entries(this.identity).every(([key, value]) => reply.identity[key] === value))
+    if (reply.identity.account !== this.identity.account ||
+        reply.identity.auth_generation !== this.identity.auth_generation)
       throw new ClientFailure("stale_identity");
+    if (reply.identity.consumer_id !== this.identity.consumer_id ||
+        reply.identity.binding_revision !== this.identity.binding_revision)
+      throw new ClientFailure("stale_binding");
     return reply.result;
   }
   close() {

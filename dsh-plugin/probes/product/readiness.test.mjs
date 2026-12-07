@@ -81,3 +81,16 @@ test("legacy v2 can reject the feature request and still negotiate without readi
   assert.equal(rounds, 2);
   assert.deepEqual(client.features, []);
 });
+
+test("a response for a different consumer or revision remains a binding conflict", async t => {
+  const client = new Client("http://127.0.0.1:9187", ".");
+  const identity = {account: "10000001", auth_generation: "generation", consumer_id: "consumer", binding_revision: 2};
+  client.identity = identity;
+  let responseIdentity = {...identity, binding_revision: 3};
+  t.mock.method(client, "raw", async () => ({identity: responseIdentity, result: {}}));
+  await assert.rejects(client.call("chat/consumption"), {code: "stale_binding", status: 409});
+  responseIdentity = {...identity, consumer_id: "another-consumer"};
+  await assert.rejects(client.call("chat/consumption"), {code: "stale_binding", status: 409});
+  responseIdentity = {...identity, auth_generation: "another-generation"};
+  await assert.rejects(client.call("chat/consumption"), {code: "stale_identity", status: 409});
+});
