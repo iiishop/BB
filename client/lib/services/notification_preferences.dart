@@ -47,6 +47,8 @@ class NotificationPreferences extends ChangeNotifier {
   final _pending = <ConversationRef, bool>{};
   final _loading = <ConversationRef>{};
   final _errors = <ConversationRef, String>{};
+  final _access = <ConversationRef, int>{};
+  int _snapshotThrough = -1;
   bool _disposed = false;
   NotificationSettings? _settings;
   String? settingsError;
@@ -57,6 +59,8 @@ class NotificationPreferences extends ChangeNotifier {
   bool get settingsLoaded => _settings != null;
   bool muted(ConversationRef ref) =>
       _pending[ref] ?? _confirmed[ref]?.muted ?? false;
+  bool mutedForDelivery(ConversationRef ref) =>
+      _pending[ref] == true || _confirmed[ref]?.muted == true;
   bool loading(ConversationRef ref) =>
       _loading.contains(ref) || _pending.containsKey(ref);
   bool loaded(ConversationRef ref) => _confirmed.containsKey(ref);
@@ -69,9 +73,11 @@ class NotificationPreferences extends ChangeNotifier {
 
   void _identityChanged() {
     _confirmed.clear();
+    _snapshotThrough = -1;
     _pending.clear();
     _loading.clear();
     _errors.clear();
+    _access.clear();
     _settings = null;
     settingsError = null;
     savingSettings = false;
@@ -136,16 +142,19 @@ class NotificationPreferences extends ChangeNotifier {
   Future<void> load(ConversationRef ref, {bool refresh = false}) async {
     final owner = session.identity;
     if (owner == null || (!refresh && loaded(ref)) || loading(ref)) return;
+    final access = _access[ref];
     _loading.add(ref);
     _errors.remove(ref);
     notifyListeners();
     try {
       final value = await remote.read(owner, ref);
-      if (_owns(owner)) _merge(ref, value);
+      if (_owns(owner) && _access[ref] == access) _merge(ref, value);
     } on Exception catch (failure) {
-      if (_owns(owner)) _errors[ref] = _loadError(failure);
+      if (_owns(owner) && _access[ref] == access) {
+        _errors[ref] = _loadError(failure);
+      }
     } finally {
-      if (_owns(owner)) {
+      if (_owns(owner) && _access[ref] == access) {
         _loading.remove(ref);
         notifyListeners();
       }
@@ -161,17 +170,28 @@ class NotificationPreferences extends ChangeNotifier {
         previous.muted == value) {
       return;
     }
+    final access = _access[ref];
     _pending[ref] = value;
     _errors.remove(ref);
     notifyListeners();
     try {
-      final result = await remote.write(owner, ref, (
-        muted: value,
-        revision: previous.revision,
-      ), newAuthGeneration());
-      if (_owns(owner)) _merge(ref, result);
+      final operation = newAuthGeneration();
+      final desired = (muted: value, revision: previous.revision);
+      MutePreference result;
+      try {
+        result = await remote.write(owner, ref, desired, operation);
+      } on AuthFailure catch (failure) {
+        if (!_owns(owner) ||
+            _access[ref] != access ||
+            (failure.code != upstreamUnavailable.code &&
+                failure.code != upstreamTimeout.code)) {
+          rethrow;
+        }
+        result = await remote.write(owner, ref, desired, operation);
+      }
+      if (_owns(owner) && _access[ref] == access) _merge(ref, result);
     } on Exception catch (failure) {
-      if (!_owns(owner)) return;
+      if (!_owns(owner) || _access[ref] != access) return;
       if (failure is NotificationRevisionConflict) {
         _merge(ref, failure.current);
         _errors[ref] = '其他设备已修改设置，已同步最新状态';
@@ -179,15 +199,64 @@ class NotificationPreferences extends ChangeNotifier {
         _errors[ref] = '保存失败，已恢复原设置';
       }
     } finally {
-      if (_owns(owner)) {
+      if (_owns(owner) && _access[ref] == access) {
         _pending.remove(ref);
         notifyListeners();
       }
     }
   }
 
+  int get snapshotThrough => _snapshotThrough;
+
+  Future<void> refreshAccess(
+    AuthIdentity owner,
+    ConversationRef ref,
+    bool active,
+  ) async {
+    final access = (_access[ref] ?? 0) + 1;
+    _access[ref] = access;
+    _confirmed.remove(ref);
+    _pending.remove(ref);
+    _loading.remove(ref);
+    _errors.remove(ref);
+    if (active) {
+      try {
+        final value = await remote.read(owner, ref);
+        if (_owns(owner) && _access[ref] == access) _merge(ref, value);
+      } on AuthFailure catch (failure) {
+        // A later leave can make an older join inaccessible at replay time.
+        if (failure.status != 404) rethrow;
+      }
+    }
+    if (_owns(owner) && _access[ref] == access) notifyListeners();
+  }
+
+  int replaceSnapshot(Map<String, dynamic> data) {
+    final through = data['event_id'];
+    final items = data['items'];
+    if (through is! int || through < 0 || items is! List) {
+      throw upstreamMalformed;
+    }
+    final snapshot = <ConversationRef, MutePreference>{};
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) throw upstreamMalformed;
+      final ref = ConversationRef.fromJson(item['conversation']);
+      if (snapshot.containsKey(ref)) throw upstreamMalformed;
+      snapshot[ref] = decodeMutePreference(item);
+    }
+    _confirmed
+      ..clear()
+      ..addAll(snapshot);
+    _snapshotThrough = through;
+    notifyListeners();
+    return through;
+  }
+
   void apply(NotificationFact fact) {
-    if (fact.type != 'conversation.notification_preference_changed') return;
+    if (fact.type != 'conversation.notification_preference_changed' ||
+        fact.eventId <= _snapshotThrough) {
+      return;
+    }
     final ref = ConversationRef.fromJson(fact.data['conversation']);
     _merge(ref, decodeMutePreference(fact.data));
     notifyListeners();

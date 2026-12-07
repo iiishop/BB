@@ -132,7 +132,7 @@ class NotificationEventBus {
   ) => _enqueue(() async {
     final account = _account;
     if (account == null || generation != _generation) return;
-    final latest = <String, (NotificationKey, NotifyEvent)>{};
+    final latest = <String, (NotificationKey, NotifyEvent, bool)>{};
     final now = _now();
     _recentConversations.removeWhere(
       (_, item) => now.difference(item.$2) >= _rateWindow,
@@ -205,10 +205,11 @@ class NotificationEventBus {
           NotifyCategory.group when ref != null => ref.id,
           _ => '${event.category.name}:${event.entityId}',
         };
-        latest[bucket] = (key, event);
+        final updateOnly = event.silentUpdate && (latest[bucket]?.$3 ?? true);
+        latest[bucket] = (key, event, updateOnly);
       }
     }
-    for (final (key, event) in latest.values) {
+    for (final (key, event, updateOnly) in latest.values) {
       if (generation != _generation) return;
       if (event.urgent && admitUrgent?.call() == false) continue;
       final ref = event.conversation;
@@ -231,6 +232,7 @@ class NotificationEventBus {
       final matched = _visible[key];
       final coalesced = matched == null ? _visible[previousKey] : null;
       final existing = matched ?? coalesced;
+      if (existing == null && updateOnly) continue;
       if (!event.urgent && existing == null && _shownAt.length >= 4) continue;
       if (coalesced != null && previousKey != key) {
         _visible.remove(previousKey);

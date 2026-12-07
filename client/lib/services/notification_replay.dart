@@ -30,6 +30,7 @@ class HttpNotificationPushProvider implements PushProvider {
     'include_notice_changes': 'true',
     'include_calls': 'true',
     'include_federation': 'true',
+    'include_notification_preferences': 'true',
   };
 
   @override
@@ -92,6 +93,7 @@ class HttpNotificationPushProvider implements PushProvider {
       includeNoticeChanges: true,
       includeFederation: true,
       includeCalls: true,
+      includeNotificationPreferences: true,
     );
     // Cancellation closes the transport even when an old handshake completes
     // after an account change.
@@ -125,7 +127,7 @@ class NotificationReplay {
   final AuthIdentity owner;
   final Future<void> Function(List<NotificationFact>) commit;
   final void Function() onUnauthorized;
-  final Future<void> Function()? afterSnapshot;
+  final Future<int?> Function()? afterSnapshot;
   final int? savedCursor;
   final Future<void> Function(int)? saveCursor;
   final Duration interval;
@@ -164,13 +166,14 @@ class NotificationReplay {
       while (_pending && !_cancel.isCancelled) {
         _pending = false;
         if (_cursor == null) {
-          final snapshot = await _cancel.run(() => provider.head(owner));
+          final head = await _cancel.run(() => provider.head(owner));
           if (_cancel.isCancelled) return;
           final recover = afterSnapshot;
-          if (recover != null) await _cancel.run(recover);
-          _cursor = (savedCursor != null && savedCursor! <= snapshot)
+          final snapshot = recover == null ? null : await _cancel.run(recover);
+          final boundary = snapshot ?? head;
+          _cursor = (savedCursor != null && savedCursor! <= boundary)
               ? savedCursor
-              : snapshot;
+              : boundary;
         }
         final after = _cursor!;
         if (_cancel.isCancelled) return;

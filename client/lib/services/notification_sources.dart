@@ -1,4 +1,6 @@
+import '../models/chat_models.dart' show isValidMessageId;
 import '../models/conversation_models.dart';
+import '../models/federation_refs.dart';
 import '../models/os_notification.dart';
 import '../models/voice_call.dart';
 import 'chat_api_client.dart';
@@ -25,6 +27,9 @@ NotifyEvent? _message(NotificationFact fact, {required bool group}) {
       !accessRevoked &&
       fact.type != 'message.available' &&
       fact.type != 'federation.message_available') {
+    return null;
+  }
+  if (!cancel && !accessRevoked && fact.data['direction'] != 'incoming') {
     return null;
   }
   final event = ServerEvent.fromJson(fact.data);
@@ -70,75 +75,98 @@ NotifyEvent? _call(NotificationFact fact) {
   );
 }
 
-// Stage 3 fixture DTOs. Stage 4 maps the server's final projection into these
-// recipient facts. Generic Space invalidations never count as notifications.
+// Only the recipient-addressed projections can generate OS notices.
 NotifyEvent? _space(NotificationFact fact) {
-  if (fact.type != 'space.notification') return null;
+  if (fact.type != 'space.interaction_notice') return null;
   final data = fact.data;
+  final id = data['notice_id'];
+  final action = data['action'];
+  final revision = data['revision'];
   final category = switch (data['interaction_kind']) {
     'comment' || 'reply' => NotifyCategory.spaceComment,
     'follow' => NotifyCategory.spaceFollow,
     'like' => NotifyCategory.spaceLike,
+    'repost' => NotifyCategory.spaceRepost,
     _ => null,
   };
-  final id = data['notification_id'];
-  final revision = data['revision'];
-  final instance = data['instance_id'];
   if (category == null ||
       id is! String ||
-      id.isEmpty ||
+      !isValidMessageId(id) ||
       revision is! int ||
       revision < 1 ||
-      instance is! String ||
-      instance.isEmpty ||
-      !const {'available', 'read', 'revoked'}.contains(data['state'])) {
+      !const {'show', 'update', 'cancel'}.contains(action)) {
     return null;
+  }
+  final cancelled = action == 'cancel';
+  final post = data['post_ref'];
+  final comment = data['comment_ref'];
+  final actor = data['actor_ref'];
+  String? postKey;
+  String? commentKey;
+  if (!cancelled) {
+    if (category == NotifyCategory.spaceFollow) {
+      if (FederationRef.fromJson(actor).type != ConversationType.direct) {
+        return null;
+      }
+    } else {
+      postKey = _resourceKey(post, 'post_id');
+      if (comment != null) commentKey = _resourceKey(comment, 'comment_id');
+    }
   }
   return NotifyEvent(
     category: category,
-    entityId: '$instance/$id',
+    entityId: id,
     revision: revision,
     occurredAt: fact.occurredAt,
-    cancel: data['state'] != 'available',
+    cancel: cancelled,
+    silentUpdate: action == 'update',
     targetId: id,
-    detail: data['preview'] is String ? data['preview'] as String : null,
+    spacePostKey: postKey,
+    spaceCommentKey: commentKey,
   );
 }
 
-NotifyEvent? _enrollment(NotificationFact fact) {
-  if (fact.type != 'notification.available' &&
-      fact.type != 'notification.changed') {
-    return null;
+String _resourceKey(Object? ref, String idField) {
+  if (ref is! Map<String, dynamic> ||
+      ref['instance_id'] is! String ||
+      !federationInstancePattern.hasMatch(ref['instance_id'] as String) ||
+      ref[idField] is! String ||
+      !isValidMessageId(ref[idField] as String)) {
+    throw const FormatException('Invalid Space notification reference');
   }
+  return '${ref['instance_id']}_${ref[idField]}';
+}
+
+NotifyEvent? _enrollment(NotificationFact fact) {
+  if (fact.type != 'group.enrollment_notice') return null;
   final data = fact.data;
-  final id = data['notification_id'];
+  final id = data['notice_id'];
   final kind = data['kind'];
   final state = data['state'];
   final request = data['request_id'];
   final revision = data['revision'];
+  final action = data['action'];
   if (id is! String ||
-      id.isEmpty ||
-      !const {'group_application', 'group_join_result'}.contains(kind) ||
+      !isValidMessageId(id) ||
       request is! String ||
-      request.isEmpty ||
+      !isValidMessageId(request) ||
       revision is! int ||
       revision < 1 ||
-      !const {
-        'pending',
-        'approved',
-        'rejected',
-        'read',
-        'revoked',
-      }.contains(state)) {
+      !const {'show', 'update', 'cancel'}.contains(action) ||
+      (action != 'cancel' &&
+          !((kind == 'group_application' && state == 'pending') ||
+              (kind == 'group_join_result' &&
+                  (state == 'accepted' || state == 'rejected'))))) {
     return null;
   }
+  final target = ConversationRef.fromJson(data['target'], requireGroup: true);
   return NotifyEvent(
     category: NotifyCategory.enrollment,
-    entityId: request,
+    entityId: '${target.id}/$request',
     revision: revision,
     occurredAt: fact.occurredAt,
     targetId: id,
-    detail: data['preview'] is String ? data['preview'] as String : null,
-    cancel: state == 'read' || state == 'revoked',
+    silentUpdate: action == 'update',
+    cancel: action == 'cancel',
   );
 }

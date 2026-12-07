@@ -7,6 +7,7 @@ enum NotifyCategory {
   spaceComment('评论与回复', '收到一条空间评论'),
   spaceFollow('关注', '收到一条空间关注通知'),
   spaceLike('点赞', '收到一条空间点赞通知'),
+  spaceRepost('转发', '收到一条空间转发通知'),
   enrollment('加群通知', '收到一条加群通知');
 
   const NotifyCategory(this.label, this.summary);
@@ -14,7 +15,7 @@ enum NotifyCategory {
   final String summary;
 
   bool get isSpace => switch (this) {
-    spaceComment || spaceFollow || spaceLike => true,
+    spaceComment || spaceFollow || spaceLike || spaceRepost => true,
     _ => false,
   };
 }
@@ -38,6 +39,9 @@ class NotifyEvent {
     this.mentionsMe = false,
     this.expiresAt,
     this.targetId,
+    this.spacePostKey,
+    this.spaceCommentKey,
+    this.silentUpdate = false,
     this.cancelConversation = false,
   });
 
@@ -51,6 +55,9 @@ class NotifyEvent {
   final bool mentionsMe;
   final DateTime? expiresAt;
   final String? targetId;
+  final String? spacePostKey;
+  final String? spaceCommentKey;
+  final bool silentUpdate;
   final bool cancelConversation;
 
   bool get urgent => category == NotifyCategory.call;

@@ -59,6 +59,8 @@ class NotificationCheckpoint {
                 ? null
                 : ConversationRef.parseId(target['conversation'] as String),
             targetId: target['target'] as String?,
+            spacePostKey: target['space_post'] as String?,
+            spaceCommentKey: target['space_comment'] as String?,
             expiresAt: DateTime.tryParse(target['expires'] as String? ?? ''),
           );
         }
@@ -132,6 +134,8 @@ class NotificationCheckpoint {
                   'time': entry.value.occurredAt.toIso8601String(),
                   'conversation': entry.value.conversation?.id,
                   'target': entry.value.targetId,
+                  'space_post': entry.value.spacePostKey,
+                  'space_comment': entry.value.spaceCommentKey,
                   'expires': entry.value.expiresAt?.toIso8601String(),
                 },
             },

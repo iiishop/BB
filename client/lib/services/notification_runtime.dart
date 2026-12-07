@@ -47,18 +47,14 @@ class HttpNotificationPreferences implements NotificationPreferenceRemote {
         'operation_id': operationId,
       },
     );
-    if (data['error'] case {
-      'code': 'revision_conflict',
+    if (data case {
+      'error': {'code': 'revision_conflict'},
       'current': final Map<String, dynamic> current,
     }) {
       throw NotificationRevisionConflict(decodeMutePreference(current));
     }
     if (data.containsKey('error')) {
-      throw const AuthFailure(
-        status: 409,
-        code: 'preference_conflict',
-        message: '通知设置冲突',
-      );
+      throw upstreamMalformed;
     }
     return decodeMutePreference(data);
   }
@@ -88,7 +84,7 @@ class NotificationRuntime {
       watching: (ref) =>
           platform.isViewing.value &&
           _viewports.values.any((provider) => provider() == ref),
-      muted: preferences.muted,
+      muted: preferences.mutedForDelivery,
       activationAllowed: _allowed,
       activate: (event) async {
         final owner = _owner;
@@ -120,6 +116,7 @@ class NotificationRuntime {
   final bool Function(String?) isRinging;
   late final NotificationPreferences preferences;
   late final NotificationEventBus _bus;
+  late final _provider = HttpNotificationPushProvider(ChatDeliveryRemote(api));
   final _viewports = <Object, ConversationRef? Function()>{};
   final _events = StreamController<(AuthIdentity, ServerEvent)>.broadcast();
   final _activation = StreamController<NotifyEvent>.broadcast();
@@ -203,18 +200,32 @@ class NotificationRuntime {
       _authorized = true;
       _syncLease();
       _worker = NotificationReplay(
-        provider: HttpNotificationPushProvider(ChatDeliveryRemote(api)),
+        provider: _provider,
         owner: owner,
         commit: (facts) => _commit(owner, facts),
         onUnauthorized: _revoke,
         savedCursor: cursor,
         saveCursor: checkpoint.advance,
         afterSnapshot: () async {
+          int? boundary;
+          try {
+            final snapshot = await api.notificationPreferenceSnapshot(
+              token: owner.token,
+            );
+            if (_owns(owner)) boundary = preferences.replaceSnapshot(snapshot);
+          } on AuthFailure catch (failure) {
+            // Older servers have no preference or recipient event projection.
+            if (failure.status != 404) rethrow;
+          }
+          if (!_owns(owner)) return null;
+          await preferences.loadSettings();
+          if (!_owns(owner)) return null;
           await recoverRinging(owner);
           if (_owns(owner)) {
             _snapshotted = true;
             openPending();
           }
+          return boundary;
         },
       )..start();
     } on AuthFailure catch (failure) {
@@ -252,6 +263,12 @@ class NotificationRuntime {
           continue;
         }
         final event = ServerEvent.fromJson(fact.data);
+        if (event.conversation case final conversation?
+            when event.isAccessChanged &&
+                fact.eventId > preferences.snapshotThrough) {
+          await preferences.refreshAccess(owner, conversation, event.active!);
+        }
+        if (!_owns(owner)) return;
         if (event.call != null) {
           onCall(owner, event);
         } else {
@@ -279,13 +296,39 @@ class NotificationRuntime {
     } else if (event.category.isSpace ||
         event.category == NotifyCategory.enrollment) {
       final validator = validateNotice;
-      if (validator == null || !await validator(event)) return false;
+      if (validator == null ||
+          !await _recipientNoticeStillActive(owner, event) ||
+          !_owns(owner) ||
+          !await validator(event)) {
+        return false;
+      }
     } else {
       return false;
     }
     return _authorized &&
         _owns(owner) &&
         (event.category != NotifyCategory.call || isRinging(event.targetId));
+  }
+
+  Future<bool> _recipientNoticeStillActive(
+    AuthIdentity owner,
+    NotifyEvent event,
+  ) async {
+    // The business stream retains the latest projection for the recipient.
+    // Its revision is also the event position, even when a notice was updated.
+    var after = event.revision - 1;
+    while (_owns(owner)) {
+      final page = await _provider.replay(owner, after);
+      for (final fact in page.facts) {
+        if (fact.data['notice_id'] == event.targetId) {
+          return fact.data['action'] == 'show' ||
+              fact.data['action'] == 'update';
+        }
+      }
+      if (!page.more) return false;
+      after = page.next;
+    }
+    return false;
   }
 
   Future<bool> Function(NotifyEvent)? validateNotice;

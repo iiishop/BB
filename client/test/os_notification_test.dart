@@ -45,6 +45,7 @@ NotificationFact _message(
   DateTime? when,
 }) => _fact(id, 'message.available', {
   'message_id': 'message-$id',
+  'direction': 'incoming',
   'position': id,
   if (group) ...{'conversation': _group.toJson(), 'membership_revision': 1},
   if (!group) 'peer_account': '10000002',
@@ -271,29 +272,35 @@ void main() {
       final f = _Fixture();
       addTearDown(f.dispose);
       await f.login('a');
-      NotificationFact space(int id, String state) =>
-          _fact(id, 'space.notification', {
-            'instance_id': 'origin',
-            'notification_id': 'notice-1',
+      NotificationFact space(int id, String action) =>
+          _fact(id, 'space.interaction_notice', {
+            'notice_id': 'notice-1',
             'interaction_kind': 'like',
             'revision': id,
-            'state': state,
+            'action': action,
+            'post_ref': action == 'cancel'
+                ? null
+                : {'instance_id': 'a' * 64, 'post_id': 'post-1'},
+            'comment_ref': null,
+            'actor_ref': null,
           });
       await f.bus.dispatch([
         _fact(1, 'space.changed', {'notification_id': 'notice-1'}),
-        space(2, 'available'),
-        _fact(3, 'notification.available', {
-          'notification_id': 'n-2',
+        space(2, 'show'),
+        _fact(3, 'group.enrollment_notice', {
+          'notice_id': 'n-2',
           'request_id': 'r-1',
-          'revision': 1,
+          'revision': 3,
           'kind': 'group_application',
           'state': 'pending',
+          'action': 'show',
+          'target': _group.toJson(),
         }),
       ], 'a');
       expect(f.sink.shown, hasLength(2));
-      await f.bus.dispatch([space(4, 'available')], 'a');
+      await f.bus.dispatch([space(4, 'update')], 'a');
       expect(f.sink.shown.last.id, f.sink.shown.first.id);
-      await f.bus.dispatch([space(5, 'revoked')], 'a');
+      await f.bus.dispatch([space(5, 'cancel')], 'a');
       expect(f.sink.cancelled, [f.sink.shown.first.id]);
     },
   );

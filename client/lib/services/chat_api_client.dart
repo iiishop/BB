@@ -158,12 +158,24 @@ class ChatApiClient {
       token: token,
       payload: update,
     );
-    final decoded = _decode(response.body);
-    if (response.status == 409 && decoded['error'] is Map) {
-      return decoded;
+    if (response.status == 409) {
+      final decoded = _decode(response.body);
+      if (decoded['error'] case {'code': 'revision_conflict'}) return decoded;
     }
     _requireSuccess(response, const {200});
-    return decoded;
+    return _decode(response.body);
+  }
+
+  Future<Map<String, dynamic>> notificationPreferenceSnapshot({
+    required String token,
+  }) async {
+    final response = await _send(
+      'GET',
+      _query('/chat/app/conversations/notification-preferences'),
+      token: token,
+    );
+    _requireSuccess(response, const {200});
+    return _decode(response.body);
   }
 
   Future<String> applicationUserId({required String token}) async {
@@ -1090,6 +1102,7 @@ class ChatApiClient {
     bool includeNoticeChanges = false,
     bool includeFederation = false,
     bool includeCalls = false,
+    bool includeNotificationPreferences = false,
   }) async {
     final Uri ws = baseUri.replace(
       scheme: baseUri.scheme == 'https' ? 'wss' : 'ws',
@@ -1099,6 +1112,8 @@ class ChatApiClient {
         if (includeNoticeChanges) 'include_notice_changes': 'true',
         if (includeFederation) 'include_federation': 'true',
         if (includeCalls) 'include_calls': 'true',
+        if (includeNotificationPreferences)
+          'include_notification_preferences': 'true',
       },
     );
     // Dedicated handshake client: unlike Future.timeout alone this closes a

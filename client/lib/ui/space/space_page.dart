@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
+import '../../models/os_notification.dart';
 import '../../models/space_models.dart';
 import '../../services/chat_api_client.dart' show ServerEvent;
 import '../../services/profile_service.dart';
@@ -42,6 +43,7 @@ class SpacePage extends StatefulWidget {
     this.sourceLeadingInset = 0,
     this.onDetailVisibilityChanged,
     this.notificationTarget,
+    this.localNotificationTarget,
     this.detailNavigation,
     this.profile,
     this.onSessionExpired,
@@ -63,7 +65,8 @@ class SpacePage extends StatefulWidget {
   /// Space given back by the shell rail while a detail is open.
   final double sourceLeadingInset;
   final ValueChanged<bool>? onDetailVisibilityChanged;
-  final SpaceNotification? notificationTarget;
+  final NotifyEvent? notificationTarget;
+  final SpaceNotification? localNotificationTarget;
   final HomeNavigationActions? detailNavigation;
 
   /// Existing authorized avatar entry. When absent, author avatars keep the
@@ -102,6 +105,7 @@ class _SpacePageState extends State<SpacePage> {
   @override
   void initState() {
     super.initState();
+    _openSystemNotification();
     final ProfileGateway? profile = widget.profile;
     if (profile != null) {
       _avatars = SpaceAvatarStore(profile: profile);
@@ -135,18 +139,8 @@ class _SpacePageState extends State<SpacePage> {
   @override
   void didUpdateWidget(SpacePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final target = widget.notificationTarget;
-    if (target != null &&
-        widget.active &&
-        target != oldWidget.notificationTarget) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && widget.active && target == widget.notificationTarget) {
-          _space.showNotifications();
-          if (target.kind != 'follow') {
-            unawaited(_space.openNotification(target));
-          }
-        }
-      });
+    if (widget.notificationTarget != oldWidget.notificationTarget) {
+      _openSystemNotification();
     }
     if (!oldWidget.active && widget.active) {
       // Re-entered the Space main area: default back to "all" and drop both
@@ -155,6 +149,24 @@ class _SpacePageState extends State<SpacePage> {
       _feedStorage = PageStorageBucket();
       unawaited(_space.resetSession());
     }
+  }
+
+  void _openSystemNotification() {
+    final target = widget.notificationTarget;
+    if (!widget.active || target == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.active || target != widget.notificationTarget) {
+        return;
+      }
+      _space.showNotifications();
+      if (widget.localNotificationTarget case final local?) {
+        unawaited(_space.openNotification(local));
+      } else if (target.spacePostKey case final post?) {
+        unawaited(
+          _space.openPost(post, focusCommentId: target.spaceCommentKey),
+        );
+      }
+    });
   }
 
   @override

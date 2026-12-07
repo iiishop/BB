@@ -152,7 +152,7 @@ class _HomeViewState extends State<HomeView>
   StreamSubscription<(AuthIdentity, ServerEvent)>? _notificationEvents;
   StreamSubscription<NotifyEvent>? _notificationClicks;
   NotificationRuntime? _notifications;
-  SpaceNotification? _spaceNotificationTarget;
+  NotifyEvent? _spaceNotificationTarget;
   SpaceNotification? _validatedSpaceTarget;
   bool _groupSocketConnecting = false;
   int _lastGroupEventId = 0;
@@ -235,6 +235,8 @@ class _HomeViewState extends State<HomeView>
     }
     final gateway = widget.space;
     if (gateway == null) return false;
+    if (event.category == NotifyCategory.spaceFollow) return true;
+    _validatedSpaceTarget = null;
     String? cursor;
     while (mounted) {
       final page = await gateway.listNotifications(cursor: cursor, limit: 100);
@@ -244,10 +246,13 @@ class _HomeViewState extends State<HomeView>
           return true;
         }
       }
-      if (page.nextCursor == null || page.nextCursor == cursor) return false;
+      if (page.nextCursor == null || page.nextCursor == cursor) break;
       cursor = page.nextCursor;
     }
-    return false;
+    final post = event.spacePostKey;
+    if (!mounted || post == null) return false;
+    await gateway.getPost(post);
+    return mounted;
   }
 
   Future<void> _openNotification(NotifyEvent event) async {
@@ -257,10 +262,8 @@ class _HomeViewState extends State<HomeView>
       return;
     }
     if (event.category.isSpace) {
-      final target = _validatedSpaceTarget;
-      if (target?.notificationId != event.targetId) return;
       _selectSectionFromDetail(1);
-      setState(() => _spaceNotificationTarget = target);
+      setState(() => _spaceNotificationTarget = event);
       return;
     }
     if (event.category == NotifyCategory.call) {
@@ -1405,6 +1408,11 @@ class _HomeViewState extends State<HomeView>
         sourceLeadingInset: sourceLeadingInset,
         onDetailVisibilityChanged: _onSpaceDetailVisibilityChanged,
         notificationTarget: _spaceNotificationTarget,
+        localNotificationTarget:
+            _validatedSpaceTarget?.notificationId ==
+                _spaceNotificationTarget?.targetId
+            ? _validatedSpaceTarget
+            : null,
         detailNavigation: _detailNavigation,
         profile: widget.profile,
         onSessionExpired: widget.onSessionExpired,
