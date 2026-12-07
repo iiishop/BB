@@ -71,6 +71,7 @@ class NotificationRuntime {
     required this.onCall,
     required this.recoverRinging,
     required this.isRinging,
+    this.onAuthenticatedActivity,
   }) {
     preferences = NotificationPreferences(
       session: session,
@@ -114,6 +115,7 @@ class NotificationRuntime {
   final void Function(AuthIdentity, ServerEvent) onCall;
   final Future<void> Function(AuthIdentity) recoverRinging;
   final bool Function(String?) isRinging;
+  final void Function(AuthIdentity)? onAuthenticatedActivity;
   late final NotificationPreferences preferences;
   late final NotificationEventBus _bus;
   late final _provider = HttpNotificationPushProvider(ChatDeliveryRemote(api));
@@ -202,6 +204,7 @@ class NotificationRuntime {
       _worker = NotificationReplay(
         provider: _provider,
         owner: owner,
+        onAuthenticatedActivity: onAuthenticatedActivity,
         commit: (facts) => _commit(owner, facts),
         onUnauthorized: _revoke,
         savedCursor: cursor,

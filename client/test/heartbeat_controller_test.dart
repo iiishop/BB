@@ -62,6 +62,37 @@ void main() {
   });
 
   test(
+    'confirmation follows monotonic freshness and connection invalidation',
+    () async {
+      var elapsed = Duration.zero;
+      final api = _BlockedHeartbeat();
+      final heartbeat = HeartbeatController(
+        auth: AuthService(api: api, session: session),
+        elapsed: () => elapsed,
+      );
+      addTearDown(heartbeat.dispose);
+      final identity = session.identity!;
+      final first = heartbeat.confirm(identity);
+      api.receipts.single.complete();
+      expect(await first, HeartbeatResult.confirmed);
+      elapsed += const Duration(seconds: 29);
+      expect(await heartbeat.confirm(identity), HeartbeatResult.confirmed);
+      expect(api.receipts, hasLength(1));
+      elapsed += const Duration(seconds: 1);
+      final stale = heartbeat.confirm(identity);
+      expect(api.receipts, hasLength(2));
+      heartbeat.invalidate();
+      final resume = heartbeat.beatNow();
+      api.receipts.last.complete();
+      expect(await resume, HeartbeatResult.confirmed);
+      api.receipts[1].completeError(unauthenticated);
+      expect(await stale, HeartbeatResult.confirmed);
+      expect(heartbeat.phase, HeartbeatPhase.online);
+      expect(api.receipts, hasLength(3));
+    },
+  );
+
+  test(
     'same identity joins a beat and replacement identity fences late errors',
     () async {
       final api = _BlockedHeartbeat();

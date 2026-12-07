@@ -476,7 +476,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_isGroup) {
       unawaited(_avatars.ensureContact(widget._peer!));
       widget.presence?.addListener(_onPresenceChanged);
-      widget.presence?.watch(widget._peer!.identityKey);
+      widget.presence?.watch(widget._peer!.identityKey, peer: widget._peer);
     } else {
       _attachGroupAccess();
       _subscribeGroupUpdates();
@@ -1066,7 +1066,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!_isGroup) {
         widget.presence
           ?..addListener(_onPresenceChanged)
-          ..watch(widget._peer!.identityKey);
+          ..watch(widget._peer!.identityKey, peer: widget._peer);
       }
     }
     if (oldWidget.groups != widget.groups ||
@@ -3504,11 +3504,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         .showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
-  /// Last confirmed presence from the shared directory, else the snapshot the
-  /// row handed over when the page opened.
-  Presence get _presenceOfPeer =>
-      widget.presence?.valueFor(widget._peer!.identityKey) ??
-      widget._peer!.presence;
+  Presence get _presenceOfPeer => widget.presence == null
+      ? widget._peer!.observablePresence
+      : widget.presence!.valueFor(widget._peer!.identityKey) ??
+            Presence.unknown;
 
   Future<void> _openHeaderProfile() async {
     final GroupConversationItem? group = widget.group;
@@ -3692,12 +3691,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             Column(
               children: [
                 if (showAnnouncement) _announcementStrip(announcement),
-                if (voice != null &&
-                    voice.collapsed &&
-                    voice.call != null &&
-                    widget.active &&
-                    ModalRoute.isCurrentOf(context) != false)
-                  VoiceCallStrip(calls: voice),
                 if (_isGroup && readOnlyMessage != null)
                   Semantics(
                     key: ChatPage.sendDisabledReasonKey,

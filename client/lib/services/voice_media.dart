@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
 import 'webrtc_peer.dart';
@@ -161,25 +163,15 @@ class WebRtcVoiceMedia implements VoiceMedia {
         _ => VoiceMediaState.connecting,
       });
     };
-    try {
-      // Reserving the audio sender allows a listen-only call to recover its
-      // microphone with replaceTrack, without negotiating a video section.
-      final audio = await peer.addTransceiver(
-        kind: rtc.RTCRtpMediaType.RTCRtpMediaTypeAudio,
-        init: rtc.RTCRtpTransceiverInit(
-          direction: rtc.TransceiverDirection.SendRecv,
-        ),
-      );
-      media._sender = audio.sender;
-      return media;
-    } catch (_) {
-      await media.close();
-      rethrow;
-    }
+    return media;
   }
 
   final rtc.RTCPeerConnection _peer;
-  rtc.RTCRtpSender? _sender;
+
+  @visibleForTesting
+  rtc.RTCPeerConnection get peerForTesting => _peer;
+
+  final _sender = Completer<rtc.RTCRtpSender?>();
   rtc.MediaStream? _stream;
   Future<bool>? _pendingCapture;
   VoiceMediaState _state = VoiceMediaState.connecting;
@@ -197,7 +189,7 @@ class WebRtcVoiceMedia implements VoiceMedia {
 
   @override
   Future<bool> openMicrophone() async {
-    if (_closed || _sender == null) return false;
+    if (_closed) return false;
     if (_stream != null) return true;
     return _pendingCapture ??= _captureMicrophone().whenComplete(() {
       _pendingCapture = null;
@@ -207,6 +199,8 @@ class WebRtcVoiceMedia implements VoiceMedia {
   Future<bool> _captureMicrophone() async {
     rtc.MediaStream? capture;
     try {
+      final sender = await _sender.future;
+      if (sender == null || _closed) return false;
       capture = await rtc.navigator.mediaDevices.getUserMedia({
         'audio': true,
         'video': false,
@@ -215,7 +209,7 @@ class WebRtcVoiceMedia implements VoiceMedia {
       if (tracks.isEmpty || _closed) return false;
       final track = tracks.single;
       track.enabled = false;
-      await _sender!.replaceTrack(track);
+      await sender.replaceTrack(track);
       if (_closed) return false;
       _stream = capture;
       capture = null;
@@ -239,6 +233,15 @@ class WebRtcVoiceMedia implements VoiceMedia {
 
   @override
   Future<String> describe({required bool offer}) async {
+    if (offer && !_sender.isCompleted) {
+      final audio = await _peer.addTransceiver(
+        kind: rtc.RTCRtpMediaType.RTCRtpMediaTypeAudio,
+        init: rtc.RTCRtpTransceiverInit(
+          direction: rtc.TransceiverDirection.SendRecv,
+        ),
+      );
+      if (!_closed) _sender.complete(audio.sender);
+    }
     // flutter_webrtc's default constraints request both audio and video.
     // Keep video in the dependency, while negotiating only audio for BB calls.
     const constraints = <String, dynamic>{
@@ -255,9 +258,23 @@ class WebRtcVoiceMedia implements VoiceMedia {
   }
 
   @override
-  Future<void> remoteDescription(String type, String sdp) {
+  Future<void> remoteDescription(String type, String sdp) async {
     _validateSdp(sdp);
-    return _peer.setRemoteDescription(rtc.RTCSessionDescription(sdp, type));
+    await _peer.setRemoteDescription(rtc.RTCSessionDescription(sdp, type));
+    if (type != 'offer' || _closed) return;
+    // A remote offer creates the associated Unified Plan transceiver. An
+    // audio transceiver pre-created with addTransceiver stays unassociated.
+    final mid = RegExp(
+      r'^a=mid:([^\s]+)',
+      multiLine: true,
+    ).firstMatch(sdp)?.group(1);
+    final audio = (await _peer.getTransceivers())
+        .where((item) => mid != null && item.mid == mid)
+        .singleOrNull;
+    if (_closed) return;
+    if (audio == null) throw const FormatException('Missing audio MID');
+    await audio.setDirection(rtc.TransceiverDirection.SendRecv);
+    if (!_closed) _sender.complete(audio.sender);
   }
 
   static void _validateSdp(String sdp) {
@@ -347,6 +364,7 @@ class WebRtcVoiceMedia implements VoiceMedia {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    if (!_sender.isCompleted) _sender.complete(null);
     final capture = _stream;
     _stream = null;
     try {

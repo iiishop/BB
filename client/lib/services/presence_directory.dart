@@ -3,8 +3,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/auth_models.dart';
+import 'auth_session.dart';
 import '../models/chat_models.dart';
 import 'chat_service.dart';
+
+typedef PresenceObservation = ({
+  int ticket,
+  AuthIdentity? identity,
+  Duration started,
+});
 
 /// The one source an open conversation and the user list read peer presence
 /// from.
@@ -32,7 +39,15 @@ class PresenceDirectory extends ChangeNotifier {
   PresenceDirectory({
     required this.chat,
     this.refreshInterval = const Duration(seconds: 30),
-  });
+    Duration Function()? elapsed,
+  }) : _elapsed =
+           elapsed ??
+           (() {
+             final clock = Stopwatch()..start();
+             return () => clock.elapsed;
+           })() {
+    chat.session.addIdentityListener(_identityChanged);
+  }
 
   final ChatService chat;
 
@@ -40,7 +55,9 @@ class PresenceDirectory extends ChangeNotifier {
   /// interval; it is a poll, not a push.
   final Duration refreshInterval;
 
-  final Map<String, Presence> _values = <String, Presence>{};
+  final Duration Function() _elapsed;
+  final _values = <String, ({Presence presence, Duration expires})>{};
+  Timer? _expiryTimer;
 
   /// Highest observation ticket applied per account. Tickets increase when a
   /// read starts, so a response that started earlier can never win later.
@@ -51,44 +68,88 @@ class PresenceDirectory extends ChangeNotifier {
   /// never blocks a new subscription. Cleared on [unwatch] so reopening the
   /// same peer starts its own read instead of waiting for the stale one.
   final Map<String, int> _inFlight = <String, int>{};
-  final Set<String> _watched = <String>{};
+  final _watched = <String, ChatUser?>{};
   Timer? _timer;
   bool _disposed = false;
   int _observationSeq = 0;
 
   /// Last confirmed presence; null means "not known yet", which is not the
   /// same as offline.
-  Presence? valueFor(String account) => _values[account];
+  Presence? valueFor(String account) {
+    final value = _values[account];
+    return value != null && _elapsed() < value.expires ? value.presence : null;
+  }
 
-  /// Reserves the ordering ticket of a presence read that starts now.
-  ///
-  /// Callers that await an HTTP read pass this ticket back to [seed] (or it is
-  /// taken internally by [refresh]) when the response arrives. A read that
-  /// started earlier than one already applied is dropped.
-  int beginObservation() => ++_observationSeq;
+  PresenceObservation beginObservation() => (
+    ticket: ++_observationSeq,
+    identity: chat.session.identity,
+    started: _elapsed(),
+  );
 
-  /// Adopts presence the caller already fetched (the user list page), so a row
-  /// and an open header never show two different values.
-  ///
-  /// [observation] is the ticket taken when that list request started; omitting
-  /// it means "this page started now". A page older than an already applied
-  /// targeted read is dropped.
-  void seed(Iterable<ChatUser> users, {int? observation}) {
-    if (_disposed) {
-      return;
+  bool _isCurrent(PresenceObservation observation) =>
+      !_disposed &&
+      (observation.identity?.sameAs(chat.session.identity) ??
+          (chat.session.identity == null));
+
+  void seed(Iterable<ChatUser> users, {PresenceObservation? observation}) {
+    final read = observation ?? beginObservation();
+    if (!_isCurrent(read)) return;
+    var changed = false;
+    for (final user in users) {
+      changed =
+          _apply(
+            user.identityKey,
+            user.observablePresence,
+            user.presenceTtlSeconds,
+            read,
+          ) ||
+          changed;
     }
-    final int ticket = observation ?? beginObservation();
-    bool changed = false;
-    for (final ChatUser user in users) {
-      if (_accept(user.identityKey, ticket) &&
-          _values[user.identityKey] != user.presence) {
-        _values[user.identityKey] = user.presence;
-        changed = true;
-      }
+    _scheduleExpiry();
+    if (changed) notifyListeners();
+  }
+
+  bool _apply(
+    String key,
+    Presence presence,
+    int? ttl,
+    PresenceObservation read,
+  ) {
+    if (!_accept(key, read.ticket)) return false;
+    final existing = _values[key]?.presence;
+    final lifetime = presence == Presence.online && ttl != null
+        ? Duration(seconds: ttl.clamp(0, 90))
+        : refreshInterval;
+    final expires = read.started + lifetime;
+    if (presence == Presence.unknown || expires <= _elapsed()) {
+      _values.remove(key);
+    } else {
+      _values[key] = (presence: presence, expires: expires);
     }
-    if (changed) {
+    return existing != _values[key]?.presence;
+  }
+
+  void _scheduleExpiry() {
+    _expiryTimer?.cancel();
+    final now = _elapsed();
+    if (_values.isEmpty) return;
+    final next = _values.values
+        .map((value) => value.expires)
+        .reduce((a, b) => a < b ? a : b);
+    _expiryTimer = Timer(next > now ? next - now : Duration.zero, () {
+      final now = _elapsed();
+      _values.removeWhere((_, entry) => entry.expires <= now);
+      _scheduleExpiry();
       notifyListeners();
-    }
+    });
+  }
+
+  void _identityChanged() {
+    _values.clear();
+    _lastObservation.clear();
+    _inFlight.clear();
+    _expiryTimer?.cancel();
+    notifyListeners();
   }
 
   /// Records [ticket] as the newest observation for [account] when it wins.
@@ -103,11 +164,12 @@ class PresenceDirectory extends ChangeNotifier {
 
   /// Starts refreshing [account] on the shared timer. The first read happens
   /// immediately so a just-opened conversation does not wait a full interval.
-  void watch(String account) {
+  void watch(String account, {ChatUser? peer}) {
     if (_disposed) {
       return;
     }
-    final bool added = _watched.add(account);
+    final added = !_watched.containsKey(account);
+    _watched[account] = peer;
     _timer ??= Timer.periodic(refreshInterval, (_) => unawaited(refresh()));
     if (added) {
       // Immediate first read for this subscription; it does not wait behind
@@ -144,37 +206,44 @@ class PresenceDirectory extends ChangeNotifier {
       return;
     }
     await Future.wait(<Future<void>>[
-      for (final String account in _watched.toList()) _refreshAccount(account),
+      for (final String account in _watched.keys.toList())
+        _refreshAccount(account),
     ]);
   }
 
   Future<void> _refreshAccount(String account) async {
-    if (_disposed || !_watched.contains(account)) {
+    if (_disposed || !_watched.containsKey(account)) {
       return;
     }
     if (_inFlight.containsKey(account)) {
       return;
     }
-    final int ticket = beginObservation();
-    _inFlight[account] = ticket;
+    final read = beginObservation();
+    _inFlight[account] = read.ticket;
     try {
-      final Presence? presence = await chat.presenceOf(account);
-      if (_disposed) {
-        return;
-      }
-      if (presence != null &&
-          _accept(account, ticket) &&
-          _values[account] != presence) {
-        _values[account] = presence;
-        notifyListeners();
-      }
+      final peer = _watched[account];
+      final entry = chat.api.application && peer != null
+          ? await chat.applicationPresenceOf(peer)
+          : null;
+      final presence = chat.api.application && peer != null
+          ? entry?.observablePresence
+          : await chat.presenceOf(account);
+      if (!_isCurrent(read) || presence == null) return;
+      final changed = _apply(
+        account,
+        presence,
+        entry?.presenceTtlSeconds,
+        read,
+      );
+      _scheduleExpiry();
+      if (changed) notifyListeners();
     } on AuthFailure {
       // Session owners handle 401/identity changes; presence keeps the last
       // confirmed value instead of inventing offline.
     } catch (_) {
       // Network/timeout: keep the last confirmed value and retry next tick.
     } finally {
-      if (_inFlight[account] == ticket) {
+      if (_inFlight[account] == read.ticket) {
         _inFlight.remove(account);
       }
     }
@@ -183,10 +252,13 @@ class PresenceDirectory extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    chat.session.removeIdentityListener(_identityChanged);
+    _expiryTimer?.cancel();
     _timer?.cancel();
     _timer = null;
     _watched.clear();
     _inFlight.clear();
+    _values.clear();
     super.dispose();
   }
 }

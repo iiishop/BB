@@ -27,6 +27,7 @@ class EventFeed {
     this.onGroupEvent,
     this.pollInterval = const Duration(seconds: 2),
     this.webSocketHints = true,
+    this.onAuthenticatedActivity,
   }) : deliveryRemote = deliveryRemote ?? ChatDeliveryRemote(api);
 
   final ChatApiClient api;
@@ -36,6 +37,7 @@ class EventFeed {
   final Future<ServerEventDisposition> Function(String, ServerEvent)? onGroupEvent;
   final Duration pollInterval;
   final bool webSocketHints;
+  final void Function(AuthIdentity)? onAuthenticatedActivity;
 
   Timer? _timer;
   WebSocket? _socket;
@@ -597,6 +599,7 @@ class EventFeed {
           beforeMutation: requireCurrentReplay,
         ),
       );
+      if (advanced) onAuthenticatedActivity?.call(captured);
       if (!page.hasMore) {
         break;
       }
@@ -905,6 +908,7 @@ class EventFeed {
         return;
       }
       _socket = socket;
+      onAuthenticatedActivity?.call(captured);
       final stable = Stopwatch()..start();
       void disconnected() {
         if (!identical(_socket, socket)) return;

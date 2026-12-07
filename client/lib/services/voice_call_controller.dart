@@ -8,6 +8,7 @@ import '../models/chat_models.dart' show TextPart;
 import '../models/conversation_models.dart';
 import '../models/voice_call.dart';
 import 'auth_session.dart';
+import 'heartbeat_controller.dart';
 import 'chat_api_client.dart';
 import 'client_identity.dart';
 import 'voice_media.dart';
@@ -34,6 +35,7 @@ class VoiceCallController extends ChangeNotifier {
     this.openMedia = WebRtcVoiceMedia.open,
     this.onCallEvent,
     this.externalEventReplay = false,
+    this.heartbeat,
     DateTime Function()? clock,
   }) : _now = clock ?? DateTime.now {
     session.addIdentityListener(_identityChanged);
@@ -46,12 +48,13 @@ class VoiceCallController extends ChangeNotifier {
   final DateTime Function() _now;
   final void Function(ServerEvent)? onCallEvent;
   final bool externalEventReplay;
+  final HeartbeatController? heartbeat;
   final _dismissed = <String, num>{};
   Timer? _ticker;
   _VoiceSession? _active;
   AuthIdentity? _workerIdentity;
   Future<void>? _cleanup;
-  Future<void> _audioRouting = Future.value();
+  Future<void>? _audioRouting;
   int _eventsCursor = 0;
   DateTime _nextEvents = DateTime.fromMillisecondsSinceEpoch(0);
   bool _polling = false;
@@ -59,7 +62,6 @@ class VoiceCallController extends ChangeNotifier {
   bool _visible = true;
   bool _inviting = false;
   bool _collapsed = false;
-  int _inlineStrips = 0;
   String? _error;
   static const _initialIceGrace = Duration(seconds: 24);
   static const _disconnectGrace = Duration(seconds: 4);
@@ -104,13 +106,9 @@ class VoiceCallController extends ChangeNotifier {
   }
 
   bool get collapsed => _collapsed;
-  bool get hasInlineStrip => _inlineStrips > 0;
-
-  void inlineStripMounted(bool mounted) {
-    if (_disposed) return;
-    _inlineStrips += mounted ? 1 : -1;
-    notifyListeners();
-  }
+  bool get audioReady => _active?.media != null;
+  bool get isListenOnly => _active?.listenOnly ?? false;
+  bool get routingAudio => (_active?.routingChanges ?? 0) > 0;
 
   String? get error => _error;
   bool get muted => (_active?.muted ?? false) || (_active?.listenOnly ?? false);
@@ -228,20 +226,43 @@ class VoiceCallController extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
+      if (!await _confirmLocalPresence(identity)) return;
+      if (_disposed ||
+          !session.isCurrent(identity) ||
+          !_visible ||
+          _active != null) {
+        return;
+      }
       final operationId = newOwnerKey();
       final payload = {
         ...target,
         'protocol': 'bb-audio-v1',
         'operation_id': operationId,
       };
+      Future<Map<String, dynamic>> submit() async {
+        try {
+          return await api.voiceRequest(identity.token, action, payload);
+        } on AuthFailure catch (failure) {
+          if (!_uncertain(failure) || !session.isCurrent(identity)) rethrow;
+          return api.voiceRequest(identity.token, action, payload);
+        }
+      }
+
       Map<String, dynamic> result;
       try {
-        result = await api.voiceRequest(identity.token, action, payload);
+        result = await submit();
       } on AuthFailure catch (failure) {
-        if (!_uncertain(failure) || !session.isCurrent(identity)) rethrow;
-        // Retrying the exact payload preserves the operation id even when
-        // invite-user did not yet return the canonical federation reference.
-        result = await api.voiceRequest(identity.token, action, payload);
+        if (failure.code != 'call_local_heartbeat_stale' || heartbeat == null) {
+          rethrow;
+        }
+        if (!await _confirmLocalPresence(identity, force: true) ||
+            _disposed ||
+            !session.isCurrent(identity) ||
+            !_visible ||
+            _active != null) {
+          return;
+        }
+        result = await submit();
       }
       if (_disposed || !session.isCurrent(identity)) return;
       final state = _result(result);
@@ -279,6 +300,21 @@ class VoiceCallController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<bool> _confirmLocalPresence(
+    AuthIdentity identity, {
+    bool force = false,
+  }) async {
+    final controller = heartbeat;
+    if (controller == null) return true;
+    final result = await controller.confirm(identity, force: force);
+    if (_disposed || !session.isCurrent(identity)) return false;
+    if (result == HeartbeatResult.confirmed) return true;
+    _error = result == HeartbeatResult.unauthorized
+        ? '登录已失效'
+        : '本端连接暂时无法确认，请检查网络后重试';
+    return false;
   }
 
   Future<void> tick() async {
@@ -596,7 +632,9 @@ class VoiceCallController extends ChangeNotifier {
       }
     } on AuthFailure catch (failure) {
       if (!_uncertain(failure)) owner.pendingControls.remove(action);
-      if (failure.code == 'call_stale') return _read(owner);
+      if (failure.code == 'call_stale' && action != 'candidate') {
+        return _read(owner);
+      }
       rethrow;
     }
   }
@@ -771,7 +809,18 @@ class VoiceCallController extends ChangeNotifier {
           _owns(owner);
       sent++
     ) {
-      _apply(owner, await _control(owner, 'candidate', owner.candidates.first));
+      final candidate = owner.candidates.first;
+      try {
+        _apply(owner, await _control(owner, 'candidate', candidate));
+      } on AuthFailure catch (failure) {
+        if (failure.code != 'call_stale') rethrow;
+        _apply(owner, await _read(owner));
+        if (!_owns(owner) || owner.generation != owner.status.generation) {
+          return;
+        }
+        // A second stale response leaves this candidate queued for the next tick.
+        _apply(owner, await _control(owner, 'candidate', candidate));
+      }
       if (!_owns(owner) || owner.generation != owner.status.generation) return;
       owner.candidates.removeFirst();
     }
@@ -1045,16 +1094,39 @@ class VoiceCallController extends ChangeNotifier {
 
   // Speaker and device selection both change the native audio route.
   Future<void> _routeAudio(Future<void> Function() action) {
-    final pending = _audioRouting.then((_) => action());
-    _audioRouting = pending.catchError((Object _) {});
+    final previous = _audioRouting;
+    final pending = previous == null
+        ? Future<void>.sync(action)
+        : previous.then((_) => action());
+    final tail = pending.catchError((Object _) {});
+    _audioRouting = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_audioRouting, tail)) _audioRouting = null;
+      }),
+    );
     return pending;
+  }
+
+  Future<void> _applyAudioRoute(
+    _VoiceSession owner,
+    Future<void> Function() action,
+  ) async {
+    owner.routingChanges++;
+    notifyListeners();
+    try {
+      await _routeAudio(action);
+    } finally {
+      owner.routingChanges--;
+      if (_owns(owner)) notifyListeners();
+    }
   }
 
   Future<void> toggleSpeaker() async {
     final owner = _active;
     final media = owner?.media;
     if (owner == null || media == null || !media.canSwitchSpeaker) return;
-    await _routeAudio(() async {
+    await _applyAudioRoute(owner, () async {
       if (!_ownsMedia(owner, media)) return;
       final enabled = !owner.speaker;
       try {
@@ -1072,15 +1144,19 @@ class VoiceCallController extends ChangeNotifier {
   Future<List<VoiceDevice>> devices() async =>
       await _active?.media?.devices() ?? [];
 
+  bool isSelectedDevice(VoiceDevice device) =>
+      (_active?.deviceIds[device.input] ?? '') == device.id;
+
   Future<void> select(VoiceDevice device) async {
     final owner = _active;
     final media = owner?.media;
     if (owner == null || media == null) return;
-    await _routeAudio(() async {
+    await _applyAudioRoute(owner, () async {
       if (!_ownsMedia(owner, media)) return;
       try {
         await media.select(device);
         if (!_ownsMedia(owner, media)) return;
+        owner.deviceIds[device.input] = device.id;
         if (device.input) {
           owner.inputName = device.name;
         } else {
@@ -1109,6 +1185,7 @@ class VoiceCallController extends ChangeNotifier {
     if (failure is AuthFailure && _uncertain(failure)) return _signalingError;
     return switch (failure is AuthFailure ? failure.code : null) {
       'call_peer_offline' => '对方暂时离线',
+      'call_local_heartbeat_stale' => '本端连接暂时无法确认，请检查网络后重试',
       'call_protocol_unsupported' => '对方服务暂不支持语音通话',
       'call_device_not_selected' => '通话已在其他设备处理',
       'stale_identity' || 'unauthenticated' => '登录已失效',
@@ -1146,6 +1223,8 @@ class _VoiceSession {
   bool recentRequested = false;
   String? inputName;
   String? outputName;
+  final deviceIds = <bool, String>{};
+  int routingChanges = 0;
   VoiceMedia? media;
   int generation = -1;
   int presentedSecond = -1;

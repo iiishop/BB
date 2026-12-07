@@ -132,6 +132,8 @@ class ChatService {
           sharedConversations.applyServerEvent(account, event),
       pollInterval: eventPollInterval,
       webSocketHints: webSocketHints,
+      onAuthenticatedActivity: (identity) =>
+          onAuthenticatedActivity?.call(identity),
     );
     downloads = DownloadManager(
       api: api,
@@ -152,6 +154,7 @@ class ChatService {
   }
 
   final ChatApiClient api;
+  void Function(AuthIdentity)? onAuthenticatedActivity;
   final ChatApiClient? applicationApi;
   final AuthSession session;
   final ChatLedger ledger;
@@ -2049,6 +2052,34 @@ class ChatService {
     return null;
   }
 
+  /// Finds the exact application contact even when multiple servers use
+  /// the same BB number. A missing match provides no presence information.
+  Future<ChatUser?> applicationPresenceOf(ChatUser peer) async {
+    final id = peer.userId;
+    if (id == null) return null;
+    if (opaqueDirectConversationIdPattern.hasMatch(
+      peer.conversation?.id ?? '',
+    )) {
+      return peer;
+    }
+    String? cursor;
+    final seen = <String>{};
+    do {
+      final page = await searchUsers(query: peer.account, cursor: cursor);
+      for (final result in page.items) {
+        if (result.userId == id &&
+            (peer.userRef == null ||
+                result.userRef == null ||
+                result.userRef == peer.userRef)) {
+          return result;
+        }
+      }
+      cursor = page.nextCursor;
+      if (cursor != null && !seen.add(cursor)) throw upstreamMalformed;
+    } while (cursor != null);
+    return null;
+  }
+
   // ------------------------------------------------------- unread / viewed --
 
   final Map<String, int> _unreadHistoryPositions = <String, int>{};
@@ -3000,13 +3031,15 @@ class ChatService {
                 content: content.cast<MessagePart>(),
                 replyToMessageId: replyToMessageId,
               );
-        return _associatedMessage(
+        final outcome = _associatedMessage(
           message,
           captured.account,
           clientNonce,
           target: targetAccount,
           kind: ChatMessageKind.body,
         );
+        onAuthenticatedActivity?.call(captured);
+        return outcome;
       } on AuthFailure catch (failure) {
         if (failure.status == 503 && failure.code == 'storage_busy') {
           if (attempt >= _maxStorageBusyRetries) {
@@ -3054,13 +3087,15 @@ class ChatService {
                 mediaId: mediaId,
                 replyToMessageId: replyToMessageId,
               );
-        return _associatedMessage(
+        final outcome = _associatedMessage(
           message,
           captured.account,
           clientNonce,
           target: targetAccount,
           kind: ChatMessageKind.attachment,
         );
+        onAuthenticatedActivity?.call(captured);
+        return outcome;
       } on AuthFailure catch (failure) {
         if (failure.status == 503 && failure.code == 'storage_busy') {
           if (attempt >= _maxStorageBusyRetries) {

@@ -73,6 +73,22 @@ void main() {
     },
   );
 
+  test('resume invalidation precedes a blocked network sample', () async {
+    final sample = Completer<Set<String>>();
+    final calls = <String>[];
+    final recovery = ForegroundRecovery(
+      networkAddresses: () => sample.future,
+      onResumeStarting: () => calls.add('invalidate'),
+      onResumed: () async => calls.add('recover'),
+    )..attach();
+    addTearDown(recovery.detach);
+    await _pausedThenResumed();
+    expect(calls, ['invalidate']);
+    sample.complete({'wifi'});
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, ['invalidate', 'recover']);
+  });
+
   test(
     'a network change on resume rotates reads and joins a running recovery',
     () async {

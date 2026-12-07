@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 class ForegroundRecovery {
   ForegroundRecovery({
     required this.onResumed,
+    this.onResumeStarting,
     this.networkAddresses,
     this.onNetworkChanged,
     this.networkPollInterval = const Duration(seconds: 5),
@@ -21,6 +22,7 @@ class ForegroundRecovery {
   /// The host action to run on resume. Exceptions are swallowed because a
   /// failed catch-up is already retained by the service as its last failure.
   final Future<void> Function() onResumed;
+  final void Function()? onResumeStarting;
   final Future<Set<String>> Function()? networkAddresses;
   final void Function()? onNetworkChanged;
   final Duration networkPollInterval;
@@ -97,6 +99,7 @@ class ForegroundRecovery {
   }
 
   Future<void> _resume() async {
+    onResumeStarting?.call();
     if (networkAddresses != null) await _sampleNetwork();
     await _recover();
   }

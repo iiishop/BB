@@ -121,6 +121,7 @@ class NotificationReplay {
     this.savedCursor,
     this.saveCursor,
     this.interval = const Duration(seconds: 3),
+    this.onAuthenticatedActivity,
   });
 
   final PushProvider provider;
@@ -131,6 +132,7 @@ class NotificationReplay {
   final int? savedCursor;
   final Future<void> Function(int)? saveCursor;
   final Duration interval;
+  final void Function(AuthIdentity)? onAuthenticatedActivity;
   final _cancel = RequestCancellation();
   final _jitter = Random();
   StreamSubscription<void>? _socket;
@@ -183,6 +185,9 @@ class NotificationReplay {
         if (_cancel.isCancelled) return;
         _cursor = page.next;
         await saveCursor?.call(page.next);
+        if (!_cancel.isCancelled && page.facts.isNotEmpty) {
+          onAuthenticatedActivity?.call(owner);
+        }
         _pending = _pending || page.more;
         _failures = 0;
       }
@@ -230,6 +235,7 @@ class NotificationReplay {
         await subscription.cancel();
       } else {
         _socket = subscription;
+        onAuthenticatedActivity?.call(owner);
         wake();
       }
     } on Exception {
