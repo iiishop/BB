@@ -80,7 +80,10 @@ class NotificationEventBus {
   final List<SourceAdapter> _adapters;
   final _versions = <NotificationKey, ({int revision, bool terminal})>{};
   final _visible =
-      <NotificationKey, ({String id, NotifyEvent event, Timer? expiry})>{};
+      <
+        NotificationKey,
+        ({String id, NotifyEvent event, Timer? expiry, bool mayShowDetails})
+      >{};
   final _retiredThrough = <String, int>{};
   final _shownAt = Queue<DateTime>();
   final _recentConversations = <ConversationRef, (NotificationKey, DateTime)>{};
@@ -121,6 +124,8 @@ class NotificationEventBus {
             id: entry.key,
             event: event,
             expiry: _expiry(key, entry.key, event.expiresAt),
+            // The checkpoint cannot tell what text the OS still displays.
+            mayShowDetails: true,
           );
           if (event.expiresAt?.isAfter(_now()) == false) await _cancel(key);
         }
@@ -192,14 +197,7 @@ class NotificationEventBus {
           continue;
         }
         if (event.urgent && admitUrgent?.call() == false) continue;
-        final body = const NotificationPolicy().present(
-          event,
-          now: now,
-          settings: settings(),
-          watching: ref != null && watching(ref),
-          muted: ref != null && muted(ref),
-        );
-        if (body == null) continue;
+        if (_presentationBody(event, settings()) == null) continue;
         final bucket = switch (event.category) {
           NotifyCategory.direct ||
           NotifyCategory.group when ref != null => ref.id,
@@ -213,14 +211,7 @@ class NotificationEventBus {
       if (generation != _generation) return;
       if (event.urgent && admitUrgent?.call() == false) continue;
       final ref = event.conversation;
-      final body = const NotificationPolicy().present(
-        event,
-        now: _now(),
-        settings: settings(),
-        watching: ref != null && watching(ref),
-        muted: ref != null && muted(ref),
-      );
-      if (body == null) continue;
+      if (_presentationBody(event, settings()) == null) continue;
       while (_shownAt.isNotEmpty &&
           now.difference(_shownAt.first) >= _rateWindow) {
         _shownAt.removeFirst();
@@ -228,15 +219,30 @@ class NotificationEventBus {
       final recent = ref != null && _isMessage(event)
           ? _recentConversations[ref]
           : null;
-      final previousKey = recent?.$1;
-      final matched = _visible[key];
-      final coalesced = matched == null ? _visible[previousKey] : null;
-      final existing = matched ?? coalesced;
+      final existingKey = _visible.containsKey(key) ? key : recent?.$1;
+      final existing = _visible[existingKey];
       if (existing == null && updateOnly) continue;
       if (!event.urgent && existing == null && _shownAt.length >= 4) continue;
-      if (coalesced != null && previousKey != key) {
-        _visible.remove(previousKey);
+      if (existing == null && _visible.length >= 64) {
+        await _cancel(_visible.keys.first);
+        if (generation != _generation) return;
       }
+      final id = existing?.id ?? '$generation-${_nextId++}';
+      await remember?.call(id, event);
+      final body =
+          generation == _generation &&
+              (!event.urgent || admitUrgent?.call() != false)
+          ? _presentationBody(event, settings())
+          : null;
+      if (body == null) {
+        if (existing != null) {
+          await _cancel(existingKey!);
+        } else {
+          await forget?.call(id);
+        }
+        continue;
+      }
+      if (existing != null && existingKey != key) _visible.remove(existingKey);
       if (ref != null && _isMessage(event)) {
         _recentConversations[ref] = (
           key,
@@ -244,30 +250,40 @@ class NotificationEventBus {
         );
       }
       if (!event.urgent && existing == null) _shownAt.add(now);
-      if (existing == null && _visible.length >= 64) {
-        await _cancel(_visible.keys.first);
-        if (generation != _generation) return;
-      }
-      final id = existing?.id ?? '$generation-${_nextId++}';
       existing?.expiry?.cancel();
       final expiresAt = event.expiresAt;
-      final expiry = _expiry(key, id, expiresAt);
-      _visible[key] = (id: id, event: event, expiry: expiry);
-      await remember?.call(id, event);
-      if (generation != _generation ||
-          (event.urgent && admitUrgent?.call() == false)) {
-        await _cancel(key);
-        continue;
-      }
+      _visible[key] = (
+        id: id,
+        event: event,
+        expiry: _expiry(key, id, expiresAt),
+        // A platform may leave the old text in place on a silent update.
+        mayShowDetails:
+            existing?.mayShowDetails == true || body != event.category.summary,
+      );
       await sink.show((
         id: id,
-        body: settings().hideDetails ? event.category.summary : body,
+        body: body,
         urgent: event.urgent,
         silent: existing != null,
         expiresAt: expiresAt,
       ));
     }
   });
+
+  String? _presentationBody(
+    NotifyEvent event,
+    NotificationSettings preferences, {
+    bool checkViewport = true,
+  }) {
+    final ref = event.conversation;
+    return const NotificationPolicy().present(
+      event,
+      now: _now(),
+      settings: preferences,
+      watching: checkViewport && ref != null && watching(ref),
+      muted: ref != null && muted(ref),
+    );
+  }
 
   bool _isMessage(NotifyEvent event) =>
       event.category == NotifyCategory.direct ||
@@ -295,16 +311,10 @@ class NotificationEventBus {
 
   Future<void> refreshPolicy() => _enqueue(() async {
     for (final entry in _visible.entries.toList()) {
-      final event = entry.value.event;
-      final ref = event.conversation;
-      if (settings().hideDetails ||
-          const NotificationPolicy().present(
-                event,
-                now: _now(),
-                settings: settings(),
-                watching: false,
-                muted: ref != null && muted(ref),
-              ) ==
+      final preferences = settings();
+      final notice = entry.value;
+      if ((preferences.hideDetails && notice.mayShowDetails) ||
+          _presentationBody(notice.event, preferences, checkViewport: false) ==
               null) {
         await _cancel(entry.key);
       }

@@ -67,7 +67,10 @@ class _Sink implements PlatformNotificationSink {
 }
 
 class _Fixture {
-  _Fixture() {
+  _Fixture({
+    Future<void> Function(String, NotifyEvent)? remember,
+    Future<void> Function(String)? forget,
+  }) {
     bus = NotificationEventBus(
       sink: sink,
       adapters: notificationSources,
@@ -77,6 +80,8 @@ class _Fixture {
       activationAllowed: (event) => allowed(event),
       activate: opened.add,
       clock: () => _time,
+      remember: remember,
+      forget: forget,
     );
   }
   final sink = _Sink();
@@ -114,6 +119,117 @@ void main() {
     await f.bus.dispatch([_message(6, mention: 'self')], 'a');
     expect(f.sink.shown.single.body, '收到一条群消息');
   });
+
+  for (final scenario
+      in <({String name, void Function(_Fixture) change, String? body})>[
+        (
+          name: 'viewing the same conversation',
+          change: (f) => f.watching = _group,
+          body: null,
+        ),
+        (
+          name: 'turning notifications off',
+          change: (f) =>
+              f.settings = const NotificationSettings(enabled: false),
+          body: null,
+        ),
+        (
+          name: 'disabling the category',
+          change: (f) => f.settings = const NotificationSettings(
+            disabled: {NotifyCategory.group},
+          ),
+          body: null,
+        ),
+        (
+          name: 'muting the conversation',
+          change: (f) => f.muted.add(_group),
+          body: null,
+        ),
+        (
+          name: 'viewing a different conversation',
+          change: (f) => f.watching = _direct,
+          body: '用户内容 1',
+        ),
+        (
+          name: 'enabling notification privacy',
+          change: (f) =>
+              f.settings = const NotificationSettings(hideDetails: true),
+          body: NotifyCategory.group.summary,
+        ),
+      ]) {
+    test(
+      'dispatch rechecks policy after ${scenario.name} during write',
+      () async {
+        final writing = Completer<void>();
+        final resume = Completer<void>();
+        final saved = <String, NotifyEvent>{};
+        final f = _Fixture(
+          remember: (id, event) async {
+            saved[id] = event;
+            writing.complete();
+            await resume.future;
+          },
+          forget: (id) async => saved.remove(id),
+        );
+        addTearDown(f.dispose);
+        await f.login('a');
+        final delivery = f.bus.dispatch([_message(1)], 'a');
+        await writing.future;
+        scenario.change(f);
+        final refreshed = f.bus.refreshPolicy();
+        resume.complete();
+        await delivery;
+        await refreshed;
+        if (scenario.body case final body?) {
+          final notice = f.sink.shown.single;
+          expect(notice.body, body);
+          expect(saved[notice.id]?.conversation, _group);
+        } else {
+          expect(f.sink.shown, isEmpty);
+          expect(saved, isEmpty);
+        }
+        expect(f.sink.cancelled, isEmpty);
+      },
+    );
+  }
+
+  test(
+    'blocked update clears the reused handle and its saved target',
+    () async {
+      final writing = Completer<void>();
+      final resume = Completer<void>();
+      final saved = <String, NotifyEvent>{};
+      final f = _Fixture(
+        remember: (id, event) async {
+          saved[id] = event;
+          if (event.entityId == '${_group.id}/message-2') {
+            writing.complete();
+            await resume.future;
+          }
+        },
+        forget: (id) async => saved.remove(id),
+      );
+      addTearDown(f.dispose);
+      await f.login('a');
+      await f.bus.dispatch([_message(1)], 'a');
+      final original = f.sink.shown.single.id;
+      final update = f.bus.dispatch([_message(2)], 'a');
+      await writing.future;
+      final targetsDuringUpdate = saved.keys.toList();
+      f.watching = _group;
+      resume.complete();
+      await update;
+      expect(targetsDuringUpdate, [original]);
+      expect(f.sink.shown, hasLength(1));
+      expect(f.sink.cancelled, [original]);
+      expect(saved, isEmpty);
+
+      f.watching = null;
+      await f.bus.dispatch([_message(3)], 'a');
+      expect(f.sink.shown.last.body, '用户内容 3');
+      expect(f.sink.shown.last.id, isNot(original));
+    },
+  );
 
   test('dedup, per-conversation batching, stale arrivals and old recall cancellation', () async {
     final f = _Fixture();
@@ -228,13 +344,17 @@ void main() {
     },
   );
 
-  test('incoming call DTO uses the canonical private conversation and state version', () async {
-    final instance = 'b' * 64;
-    final caller = 'c' * 32;
-    final callee = 'd' * 32;
-    final id = 'e' * 32;
-    NotificationFact call(int version, {required bool ringing}) =>
-        _fact(version + 30, ringing ? 'call.incoming' : 'call.changed', {
+  test(
+    'redacted incoming call survives an unrelated mute until terminal state',
+    () async {
+      final instance = 'b' * 64;
+      final caller = 'c' * 32;
+      final callee = 'd' * 32;
+      final id = 'e' * 32;
+      NotificationFact call(int version, {required bool ringing}) => _fact(
+        version + 30,
+        ringing ? 'call.incoming' : 'call.changed',
+        {
           'conversation': _direct.toJson(),
           'peer_account': '10000002',
           'call': {
@@ -252,19 +372,26 @@ void main() {
                 _time.add(const Duration(seconds: 30)).millisecondsSinceEpoch /
                 1000,
           },
-        });
-    final f = _Fixture();
-    addTearDown(f.dispose);
-    await f.login('a');
-    await f.bus.dispatch([call(1, ringing: true)], 'a');
-    expect(f.sink.shown.single.urgent, isTrue);
-    await f.bus.dispatch([
-      call(2, ringing: false),
-      call(1, ringing: true),
-    ], 'a');
-    expect(f.sink.cancelled, [f.sink.shown.single.id]);
-    expect(f.sink.shown, hasLength(1));
-  });
+        },
+      );
+      final f = _Fixture();
+      addTearDown(f.dispose);
+      f.settings = const NotificationSettings(hideDetails: true);
+      await f.login('a');
+      await f.bus.dispatch([call(1, ringing: true)], 'a');
+      expect(f.sink.shown.single.urgent, isTrue);
+      expect(f.sink.shown.single.body, NotifyCategory.call.summary);
+      f.muted.add(_group);
+      await f.bus.refreshPolicy();
+      expect(f.sink.cancelled, isEmpty);
+      await f.bus.dispatch([
+        call(2, ringing: false),
+        call(1, ringing: true),
+      ], 'a');
+      expect(f.sink.cancelled, [f.sink.shown.single.id]);
+      expect(f.sink.shown, hasLength(1));
+    },
+  );
 
   test(
     'projected Space and enrollment events update or revoke the same OS handle',
