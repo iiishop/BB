@@ -109,7 +109,8 @@ jobs:
           set -euo pipefail
           printf 'pcm.!default { type null }\n' > "$ALSA_CONFIG_PATH"
           dbus-run-session -- xvfb-run -a \
-            flutter test integration_test/desktop_notification_probe_test.dart -d linux
+            flutter test integration_test/auth_flow_test.dart -d linux \
+              --plain-name 'desktop notification integration follows the headless guard'
 
       - name: Linux Release 托盘链接与安装包依赖
         run: |

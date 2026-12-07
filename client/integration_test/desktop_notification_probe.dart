@@ -6,13 +6,10 @@ import 'package:dbus/dbus.dart';
 import 'package:flutter_local_notifications_linux/flutter_local_notifications_linux.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fvp/mdk.dart' as mdk;
-import 'package:integration_test/integration_test.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
-void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-
+void registerDesktopNotificationProbe() {
   testWidgets('desktop notification integration follows the headless guard', (
     tester,
   ) async {
