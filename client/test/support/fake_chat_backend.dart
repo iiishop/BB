@@ -45,6 +45,8 @@ class FakeChatBackend {
   final List<Map<String, dynamic>> bodySendRequests = [];
   final messageProjectionOverrides = <String, Map<String, dynamic>>{};
   final conversationProjectionOverrides = <String, Map<String, dynamic>>{};
+  FutureOr<({int status, Object body})> Function(String account)?
+  schemaReadiness;
 
   /// Send requests that reached the transport, including idempotent replays.
   /// A stale plan must not increase this counter.
@@ -182,6 +184,14 @@ class FakeChatBackend {
       final String? account = _authenticated(request);
       if (account == null) {
         await _error(request, 401, 'unauthenticated');
+        return;
+      }
+      final readiness = schemaReadiness;
+      if (request.method == 'GET' &&
+          path == '/health/schema' &&
+          readiness != null) {
+        final result = await readiness(account);
+        await _write(request, result.status, result.body);
         return;
       }
       if (request.method == 'GET' && path == '/users') {

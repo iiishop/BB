@@ -51,6 +51,44 @@ class ChatApiClient {
 
   // ---------------------------------------------------------------- REST ----
 
+  Future<Map<String, dynamic>?> serverReadiness({required String token}) async {
+    final response = await _send('GET', _query('/health/schema'), token: token);
+    if (response.status == 404) return null;
+    _requireSuccess(response, const {200});
+
+    final readiness = _decode(response.body);
+    final contract = readiness['bridge_contract_version'];
+    final current = readiness['current_schema_version'];
+    final expected = readiness['expected_schema_version'];
+    final state = readiness['state'];
+    const states = {
+      'ready',
+      'migration_pending',
+      'migration_in_progress',
+      'schema_version_ahead',
+      'storage_busy',
+      'storage_unavailable',
+    };
+    const maxSchemaVersion = 9007199254740991;
+    if (contract is! int ||
+        contract < 1 ||
+        !readiness.containsKey('current_schema_version') ||
+        (current != null &&
+            (current is! int || current < 0 || current > maxSchemaVersion)) ||
+        expected is! int ||
+        expected < 0 ||
+        expected > maxSchemaVersion ||
+        !states.contains(state)) {
+      throw upstreamMalformed;
+    }
+    return {
+      'bridge_contract_version': contract,
+      'current_schema_version': current,
+      'expected_schema_version': expected,
+      'state': state,
+    };
+  }
+
   Future<Map<String, dynamic>> recallMessage({
     required String token,
     required ConversationRef conversation,
