@@ -3,6 +3,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from hashlib import sha256
 
 import pytest
 from argon2 import PasswordHasher
@@ -62,16 +63,22 @@ def request(api, who, action, body, *, status=200):
     return reply.json()
 
 
-def invite(api, who, peer, operation_id="invite-one"):
+def invite(api, who, peer, operation_id="invite-one", *, action="invite", status=200):
+    target = (
+        {"user_id": user_id(UserRef.model_validate(peer))}
+        if action == "invite-user"
+        else {"peer": peer}
+    )
     return request(
         api,
         who,
-        "invite",
+        action,
         {
-            "peer": peer,
+            **target,
             "operation_id": operation_id,
             "protocol": "bb-audio-v1",
         },
+        status=status,
     )
 
 
@@ -117,6 +124,99 @@ def signal_page(api, who, peer, call, *, status=200, **options):
         },
         status=status,
     )
+
+
+def assert_bidirectional_signals(caller, callee, connecting):
+    caller_api, caller_auth, caller_ref = caller
+    callee_api, callee_auth, callee_ref = callee
+    offer, answer = (
+        audio_sdp("synthetic-audio-offer"),
+        audio_sdp("synthetic-audio-answer"),
+    )
+    command(caller_api, caller_auth, callee_ref, connecting, "offer", sdp=offer)
+    assert (
+        command(callee_api, callee_auth, caller_ref, connecting, "answer", sdp=answer)[
+            "call"
+        ]["state"]
+        == "connecting"
+    )
+    assert (
+        command(
+            caller_api,
+            caller_auth,
+            callee_ref,
+            connecting,
+            "renew",
+            media_connected=True,
+        )["call"]["state"]
+        == "connecting"
+    )
+    active = command(
+        callee_api, callee_auth, caller_ref, connecting, "renew", media_connected=True
+    )["call"]
+    assert active["state"] == "active"
+    assert active["ice_generation"] == connecting["ice_generation"]
+    assert active["state_version"] == connecting["state_version"] + 1
+
+    for sender, receiver, kind, sdp, port in (
+        (caller, callee, "offer", offer, 41000),
+        (callee, caller, "answer", answer, 42000),
+    ):
+        send_api, send_auth, send_ref = sender
+        recv_api, recv_auth, recv_ref = receiver
+        page = signal_page(recv_api, recv_auth, send_ref, connecting)
+        (description,) = page["items"]
+        assert (description["kind"], description["sdp"]) == (kind, sdp)
+        candidate = {
+            "candidate": f"candidate:1 1 udp 2122260223 192.0.2.1 {port} typ host",
+            "sdp_mid": "audio",
+            "sdp_mline_index": 0,
+        }
+        op = "candidate-after-connect"
+        rejected = command(
+            send_api,
+            send_auth,
+            recv_ref,
+            connecting,
+            "candidate",
+            operation_id=op,
+            status=409,
+            **candidate,
+        )
+        assert rejected["error"]["code"] == "call_stale"
+        assert not signal_page(
+            recv_api, recv_auth, send_ref, connecting, after_cursor=page["next_cursor"]
+        )["items"]
+        receipt = command(
+            send_api,
+            send_auth,
+            recv_ref,
+            active,
+            "candidate",
+            operation_id=op,
+            **candidate,
+        )
+        assert (
+            command(
+                send_api,
+                send_auth,
+                recv_ref,
+                active,
+                "candidate",
+                operation_id=op,
+                **candidate,
+            )
+            == receipt
+        )
+        continued = signal_page(
+            recv_api, recv_auth, send_ref, connecting, after_cursor=page["next_cursor"]
+        )
+        (received,) = continued["items"]
+        assert received["kind"] == "candidate"
+        assert received["ice_generation"] == active["ice_generation"]
+        assert {key: received[key] for key in candidate} == candidate
+        assert continued["next_cursor"] == received["cursor"]
+    return active
 
 
 def assert_ice_restart_request(caller, callee, call):
@@ -337,8 +437,22 @@ def test_local_ice_restart_request_is_fenced_and_selected_caller_only(
         )
 
 
+def age_session(path, headers):
+    digest = sha256(
+        headers["Authorization"].removeprefix("Bearer ").encode()
+    ).hexdigest()
+    with connection(path, write=True) as db:
+        assert (
+            db.execute(
+                "UPDATE sessions SET last_seen_at=? WHERE token_hash=?",
+                (time.time() - 91, digest),
+            ).rowcount
+            == 1
+        )
+
+
 @pytest.mark.parametrize("caller_is_authority", [True, False])
-def test_cross_server_ice_restart_request_in_both_authority_directions(
+def test_cross_server_invite_and_ice_in_both_authority_directions(
     tmp_path, caller_is_authority
 ):
     with ingress(tmp_path) as (port, ca, routes, _), ExitStack() as stack:
@@ -350,15 +464,63 @@ def test_cross_server_ice_restart_request_in_both_authority_directions(
         b.login(ba, first=True)
         a.bind(aa, DOMAINS[0], 0)
         _pair(a, aa, b, ba, b.bind(ba, DOMAINS[1], 0))
-        _, ah, ar = user(ap, a.database, "Alice")
-        _, bh, br = user(bp, b.database, "Bobby")
+        alice, ah, ar = user(ap, a.database, "Alice")
+        bob, bh, br = user(bp, b.database, "Bobby")
         directions = sorted(
-            ((ap, ah, ar), (bp, bh, br)), key=lambda side: side[2]["instance_id"]
+            ((ap, ah, ar, a.database, alice), (bp, bh, br, b.database, bob)),
+            key=lambda side: side[2]["instance_id"],
         )
         caller, callee = directions if caller_is_authority else reversed(directions)
-        ring = invite(caller[0], caller[1], callee[2])["call"]
-        accepted = command(callee[0], callee[1], caller[2], ring, "accept")["call"]
-        assert_ice_restart_request(caller, callee, accepted)
+        cp, ch, cr, caller_db, caller_account = caller
+        serve, target_auth, target_ref, callee_db, target_account = callee
+        auth(cp, caller_account)
+        search = cp.post(
+            "/chat/app/users/search", headers=ch, json={"query": target_account}
+        )
+        assert search.status_code == 200, search.text
+        (peer,) = [
+            row
+            for row in search.json()["items"]
+            if row["user_id"] == user_id(UserRef.model_validate(target_ref))
+        ]
+        assert peer["presence"] == "unknown"
+        assert "presence_ttl_seconds" not in peer
+
+        def persisted():
+            return call_writes(caller_db), call_writes(callee_db)
+
+        before = persisted()
+        age_session(caller_db, ch)
+        assert cp.get("/auth/session", headers=ch).status_code == 200
+        denied = invite(cp, ch, target_ref, action="invite-user", status=409)
+        assert denied["error"]["code"] == "call_local_heartbeat_stale"
+        assert persisted() == before
+        assert cp.post("/auth/heartbeat", headers=ch).status_code == 200
+
+        age_session(callee_db, target_auth)
+        denied = invite(cp, ch, target_ref, action="invite-user", status=409)
+        assert denied["error"]["code"] == "call_peer_offline"
+        assert persisted() == before
+        assert serve.post("/auth/heartbeat", headers=target_auth).status_code == 200
+
+        ring = invite(cp, ch, target_ref, action="invite-user")["call"]
+        accepted = command(serve, target_auth, cr, ring, "accept")["call"]
+        active = assert_bidirectional_signals(caller[:3], callee[:3], accepted)
+        restarted = assert_ice_restart_request(caller[:3], callee[:3], active)
+        ended = command(cp, ch, target_ref, restarted, "hangup")["call"]
+        before = persisted()
+        age_session(caller_db, ch)
+        age_session(callee_db, target_auth)
+        assert invite(cp, ch, target_ref, action="invite-user")["call"] == ended
+        assert (
+            invite(cp, ch, target_ref, "new", status=409)["error"]["code"]
+            == "call_local_heartbeat_stale"
+        )
+        assert cp.post("/auth/logout", headers=ch).status_code == 204
+        assert (
+            invite(cp, ch, target_ref, status=401)["error"]["code"] == "unauthenticated"
+        )
+        assert persisted() == before
 
 
 def test_first_incoming_calls_identify_each_peer_without_message_history(tmp_path):
@@ -414,6 +576,76 @@ def test_first_incoming_calls_identify_each_peer_without_message_history(tmp_pat
             assert local.conversation.model_dump() == row["conversation"]
 
 
+def call_writes(path):
+    with connection(path) as db:
+        return tuple(
+            db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("audio_calls", "audio_call_events", "audio_call_operations")
+        )
+
+
+@pytest.mark.parametrize("action", ["invite", "invite-user"])
+def test_invite_uses_exact_caller_session_and_preserves_replays(tmp_path, action):
+    path = tmp_path / "local.db"
+    now = [1000.0]
+    with TestClient(create_app(path, clock=lambda: now[0])) as api:
+        alice, ah, ar = user(api, path, "Alice")
+        bob, _, br = user(api, path, "Bobby")
+        second_caller = auth(api, alice)
+        second_callee = auth(api, bob)
+        _, _, other = user(api, path, "Cathy")
+        assert api.get("/chat/app/users", headers=ah).status_code == 200
+
+        now[0] = 1089.999
+        ring = invite(api, ah, br, action=action)["call"]
+        assert ring["state"] == "ringing"
+        ended = command(api, ah, br, ring, "cancel")["call"]
+        before = call_writes(path)
+
+        now[0] = 1090.0
+        for headers in (second_caller, second_callee):
+            assert api.post("/auth/heartbeat", headers=headers).status_code == 200
+        assert api.get("/auth/session", headers=ah).status_code == 200
+        assert invite(api, ah, br, action=action)["call"] == ended
+        assert (
+            invite(api, ah, other, action=action, status=409)["error"]["code"]
+            == "call_idempotency_conflict"
+        )
+        new_op = "after-heartbeat"
+        assert (
+            invite(api, ah, br, new_op, action=action, status=409)["error"]["code"]
+            == "call_local_heartbeat_stale"
+        )
+        assert call_writes(path) == before
+
+        assert api.post("/auth/heartbeat", headers=ah).status_code == 200
+        ring = invite(api, ah, br, new_op, action=action)["call"]
+        assert ring["state"] == "ringing"
+        accepted = command(api, second_callee, ar, ring, "accept")["call"]
+        with connection(path) as db:
+            assert db.execute("SELECT count(*) FROM audio_calls").fetchone()[0] == 2
+        command(api, second_callee, ar, accepted, "hangup")
+        assert api.post("/auth/logout", headers=second_callee).status_code == 204
+        before = call_writes(path)
+        assert (
+            invite(api, ah, br, "offline-callee", action=action, status=409)["error"][
+                "code"
+            ]
+            == "call_peer_offline"
+        )
+        assert api.post("/auth/logout", headers=ah).status_code == 204
+        assert (
+            invite(api, ah, br, new_op, action=action, status=401)["error"]["code"]
+            == "unauthenticated"
+        )
+        now[0] += 86490.001
+        assert (
+            invite(api, second_caller, br, action=action, status=401)["error"]["code"]
+            == "unauthenticated"
+        )
+        assert call_writes(path) == before
+
+
 def test_local_voice_selection_generation_logout_and_legacy_history(tmp_path):
     path = tmp_path / "bb.sqlite"
     now = [1_000.0]
@@ -447,48 +679,7 @@ def test_local_voice_selection_generation_logout_and_legacy_history(tmp_path):
             == "call_device_not_selected"
         )
 
-        offered = command(
-            api, ah, br, accepted, "offer", sdp=audio_sdp("synthetic-audio-offer")
-        )["call"]
-        signals = request(
-            api,
-            bh,
-            "signals",
-            {
-                "peer": ar,
-                "call_id": offered["call_id"],
-                "state_version": offered["state_version"],
-                "ice_generation": 0,
-                "expires_at": offered["expires_at"],
-            },
-        )
-        assert [item["sdp"] for item in signals["items"]] == [
-            audio_sdp("synthetic-audio-offer")
-        ]
-        active = command(
-            api, bh, ar, offered, "answer", sdp=audio_sdp("synthetic-audio-answer")
-        )["call"]
-        assert active["state"] == "connecting"
-        first_confirmation = command(
-            api,
-            ah,
-            br,
-            active,
-            "renew",
-            operation_id="media-confirm-1",
-            media_connected=True,
-        )["call"]
-        assert first_confirmation["state"] == "connecting"
-        active = command(
-            api,
-            bh,
-            ar,
-            active,
-            "renew",
-            operation_id="media-confirm-2",
-            media_connected=True,
-        )["call"]
-        assert active["state"] == "active"
+        active = assert_bidirectional_signals((api, ah, ar), (api, bh, br), accepted)
         restarted = command(api, ah, br, active, "ice_restart")["call"]
         assert restarted["ice_generation"] == 1
         assert (
@@ -905,6 +1096,8 @@ def test_real_direct_pair_glare_cross_server_record_and_single_turn(
             if item["conversation"] == row["conversation"]
         )
         assert contact["missed_call_unread"] == marker
+        assert contact["presence"] == "unknown"
+        assert "presence_ttl_seconds" not in contact
         assert contact["preview_message"]["id"] == marker["message_id"]
         assert row["fallback_preview"]["call_record"]["call_id"] == active["call_id"]
         assert "missed_call_unread" not in read_row(origin_api, origin_auth)

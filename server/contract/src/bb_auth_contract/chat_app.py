@@ -9,7 +9,7 @@ from .calls import CallRecord
 from .chat_association import AssociatedGroupMessage, AssociatedMessage
 from .conversation import AppConversationId, AppConversationRef, GroupConversationRef
 from .federation_directory import GroupRef, Origin, UserRef
-from .profile import ProfileResponse
+from .profile import PRESENCE_WINDOW_SECONDS, ProfileResponse
 from .wire import Wire
 
 PREFIX = "/chat/app"
@@ -224,8 +224,25 @@ class AppConversationPage(Wire):
     next_cursor: AppConversationId | None
 
 
+AppPresence = Literal["online", "offline", "unknown"]
+PresenceTTL = Annotated[
+    int | None,
+    Field(
+        ge=0,
+        le=PRESENCE_WINDOW_SECONDS,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Whole seconds remaining when observed for a locally confirmed online user. "
+            "Zero expires immediately. Omitted for offline users and unobservable peers."
+        ),
+    ),
+]
+
+
 class AppDirectoryUser(group.DirectoryUser, UserIdentity):
     conversation: AppConversationRef | None
+    presence: AppPresence
+    presence_ttl_seconds: PresenceTTL = None
     user_ref: UserRef | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
@@ -235,6 +252,8 @@ class AppContactPreview(chat.Preview):
 
 class AppContact(chat.User, UserIdentity):
     conversation: AppConversationRef | None
+    presence: AppPresence
+    presence_ttl_seconds: PresenceTTL = None
     last_message: AppContactPreview | None
     preview_message: AppContactPreview | None = None
     missed_call_unread: chat_query.MissedCallMarker | None = Field(

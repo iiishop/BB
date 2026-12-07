@@ -11,6 +11,7 @@ from bb_auth_contract.call_federation import (
     CallReplica,
     CallReplicaReceipt,
     IssuedTurn,
+    PeerCallOperationQuery,
     PeerCallReach,
     PeerIssueTurn,
 )
@@ -35,9 +36,11 @@ from fastapi import Depends, Response
 
 from . import call_ice_store, call_records
 from .call_state import (
+    CALL_LOCAL_HEARTBEAT_STALE,
     account,
     expires,
     fail,
+    invite_session_fresh,
     online,
     participants,
     role,
@@ -114,7 +117,9 @@ class VoiceCalls:
         if self.generation(remote, required=False) != generation:
             fail(409, "pairing_changed")
 
-    def authoritatively(self, local, action, actor, session, request, generation):
+    def authoritatively(
+        self, local, action, actor, session, request, generation, *, identity=None
+    ):
         if min(actor.instance_id, request.peer.instance_id) != local:
             fail(403, "call_authority_mismatch")
         if generation:
@@ -128,26 +133,22 @@ class VoiceCalls:
             action == "operate"
             and isinstance(request, CallInvite)
             and request.peer.instance_id != local
+            and self.store.needs_remote_reach(actor, session, request, identity)
         ):
-            # A replay has a durable result even when the peer has since disconnected.
-            query = CallOperationQuery(
-                peer=request.peer, operation_id=request.operation_id
+            reach = self.call_peer(
+                request.peer.instance_id,
+                "reach",
+                PeerCallReach(visitor=actor, target=request.peer),
+                generation,
             )
-            try:
-                self.store.operation(local, actor, session, query, generation)
-            except ContractError as error:
-                if str(error) != "call_operation_not_found":
-                    raise
-                reach = self.call_peer(
-                    request.peer.instance_id,
-                    "reach",
-                    PeerCallReach(visitor=actor, target=request.peer),
-                    generation,
-                )
-                if not reach.online:
-                    fail(409, "call_peer_offline")
+            if not reach.online:
+                fail(409, "call_peer_offline")
         if action == "ice":
             result = self._ice(local, actor, session, request, generation)
+        elif action == "operate":
+            result = self.store.operate(
+                local, actor, session, request, generation, identity=identity
+            )
         else:
             result = getattr(self.store, action)(
                 local, actor, session, request, generation
@@ -155,6 +156,30 @@ class VoiceCalls:
         if generation:
             self._require_generation(remote, generation)
         return result
+
+    def require_remote_invite_receipt(self, remote, actor, session, invite, generation):
+        # A stale local session may recover an existing receipt. Forward the
+        # original operation afterwards so the authority checks the full intent.
+        try:
+            self.call_peer(
+                remote,
+                "operation",
+                PeerCallOperationQuery(
+                    actor=actor,
+                    session=session,
+                    request=CallOperationQuery(
+                        peer=invite.peer, operation_id=invite.operation_id
+                    ),
+                ),
+                generation,
+            )
+        except ContractError as error:
+            if str(error) == "call_operation_not_found":
+                fail(409, CALL_LOCAL_HEARTBEAT_STALE)
+            if str(error) == "call_not_found":
+                # The actor/session/operation key exists but names another peer.
+                fail(409, "call_idempotency_conflict")
+            raise
 
     def client(self, identity, action, request):
         local = self.local()
@@ -165,6 +190,13 @@ class VoiceCalls:
         if remote < local:
             with connection(self.path) as db:
                 require_remote_user(db, request.peer)
+                stale_inviter = isinstance(request, CallInvite) and not (
+                    invite_session_fresh(db, identity, self.clock())
+                )
+            if stale_inviter:
+                self.require_remote_invite_receipt(
+                    remote, actor, session, request, generation
+                )
             peer_model = PEER_OPERATIONS[action][0]
             result = self.call_peer(
                 remote,
@@ -178,7 +210,7 @@ class VoiceCalls:
             )
         else:
             result = self.authoritatively(
-                local, action, actor, session, request, generation
+                local, action, actor, session, request, generation, identity=identity
             )
         if action == "ice":
             config = self.config()
@@ -491,10 +523,23 @@ def install(app, service, current_session, no_query, app_directory):
         code: {"model": ErrorResponse}
         for code in (401, 403, 404, 409, 422, 426, 502, 503)
     }
+    invite_errors = {
+        **errors,
+        409: {
+            "model": ErrorResponse,
+            "description": (
+                "Call conflict. call_local_heartbeat_stale means the calling session "
+                "is valid but its heartbeat is at least 90 seconds old. Confirm "
+                "presence with POST /auth/heartbeat and retry with the same operation_id. "
+                "call_peer_offline means the callee has no fresh session. A committed "
+                "invitation can be replayed after presence expires."
+            ),
+        },
+    }
 
     Identity = Annotated[dict, Depends(current_session)]
 
-    def attach(path, action, input_type, output_type):
+    def attach(path, action, input_type, output_type, responses=errors):
         def endpoint(body: input_type, response: Response, identity: Identity):
             response.headers["Cache-Control"] = "no-store"
             return service.client(identity, action, body)
@@ -503,7 +548,7 @@ def install(app, service, current_session, no_query, app_directory):
             PREFIX + path,
             response_model=output_type,
             dependencies=[Depends(no_query)],
-            responses=errors,
+            responses=responses,
             name="voice_call_" + path.strip("/"),
         )(endpoint)
 
@@ -511,7 +556,7 @@ def install(app, service, current_session, no_query, app_directory):
         PREFIX + "/invite-user",
         response_model=CallOperation,
         dependencies=[Depends(no_query)],
-        responses=errors,
+        responses=invite_errors,
     )
     def invite_user(body: CallInviteByUser, response: Response, identity: Identity):
         viewer = app_directory.viewer(identity["account"])
@@ -527,7 +572,7 @@ def install(app, service, current_session, no_query, app_directory):
             ),
         )
 
-    attach("/invite", "operate", CallInvite, CallOperation)
+    attach("/invite", "operate", CallInvite, CallOperation, invite_errors)
     attach("/control", "operate", CallCommand, CallOperation)
     attach("/status", "read", CallLookup, CallStatus)
     attach("/operation", "operation", CallOperationQuery, CallOperation)

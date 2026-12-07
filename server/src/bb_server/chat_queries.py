@@ -5,13 +5,14 @@ from itertools import pairwise
 
 from bb_auth_contract import ContractError
 from bb_auth_contract.conversation import direct_id
+from bb_auth_contract.profile import PRESENCE_WINDOW_SECONDS
 
 from . import call_state, os_notification_events
 from .avatars import default_version
 from .chat_app_ids import projected_group_id
 from .chat_media_metadata import project_native_images
 from .chat_store import authorize, group_ref, missing
-from .storage import connection
+from .storage import FRESH_SESSION, connection
 
 
 def project_messages(db, account, items, association=False):
@@ -232,8 +233,11 @@ def context(path, account, message_id, before_limit, after_limit, association=Fa
     }
 
 
-_ACCOUNT_ONLINE = """EXISTS(SELECT 1 FROM sessions s WHERE s.account=a.account
-    AND s.status='online' AND s.last_seen_at > ? - 90)"""
+_FRESH_ACCOUNT_SESSIONS = (
+    f"FROM sessions s WHERE s.account=a.account AND {FRESH_SESSION}"
+)
+_ACCOUNT_ONLINE = f"EXISTS(SELECT 1 {_FRESH_ACCOUNT_SESSIONS})"
+ACCOUNT_LAST_SEEN = f"(SELECT max(s.last_seen_at) {_FRESH_ACCOUNT_SESSIONS})"
 
 
 def directory_rows(db, account, after, limit, now, *, conversation_id=None):
@@ -247,7 +251,7 @@ def directory_rows(db, account, after, limit, now, *, conversation_id=None):
         f"""SELECT a.account,a.username,a.avatar_version,{_ACCOUNT_ONLINE} AS online
         FROM users a WHERE a.deleted_at IS NULL AND {scope} AND a.account>?
         ORDER BY a.account LIMIT ?""",
-        (now, identity, after, limit + 1),
+        (now - PRESENCE_WINDOW_SECONDS, identity, after, limit + 1),
     ).fetchall()
 
 
@@ -255,20 +259,33 @@ def group_member_counts(db, conversation_id, now):
     row = db.execute(
         f"""SELECT COALESCE(SUM({_ACCOUNT_ONLINE}),0) AS online, COUNT(*) AS total
         FROM chat_group_members a WHERE a.conversation_id=? AND a.active=1""",
-        (now, conversation_id),
+        (now - PRESENCE_WINDOW_SECONDS, conversation_id),
     ).fetchone()
     return {"online": row["online"], "total": row["total"]}
 
 
-def user_card(row):
+def _user_card(row, online):
     account = row["account"]
     return {
         "account": account,
         "username": row["username"],
         "avatar_url": f"/avatars/{account}.png",
         "avatar_version": row["avatar_version"] or default_version(account),
-        "presence": "online" if row["online"] else "offline",
+        "presence": "online" if online else "offline",
     }
+
+
+def user_card(row):
+    return _user_card(row, row["online"])
+
+
+def app_user_card(row, now, *, directory_presence=True):
+    last_seen = row["presence_last_seen"]
+    card = _user_card(row, last_seen is not None)
+    if directory_presence and last_seen is not None:
+        remaining = last_seen - (now - PRESENCE_WINDOW_SECONDS)
+        card["presence_ttl_seconds"] = min(PRESENCE_WINDOW_SECONDS, int(remaining))
+    return card
 
 
 def latest_direct_message(db, account, peer):

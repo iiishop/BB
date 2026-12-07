@@ -19,6 +19,7 @@ from bb_auth_contract.federation_chat import (
 )
 from bb_auth_contract.federation_directory import GroupRef, UserCard, UserRef
 from bb_auth_contract.federation_media import GroupPresentation
+from bb_auth_contract.profile import PRESENCE_WINDOW_SECONDS
 
 from . import avatars, call_records, chat, chat_queries, chat_recall, chat_store
 from . import chat_recall_attempts as recall_attempts
@@ -1470,11 +1471,17 @@ class AppMessages:
             fail(422, "invalid_cursor")
         previous = int(cursor[:8]) - 1 if cursor else 0
         with connection(self.path) as db:
+            now = self.clock()
             rows = db.execute(
-                f"""SELECT a.*,{chat_queries._ACCOUNT_ONLINE} AS online
+                f"""SELECT a.*,{chat_queries.ACCOUNT_LAST_SEEN} AS presence_last_seen
                     FROM users a WHERE a.deleted_at IS NULL AND a.account!=? AND account>?
                     ORDER BY account LIMIT ?""",
-                (self.clock(), account, str(previous) if cursor else "", limit + 2),
+                (
+                    now - PRESENCE_WINDOW_SECONDS,
+                    account,
+                    str(previous) if cursor else "",
+                    limit + 2,
+                ),
             ).fetchall()
             sessions = db.execute(
                 """SELECT s.*,m.payload FROM federation_direct_sessions s JOIN federation_direct_messages m
@@ -1486,7 +1493,7 @@ class AppMessages:
             native = [
                 (
                     UserRef(instance_id=local, user_id=row["federation_id"]),
-                    chat_queries.user_card(row),
+                    chat_queries.app_user_card(row, now),
                     chat_queries.latest_direct_message(db, account, row["account"]),
                 )
                 for row in rows
@@ -1507,12 +1514,12 @@ class AppMessages:
             )
             card = self.directory.user_card(local, ref)
             display = (
-                self.directory.display_card(card, local)
+                self.directory.display_card(card, local, directory_presence=True)
                 if card
                 else {
                     "account": "10000000",
                     "username": "未知用户",
-                    "presence": "offline",
+                    "presence": "unknown",
                     "avatar_url": "",
                     "avatar_version": avatars.default_version(user_id(ref)),
                 }
