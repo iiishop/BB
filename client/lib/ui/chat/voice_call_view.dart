@@ -40,7 +40,7 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
   String? _rung;
   DialogRoute<void>? _panel;
   DialogRoute<VoiceDevice>? _picker;
-  ({bool ringing, bool mobile, String? id})? _presentation;
+  ({bool ringing, String? id})? _presentation;
   bool _syncQueued = false;
 
   NavigatorState? get _navigator =>
@@ -72,11 +72,7 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
         calls.inviting || calls.call?.state == VoiceCallState.ringing;
     final detail = calls.call != null && !ringing && !calls.collapsed;
     final next = detail || (mobile && ringing)
-        ? (
-            ringing: ringing,
-            mobile: mobile,
-            id: ringing ? null : calls.call!.id,
-          )
+        ? (ringing: ringing, id: ringing ? null : calls.call!.id)
         : null;
     if (_presentation == next) return;
     _presentation = next;
@@ -109,12 +105,7 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
             );
           }
           if (calls.call?.id != next.id) return const SizedBox.shrink();
-          final panel = _CallPanel(
-            key: const Key('voice-expanded'),
-            calls: calls,
-            mobile: next.mobile,
-            onDevices: _showDevices,
-          );
+          final mobile = MediaQuery.sizeOf(context).width < 700;
           return CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -123,18 +114,25 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
                 }
               },
             },
-            child: next.mobile
-                ? panel
-                : Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Align(
-                      alignment: const Alignment(0.44, 0.10),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 410),
-                        child: panel,
-                      ),
-                    ),
+            child: Padding(
+              padding: mobile ? EdgeInsets.zero : const EdgeInsets.all(16),
+              child: Align(
+                alignment: mobile
+                    ? Alignment.center
+                    : const Alignment(0.44, 0.10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: mobile ? double.infinity : 410,
                   ),
+                  child: _CallPanel(
+                    key: const Key('voice-expanded'),
+                    calls: calls,
+                    mobile: mobile,
+                    onDevices: _showDevices,
+                  ),
+                ),
+              ),
+            ),
           );
         },
       ),
@@ -692,7 +690,9 @@ class _CallPanelState extends State<_CallPanel> {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final compact = constraints.maxHeight < 190;
+          // Leave room for the labeled actions and a readable details area at 2×.
+          final compact =
+              constraints.maxHeight < 224 || constraints.maxWidth < 320;
           final padding = constraints.maxHeight < 280 ? 8.0 : 16.0;
           return Padding(
             padding: EdgeInsets.all(padding),
@@ -717,6 +717,10 @@ class _CallPanelState extends State<_CallPanel> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (calls.error case final error?)
+                          _CallError(message: error, calls: calls),
+                        if (!calls.audioReady) const Text('正在准备音频设备'),
+                        if (calls.routingAudio) const Text('正在切换音频设备'),
                         _CallIdentity(
                           name: calls.name,
                           detail:
@@ -787,8 +791,6 @@ class _CallPanelState extends State<_CallPanel> {
                             VoiceCallController.publicTurnNotice,
                             style: theme.labelMedium,
                           ),
-                        if ((compact ? calls.error : null) case final error?)
-                          _CallError(message: error, calls: calls),
                         if (!mobile)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
@@ -802,10 +804,6 @@ class _CallPanelState extends State<_CallPanel> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if ((!compact ? calls.error : null) case final error?)
-                  _CallError(message: error, calls: calls),
-                if (!compact && !calls.audioReady) const Text('正在准备音频设备'),
-                if (!compact && calls.routingAudio) const Text('正在切换音频设备'),
                 _controlDock(
                   constraints.maxWidth - padding * 2,
                   compact: compact,

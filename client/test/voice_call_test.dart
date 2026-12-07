@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart' show MessagePage;
 import 'package:bb_client/models/conversation_models.dart';
@@ -883,10 +884,12 @@ void main() {
   for (final size in [
     const Size(1280, 801),
     const Size(704, 260),
+    const Size(704, 256),
+    const Size(704, 224),
     const Size(704, 212),
     const Size(390, 845),
   ]) {
-    testWidgets('ring, collapse and expand at ${size.width} with 2x text', (
+    testWidgets('ring, collapse and expand at $size with 2x text', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -899,12 +902,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           navigatorKey: navigator,
+          theme: buildAppTheme(),
           home: Scaffold(body: TextField(focusNode: focus, autofocus: true)),
-          builder: (_, child) => MediaQuery(
-            data: MediaQueryData(
-              size: size,
-              textScaler: const TextScaler.linear(2),
-            ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
             child: VoiceCallLayer(
               calls: calls,
               navigator: navigator,
@@ -950,7 +952,7 @@ void main() {
       final panel = find.byKey(const Key('voice-expanded'));
       expect(panel, findsOneWidget);
       expect(find.text('视频 · 待上线'), findsNothing);
-      final compact = size.height == 212;
+      final compact = size.height <= 224;
       Finder control(String name) => compact
           ? find.byWidgetPredicate(
               (widget) => widget is IconButton && widget.tooltip == name,
@@ -969,6 +971,16 @@ void main() {
       final focused = FocusManager.instance.primaryFocus!.context!;
       expect(ModalRoute.of(focused)?.isCurrent, isTrue);
       expect(dialog, findsOneWidget);
+      if (size.width == 1280) {
+        final picker = tester.element(dialog);
+        for (final width in [690.0, size.width]) {
+          tester.view.physicalSize = Size(width, size.height);
+          await tester.pumpAndSettle();
+          expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
+          expect(tester.element(dialog), same(picker));
+          expect(FocusManager.instance.primaryFocus?.context, same(focused));
+        }
+      }
       if (size.width >= 700) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
@@ -989,6 +1001,10 @@ void main() {
       await tester.tap(control('扬声器'));
       await tester.pumpAndSettle();
       expect(find.text('输入 · Microphone'), findsNothing);
+      if (size.width == 1280) {
+        tester.view.physicalSize = Size(690, size.height);
+        await tester.pumpAndSettle();
+      }
       await tester.ensureVisible(find.text('输出 · Headset'));
       await tester.tap(
         find.widgetWithText(ListTile, '输出 · Headset').hitTestable(),
@@ -996,6 +1012,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(dialog, findsNothing);
       expect(audio.routeChanges, ['headset']);
+      final speaker = compact
+          ? control('扬声器')
+          : find.ancestor(
+              of: control('扬声器'),
+              matching: find.byType(OutlinedButton),
+            );
+      expect(switch (tester.widget(speaker)) {
+        final IconButton button => button.focusNode?.hasFocus,
+        final OutlinedButton button => button.focusNode?.hasFocus,
+        _ => false,
+      }, isTrue);
+      if (size.width == 1280) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+      }
       if (size.width >= 700) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
