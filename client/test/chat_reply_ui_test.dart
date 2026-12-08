@@ -722,6 +722,82 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('390×844 chat menu follows a subpixel-clipped message', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final chat = FakeChatService(
+      self: _alice,
+      users: const <ChatUser>[_bob],
+      conversations: {
+        _bob.account: List.generate(
+          35,
+          (index) => _dmMsg(
+            index + 1,
+            sender: _bob.account,
+            text: 'Message ${index + 1}',
+          ),
+        ),
+      },
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final viewport = find
+        .descendant(
+          of: find.byKey(ChatPage.listKey),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final scroll = tester.state<ScrollableState>(viewport).position;
+    scroll.jumpTo(scroll.minScrollExtent);
+    await tester.pump();
+    final message = find.text('Message 3');
+    final object = find
+        .ancestor(of: message, matching: find.byType(OverlayPortal))
+        .first;
+    final viewportTop = tester.getTopLeft(viewport).dy;
+    final offscreenOffset =
+        scroll.pixels + tester.getBottomLeft(object).dy - viewportTop;
+    final copy = find.byKey(MessageBubble.copyActionKey);
+    await tester.tapAt(
+      tester.getCenter(message),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pump();
+    await tester.pump(AppMotion.popoverEnter);
+    expect(copy.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(copy).dy, greaterThan(viewportTop));
+
+    for (final visible in [1.0, 0.5, 0.25]) {
+      scroll.jumpTo(offscreenOffset - visible);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: '$visible dp visible');
+      expect(
+        tester.getBottomLeft(object).dy - viewportTop,
+        closeTo(visible, 0.001),
+      );
+      expect(copy.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(copy).dy, greaterThan(viewportTop));
+    }
+
+    scroll.jumpTo(offscreenOffset + 4);
+    await tester.pump();
+    expect(copy.hitTestable(), findsNothing);
+    await tester.pump(AppMotion.popoverExit);
+    await tester.pump();
+    expect(copy, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'desktop right-click menu offers 回复 & 复制整条, Esc closes and restores bubble focus, copy excludes quote header',
     (WidgetTester tester) async {

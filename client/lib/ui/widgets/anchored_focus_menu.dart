@@ -349,22 +349,25 @@ class _AnchoredFocusMenuState<T extends Object>
                 info.childPaintTransform,
                 _localPointer!,
               );
-        final x = pointer.dx.clamp(target.left + .5, target.right);
-        final y = pointer.dy.clamp(target.top + .5, target.bottom);
+        // A clipped object can leave less than one logical pixel visible.
+        final halfWidth = math.min(.5, target.width / 2);
+        final halfHeight = math.min(.5, target.height / 2);
+        final x = pointer.dx.clamp(target.left + halfWidth, target.right);
+        final y = pointer.dy.clamp(target.top + halfHeight, target.bottom);
         final fitsBeside =
             target.top - visible.top >= 140 ||
             visible.bottom - target.bottom >= 140;
         anchor = fitsBeside
             ? Rect.fromLTRB(
-                _localPointer == null ? target.left : x - 1,
+                _localPointer == null ? target.left : x - 2 * halfWidth,
                 target.top,
                 _localPointer == null ? target.right : x,
                 target.bottom,
               )
             : Rect.fromCenter(
-                center: Offset(x - .5, y - .5),
-                width: 1,
-                height: 1,
+                center: Offset(x - halfWidth, y - halfHeight),
+                width: 2 * halfWidth,
+                height: 2 * halfHeight,
               );
       }
     }

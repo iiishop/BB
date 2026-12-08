@@ -1,5 +1,6 @@
 import 'package:bb_client/config/app_motion.dart';
 import 'package:bb_client/ui/widgets/anchored_focus_menu.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,6 +99,77 @@ void main() {
     final Rect sub = tester.getRect(surface);
     expect(sub.bottomRight, root.bottomRight);
     expect(sub.top, greaterThanOrEqualTo(padding.top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('gesture menu follows a subpixel-clipped horizontal anchor', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              height: 128,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                controller: scroll,
+                children: [
+                  AnchoredFocusMenu<String>.gesture(
+                    label: 'Object actions',
+                    focusRadius: BorderRadius.circular(16),
+                    gestureBuilder: (_, focus, menu) => Focus(
+                      focusNode: focus,
+                      child: GestureDetector(
+                        key: _object,
+                        behavior: HitTestBehavior.opaque,
+                        onSecondaryTapDown: (details) =>
+                            menu.open(globalPosition: details.globalPosition),
+                        child: const SizedBox(width: 80),
+                      ),
+                    ),
+                    panelBuilder: (_, _, menu) => TextButton(
+                      key: _first,
+                      onPressed: menu.dismiss,
+                      child: const Text('Close'),
+                    ),
+                  ),
+                  const SizedBox(width: 2000),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final action = find.byKey(_first);
+    await tester.tap(
+      find.byKey(_object),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pump();
+    await tester.pump(AppMotion.popoverEnter);
+    expect(action.hitTestable(), findsOneWidget);
+    final initial = tester.getRect(_menuSurface());
+
+    for (final visible in [1.0, 0.5, 0.25]) {
+      scroll.jumpTo(80 - visible);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: '$visible dp visible');
+      expect(action.hitTestable(), findsOneWidget);
+      expect(tester.getRect(_menuSurface()), initial);
+    }
+
+    scroll.jumpTo(81);
+    await tester.pump();
+    expect(action.hitTestable(), findsNothing);
+    await tester.pump(AppMotion.popoverExit);
+    await tester.pump();
+    expect(action, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
