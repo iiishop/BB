@@ -829,6 +829,23 @@ Future<void> _tapGroupProfileAction(WidgetTester tester, String label) async {
   await tester.tap(action);
 }
 
+Future<void> _confirmNoticeAction(
+  WidgetTester tester,
+  String id,
+  String action,
+) async {
+  final button = find.byKey(NotificationCenter.actionKey(id, action));
+  await tester.tap(button);
+  await tester.pump();
+  await tester.pump(AppMotion.popoverEnter);
+  final confirm = find.descendant(
+    of: find.byKey(NotificationCenter.confirmActionKey(id, action)),
+    matching: find.text('确认'),
+  );
+  expect(confirm.hitTestable(), findsOneWidget);
+  await tester.tap(confirm);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1071,13 +1088,14 @@ void main() {
       NotificationCenter.actionKey('notice-invite-1', 'accept'),
     );
     await tester.ensureVisible(action);
-    await tester.tap(action);
+    await _confirmNoticeAction(tester, 'notice-invite-1', 'accept');
     await _waitFor(
       tester,
       () => badge.evaluate().isEmpty,
       reason: 'processing the last notice to clear the badge without an event',
     );
     expect(server.executeActions, ['notice-invite-1:accept']);
+    await tester.pump(AppMotion.state + const Duration(milliseconds: 16));
     expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
     expectDesktop([0, 0, 1, 99, 100, 99, 1, 0]);
 
@@ -1279,9 +1297,7 @@ void main() {
       );
 
       // Execute action 'accept' -> processed in the history, with the pending list cleared.
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey('notice-invite-1', 'accept')),
-      );
+      await _confirmNoticeAction(tester, 'notice-invite-1', 'accept');
       await _settle(tester);
       expect(server.executeActions, <String>['notice-invite-1:accept']);
       expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));
@@ -1589,9 +1605,7 @@ void main() {
       await tester.ensureVisible(
         find.byKey(NotificationCenter.actionKey(targetId, 'accept')),
       );
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey(targetId, 'accept')),
-      );
+      await _confirmNoticeAction(tester, targetId, 'accept');
       await _settle(tester);
       expect(server.executeActions, contains('$targetId:accept'));
 
@@ -1729,9 +1743,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(NotificationCenter.loadMoreKey), findsNothing);
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey(targetId, 'accept')),
-      );
+      await _confirmNoticeAction(tester, targetId, 'accept');
       await _settle(tester);
       expect(server.executeActions, contains('$targetId:accept'));
 

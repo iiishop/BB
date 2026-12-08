@@ -65,9 +65,11 @@ void main() {
     await pumpProfilePage(tester, profile: profile, space: space);
     final int monthReads = profile.monthOffsets.length;
 
-    await tester.tap(find.byKey(const Key('space-post-delete-post-1')));
+    await tester.tap(find.byKey(const Key('space-post-more-post-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.text('删除说说'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('space-post-post-1')), findsNothing);

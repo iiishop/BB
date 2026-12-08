@@ -76,6 +76,56 @@ class SpaceVisibilityMenu extends StatelessWidget {
   }
 }
 
+String spaceVisibilityLabel(String value) => _visibilityOptions[value]!.$2;
+
+/// Uses the same labels and descriptions as the compose and detail picker.
+class SpaceVisibilityOptions extends StatelessWidget {
+  const SpaceVisibilityOptions({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.xs,
+      0,
+      AppSpacing.xs,
+      AppSpacing.xs,
+    ),
+    child: Column(
+      children: [
+        for (final option in const ['public', 'followers', 'private'])
+          _option(option),
+      ],
+    ),
+  );
+
+  Widget _option(String option) {
+    final (icon, title, description) = _visibilityOptions[option]!;
+    final selected = value == option;
+    return ListTile(
+      selected: selected,
+      selectedTileColor: AppColors.accentSoft,
+      selectedColor: AppColors.accentDeep,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.field),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      minTileHeight: 48,
+      leading: Icon(icon, size: 18),
+      title: Text(title),
+      subtitle: Text(description),
+      trailing: selected ? const Icon(Icons.check_rounded, size: 18) : null,
+      onTap: () => onChanged(option),
+    );
+  }
+}
+
 class SpaceVisibilityBadge extends StatelessWidget {
   const SpaceVisibilityBadge({super.key, required this.value});
 
@@ -84,32 +134,55 @@ class SpaceVisibilityBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, title, _) = _visibilityOptions[value]!;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: AppSpacing.micro,
-          horizontal: AppSpacing.sm,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 12, color: AppColors.inkMuted),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: AppColors.inkMuted,
+    final duration = AppMotion.duration(
+      context,
+      AppMotion.state,
+      allowReducedFade: true,
+    );
+    return AnimatedSwitcher(
+      duration: duration,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.center,
+        children: [
+          for (final child in previous)
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: FittedBox(fit: BoxFit.none, child: child),
               ),
             ),
-          ],
-        ),
+          ?current,
+        ],
       ),
+      child: _badge(icon, title),
     );
   }
+
+  Widget _badge(IconData icon, String title) => DecoratedBox(
+    key: ValueKey(value),
+    decoration: BoxDecoration(
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: AppSpacing.micro,
+        horizontal: AppSpacing.sm,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: AppColors.inkMuted),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppColors.inkMuted,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

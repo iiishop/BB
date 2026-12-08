@@ -18,6 +18,7 @@ import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_layout.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:bb_client/ui/space/space_page.dart';
+import 'package:bb_client/ui/space/space_visibility.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,7 @@ Future<void> pumpHome(
   Size size = spacePhone,
   List<DisplayFeature> features = const <DisplayFeature>[],
   FakeViewPadding padding = const FakeViewPadding(),
+  TextScaler? textScaler,
   bool remount = true,
   List<ChatUser> users = const <ChatUser>[],
 }) async {
@@ -78,8 +80,11 @@ Future<void> pumpHome(
     MaterialApp(
       theme: buildAppTheme(),
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(size: size, displayFeatures: features),
+        data: MediaQuery.of(context).copyWith(
+          size: size,
+          displayFeatures: features,
+          textScaler: textScaler,
+        ),
         child: child!,
       ),
       home: HomeView(
@@ -173,6 +178,143 @@ Future<void> _verifyDetailRail(
 
 void main() {
   setUp(SpaceLocalStore.resetForTest);
+
+  testWidgets(
+    'feed menu changes author visibility and guards inline deletion',
+    (tester) async {
+      final gateway = FakeSpaceGateway();
+      final own = spacePost(postId: 'own', text: '我的说说', canDelete: true);
+      final peer = spacePost(
+        postId: 'peer',
+        author: spaceAuthor(account: spacePeerAccount, username: '朋友'),
+        text: '朋友的说说',
+      );
+      gateway.posts.addAll({'own': own, 'peer': peer});
+      gateway.postPages[''] = spacePagePost([own, peer]);
+      await pumpHome(tester, gateway: gateway);
+      await tester.tap(find.byKey(HomeView.navSpaceKey));
+      await tester.pumpAndSettle();
+
+      final more = find.byKey(const Key('space-post-more-own'));
+      final badge = find.descendant(
+        of: find.byKey(const Key('space-post-own')),
+        matching: find.byType(SpaceVisibilityBadge),
+      );
+      final repost = find.byKey(const Key('space-post-repost-own'));
+      expect(tester.widget<SpaceVisibilityBadge>(badge).value, 'public');
+      expect(repost, findsOneWidget);
+
+      Future<void> open(Finder trigger) async {
+        await tester.tap(trigger);
+        await tester.pump();
+        await tester.pump(AppMotion.popoverEnter);
+      }
+
+      Future<void> change(String label) async {
+        await open(more);
+        await tester.tap(find.text('切换可见范围'));
+        await tester.pump();
+        await tester.pump(AppMotion.local ~/ 2);
+        expect(find.text('可见范围'), findsOneWidget);
+        await tester.pump(AppMotion.local ~/ 2);
+        await tester.tap(find.text(label));
+        await tester.pump();
+        await tester.pump(AppMotion.popoverExit);
+      }
+
+      await change('仅粉丝');
+      expect(gateway.posts['own']!.visibility, 'followers');
+      expect(tester.widget<SpaceVisibilityBadge>(badge).value, 'followers');
+      expect(repost, findsNothing);
+      await open(more);
+      expect(find.text('转发'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(AppMotion.popoverExit);
+
+      await change('公开');
+      expect(gateway.posts['own']!.visibility, 'public');
+      expect(tester.widget<SpaceVisibilityBadge>(badge).value, 'public');
+      expect(repost, findsOneWidget);
+
+      await open(find.byKey(const Key('space-post-more-peer')));
+      expect(find.text('查看详情'), findsOneWidget);
+      expect(find.text('切换可见范围'), findsNothing);
+      expect(find.text('删除说说'), findsNothing);
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(SpaceDetailView.detailKey), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await open(more);
+      await tester.tap(find.text('删除说说'));
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.textContaining('删除后无法恢复'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      expect(find.text('确认删除').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.text('确认删除'), findsNothing);
+      expect(gateway.calls, isNot(contains('delete_post')));
+
+      await tester.tap(find.text('删除说说'));
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      await tester.tap(find.text('确认删除'));
+      await tester.pump();
+      await tester.pump(AppMotion.popoverExit);
+      expect(
+        gateway.calls.where((call) => call == 'delete_post'),
+        hasLength(1),
+      );
+      expect(find.byKey(const Key('space-post-own')), findsNothing);
+      expect(find.byKey(const Key('space-post-peer')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    '390 dp at 2× keeps the menu title and current visibility readable',
+    (tester) async {
+      final gateway = FakeSpaceGateway();
+      final post = spacePost(postId: 'own', canDelete: true);
+      gateway.posts[post.postId] = post;
+      gateway.postPages[''] = spacePagePost([post]);
+      await pumpHome(
+        tester,
+        gateway: gateway,
+        textScaler: TextScaler.linear(2),
+      );
+      await tester.tap(find.byKey(HomeView.navSpaceKey));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('space-post-more-own')));
+      await tester.pump();
+      await tester.pump(AppMotion.popoverEnter);
+      final panel = find.byType(AnimatedSize).first;
+      final title = find.text('切换可见范围');
+      final current = find.descendant(of: panel, matching: find.text('公开'));
+      expect(title.hitTestable(), findsOneWidget);
+      expect(current.hitTestable(), findsOneWidget);
+      final bounds = tester.getRect(panel);
+      expect(bounds.contains(tester.getTopLeft(title)), isTrue);
+      expect(tester.getBottomRight(current).dx, lessThan(bounds.right));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(title);
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      final private = find.text('仅自己');
+      await tester.ensureVisible(private);
+      await tester.pump();
+      expect(private.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('phone uses the bottom chat/space bar and keeps both states', (
     WidgetTester tester,

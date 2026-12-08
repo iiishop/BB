@@ -240,6 +240,7 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
               timelineAt: entry.timelineAt,
               timezoneOffsetMinutes: widget.displayOffsetMinutes,
               actionsEnabled: actions != null,
+              isOwnPost: post.author.account == controller.viewerAccount,
               onOpen: () => actions?.openPost?.call(post),
               onOpenAuthor: null,
               onOpenReference: () => actions?.openReference?.call(post),

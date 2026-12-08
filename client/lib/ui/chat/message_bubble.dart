@@ -9,6 +9,8 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../widgets/app_status.dart';
+import '../widgets/anchored_focus_menu.dart';
+import '../widgets/anchored_menu_actions.dart';
 
 import '../../app.dart';
 import '../../models/auth_models.dart';
@@ -1145,9 +1147,6 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   static const double _swipeCommitThreshold = 56.0;
   static const double _swipeVisualCap = 40.0;
 
-  late final FocusNode _focusNode = FocusNode(
-    debugLabel: 'chat-bubble-${widget.message.identity}',
-  );
   late final AnimationController _swipePosition = AnimationController.unbounded(
     vsync: this,
   );
@@ -1156,7 +1155,8 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   final Set<int> _swipePointers = <int>{};
   int? _replySwipePointer;
   bool _swipeReleased = false;
-  bool _desktopMenuOpen = false;
+  bool _recallExpired = false;
+  Timer? _recallTimer;
   int? _secondaryPointer;
   Offset? _secondaryDownPosition;
 
@@ -1173,7 +1173,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   @override
   void dispose() {
     _swipePosition.dispose();
-    _focusNode.dispose();
+    _recallTimer?.cancel();
     super.dispose();
   }
 
@@ -1215,13 +1215,17 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
 
   String? get _copyText => copyableMessageBodyText(widget.message);
 
-  bool get _hasAnyMenuAction =>
+  bool get _hasRegularActions =>
       widget.onReply != null ||
       _copyText != null ||
       widget.onDownload != null ||
       widget.onPlay != null ||
-      widget.onSaveAs != null ||
-      (widget.onRecall != null && widget.canRecall?.call() == true);
+      widget.onSaveAs != null;
+
+  bool get _canRecall =>
+      !_recallExpired &&
+      widget.onRecall != null &&
+      widget.canRecall?.call() == true;
 
   Future<void> _copyWholeText() async {
     final String? text = _copyText;
@@ -1240,323 +1244,124 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     );
   }
 
-  void _handleAction(String? value, {required bool returnFocusOnDismiss}) {
-    if (!mounted) {
-      return;
+  void _openMenu(
+    AnchoredFocusMenuController<_BubblePanel> menu, [
+    Offset? position,
+  ]) {
+    if (menu.isOpen) return;
+    _recallExpired = false;
+    final remaining = widget.recallDeadline?.difference(DateTime.now());
+    if (remaining != null && remaining <= Duration.zero) _recallExpired = true;
+    if (!_hasRegularActions && !_canRecall) return;
+    _recallTimer?.cancel();
+    if (_canRecall && remaining != null) {
+      _recallTimer = Timer(remaining, () {
+        if (!mounted || !menu.isOpen) return;
+        setState(() => _recallExpired = true);
+        if (!_hasRegularActions) menu.dismiss();
+      });
     }
-    if (value == null) {
-      if (returnFocusOnDismiss) {
-        _focusNode.requestFocus();
-      }
-      return;
-    }
-    switch (value) {
-      case 'reply':
-        widget.onReply?.call();
-      case 'copy':
-        unawaited(_copyWholeText());
-      case 'download':
-        widget.onDownload?.call();
-      case 'play':
-        widget.onPlay?.call();
-      case 'save':
-        widget.onSaveAs?.call();
-      case 'recall':
-        if (widget.canRecall?.call() == true) widget.onRecall?.call();
-    }
+    menu.open(globalPosition: position);
   }
 
-  Future<void> _showMessageMenu(
-    BuildContext context, {
-    Offset? globalAnchor,
-  }) async {
-    if (!_hasAnyMenuAction || _desktopMenuOpen) return;
-    final navigator = Navigator.of(context);
-    const arrowHeight = 14.0;
-    _BubbleMenuGeometry? measure() {
-      if (!context.mounted || !navigator.mounted) return null;
-      final overlay = navigator.overlay?.context.findRenderObject();
-      final bubble = context.findRenderObject();
-      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-      if (overlay is! RenderBox ||
-          !overlay.attached ||
-          !overlay.hasSize ||
-          bubble is! RenderBox ||
-          !bubble.attached ||
-          !bubble.hasSize) {
-        return null;
-      }
-      Rect bounds(RenderBox box) => MatrixUtils.transformRect(
-        box.getTransformTo(overlay),
-        Offset.zero & box.size,
-      );
-      final overlayBounds = Offset.zero & overlay.size;
-      final view =
-          viewport is RenderBox && viewport.attached && viewport.hasSize
-          ? bounds(viewport).intersect(overlayBounds)
-          : overlayBounds;
-      final safeView = view.deflate(8);
-      final target = bounds(bubble).intersect(view);
-      if (target.isEmpty ||
-          safeView.width <= 0 ||
-          safeView.height <= arrowHeight) {
-        return null;
-      }
-
-      final pointer = globalAnchor == null
-          ? target.center
-          : overlay.globalToLocal(globalAnchor);
-      return (
-        safeView: safeView,
-        target: target,
-        anchor: Offset(
-          pointer.dx
-              .clamp(target.left, target.right)
-              .clamp(safeView.left, safeView.right),
-          pointer.dy
-              .clamp(target.top, target.bottom)
-              .clamp(safeView.top, safeView.bottom),
-        ),
+  Widget _menuContent(
+    _BubblePanel? panel,
+    AnchoredFocusMenuController<_BubblePanel> menu,
+  ) {
+    if (panel == _BubblePanel.recall) {
+      return AnchoredMenuConfirmation(
+        title: '撤回这条消息？',
+        message: _canRecall ? null : '已超过撤回时限',
+        confirmLabel: '确认撤回',
+        danger: true,
+        onBack: menu.back,
+        onConfirm: !_canRecall
+            ? null
+            : () {
+                if (!_canRecall) return;
+                menu.dismiss();
+                widget.onRecall?.call();
+              },
       );
     }
 
-    final initialGeometry = measure();
-    if (initialGeometry == null) return;
-
-    final actions = <({String value, String label, IconData icon, Key? key})>[
-      if (widget.onReply != null)
-        (
-          value: 'reply',
-          label: '回复',
-          icon: Icons.reply_rounded,
-          key: MessageBubble.replyActionKey,
-        ),
-      if (_copyText != null)
-        (
-          value: 'copy',
-          label: '复制整条',
-          icon: Icons.copy_rounded,
-          key: MessageBubble.copyActionKey,
-        ),
-      if (widget.onDownload != null)
-        (
-          value: 'download',
-          label: '下载',
-          icon: Icons.download_rounded,
-          key: null,
-        ),
-      if (widget.onPlay != null)
-        (value: 'play', label: '播放', icon: Icons.play_arrow_rounded, key: null),
-      if (widget.onSaveAs != null)
-        (value: 'save', label: '另存为', icon: Icons.save_alt_rounded, key: null),
-    ];
-    final recallRemaining = widget.recallDeadline?.difference(DateTime.now());
-    final recall = ValueNotifier(
-      widget.onRecall != null &&
-          widget.canRecall?.call() == true &&
-          (recallRemaining == null || recallRemaining > Duration.zero),
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.xs),
+      child: Column(
+        children: [
+          if (widget.onReply case final reply?)
+            AnchoredMenuAction(
+              key: MessageBubble.replyActionKey,
+              label: '回复',
+              icon: Icons.reply_rounded,
+              onPressed: () {
+                menu.dismiss(restoreFocus: false);
+                reply();
+              },
+            ),
+          if (_copyText != null)
+            AnchoredMenuAction(
+              key: MessageBubble.copyActionKey,
+              label: '复制整条',
+              icon: Icons.copy_rounded,
+              onPressed: () {
+                menu.dismiss();
+                unawaited(_copyWholeText());
+              },
+            ),
+          for (final (label, icon, action) in [
+            ('下载', Icons.download_rounded, widget.onDownload),
+            ('播放', Icons.play_arrow_rounded, widget.onPlay),
+            ('另存为', Icons.save_alt_rounded, widget.onSaveAs),
+          ])
+            if (action != null)
+              AnchoredMenuAction(
+                label: label,
+                icon: icon,
+                onPressed: () {
+                  menu.dismiss();
+                  action();
+                },
+              ),
+          if (_canRecall)
+            AnchoredMenuAction(
+              label: '撤回',
+              icon: Icons.undo_rounded,
+              danger: true,
+              onPressed: () => menu.showPanel(_BubblePanel.recall),
+            ),
+        ],
+      ),
     );
-    if (actions.isEmpty && !recall.value) {
-      recall.dispose();
-      return;
-    }
-
-    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
-    final columns = math.min(3, actions.length);
-    final rowHeight = 56.0 + math.max(0, textScale - 1) * 22;
-    final gridHeight = actions.isEmpty
-        ? 0.0
-        : (actions.length / columns).ceil() * rowHeight;
-    final recallHeight = 48.0 + math.max(0, textScale - 1) * 14;
-    final reduced = AppMotion.isReduced(context);
-    final preferredWidth = math.max(
-      112.0,
-      76.0 * columns * math.min(textScale, 1.25),
-    );
-    _desktopMenuOpen = true;
-    try {
-      late final _BubbleMenuRoute route;
-      route = _BubbleMenuRoute(
-        reduced: reduced,
-        recall: recall,
-        recallRemaining: recallRemaining,
-        dismissWhenRecallExpires: actions.isEmpty,
-        barrierDismissible: true,
-        barrierColor: Colors.transparent,
-        barrierLabel: MaterialLocalizations.of(context)
-            .modalBarrierDismissLabel,
-        transitionBuilder: (context, animation, _, child) {
-          final progress = animation.drive(CurveTween(curve: AppMotion.out));
-          return FadeTransition(opacity: progress, child: child);
-        },
-        pageBuilder: (routeContext, _, _) => _BubbleMenuViewport(
-          initial: initialGeometry,
-          measure: measure,
-          onTargetLost: () {
-            if (route.isActive) navigator.removeRoute(route);
-          },
-          builder: (context, geometry) => ValueListenableBuilder<bool>(
-            valueListenable: recall,
-            builder: (context, showRecall, _) {
-              final (:safeView, :target, :anchor) = geometry;
-              final width = math.min(safeView.width, preferredWidth);
-              final maxHeight = safeView.height - arrowHeight;
-              if (!showRecall && actions.isEmpty) {
-                return const SizedBox.shrink();
-              }
-              final actionHeight =
-                  gridHeight +
-                  (showRecall ? recallHeight + (actions.isEmpty ? 0 : 1) : 0);
-              final height = math.min(maxHeight, actionHeight) + arrowHeight;
-              final aboveFits = target.top - safeView.top >= height;
-              final belowFits = safeView.bottom - target.bottom >= height;
-              final usePointer = !aboveFits && !belowFits;
-              final origin = usePointer ? anchor : target.center;
-              final above =
-                  aboveFits || (usePointer && origin.dy >= safeView.center.dy);
-              final left = (origin.dx - width / 2)
-                  .clamp(safeView.left, safeView.right - width)
-                  .toDouble();
-              final top =
-                  (above
-                          ? (usePointer ? origin.dy : target.top) - height
-                          : (usePointer ? origin.dy : target.bottom))
-                      .clamp(safeView.top, safeView.bottom - height)
-                      .toDouble();
-              final arrow = ((origin.dx - left) / width * 2 - 1).clamp(
-                -0.9,
-                0.9,
-              );
-              return Stack(
-                children: [
-                  Positioned(
-                    left: left,
-                    top: top,
-                    width: width,
-                    child: Column(
-                      children: [
-                        if (!above)
-                          Align(
-                            alignment: Alignment(arrow, 0),
-                            child: const Icon(
-                              Icons.arrow_drop_up,
-                              size: arrowHeight,
-                              color: AppColors.surface,
-                            ),
-                          ),
-                        Material(
-                          color: AppColors.surface,
-                          elevation: 2,
-                          clipBehavior: Clip.antiAlias,
-                          shape: RoundedRectangleBorder(
-                            side: const BorderSide(color: AppColors.border),
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.media,
-                            ),
-                          ),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: maxHeight),
-                            child: SingleChildScrollView(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (actions.isNotEmpty)
-                                    Wrap(
-                                      children: [
-                                        for (final item in actions)
-                                          SizedBox(
-                                            width: width / columns - 1,
-                                            height: rowHeight,
-                                            child: InkWell(
-                                              key: item.key,
-                                              onTap: () =>
-                                                  Navigator.of(routeContext)
-                                                      .pop(item.value),
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  Icon(item.icon, size: 18),
-                                                  const SizedBox(
-                                                    height: AppSpacing.xs,
-                                                  ),
-                                                  Text(
-                                                    item.label,
-                                                    textAlign: TextAlign.center,
-                                                    style: Theme.of(
-                                                      routeContext,
-                                                    ).textTheme.labelMedium,
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  if (showRecall && actions.isNotEmpty)
-                                    const Divider(height: 1),
-                                  if (showRecall)
-                                    SizedBox(
-                                      width: double.infinity,
-                                      height: recallHeight,
-                                      child: TextButton.icon(
-                                        onPressed: () =>
-                                            Navigator.of(routeContext)
-                                                .pop('recall'),
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: AppColors.danger,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.undo_rounded,
-                                          size: 18,
-                                        ),
-                                        label: const Text('撤回'),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (above)
-                          Align(
-                            alignment: Alignment(arrow, 0),
-                            child: const Icon(
-                              Icons.arrow_drop_down,
-                              size: arrowHeight,
-                              color: AppColors.surface,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      );
-      final action = await navigator.push(route);
-      _handleAction(action, returnFocusOnDismiss: true);
-    } finally {
-      _desktopMenuOpen = false;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
+    return AnchoredFocusMenu<_BubblePanel>.gesture(
+      key: ValueKey('chat-bubble-actions-${widget.message.identity}'),
+      label: '消息操作',
+      focusRadius: BorderRadius.circular(18),
+      keepWithinViewport: true,
+      dangerPanel: _BubblePanel.recall,
+      gestureBuilder: _buildSurface,
+      panelBuilder: (_, panel, menu) => _menuContent(panel, menu),
+    );
+  }
+
+  Widget _buildSurface(
+    BuildContext context,
+    FocusNode focus,
+    AnchoredFocusMenuController<_BubblePanel> menu,
+  ) {
     final bool showSwipeIcon = _swiping;
     return Focus(
-      focusNode: _focusNode,
+      focusNode: focus,
       onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent ||
-            !(event.logicalKey == LogicalKeyboardKey.contextMenu ||
-                event.logicalKey == LogicalKeyboardKey.f10 &&
-                    HardwareKeyboard.instance.isShiftPressed) ||
-            !_hasAnyMenuAction) {
+        if (!isAnchoredMenuKey(event)) return KeyEventResult.ignored;
+        if (!_hasRegularActions && widget.canRecall?.call() != true) {
           return KeyEventResult.ignored;
         }
-        unawaited(_showMessageMenu(context));
+        _openMenu(menu);
         return KeyEventResult.handled;
       },
       child: Listener(
@@ -1580,9 +1385,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             _secondaryDownPosition = null;
             if (downPos != null &&
                 (event.position - downPos).distance <= 18.0) {
-              unawaited(
-                _showMessageMenu(context, globalAnchor: event.position),
-              );
+              _openMenu(menu, event.position);
             }
           }
         },
@@ -1596,9 +1399,8 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          onLongPressStart: (LongPressStartDetails details) => unawaited(
-            _showMessageMenu(context, globalAnchor: details.globalPosition),
-          ),
+          onLongPressStart: (details) =>
+              _openMenu(menu, details.globalPosition),
           onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
@@ -1689,93 +1491,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }
 }
 
-typedef _BubbleMenuGeometry = ({Rect safeView, Rect target, Offset anchor});
-
-class _BubbleMenuViewport extends StatefulWidget {
-  const _BubbleMenuViewport({
-    required this.initial,
-    required this.measure,
-    required this.onTargetLost,
-    required this.builder,
-  });
-
-  final _BubbleMenuGeometry initial;
-  final _BubbleMenuGeometry? Function() measure;
-  final VoidCallback onTargetLost;
-  final Widget Function(BuildContext, _BubbleMenuGeometry) builder;
-
-  @override
-  State<_BubbleMenuViewport> createState() => _BubbleMenuViewportState();
-}
-
-class _BubbleMenuViewportState extends State<_BubbleMenuViewport> {
-  late _BubbleMenuGeometry _geometry = widget.initial;
-  Size? _size;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final size = constraints.biggest;
-      if (size != _size) {
-        _size = size;
-        // The transcript under this route must finish reflow before we read
-        // the bubble and viewport render boxes.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _size != size) return;
-          final geometry = widget.measure();
-          if (geometry == null) {
-            widget.onTargetLost();
-          } else if (geometry != _geometry) {
-            setState(() => _geometry = geometry);
-          }
-        });
-      }
-      return widget.builder(context, _geometry);
-    },
-  );
-}
-
-class _BubbleMenuRoute extends RawDialogRoute<String> {
-  _BubbleMenuRoute({
-    required bool reduced,
-    required ValueNotifier<bool> recall,
-    required Duration? recallRemaining,
-    required bool dismissWhenRecallExpires,
-    required super.pageBuilder,
-    required super.barrierColor,
-    required super.barrierLabel,
-    required super.barrierDismissible,
-    required super.transitionBuilder,
-  }) : _recall = recall,
-       reverseTransitionDuration = reduced
-           ? AppMotion.instant
-           : AppMotion.popoverExit,
-       super(
-         transitionDuration: reduced
-             ? AppMotion.instant
-             : AppMotion.popoverEnter,
-       ) {
-    if (recall.value && recallRemaining != null) {
-      _recallTimer = Timer(recallRemaining, () {
-        recall.value = false;
-        if (dismissWhenRecallExpires && isCurrent) navigator?.pop();
-      });
-    }
-  }
-
-  final ValueNotifier<bool> _recall;
-  Timer? _recallTimer;
-
-  @override
-  final Duration reverseTransitionDuration;
-
-  @override
-  void dispose() {
-    _recallTimer?.cancel();
-    _recall.dispose();
-    super.dispose();
-  }
-}
+enum _BubblePanel { recall }
 
 /// Time or local send feedback in one fixed-height slot.
 class _StatusSlot extends StatelessWidget {

@@ -22,6 +22,8 @@ import '../chat/user_identity_row.dart';
 import '../chat/directory_name.dart';
 import '../notifications/notification_center.dart';
 import '../widgets/app_overlays.dart';
+import '../widgets/anchored_focus_menu.dart';
+import '../widgets/anchored_menu_actions.dart';
 import '../widgets/app_status.dart';
 import 'avatar_picker.dart';
 import 'group_profile_panel.dart';
@@ -1284,15 +1286,6 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     if (current == null || _busy) {
       return;
     }
-    final bool? confirmed = await _confirm(
-      title: '移除成员',
-      content: '确认将 ${member.username}（${member.account}）移出群聊吗？',
-      confirmLabel: '移除',
-      destructive: true,
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
     setState(() => _busy = true);
     try {
       final GroupProfile updated = await widget.groups.removeGroupMember(
@@ -1859,57 +1852,97 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
                             isOwner &&
                             !isSelf &&
                             member.role != GroupRole.owner;
+                        Widget row(Widget? trigger) => UserIdentityRow(
+                          user: user,
+                          chat: widget.chat,
+                          profile: profileGateway,
+                          onOpenChat: !isSelf && widget.onOpenDirectChat != null
+                              ? () async {
+                                  Navigator.of(context).pop();
+                                  await widget.onOpenDirectChat!(user);
+                                }
+                              : null,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (member.role == GroupRole.owner)
+                                const _MemberRoleBadge(
+                                  label: '群主',
+                                  highlight: true,
+                                ),
+                              if (isSelf) ...<Widget>[
+                                if (member.role == GroupRole.owner)
+                                  const SizedBox(width: 4),
+                                const _MemberRoleBadge(
+                                  label: '你',
+                                  highlight: false,
+                                ),
+                              ],
+                              if (trigger != null)
+                                trigger
+                              else
+                                const SizedBox(width: AppSpacing.md),
+                            ],
+                          ),
+                        );
                         return Column(
                           key: ValueKey<String>(member.identityKey),
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            UserIdentityRow(
-                              user: user,
-                              chat: widget.chat,
-                              profile: profileGateway,
-                              onOpenChat:
-                                  !isSelf && widget.onOpenDirectChat != null
-                                  ? () async {
-                                      Navigator.of(context).pop();
-                                      await widget.onOpenDirectChat!(user);
-                                    }
-                                  : null,
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  if (member.role == GroupRole.owner)
-                                    const _MemberRoleBadge(
-                                      label: '群主',
-                                      highlight: true,
-                                    ),
-                                  if (isSelf) ...<Widget>[
-                                    if (member.role == GroupRole.owner)
-                                      const SizedBox(width: 4),
-                                    const _MemberRoleBadge(
-                                      label: '你',
-                                      highlight: false,
-                                    ),
-                                  ],
-                                  if (canRemove)
-                                    IconButton(
-                                      key: ValueKey<String>(
-                                        'remove-member-${member.identityKey}',
+                            if (!canRemove)
+                              row(null)
+                            else
+                              AnchoredFocusMenu<_MemberPanel>(
+                                label: '成员管理',
+                                focusRadius: BorderRadius.circular(
+                                  AppRadius.card,
+                                ),
+                                focusColor: AppColors.surface,
+                                dangerPanel: _MemberPanel.remove,
+                                objectBuilder: (_, trigger, _) => row(trigger),
+                                triggerBuilder: (_, focus, menu) => IconButton(
+                                  key: ValueKey<String>(
+                                    'remove-member-${member.identityKey}',
+                                  ),
+                                  tooltip: '移除成员',
+                                  icon: const Icon(
+                                    Icons.person_remove_outlined,
+                                  ),
+                                  focusNode: focus,
+                                  onPressed: _busy
+                                      ? null
+                                      : () => menu.open(
+                                          panel: _MemberPanel.remove,
+                                        ),
+                                ),
+                                panelBuilder: (_, panel, menu) => panel == null
+                                    ? AnchoredMenuAction(
+                                        label: '移除成员',
+                                        icon: Icons.person_remove_outlined,
+                                        danger: true,
+                                        onPressed: _busy
+                                            ? null
+                                            : () => menu.showPanel(
+                                                _MemberPanel.remove,
+                                              ),
+                                      )
+                                    : AnchoredMenuConfirmation(
+                                        title: '移除成员',
+                                        message:
+                                            '确认将 ${member.username}（${member.account}）移出群聊吗？',
+                                        confirmLabel: '移除',
+                                        danger: true,
+                                        onBack: menu.back,
+                                        onConfirm: _busy
+                                            ? null
+                                            : () {
+                                                menu.dismiss();
+                                                unawaited(
+                                                  _removeMember(member),
+                                                );
+                                              },
                                       ),
-                                      tooltip: '移除成员',
-                                      icon: const Icon(
-                                        Icons.person_remove_outlined,
-                                      ),
-                                      onPressed: _busy
-                                          ? null
-                                          : () => unawaited(
-                                              _removeMember(member),
-                                            ),
-                                    )
-                                  else
-                                    const SizedBox(width: AppSpacing.md),
-                                ],
                               ),
-                            ),
                             if (index < _members.length - 1)
                               const Divider(
                                 height: 1,
@@ -1982,6 +2015,8 @@ class _GroupProfileHostState extends State<_GroupProfileHost> {
     );
   }
 }
+
+enum _MemberPanel { remove }
 
 class _MemberRoleBadge extends StatelessWidget {
   const _MemberRoleBadge({required this.label, required this.highlight});

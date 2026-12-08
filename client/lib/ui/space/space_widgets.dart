@@ -16,6 +16,7 @@ import 'space_avatars.dart';
 import 'space_follow_button.dart';
 import 'space_format.dart';
 import 'space_gateway.dart';
+import 'space_post_menu.dart';
 import 'space_visibility.dart';
 import 'space_image_viewer.dart';
 
@@ -481,6 +482,8 @@ class SpacePostCard extends StatelessWidget {
     this.followBusy = false,
     this.actionsEnabled = true,
     this.feedStyle = false,
+    this.showActionsMenu = false,
+    this.isOwnPost = false,
     this.feedPadding = AppSpacing.md,
   });
 
@@ -517,6 +520,8 @@ class SpacePostCard extends StatelessWidget {
   final bool actionsEnabled;
 
   final bool feedStyle;
+  final bool showActionsMenu;
+  final bool isOwnPost;
   final double feedPadding;
 
   static const int previewLines = 4;
@@ -528,12 +533,24 @@ class SpacePostCard extends StatelessWidget {
   Key get commentKey => Key('space-post-comment-${post.postId}');
   Key get repostKey => Key('space-post-repost-${post.postId}');
   Key get expandKey => Key('space-post-expand-${post.postId}');
-  Key get deleteKey => Key('space-post-delete-${post.postId}');
   Key get followKey => Key('space-post-follow-${post.postId}');
   Key get visitorsKey => Key('space-post-visitors-${post.postId}');
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SpacePostMenu(
+    post: post,
+    buildCard: _buildCard,
+    onOpen:
+        post is! SpaceLockedFeedPost &&
+            (showActionsMenu || onDelete != null || onVisibilityChanged != null)
+        ? onOpen
+        : null,
+    onRepost: post.visibility == 'public' && actionsEnabled ? onRepost : null,
+    onDelete: post.canDelete ? onDelete : null,
+    onVisibilityChanged: onVisibilityChanged,
+  );
+
+  Widget _buildCard(BuildContext context, Widget? menuTrigger) {
     final TextTheme text = Theme.of(context).textTheme;
     Widget inset(Widget child) => feedStyle
         ? Padding(
@@ -693,21 +710,9 @@ class SpacePostCard extends StatelessWidget {
                   ),
                 ),
                 if (!locked && followButton != null) followButton,
-                if (!locked && post.visibility != 'public')
+                if (!locked && (post.visibility != 'public' || isOwnPost))
                   SpaceVisibilityBadge(value: post.visibility),
-                if (onVisibilityChanged != null)
-                  SpaceVisibilityMenu(
-                    value: post.visibility,
-                    onChanged: onVisibilityChanged,
-                    iconOnly: true,
-                  ),
-                if (post.canDelete && onDelete != null)
-                  IconButton(
-                    key: deleteKey,
-                    onPressed: onDelete,
-                    tooltip: '删除说说',
-                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                  ),
+                ?menuTrigger,
               ],
             ),
           ),
