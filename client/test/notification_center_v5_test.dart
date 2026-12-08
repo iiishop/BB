@@ -20,7 +20,6 @@ import 'package:bb_client/ui/widgets/app_menu_button.dart';
 import 'package:bb_client/ui/widgets/app_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
