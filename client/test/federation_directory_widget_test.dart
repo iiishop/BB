@@ -64,6 +64,10 @@ void main() {
       );
       expect(find.text('群聊邀请'), findsOneWidget);
       await tester.tap(find.text('接受邀请'));
+      await tester.pump();
+      await tester.pump(AppMotion.popoverEnter);
+      expect(fixture.noticeApproved, isFalse);
+      await tester.tap(find.text('确认').hitTestable());
       await tester.pumpAndSettle();
       expect(fixture.noticeApproved, isTrue);
       expect(find.text('已处理'), findsOneWidget);
