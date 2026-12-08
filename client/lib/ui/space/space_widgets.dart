@@ -483,6 +483,7 @@ class SpacePostCard extends StatelessWidget {
     this.actionsEnabled = true,
     this.feedStyle = false,
     this.showActionsMenu = false,
+    this.isOwnPost = false,
     this.feedPadding = AppSpacing.md,
   });
 
@@ -520,6 +521,7 @@ class SpacePostCard extends StatelessWidget {
 
   final bool feedStyle;
   final bool showActionsMenu;
+  final bool isOwnPost;
   final double feedPadding;
 
   static const int previewLines = 4;
@@ -708,9 +710,7 @@ class SpacePostCard extends StatelessWidget {
                   ),
                 ),
                 if (!locked && followButton != null) followButton,
-                if (!locked &&
-                    (post.visibility != 'public' ||
-                        post.author.account == loader.gateway.account))
+                if (!locked && (post.visibility != 'public' || isOwnPost))
                   SpaceVisibilityBadge(value: post.visibility),
                 ?menuTrigger,
               ],

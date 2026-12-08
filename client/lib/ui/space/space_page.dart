@@ -543,6 +543,7 @@ class _SpacePageState extends State<SpacePage> {
                   post: post,
                   feedStyle: true,
                   showActionsMenu: true,
+                  isOwnPost: ownAuthor,
                   feedPadding: compact ? AppSpacing.md : AppSpacing.lgPlus,
                   loader: _space.images,
                   following: ownAuthor

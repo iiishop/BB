@@ -46,6 +46,7 @@ Future<void> pumpHome(
   Size size = spacePhone,
   List<DisplayFeature> features = const <DisplayFeature>[],
   FakeViewPadding padding = const FakeViewPadding(),
+  TextScaler? textScaler,
   bool remount = true,
   List<ChatUser> users = const <ChatUser>[],
 }) async {
@@ -79,8 +80,11 @@ Future<void> pumpHome(
     MaterialApp(
       theme: buildAppTheme(),
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(size: size, displayFeatures: features),
+        data: MediaQuery.of(context).copyWith(
+          size: size,
+          displayFeatures: features,
+          textScaler: textScaler,
+        ),
         child: child!,
       ),
       home: HomeView(
@@ -252,6 +256,8 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pump();
       await tester.pump(AppMotion.local);
+      expect(find.text('确认删除').hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 16));
       expect(find.text('确认删除'), findsNothing);
       expect(gateway.calls, isNot(contains('delete_post')));
 
@@ -267,6 +273,45 @@ void main() {
       );
       expect(find.byKey(const Key('space-post-own')), findsNothing);
       expect(find.byKey(const Key('space-post-peer')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    '390 dp at 2× keeps the menu title and current visibility readable',
+    (tester) async {
+      final gateway = FakeSpaceGateway();
+      final post = spacePost(postId: 'own', canDelete: true);
+      gateway.posts[post.postId] = post;
+      gateway.postPages[''] = spacePagePost([post]);
+      await pumpHome(
+        tester,
+        gateway: gateway,
+        textScaler: TextScaler.linear(2),
+      );
+      await tester.tap(find.byKey(HomeView.navSpaceKey));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('space-post-more-own')));
+      await tester.pump();
+      await tester.pump(AppMotion.popoverEnter);
+      final panel = find.byType(AnimatedSize).first;
+      final title = find.text('切换可见范围');
+      final current = find.descendant(of: panel, matching: find.text('公开'));
+      expect(title.hitTestable(), findsOneWidget);
+      expect(current.hitTestable(), findsOneWidget);
+      final bounds = tester.getRect(panel);
+      expect(bounds.contains(tester.getTopLeft(title)), isTrue);
+      expect(tester.getBottomRight(current).dx, lessThan(bounds.right));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(title);
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      final private = find.text('仅自己');
+      await tester.ensureVisible(private);
+      await tester.pump();
+      expect(private.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

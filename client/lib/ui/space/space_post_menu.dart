@@ -172,33 +172,44 @@ class SpacePostMenu extends StatelessWidget {
     required VoidCallback onPressed,
     String? detail,
     bool danger = false,
-  }) => MenuItemButton(
-    closeOnActivate: false,
+  }) => TextButton(
     onPressed: onPressed,
-    leadingIcon: Icon(icon, size: 18),
-    style: MenuItemButton.styleFrom(
+    style: TextButton.styleFrom(
+      alignment: AlignmentDirectional.centerStart,
       minimumSize: const Size(0, AppSpacing.xxl),
       visualDensity: VisualDensity.standard,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.compact),
       ),
       foregroundColor: danger ? AppColors.danger : AppColors.ink,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
     ),
-    trailingIcon: detail == null
-        ? null
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(detail, style: const TextStyle(color: AppColors.inkMuted)),
-              const Icon(
-                Icons.chevron_right_rounded,
-                size: 16,
-                color: AppColors.inkMuted,
-              ),
-            ],
+    child: Row(
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: AppSpacing.sm),
+        Expanded(flex: 5, child: Text(title)),
+        if (detail != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          Flexible(
+            flex: 2,
+            child: Text(
+              detail,
+              textAlign: TextAlign.end,
+              style: const TextStyle(color: AppColors.inkMuted),
+            ),
           ),
-    child: Text(title),
+          const Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: AppColors.inkMuted,
+          ),
+        ],
+      ],
+    ),
   );
 
   Widget _panel({
