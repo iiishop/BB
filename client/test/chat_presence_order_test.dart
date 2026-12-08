@@ -180,7 +180,7 @@ void main() {
     final PresenceDirectory directory = PresenceDirectory(chat: chat);
     addTearDown(directory.dispose);
     // A list request starts first...
-    final int listStartedFirst = directory.beginObservation();
+    final listStartedFirst = directory.beginObservation();
 
     // ...a targeted read starts later and confirms online first.
     chat.users[0] = _peer('10000002', 'bob', Presence.online);

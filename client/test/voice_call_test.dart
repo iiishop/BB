@@ -1,11 +1,15 @@
 import 'dart:async';
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart' show MessagePage;
 import 'package:bb_client/models/conversation_models.dart';
 import 'package:bb_client/models/voice_call.dart';
+import 'package:bb_client/services/auth_api_client.dart';
+import 'package:bb_client/services/auth_service.dart';
 import 'package:bb_client/services/auth_session.dart';
 import 'package:bb_client/services/chat_api_client.dart';
+import 'package:bb_client/services/heartbeat_controller.dart';
 import 'package:bb_client/services/voice_call_controller.dart';
 import 'package:bb_client/services/voice_media.dart';
 import 'package:bb_client/ui/chat/voice_call_view.dart';
@@ -742,6 +746,98 @@ void main() {
     );
   }
 
+  test(
+    'a stale ICE candidate is sent again with the current state version',
+    () async {
+      await calls.tick();
+      await calls.accept();
+      api.staleCandidate = true;
+      await calls.tick();
+      expect(api.candidateRequests.map((value) => value['candidate']), [
+        'local-ice',
+        'local-ice',
+      ]);
+      expect(api.candidateRequests.map((value) => value['state_version']), [
+        2,
+        3,
+      ]);
+      await calls.tick();
+      expect(api.candidateRequests, hasLength(2));
+    },
+  );
+
+  test(
+    'invite joins foreground heartbeat and reuses its ID after stale',
+    () async {
+      api.outbound = true;
+      api.staleLocalInvite = true;
+      final endpoint = _HeartbeatApi();
+      final heartbeat = HeartbeatController(
+        auth: AuthService(api: endpoint, session: session),
+      );
+      addTearDown(heartbeat.dispose);
+      final caller = VoiceCallController(
+        session: session,
+        api: api,
+        heartbeat: heartbeat,
+        peerName: (_, _) async => '对方',
+        clock: () => time,
+      );
+      addTearDown(caller.dispose);
+      heartbeat.invalidate();
+      final resumed = heartbeat.beatNow();
+      final dial = caller.inviteUser('3' * 64, _address, '对方');
+      expect(endpoint.receipts, hasLength(1));
+      expect(api.invites, isEmpty);
+      endpoint.receipts.first.complete();
+      expect(await resumed, HeartbeatResult.confirmed);
+      await Future<void>.delayed(Duration.zero);
+      expect(endpoint.receipts, hasLength(2));
+      expect(api.invites, hasLength(1));
+      endpoint.receipts.last.complete();
+      await dial;
+      expect(api.invites, hasLength(2));
+      expect(api.invites.last, api.invites.first);
+      expect(caller.call?.state, VoiceCallState.ringing);
+    },
+  );
+
+  for (final failure in [
+    const AuthFailure(status: 401, code: 'unauthenticated', message: 'expired'),
+    const AuthFailure(
+      status: 503,
+      code: 'upstream_timeout',
+      message: 'timeout',
+    ),
+  ]) {
+    test(
+      'local heartbeat ${failure.status} never attempts an invite',
+      () async {
+        final endpoint = _HeartbeatApi();
+        final heartbeat = HeartbeatController(
+          auth: AuthService(api: endpoint, session: session),
+        );
+        addTearDown(heartbeat.dispose);
+        final caller = VoiceCallController(
+          session: session,
+          api: api,
+          heartbeat: heartbeat,
+          peerName: (_, _) async => '对方',
+          clock: () => time,
+        );
+        addTearDown(caller.dispose);
+        final dial = caller.inviteUser('3' * 64, _address, '对方');
+        endpoint.receipts.single.completeError(failure);
+        await dial;
+        expect(api.invites, isEmpty);
+        expect(
+          caller.error,
+          contains(failure.status == 401 ? '登录已失效' : '本端连接'),
+        );
+      },
+    );
+  }
+
   test('an explicit reopen receives the pending permission failure', () async {
     await calls.tick();
     await calls.accept();
@@ -785,8 +881,15 @@ void main() {
     expect(calls.deviceSummary, contains('Headset'));
   });
 
-  for (final size in [const Size(1280, 801), const Size(390, 845)]) {
-    testWidgets('ring, collapse and expand at ${size.width} with 2x text', (
+  for (final size in [
+    const Size(1280, 801),
+    const Size(704, 260),
+    const Size(704, 256),
+    const Size(704, 224),
+    const Size(704, 212),
+    const Size(390, 845),
+  ]) {
+    testWidgets('ring, collapse and expand at $size with 2x text', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -795,28 +898,19 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final focus = FocusNode();
       addTearDown(focus.dispose);
+      final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         MaterialApp(
-          home: MediaQuery(
-            data: MediaQueryData(
-              size: size,
-              textScaler: const TextScaler.linear(2),
-            ),
+          navigatorKey: navigator,
+          theme: buildAppTheme(),
+          home: Scaffold(body: TextField(focusNode: focus, autofocus: true)),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
             child: VoiceCallLayer(
               calls: calls,
-              child: Scaffold(
-                body: Column(
-                  children: [
-                    TextField(focusNode: focus, autofocus: true),
-                    ListenableBuilder(
-                      listenable: calls,
-                      builder: (_, _) => calls.collapsed
-                          ? VoiceCallStrip(calls: calls)
-                          : const SizedBox(),
-                    ),
-                  ],
-                ),
-              ),
+              navigator: navigator,
+              child: child!,
             ),
           ),
         ),
@@ -855,10 +949,88 @@ void main() {
         reason: '${api.actions} ${calls.error}',
       );
       expect(find.textContaining('未获授权'), findsOneWidget);
-      if (size.width > 700) {
+      final panel = find.byKey(const Key('voice-expanded'));
+      expect(panel, findsOneWidget);
+      expect(find.text('视频 · 待上线'), findsNothing);
+      final compact = size.height <= 224;
+      Finder control(String name) => compact
+          ? find.byWidgetPredicate(
+              (widget) => widget is IconButton && widget.tooltip == name,
+            )
+          : find.text(name);
+      expect(control('挂断').hitTestable(), findsOneWidget);
+      final devices = control('音频设备');
+      await tester.ensureVisible(devices);
+      await tester.tap(devices);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('输出 · Headset'));
+      expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final dialog = find.byType(AlertDialog);
+      final focused = FocusManager.instance.primaryFocus!.context!;
+      expect(ModalRoute.of(focused)?.isCurrent, isTrue);
+      expect(dialog, findsOneWidget);
+      if (size.width == 1280) {
+        final picker = tester.element(dialog);
+        for (final width in [690.0, size.width]) {
+          tester.view.physicalSize = Size(width, size.height);
+          await tester.pumpAndSettle();
+          expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
+          expect(tester.element(dialog), same(picker));
+          expect(FocusManager.instance.primaryFocus?.context, same(focused));
+        }
+      }
+      if (size.width >= 700) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
-        await tester.tap(find.text('收起'));
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(panel, findsOneWidget);
+      final trigger = compact
+          ? devices
+          : find.ancestor(of: devices, matching: find.byType(OutlinedButton));
+      final triggerWidget = tester.widget(trigger);
+      final restoredFocus = triggerWidget is IconButton
+          ? triggerWidget.focusNode
+          : (triggerWidget as OutlinedButton).focusNode;
+      expect(restoredFocus?.hasFocus, isTrue);
+      await tester.ensureVisible(control('扬声器'));
+      await tester.tap(control('扬声器'));
+      await tester.pumpAndSettle();
+      expect(find.text('输入 · Microphone'), findsNothing);
+      if (size.width == 1280) {
+        tester.view.physicalSize = Size(690, size.height);
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(find.text('输出 · Headset'));
+      await tester.tap(
+        find.widgetWithText(ListTile, '输出 · Headset').hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(audio.routeChanges, ['headset']);
+      final speaker = compact
+          ? control('扬声器')
+          : find.ancestor(
+              of: control('扬声器'),
+              matching: find.byType(OutlinedButton),
+            );
+      expect(switch (tester.widget(speaker)) {
+        final IconButton button => button.focusNode?.hasFocus,
+        final OutlinedButton button => button.focusNode?.hasFocus,
+        _ => false,
+      }, isTrue);
+      if (size.width == 1280) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+      }
+      if (size.width >= 700) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        await tester.binding.handlePopRoute();
       }
       await tester.pumpAndSettle();
       expect(find.byType(VoiceCallStrip), findsOneWidget);
@@ -914,6 +1086,18 @@ void main() {
   });
 }
 
+class _HeartbeatApi extends AuthApiClient {
+  _HeartbeatApi() : super(baseUri: Uri.parse('http://127.0.0.1'));
+  final receipts = <Completer<void>>[];
+
+  @override
+  Future<void> heartbeat(String token) {
+    final receipt = Completer<void>();
+    receipts.add(receipt);
+    return receipt.future;
+  }
+}
+
 class _Api extends ChatApiClient {
   _Api() : super(baseUri: Uri.parse('http://127.0.0.1'));
 
@@ -925,6 +1109,7 @@ class _Api extends ChatApiClient {
   bool outbound = false;
   bool turn = false;
   bool loseFirstInviteResponse = false;
+  bool staleLocalInvite = false;
   int generation = 0;
   bool restartSignal = false;
   bool oldSignalEndpoint = false;
@@ -932,6 +1117,8 @@ class _Api extends ChatApiClient {
   bool loseAcceptReceipt = false;
   bool blockAccept = false;
   bool staleAccept = false;
+  bool staleCandidate = false;
+  final candidateRequests = <Map<String, dynamic>>[];
   bool deferCallChanges = false;
   int leaseSeconds = 45;
   String? acceptOperation;
@@ -1106,6 +1293,13 @@ class _Api extends ChatApiClient {
               throw stale;
             }
             phase = 'ended';
+          case 'candidate':
+            candidateRequests.add(Map.of(body));
+            if (staleCandidate) {
+              staleCandidate = false;
+              phase = 'active';
+              throw stale;
+            }
           case 'hangup':
             phase = 'ended';
           case 'renew':
@@ -1138,6 +1332,14 @@ class _Api extends ChatApiClient {
       case 'invite-user':
         actions.add(action);
         invites.add(Map.of(body));
+        if (staleLocalInvite) {
+          staleLocalInvite = false;
+          throw const AuthFailure(
+            status: 409,
+            code: 'call_local_heartbeat_stale',
+            message: 'stale local session',
+          );
+        }
         if (loseFirstInviteResponse && invites.length == 1) {
           throw const AuthFailure(
             status: 503,
@@ -1206,7 +1408,10 @@ class _Audio implements VoiceMedia {
   Future<void> remoteDescription(String type, String sdp) async =>
       remote.add(type);
   @override
-  Future<List<VoiceDevice>> devices() async => [];
+  Future<List<VoiceDevice>> devices() async => [
+    (id: 'mic', name: 'Microphone', input: true),
+    (id: 'headset', name: 'Headset', input: false),
+  ];
   @override
   Future<void> select(VoiceDevice device) async {
     routeChanges.add(device.id);

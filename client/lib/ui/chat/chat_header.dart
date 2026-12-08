@@ -181,7 +181,11 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                     Text(
                       [
                         if (collision && peerNumber != null) 'BB 号 $peerNumber',
-                        peerPresence == Presence.online ? '在线' : '离线',
+                        switch (peerPresence) {
+                          Presence.online => '在线',
+                          Presence.offline => '离线',
+                          _ => '待确认',
+                        },
                       ].join(' · '),
                       key: headerStatusKey,
                       maxLines: 1,

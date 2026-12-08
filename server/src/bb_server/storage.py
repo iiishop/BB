@@ -6,8 +6,12 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from bb_auth_contract.profile import PRESENCE_WINDOW_SECONDS
+
 LOCK_WAIT_SECONDS = 3.0
 SCHEMA_VERSION = 33
+SESSION_RETENTION_SECONDS = 86400
+FRESH_SESSION = "s.status='online' AND s.last_seen_at>?"
 logger = logging.getLogger(__name__)
 
 
@@ -188,12 +192,12 @@ def maintain_sessions(db, now: float):
     # Derive the offline boundary even after a server outage. Both operations are
     # in one write transaction, also shared by heartbeat to prevent resurrection.
     db.execute(
-        "UPDATE sessions SET status='offline', offline_since=last_seen_at+90 WHERE last_seen_at<=? AND status='online'",
-        (now - 90,),
+        "UPDATE sessions SET status='offline', offline_since=last_seen_at+? WHERE last_seen_at<=? AND status='online'",
+        (PRESENCE_WINDOW_SECONDS, now - PRESENCE_WINDOW_SECONDS),
     )
     db.execute(
         "DELETE FROM sessions WHERE status='offline' AND offline_since<?",
-        (now - 86400,),
+        (now - SESSION_RETENTION_SECONDS,),
     )
 
 
@@ -202,30 +206,36 @@ def cleanup_sessions(path: Path, now: float):
         maintain_sessions(db, now)
 
 
+def read_valid_session(db, token_hash: str, now: float):
+    # Match maintenance without taking a writer lock or changing presence.
+    return db.execute(
+        """SELECT users.account, users.username, s.last_seen_at, s.status
+           FROM sessions s JOIN users USING(account)
+           WHERE s.token_hash=? AND (
+             (CASE WHEN s.status='online' THEN s.last_seen_at+?
+                   ELSE s.offline_since END) < ?
+           ) IS NOT TRUE""",
+        (token_hash, PRESENCE_WINDOW_SECONDS, now - SESSION_RETENTION_SECONDS),
+    ).fetchone()
+
+
 def find_session(
     path: Path, token_hash: str, now: float | None = None, *, read_only=False
 ):
     timestamp = time.time() if now is None else now
     with connection(path, existing=read_only) as db:
         if read_only:
-            # Apply the same expiry as maintenance without acquiring a writer
-            # or changing the online/offline state during a readiness probe.
-            return db.execute(
-                """SELECT users.account, users.username
-                   FROM sessions JOIN users USING(account)
-                   WHERE token_hash=? AND (
-                     (CASE WHEN status='online' THEN last_seen_at+90
-                           ELSE offline_since END) < ?
-                   ) IS NOT TRUE""",
-                (token_hash, timestamp - 86400),
-            ).fetchone()
+            return read_valid_session(db, token_hash, timestamp)
         # Authentication is normally read-only. Taking the sole writer lock for
         # every lookup competes with message commits even when no session is due.
         # Do not retain a read transaction while acquiring the writer lock: the
         # maintenance statements recheck their predicates after BEGIN IMMEDIATE.
         due = db.execute(
             "SELECT 1 FROM sessions WHERE (status='online' AND last_seen_at<=?) OR (status='offline' AND offline_since<?) LIMIT 1",
-            (timestamp - 90, timestamp - 86400),
+            (
+                timestamp - PRESENCE_WINDOW_SECONDS,
+                timestamp - SESSION_RETENTION_SECONDS,
+            ),
         ).fetchone()
         if not due:
             return db.execute(

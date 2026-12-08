@@ -190,10 +190,15 @@ enum AttachmentKind {
 
 enum Presence {
   online,
-  offline;
+  offline,
+  unknown;
 
   static Presence tryParse(Object? value) {
-    return value == 'online' ? Presence.online : Presence.offline;
+    return switch (value) {
+      'online' => Presence.online,
+      'offline' => Presence.offline,
+      _ => Presence.unknown,
+    };
   }
 
   String get wire => name;
@@ -952,7 +957,9 @@ class ChatMessage {
       recallState: json['recall_state'] as String?,
       recallError: json['recall_error'] as String?,
       callRecord: isCall
-          ? VoiceCallRecord.fromJson(json['call_record'] as Map<String, dynamic>)
+          ? VoiceCallRecord.fromJson(
+              json['call_record'] as Map<String, dynamic>,
+            )
           : null,
     );
   }
@@ -1030,6 +1037,7 @@ class ChatUser {
     required this.avatarUrl,
     required this.avatarVersion,
     required this.presence,
+    this.presenceTtlSeconds,
     this.userId,
     this.userRef,
     this.conversation,
@@ -1052,6 +1060,11 @@ class ChatUser {
   final String avatarUrl;
   final String avatarVersion;
   final Presence presence;
+  final int? presenceTtlSeconds;
+  Presence get observablePresence =>
+      opaqueDirectConversationIdPattern.hasMatch(conversation?.id ?? '')
+      ? Presence.unknown
+      : presence;
   final DateTime? lastContactAt;
   final UserPreview? lastMessage;
   final UserPreview? previewMessage;
@@ -1096,6 +1109,7 @@ class ChatUser {
       avatarUrl: avatarUrl,
       avatarVersion: avatarVersion,
       presence: Presence.tryParse(json['presence']),
+      presenceTtlSeconds: json['presence_ttl_seconds'] as int?,
       lastContactAt: lastContactAt,
       lastMessage: json['last_message'] == null
           ? null
@@ -1122,6 +1136,7 @@ class ChatUser {
     'avatar_url': avatarUrl,
     'avatar_version': avatarVersion,
     'presence': presence.wire,
+    'presence_ttl_seconds': ?presenceTtlSeconds,
     'last_contact_at': lastContactAt?.toIso8601String(),
     'last_message': lastMessage?.toJson(),
     if (hasPreviewMessage) 'preview_message': previewMessage?.toJson(),
@@ -1775,7 +1790,9 @@ class LocalEvent {
       action: json['action'] as String?,
       voiceAddress: json['voice_address'] == null
           ? null
-          : VoiceEventAddress.fromJson(json['voice_address'] as Map<String, dynamic>),
+          : VoiceEventAddress.fromJson(
+              json['voice_address'] as Map<String, dynamic>,
+            ),
       call: json['call'] == null
           ? null
           : VoiceCall.fromJson(json['call'] as Map<String, dynamic>),

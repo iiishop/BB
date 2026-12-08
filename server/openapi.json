@@ -7879,7 +7879,7 @@
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "Call conflict. call_local_heartbeat_stale means the calling session is valid but its heartbeat is at least 90 seconds old. Confirm presence with POST /auth/heartbeat and retry with the same operation_id. call_peer_offline means the callee has no fresh session. A committed invitation can be replayed after presence expires.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7992,7 +7992,7 @@
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "Call conflict. call_local_heartbeat_stale means the calling session is valid but its heartbeat is at least 90 seconds old. Confirm presence with POST /auth/heartbeat and retry with the same operation_id. call_peer_offline means the callee has no fresh session. A committed invitation can be replayed after presence expires.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25868,7 +25868,8 @@
             "type": "string",
             "enum": [
               "online",
-              "offline"
+              "offline",
+              "unknown"
             ],
             "title": "Presence"
           },
@@ -25902,6 +25903,20 @@
                 "type": "null"
               }
             ]
+          },
+          "presence_ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 90.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Ttl Seconds",
+            "description": "Whole seconds remaining when observed for a locally confirmed online user. Zero expires immediately. Omitted for offline users and unobservable peers."
           },
           "preview_message": {
             "anyOf": [
@@ -26450,7 +26465,8 @@
             "type": "string",
             "enum": [
               "online",
-              "offline"
+              "offline",
+              "unknown"
             ],
             "title": "Presence"
           },
@@ -26463,6 +26479,20 @@
                 "type": "null"
               }
             ]
+          },
+          "presence_ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 90.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Ttl Seconds",
+            "description": "Whole seconds remaining when observed for a locally confirmed online user. Zero expires immediately. Omitted for offline users and unobservable peers."
           },
           "user_ref": {
             "anyOf": [

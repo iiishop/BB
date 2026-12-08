@@ -15,7 +15,16 @@ from bb_auth_contract.calls import (
 )
 
 from . import call_records, chat_store
-from .call_state import account, expires, fail, online, participants, role, status
+from .call_state import (
+    account,
+    expires,
+    fail,
+    online,
+    participants,
+    require_invite_session,
+    role,
+    status,
+)
 from .federation_direct_chat import conversation_id
 from .storage import connection
 
@@ -154,7 +163,23 @@ class CallStore:
             return True
         return False
 
-    def operate(self, local, actor, session, body, generation):
+    @staticmethod
+    def _receipt(db, actor, session, operation_id):
+        return db.execute(
+            """SELECT call_id,intent_hash,collision FROM audio_call_operations
+            WHERE actor_instance=? AND actor_id=? AND actor_session=? AND operation_id=?""",
+            (actor.instance_id, actor.user_id, session, operation_id),
+        ).fetchone()
+
+    def needs_remote_reach(self, actor, session, body, identity):
+        """Only new local invites require liveness checks before remote reach."""
+        with connection(self.path) as db:
+            if self._receipt(db, actor, session, body.operation_id):
+                return False
+            require_invite_session(db, identity, self.clock())
+        return True
+
+    def operate(self, local, actor, session, body, generation, *, identity=None):
         """Persist the op and metadata atomically, then publish to memory under the same lock."""
         intent = sha256(body.model_dump_json().encode()).hexdigest()
         key = (actor.instance_id, actor.user_id, session, body.operation_id)
@@ -162,11 +187,7 @@ class CallStore:
             signal = None
             expired = False
             with connection(self.path, write=True) as db:
-                prior = db.execute(
-                    """SELECT call_id,intent_hash,collision FROM audio_call_operations
-                    WHERE actor_instance=? AND actor_id=? AND actor_session=? AND operation_id=?""",
-                    key,
-                ).fetchone()
+                prior = self._receipt(db, actor, session, body.operation_id)
                 if prior:
                     if prior["intent_hash"] != intent:
                         fail(409, "call_idempotency_conflict")
@@ -175,7 +196,7 @@ class CallStore:
                     collision = bool(prior["collision"])
                 elif isinstance(body, CallInvite):
                     row, collision = self.invite(
-                        db, local, actor, session, body.peer, generation
+                        db, local, actor, session, body.peer, generation, identity
                     )
                 else:
                     row = self.row(db, body.call_id, actor, body.peer, generation)
@@ -210,10 +231,12 @@ class CallStore:
                 collision=collision,
             )
 
-    def invite(self, db, local, actor, session, peer, generation):
+    def invite(self, db, local, actor, session, peer, generation, identity):
         if actor == peer:
             fail(422, "self_call")
         now = self.clock()
+        if actor.instance_id == local:
+            require_invite_session(db, identity, now)
         pair = conversation_id(actor, peer)
         existing = db.execute(
             "SELECT * FROM audio_calls WHERE pair_id=? AND state!='ended'", (pair,)
@@ -248,9 +271,8 @@ class CallStore:
             "ended_at": None,
             "end_reason": None,
         }
-        for side, ref in zip(("caller", "callee"), (actor, peer), strict=True):
-            if ref.instance_id == local and not online(db, row, ref, side, now):
-                fail(409, "call_peer_offline")
+        if peer.instance_id == local and not online(db, row, peer, "callee", now):
+            fail(409, "call_peer_offline")
         db.execute(
             f"INSERT INTO audio_calls ({','.join(_FIELDS)}) VALUES ({','.join('?' for _ in _FIELDS)})",
             tuple(row[name] for name in _FIELDS),
@@ -387,11 +409,7 @@ class CallStore:
 
     def operation(self, local, actor, session, body, generation):
         with self.lock, connection(self.path, write=True) as db:
-            prior = db.execute(
-                """SELECT call_id,collision FROM audio_call_operations
-                WHERE actor_instance=? AND actor_id=? AND actor_session=? AND operation_id=?""",
-                (actor.instance_id, actor.user_id, session, body.operation_id),
-            ).fetchone()
+            prior = self._receipt(db, actor, session, body.operation_id)
             if not prior:
                 fail(404, "call_operation_not_found")
             row = self.row(db, prior["call_id"], actor, body.peer, generation)

@@ -38,6 +38,151 @@ class VoiceCallLayer extends StatefulWidget {
 class _VoiceCallLayerState extends State<VoiceCallLayer>
     with WidgetsBindingObserver {
   String? _rung;
+  DialogRoute<void>? _panel;
+  DialogRoute<VoiceDevice>? _picker;
+  ({bool ringing, String? id})? _presentation;
+  bool _syncQueued = false;
+
+  NavigatorState? get _navigator =>
+      widget.navigator?.currentState ?? Navigator.maybeOf(context);
+
+  static AnimationStyle _animation(BuildContext context) =>
+      AppMotion.isReduced(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(
+          duration: AppMotion.dialogEnter,
+          reverseDuration: AppMotion.dialogExit,
+        );
+
+  void _queueSync() {
+    if (_syncQueued) return;
+    _syncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncQueued = false;
+      if (mounted) _syncRoute();
+    });
+  }
+
+  void _syncRoute() {
+    final nav = _navigator;
+    if (nav == null) return;
+    final calls = widget.calls;
+    final mobile = MediaQuery.sizeOf(context).width < 700;
+    final ringing =
+        calls.inviting || calls.call?.state == VoiceCallState.ringing;
+    final detail = calls.call != null && !ringing && !calls.collapsed;
+    final next = detail || (mobile && ringing)
+        ? (ringing: ringing, id: ringing ? null : calls.call!.id)
+        : null;
+    if (_presentation == next) return;
+    _presentation = next;
+    _remove(_picker);
+    _picker = null;
+    _remove(_panel);
+    _panel = null;
+    if (next == null) return;
+
+    final route = DialogRoute<void>(
+      context: context,
+      barrierColor: next.ringing ? Colors.black26 : Colors.transparent,
+      barrierDismissible: false,
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      animationStyle: _animation(context),
+      builder: (_) => ListenableBuilder(
+        listenable: calls,
+        builder: (context, _) {
+          if (next.ringing) {
+            return PopScope(
+              canPop: false,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  key: const Key('voice-ringing'),
+                  width: double.infinity,
+                  child: _RingCard(calls: calls, mobile: true),
+                ),
+              ),
+            );
+          }
+          if (calls.call?.id != next.id) return const SizedBox.shrink();
+          final mobile = MediaQuery.sizeOf(context).width < 700;
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                if (ModalRoute.isCurrentOf(context) == true) {
+                  Navigator.pop(context);
+                }
+              },
+            },
+            child: Padding(
+              padding: mobile ? EdgeInsets.zero : const EdgeInsets.all(16),
+              child: Align(
+                alignment: mobile
+                    ? Alignment.center
+                    : const Alignment(0.44, 0.10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: mobile ? double.infinity : 410,
+                  ),
+                  child: _CallPanel(
+                    key: const Key('voice-expanded'),
+                    calls: calls,
+                    mobile: mobile,
+                    onDevices: _showDevices,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    _panel = route;
+    unawaited(
+      nav.push(route).whenComplete(() {
+        if (!mounted || !identical(_panel, route)) return;
+        _panel = null;
+        _presentation = null;
+        if (!next.ringing && calls.call?.id == next.id) {
+          calls.setCollapsed(true);
+        }
+      }),
+    );
+  }
+
+  void _remove(Route<dynamic>? route) {
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  Future<void> _showDevices(
+    BuildContext context, {
+    required bool outputs,
+  }) async {
+    final nav = _navigator;
+    final calls = widget.calls;
+    final callId = calls.call?.id;
+    if (nav == null ||
+        _panel?.isCurrent != true ||
+        _picker != null ||
+        callId == null) {
+      return;
+    }
+    final route = DialogRoute<VoiceDevice>(
+      context: context,
+      barrierColor: const Color(0x5c000000),
+      barrierDismissible: true,
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      animationStyle: _animation(context),
+      builder: (_) => _DevicePicker(calls: calls, outputs: outputs),
+    );
+    _picker = route;
+    final selected = await nav.push(route);
+    if (!mounted || !identical(_picker, route)) return;
+    _picker = null;
+    if (selected != null && calls.call?.id == callId) {
+      await calls.select(selected);
+    }
+  }
 
   @override
   void initState() {
@@ -87,123 +232,96 @@ class _VoiceCallLayerState extends State<VoiceCallLayer>
   @override
   Widget build(BuildContext context) => VoiceCallScope(
     calls: widget.calls,
-    child: ListenableBuilder(
-      listenable: widget.calls,
-      child: widget.child,
-      builder: (context, child) {
-        final calls = widget.calls;
-        final call = calls.call;
-        final mobile = MediaQuery.sizeOf(context).width < 700;
-        final ringing = call?.state == VoiceCallState.ringing || calls.inviting;
-        final expanded = call != null && !calls.collapsed && !ringing;
-        final showRing = ringing && (call != null || calls.inviting);
-        final safe = MediaQuery.paddingOf(context);
-        final quiet = AppMotion.isReduced(context);
-        return CallbackShortcuts(
-          bindings: {
-            if (expanded)
-              const SingleActivator(LogicalKeyboardKey.escape): () =>
-                  calls.setCollapsed(true),
-          },
-          child: Stack(
-            fit: StackFit.expand,
+    child: Overlay.wrap(
+      child: ListenableBuilder(
+        listenable: widget.calls,
+        child: widget.child,
+        builder: (context, child) {
+          _queueSync();
+          final calls = widget.calls;
+          final mobile = MediaQuery.sizeOf(context).width < 700;
+          final ringing =
+              calls.inviting || calls.call?.state == VoiceCallState.ringing;
+          final safe = MediaQuery.paddingOf(context);
+          final collapsed = calls.collapsed && !ringing;
+          return Column(
             children: [
-              child!,
-              if (mobile && showRing)
-                const ModalBarrier(dismissible: false, color: Colors.black26),
-              if (showRing)
-                Positioned(
-                  key: const Key('voice-ringing'),
-                  top: mobile ? null : safe.top + 80,
-                  bottom: mobile ? safe.bottom : null,
-                  right: mobile ? 0 : 20,
-                  left: mobile ? 0 : null,
-                  child: _CallEntrance(
-                    mobile: mobile,
-                    quiet: quiet,
-                    child: _RingCard(calls: calls, mobile: mobile),
-                  ),
-                ),
-              if (expanded)
-                Positioned.fill(
-                  key: const Key('voice-expanded'),
-                  child: _CallEntrance(
-                    mobile: mobile,
-                    quiet: quiet,
-                    child: mobile
-                        ? _CallPanel(
-                            calls: calls,
-                            mobile: true,
-                            navigator: widget.navigator,
-                          )
-                        : Align(
-                            alignment: const Alignment(0.44, 0.10),
-                            child: SizedBox(
-                              width: 378,
-                              height: _desktopPanelHeight(context, calls),
-                              child: _CallPanel(
-                                calls: calls,
-                                mobile: false,
-                                navigator: widget.navigator,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-              if (calls.collapsed && !calls.hasInlineStrip)
-                Positioned(
-                  top: safe.top,
-                  left: mobile ? 0 : null,
-                  right: 0,
-                  width: mobile ? null : 390,
-                  child: VoiceCallStrip(calls: calls, inline: false),
-                ),
-              if (calls.error case final error?)
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: safe.bottom + 16,
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Material(
-                      color: AppColors.warningSurface,
-                      elevation: 2,
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 16),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(child: Text(error)),
-                            Semantics(
-                              label: '关闭通话提示',
-                              child: IconButton(
-                                onPressed: calls.dismissError,
-                                icon: const Icon(Icons.close),
-                              ),
-                            ),
-                          ],
+              if (collapsed)
+                SafeArea(bottom: false, child: VoiceCallStrip(calls: calls)),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MediaQuery.removePadding(
+                      context: context,
+                      removeTop: collapsed,
+                      child: child!,
+                    ),
+                    if (!mobile && ringing)
+                      Positioned(
+                        key: const Key('voice-ringing'),
+                        top:
+                            safe.top +
+                            (MediaQuery.sizeOf(context).height * 0.25)
+                                .clamp(0, 80)
+                                .toDouble(),
+                        right: 20,
+                        child: _CallEntrance(
+                          mobile: false,
+                          quiet: AppMotion.isReduced(context),
+                          child: _RingCard(calls: calls, mobile: false),
                         ),
                       ),
-                    ),
-                  ),
+                    if (calls.call == null || collapsed)
+                      if (calls.error case final message?)
+                        Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom: safe.bottom + 16,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: _CallError(message: message, calls: calls),
+                          ),
+                        ),
+                  ],
                 ),
+              ),
             ],
-          ),
-        );
-      },
+          );
+        },
+      ),
     ),
   );
+}
 
-  double _desktopPanelHeight(BuildContext context, VoiceCallController calls) {
-    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    final desired =
-        (calls.micUnavailable || calls.weak || calls.relay ? 422 : 330) +
-        (scale - 1) * 157;
-    return desired
-        .clamp(220, (MediaQuery.sizeOf(context).height - 40).clamp(220, 650))
-        .toDouble();
-  }
+class _CallError extends StatelessWidget {
+  const _CallError({required this.message, required this.calls});
+
+  final String message;
+  final VoiceCallController calls;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Material(
+      color: AppColors.warningSurface,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: Text(message)),
+            IconButton(
+              tooltip: '关闭通话提示',
+              onPressed: calls.dismissError,
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _CallEntrance extends StatelessWidget {
@@ -379,49 +497,123 @@ class _RingCard extends StatelessWidget {
   }
 }
 
-class _CallPanel extends StatelessWidget {
-  const _CallPanel({required this.calls, required this.mobile, this.navigator});
+class _DevicePicker extends StatefulWidget {
+  const _DevicePicker({required this.calls, required this.outputs});
+  final VoiceCallController calls;
+  final bool outputs;
+
+  @override
+  State<_DevicePicker> createState() => _DevicePickerState();
+}
+
+class _DevicePickerState extends State<_DevicePicker> {
+  late Future<List<VoiceDevice>> _devices = widget.calls.devices();
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.outputs ? '扬声器' : '音频设备'),
+    scrollable: true,
+    content: FutureBuilder<List<VoiceDevice>>(
+      future: _devices,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Row(
+            children: [
+              SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(),
+              ),
+              SizedBox(width: 12),
+              Flexible(child: Text('正在读取音频设备')),
+            ],
+          );
+        }
+        if (snapshot.hasError) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('无法读取音频设备'),
+              TextButton(
+                onPressed: () =>
+                    setState(() => _devices = widget.calls.devices()),
+                child: const Text('重试'),
+              ),
+            ],
+          );
+        }
+        final devices = snapshot.data!.where(
+          (device) => !widget.outputs || !device.input,
+        );
+        if (devices.isEmpty) return const Text('没有可切换的音频设备');
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final device in devices)
+              ListTile(
+                selected: widget.calls.isSelectedDevice(device),
+                title: Text(
+                  '${device.input ? '输入' : '输出'} · ${device.name.isEmpty ? '系统设备' : device.name}',
+                ),
+                trailing: widget.calls.isSelectedDevice(device)
+                    ? const Icon(Icons.check, semanticLabel: '已选')
+                    : null,
+                onTap: () => Navigator.pop(context, device),
+              ),
+          ],
+        );
+      },
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('关闭'),
+      ),
+    ],
+  );
+}
+
+class _CallPanel extends StatefulWidget {
+  const _CallPanel({
+    super.key,
+    required this.calls,
+    required this.mobile,
+    required this.onDevices,
+  });
 
   final VoiceCallController calls;
   final bool mobile;
-  final GlobalKey<NavigatorState>? navigator;
+  final Future<void> Function(BuildContext context, {required bool outputs})
+  onDevices;
 
-  Future<void> _devices(BuildContext context, {bool outputs = false}) async {
-    final callId = calls.call?.id;
-    List<VoiceDevice> devices;
-    try {
-      devices = await calls.devices();
-    } catch (_) {
-      devices = [];
-    }
-    if (!context.mounted || calls.call?.id != callId || callId == null) return;
-    if (outputs) devices = devices.where((device) => !device.input).toList();
-    final selected = await showDialog<VoiceDevice>(
-      context: navigator?.currentState?.overlay?.context ?? context,
-      builder: (context) => SimpleDialog(
-        title: const Text('音频设备'),
-        children: [
-          if (devices.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              child: Text('没有可切换的音频设备'),
-            ),
-          for (final device in devices)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, device),
-              child: Text(
-                '${device.input ? '输入' : '输出'} · ${device.name.isEmpty ? '系统设备' : device.name}',
-              ),
-            ),
-        ],
-      ),
-    );
-    if (selected != null && calls.call?.id == callId) {
-      await calls.select(selected);
+  @override
+  State<_CallPanel> createState() => _CallPanelState();
+}
+
+class _CallPanelState extends State<_CallPanel> {
+  final _deviceFocus = FocusNode();
+  final _outputFocus = FocusNode();
+  VoiceCallController get calls => widget.calls;
+  bool get mobile => widget.mobile;
+
+  Future<void> _devices({required bool outputs}) async {
+    final trigger = outputs ? _outputFocus : _deviceFocus;
+    trigger.requestFocus();
+    await widget.onDevices(context, outputs: outputs);
+    if (mounted && ModalRoute.isCurrentOf(context) == true) {
+      trigger.requestFocus();
     }
   }
 
-  Widget _controlDock(BuildContext context, double contentWidth) {
+  @override
+  void dispose() {
+    _deviceFocus.dispose();
+    _outputFocus.dispose();
+    super.dispose();
+  }
+
+  Widget _controlDock(double contentWidth, {required bool compact}) {
     final controls = <Widget>[
       _Control(
         Icons.mic_none,
@@ -429,29 +621,44 @@ class _CallPanel extends StatelessWidget {
         calls.muted ? '取消静音' : '静音',
         calls.toggleMute,
         active: calls.muted,
+        compact: compact,
       ),
       _Control(
         Icons.volume_up_outlined,
         Icons.volume_up,
         '扬声器',
-        calls.canSwitchSpeaker
+        !calls.audioReady || calls.routingAudio
+            ? null
+            : calls.canSwitchSpeaker
             ? calls.toggleSpeaker
-            : () => _devices(context, outputs: true),
+            : () => _devices(outputs: true),
+        focusNode: _outputFocus,
         active: calls.speaker,
+        compact: compact,
       ),
       _Control(
         Icons.headphones_outlined,
         Icons.headphones,
         '音频设备',
-        () => _devices(context),
+        calls.audioReady && !calls.routingAudio
+            ? () => _devices(outputs: false)
+            : null,
+        focusNode: _deviceFocus,
+        compact: compact,
       ),
-      if (!mobile)
-        const _Control(
-          Icons.videocam_outlined,
-          Icons.videocam_outlined,
-          '视频 · 待上线',
-          null,
+      if (compact) ...[
+        IconButton(
+          tooltip: '收起通话面板',
+          onPressed: () => calls.setCollapsed(true),
+          icon: const Icon(Icons.keyboard_arrow_down),
         ),
+        IconButton.filled(
+          tooltip: '挂断',
+          onPressed: calls.end,
+          style: IconButton.styleFrom(backgroundColor: AppColors.danger),
+          icon: const Icon(Icons.call_end_rounded),
+        ),
+      ],
     ];
     final width = (contentWidth - 14) / 3;
     return Wrap(
@@ -459,7 +666,7 @@ class _CallPanel extends StatelessWidget {
       runSpacing: 7,
       children: [
         for (final control in controls)
-          if (mobile && width >= 90)
+          if (!compact && mobile && width >= 90)
             SizedBox(width: width, child: control)
           else
             control,
@@ -474,202 +681,149 @@ class _CallPanel extends StatelessWidget {
         ? '通话中'
         : (call.connectedAt == null ? '正在连接' : '正在重连');
     final color = mobile ? AppColors.paper : AppColors.surface;
+    final theme = Theme.of(context).textTheme;
+    final duration = _Duration(calls, status);
     return Material(
       color: color,
       elevation: mobile ? 0 : 5,
       borderRadius: mobile ? null : BorderRadius.circular(22),
-      child: SafeArea(
-        top: mobile,
-        bottom: mobile,
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            padding: EdgeInsets.all(mobile ? 22 : 16),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: mobile
-                    ? (constraints.maxHeight - 44).clamp(0, double.infinity)
-                    : 0,
-              ),
-              child: IntrinsicHeight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (mobile)
-                      Row(
-                        children: [
-                          TextButton.icon(
-                            onPressed: () => calls.setCollapsed(true),
-                            icon: const Icon(Icons.keyboard_arrow_down),
-                            label: const Text('收起'),
-                          ),
-                          const Expanded(
-                            child: Text(
-                              '加密语音通话',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (calls.encrypted)
-                            const Tooltip(
-                              message: 'DTLS-SRTP 已加密',
-                              child: Icon(
-                                Icons.verified_user_outlined,
-                                color: AppColors.accent,
-                              ),
-                            ),
-                        ],
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Leave room for the labeled actions and a readable details area at 2×.
+          final compact =
+              constraints.maxHeight < 224 || constraints.maxWidth < 320;
+          final padding = constraints.maxHeight < 280 ? 8.0 : 16.0;
+          return Padding(
+            padding: EdgeInsets.all(padding),
+            child: Column(
+              mainAxisSize: mobile ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!compact)
+                  Row(
+                    children: [
+                      const Expanded(child: Text('语音通话')),
+                      IconButton(
+                        tooltip: '收起通话面板',
+                        onPressed: () => calls.setCollapsed(true),
+                        icon: const Icon(Icons.keyboard_arrow_down),
                       ),
-                    Row(
+                    ],
+                  ),
+                Flexible(
+                  fit: mobile ? FlexFit.tight : FlexFit.loose,
+                  child: SingleChildScrollView(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: _CallIdentity(
-                            name: calls.name,
-                            detail:
-                                call.peerDomain ??
-                                (call.crossServer ? '跨服' : '同服'),
-                            size: mobile ? 116 : 50,
-                            extra: mobile ? _Duration(calls, status) : null,
-                          ),
+                        if (calls.error case final error?)
+                          _CallError(message: error, calls: calls),
+                        if (!calls.audioReady) const Text('正在准备音频设备'),
+                        if (calls.routingAudio) const Text('正在切换音频设备'),
+                        _CallIdentity(
+                          name: calls.name,
+                          detail:
+                              call.peerDomain ??
+                              (call.crossServer ? '跨服' : '同服'),
+                          size: mobile ? 72 : 50,
                         ),
-                        if (!mobile) ...[
-                          IconButton(
-                            tooltip: '通话更多选项',
-                            onPressed: () => _devices(context),
-                            icon: const Icon(Icons.more_horiz),
-                          ),
-                          IconButton(
-                            tooltip: '收起通话面板',
-                            onPressed: () => calls.setCollapsed(true),
-                            icon: const Icon(Icons.keyboard_arrow_down),
+                        const SizedBox(height: 12),
+                        duration,
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (calls.encrypted)
+                              const _CallChip(
+                                Icons.verified_user_outlined,
+                                'DTLS-SRTP 已加密',
+                              ),
+                            if (call.crossServer)
+                              const _CallChip(Icons.language, '跨服'),
+                            if (calls.encrypted)
+                              _CallChip(
+                                calls.relay ? Icons.alt_route : Icons.link,
+                                calls.relay ? '经中继' : '直连',
+                              ),
+                            if (calls.weak)
+                              const _CallChip(
+                                Icons.signal_cellular_alt_1_bar,
+                                '弱网',
+                              ),
+                            if (calls.isListenOnly)
+                              const _CallChip(Icons.hearing, '仅收听'),
+                          ],
+                        ),
+                        if ((mobile ? calls.recentMessage : null)
+                            case final message?) ...[
+                          const Divider(height: 24),
+                          Text('最近一条消息', style: theme.labelMedium),
+                          Text(
+                            message,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        _CallChip(
-                          Icons.verified_user_outlined,
-                          calls.encrypted ? 'DTLS-SRTP 已加密' : 'DTLS-SRTP',
-                        ),
-                        if (call.crossServer)
-                          const _CallChip(Icons.language, '跨服'),
-                        if (calls.encrypted)
-                          _CallChip(
-                            calls.relay ? Icons.alt_route : Icons.link,
-                            calls.relay ? '经中继' : '直连',
+                        if (calls.micUnavailable) ...[
+                          const SizedBox(height: 8),
+                          const Text('麦克风未获授权或设备不可用。请在系统设置中检查权限。'),
+                          Wrap(
+                            children: [
+                              TextButton(
+                                onPressed: calls.retryMicrophone,
+                                child: const Text('重新授权'),
+                              ),
+                              TextButton(
+                                onPressed: calls.listenOnly,
+                                child: const Text('仅收听'),
+                              ),
+                            ],
                           ),
-                        if (calls.weak)
-                          const _CallChip(
-                            Icons.signal_cellular_alt_1_bar,
-                            '弱网',
+                        ],
+                        if (calls.weak || calls.relay)
+                          Text(
+                            calls.weak ? '网络较弱，声音可能断续。' : '服务器转发加密后的媒体流。',
+                            style: theme.labelMedium,
                           ),
-                      ],
-                    ),
-                    if (!mobile) ...[
-                      const SizedBox(height: 12),
-                      _Duration(calls, status),
-                    ],
-                    if ((mobile ? calls.recentMessage : null)
-                        case final message?) ...[
-                      const Divider(height: 30),
-                      Text(
-                        '最近一条消息',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      Text(
-                        message,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                    if (calls.micUnavailable)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Material(
-                          color: AppColors.warningSurface,
-                          borderRadius: BorderRadius.circular(12),
-                          child: Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('麦克风未获授权或设备不可用。请在系统设置中检查权限。'),
-                                Wrap(
-                                  children: [
-                                    TextButton(
-                                      onPressed: calls.retryMicrophone,
-                                      child: const Text('重新授权'),
-                                    ),
-                                    TextButton(
-                                      onPressed: calls.listenOnly,
-                                      child: const Text('仅收听'),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                        if (calls.publicTurnAvailable)
+                          Text(
+                            VoiceCallController.publicTurnNotice,
+                            style: theme.labelMedium,
+                          ),
+                        if (!mobile)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              calls.deviceSummary,
+                              style: theme.labelMedium,
                             ),
                           ),
-                        ),
-                      ),
-                    if (calls.weak || calls.relay)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          calls.weak ? '网络较弱，声音可能断续。' : '服务器转发加密后的媒体流。',
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ),
-                    if (calls.publicTurnAvailable)
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.sm),
-                        child: Text(
-                          VoiceCallController.publicTurnNotice,
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ),
-                    if (mobile) const Spacer(),
-                    const SizedBox(height: 12),
-                    _controlDock(
-                      context,
-                      constraints.maxWidth - (mobile ? 44 : 32),
+                      ],
                     ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.danger,
-                          foregroundColor: AppColors.onAccent,
-                          minimumSize: const Size(48, 48),
-                        ),
-                        icon: const Icon(Icons.call_end_rounded),
-                        label: const Text('挂断'),
-                        onPressed: calls.end,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (!mobile)
-                      Text(
-                        calls.deviceSummary,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                    Text(
-                      mobile ? '挂断后会保存一条通话记录到聊天。' : '媒体流由 DTLS-SRTP 保护。',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 8),
+                _controlDock(
+                  constraints.maxWidth - padding * 2,
+                  compact: compact,
+                ),
+                if (!compact) const SizedBox(height: 8),
+                if (!compact)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.danger,
+                      foregroundColor: AppColors.onAccent,
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.call_end_rounded),
+                    label: const Text('挂断'),
+                    onPressed: calls.end,
+                  ),
+              ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -680,13 +834,11 @@ class _CallIdentity extends StatelessWidget {
     required this.name,
     required this.detail,
     required this.size,
-    this.extra,
   });
 
   final String name;
   final String detail;
   final double size;
-  final Widget? extra;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -716,7 +868,6 @@ class _CallIdentity extends StatelessWidget {
                 style: Theme.of(context).textTheme.labelMedium,
               ),
             ),
-            ?extra,
           ],
         ),
       ),
@@ -814,6 +965,8 @@ class _Control extends StatelessWidget {
     this.label,
     this.onTap, {
     this.active = false,
+    this.focusNode,
+    this.compact = false,
   });
 
   final IconData icon;
@@ -821,70 +974,52 @@ class _Control extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final bool active;
+  final FocusNode? focusNode;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => OutlinedButton(
-    onPressed: onTap,
-    style: OutlinedButton.styleFrom(
-      backgroundColor: active ? AppColors.accentSoft : AppColors.surface,
-      side: const BorderSide(color: AppColors.border),
-      minimumSize: const Size(68, 54),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(active ? activeIcon : icon, size: 19),
-        const SizedBox(height: 3),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) => compact
+      ? IconButton(
+          focusNode: focusNode,
+          tooltip: label,
+          onPressed: onTap,
+          isSelected: active,
+          icon: Icon(icon),
+          selectedIcon: Icon(activeIcon),
+        )
+      : OutlinedButton(
+          focusNode: focusNode,
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            backgroundColor: active ? AppColors.accentSoft : AppColors.surface,
+            side: const BorderSide(color: AppColors.border),
+            minimumSize: const Size(68, 54),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(active ? activeIcon : icon, size: 19),
+              const SizedBox(height: 3),
+              Text(label, style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        );
 }
 
-class VoiceCallStrip extends StatefulWidget {
-  const VoiceCallStrip({super.key, required this.calls, this.inline = true});
+class VoiceCallStrip extends StatelessWidget {
+  const VoiceCallStrip({super.key, required this.calls});
 
   final VoiceCallController calls;
-  final bool inline;
-
-  @override
-  State<VoiceCallStrip> createState() => _VoiceCallStripState();
-}
-
-class _VoiceCallStripState extends State<VoiceCallStrip> {
-  bool _registered = false;
-  VoiceCallController get calls => widget.calls;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.inline) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _registered = true;
-        calls.inlineStripMounted(true);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_registered) {
-      final owner = calls;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        owner.inlineStripMounted(false);
-      });
-    }
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Material(
     color: AppColors.surface,
-    child: SizedBox(
-      height: 48,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
       child: Row(
         children: [
           Expanded(
@@ -893,7 +1028,18 @@ class _VoiceCallStripState extends State<VoiceCallStrip> {
               child: Row(
                 children: [
                   const SizedBox(width: 10),
-                  const Icon(Icons.circle, color: AppColors.success, size: 7),
+                  Icon(
+                    Icons.circle,
+                    color: calls.encrypted
+                        ? AppColors.success
+                        : AppColors.inkMuted,
+                    size: 7,
+                    semanticLabel: calls.encrypted
+                        ? '通话中'
+                        : calls.call?.connectedAt == null
+                        ? '正在连接'
+                        : '正在重连',
+                  ),
                   const SizedBox(width: 6),
                   _CallAvatar(name: calls.name, size: 26),
                   const SizedBox(width: 6),
@@ -932,6 +1078,7 @@ class _VoiceCallStripState extends State<VoiceCallStrip> {
           ),
           IconButton(
             tooltip: '展开通话',
+            autofocus: true,
             onPressed: () => calls.setCollapsed(false),
             icon: const Icon(Icons.keyboard_arrow_up),
           ),

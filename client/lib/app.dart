@@ -346,7 +346,7 @@ class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
 }
 
 /// Root widget for the BB client.
-class BbClientApp extends StatelessWidget {
+class BbClientApp extends StatefulWidget {
   const BbClientApp({
     super.key,
     required this.authGateway,
@@ -378,30 +378,39 @@ class BbClientApp extends StatelessWidget {
   final GlobalKey<NavigatorState>? callNavigator;
 
   @override
+  State<BbClientApp> createState() => _BbClientAppState();
+}
+
+class _BbClientAppState extends State<BbClientApp> {
+  final _navigator = GlobalKey<NavigatorState>();
+
+  @override
   Widget build(BuildContext context) {
+    final navigator = widget.callNavigator ?? _navigator;
+    final calls = widget.calls;
     final bool reduceMotion = AppMotion.isReduced(context);
     return MaterialApp(
       title: 'BB',
-      navigatorKey: callNavigator,
+      navigatorKey: navigator,
       builder: calls == null
           ? null
           : (context, child) => VoiceCallLayer(
               key: ObjectKey(calls),
-              calls: calls!,
-              navigator: callNavigator,
+              calls: calls,
+              navigator: navigator,
               child: child!,
             ),
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(reduceMotion: reduceMotion),
       themeAnimationDuration: AppMotion.instant,
       home: AuthFlow(
-        gateway: authGateway,
-        profile: profile,
-        heartbeat: heartbeat,
-        chat: chat,
-        groups: groups,
-        shared: shared,
-        space: space,
+        gateway: widget.authGateway,
+        profile: widget.profile,
+        heartbeat: widget.heartbeat,
+        chat: widget.chat,
+        groups: widget.groups,
+        shared: widget.shared,
+        space: widget.space,
       ),
     );
   }

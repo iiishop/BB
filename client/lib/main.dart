@@ -91,18 +91,26 @@ class _BbRootState extends State<BbRoot> {
       services.auth.api.networkChanged();
       services.chat.networkChanged();
       services.notifications?.networkChanged();
+      _refreshHeartbeat();
     },
+    onResumeStarting: _refreshHeartbeat,
     onResumed: () async {
       final services = _services;
       if (services == null || !services.auth.session.hasToken) return;
       await Future.wait([
-        services.heartbeat.beatNow(),
         services.chat.resumeForCurrentSession(),
         if (services.notifications case final notifications?)
           notifications.refreshPermissions(),
       ]);
     },
   );
+
+  void _refreshHeartbeat() {
+    final heartbeat = _services?.heartbeat;
+    if (heartbeat == null) return;
+    heartbeat.invalidate();
+    unawaited(heartbeat.beatNow());
+  }
 
   @override
   void initState() {
@@ -338,6 +346,7 @@ class _AppServices {
       cache: caches.avatars,
     );
     final HeartbeatController heartbeat = HeartbeatController(auth: auth);
+    chat.onAuthenticatedActivity = heartbeat.authenticatedActivity;
     chat.start();
     final SpaceService space = SpaceService(
       api: SpaceApiClient(baseUri: baseUri),
@@ -347,6 +356,7 @@ class _AppServices {
     final calls = VoiceCallController(
       session: session,
       api: chat.api,
+      heartbeat: heartbeat,
       onCallEvent: chat.invalidateCallSummary,
       externalEventReplay: platform != null,
       peerName: (token, userId) async =>
@@ -364,6 +374,7 @@ class _AppServices {
             platform: platform,
             directory: sessionFile.parent,
             onCall: calls.applyEvent,
+            onAuthenticatedActivity: heartbeat.authenticatedActivity,
             recoverRinging: calls.recoverRinging,
             isRinging: (id) =>
                 id != null &&

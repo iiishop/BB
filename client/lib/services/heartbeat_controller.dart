@@ -19,6 +19,8 @@ enum HeartbeatPhase {
   unauthorized,
 }
 
+enum HeartbeatResult { confirmed, unauthorized, unavailable, superseded }
+
 /// 30-second HTTP heartbeat with the STEP-2 offline-banner semantics.
 ///
 /// Pure Dart on purpose: the standalone `bb_client_api` entry must compile and
@@ -36,7 +38,13 @@ class HeartbeatController {
     required this.auth,
     this.interval = const Duration(seconds: 30),
     this.missedThreshold = 3,
-  }) {
+    Duration Function()? elapsed,
+  }) : _elapsed =
+           elapsed ??
+           (() {
+             final clock = Stopwatch()..start();
+             return () => clock.elapsed;
+           })() {
     if (interval <= Duration.zero) {
       throw ArgumentError.value(interval, 'interval', '心跳间隔必须为正数');
     }
@@ -57,8 +65,11 @@ class HeartbeatController {
   final int missedThreshold;
 
   Timer? _timer;
-  Future<void>? _inFlight;
+  final Duration Function() _elapsed;
+  Future<HeartbeatResult>? _inFlight;
   AuthIdentity? _beatIdentity;
+  Duration? _lastConfirmed;
+  Duration? _lastAttempt;
   int _generation = 0;
   int _missed = 0;
   HeartbeatPhase _phase = HeartbeatPhase.idle;
@@ -93,12 +104,16 @@ class HeartbeatController {
       return;
     }
     _setPhase(HeartbeatPhase.online);
+    _scheduleBeat();
+  }
+
+  void _scheduleBeat() {
+    _timer?.cancel();
     _timer = Timer.periodic(interval, (_) => unawaited(beatNow()));
   }
 
   void stop() {
-    _generation++;
-    _inFlight = null;
+    invalidate();
     _beatIdentity = null;
     _timer?.cancel();
     _timer = null;
@@ -106,20 +121,67 @@ class HeartbeatController {
     _setPhase(HeartbeatPhase.idle);
   }
 
+  void invalidate() {
+    _generation++;
+    _inFlight = null;
+    _lastConfirmed = null;
+    _lastAttempt = null;
+  }
+
+  Future<HeartbeatResult> confirm(
+    AuthIdentity identity, {
+    bool force = false,
+  }) async {
+    while (!_disposed && auth.session.isCurrent(identity)) {
+      final confirmed = _lastConfirmed;
+      if (!force &&
+          identity.sameAs(_beatIdentity) &&
+          confirmed != null &&
+          _elapsed() - confirmed < interval) {
+        return HeartbeatResult.confirmed;
+      }
+      final result = await beatNow();
+      if (result != HeartbeatResult.superseded) return result;
+      // A network/resume generation may have replaced the request we joined.
+      if (_inFlight == null && _lastConfirmed == null) break;
+      force = false;
+    }
+    return HeartbeatResult.superseded;
+  }
+
+  void authenticatedActivity(AuthIdentity identity) {
+    if (!isRunning || !auth.session.isCurrent(identity)) return;
+    final attempted = identity.sameAs(_beatIdentity) ? _lastAttempt : null;
+    if (attempted == null || _elapsed() - attempted >= interval) {
+      unawaited(beatNow());
+    }
+  }
+
   /// Sends one heartbeat now. Exposed so tests and logout paths are explicit.
-  Future<void> beatNow() {
+  Future<HeartbeatResult> beatNow() {
     final identity = auth.session.identity;
-    if (_disposed || identity == null) return Future<void>.value();
+    if (_disposed || identity == null) {
+      return Future.value(HeartbeatResult.superseded);
+    }
     if (identity.sameAs(_beatIdentity) && _inFlight != null) return _inFlight!;
-    if (!identity.sameAs(_beatIdentity)) _missed = 0;
+    if (!identity.sameAs(_beatIdentity)) {
+      _missed = 0;
+      _lastConfirmed = null;
+    }
     _beatIdentity = identity;
     final generation = ++_generation;
-    return _inFlight = _beat(identity, generation).whenComplete(() {
+    final started = _lastAttempt = _elapsed();
+    if (isRunning) _scheduleBeat();
+    return _inFlight = _beat(identity, generation, started).whenComplete(() {
       if (generation == _generation) _inFlight = null;
     });
   }
 
-  Future<void> _beat(AuthIdentity identity, int generation) async {
+  Future<HeartbeatResult> _beat(
+    AuthIdentity identity,
+    int generation,
+    Duration started,
+  ) async {
     bool isCurrent() =>
         !_disposed &&
         generation == _generation &&
@@ -129,35 +191,32 @@ class HeartbeatController {
       // A late response from the previous session must not touch the state of a
       // newly logged-in one (QA-465-02).
       if (!isCurrent()) {
-        return;
+        return HeartbeatResult.superseded;
       }
+      _lastConfirmed = started;
       _missed = 0;
       _setPhase(HeartbeatPhase.online);
+      return HeartbeatResult.confirmed;
     } on AuthFailure catch (failure) {
       if (!isCurrent()) {
-        return;
+        return HeartbeatResult.superseded;
       }
       if (failure.status == 401) {
         _timer?.cancel();
         _timer = null;
+        _lastConfirmed = null;
         _setPhase(HeartbeatPhase.unauthorized);
-        return;
-      }
-      _missed += 1;
-      if (_missed >= missedThreshold) {
-        _setPhase(HeartbeatPhase.reconnecting);
+        return HeartbeatResult.unauthorized;
       }
     } catch (_) {
       if (!isCurrent()) {
-        return;
-      }
-      // Unknown transport errors are treated exactly like a missed beat: keep
-      // credentials, count once, let the next tick recover.
-      _missed += 1;
-      if (_missed >= missedThreshold) {
-        _setPhase(HeartbeatPhase.reconnecting);
+        return HeartbeatResult.superseded;
       }
     }
+    _lastConfirmed = null;
+    _missed += 1;
+    if (_missed >= missedThreshold) _setPhase(HeartbeatPhase.reconnecting);
+    return HeartbeatResult.unavailable;
   }
 
   void _setPhase(HeartbeatPhase phase) {

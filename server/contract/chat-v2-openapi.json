@@ -11953,7 +11953,8 @@
           "presence": {
             "enum": [
               "online",
-              "offline"
+              "offline",
+              "unknown"
             ],
             "title": "Presence",
             "type": "string"
@@ -11988,6 +11989,21 @@
                 "type": "null"
               }
             ]
+          },
+          "presence_ttl_seconds": {
+            "anyOf": [
+              {
+                "maximum": 90,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whole seconds remaining when observed for a locally confirmed online user. Zero expires immediately. Omitted for offline users and unobservable peers.",
+            "title": "Presence Ttl Seconds"
           },
           "preview_message": {
             "anyOf": [

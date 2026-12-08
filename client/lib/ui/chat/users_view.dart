@@ -240,8 +240,9 @@ class _UsersListViewState extends State<UsersListView>
 
   /// The same last-confirmed presence the row badge renders, so a row cannot
   /// say 在线 while the filter hides it (or the other way round).
-  Presence _presenceOf(ChatUser user) =>
-      widget.presence?.valueFor(user.identityKey) ?? user.presence;
+  Presence _presenceOf(ChatUser user) => widget.presence == null
+      ? user.observablePresence
+      : widget.presence!.valueFor(user.identityKey) ?? Presence.unknown;
 
   @override
   void initState() {

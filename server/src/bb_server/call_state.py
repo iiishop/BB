@@ -5,8 +5,12 @@ from hashlib import sha256
 from bb_auth_contract import ContractError
 from bb_auth_contract.calls import CallStatus
 from bb_auth_contract.federation_directory import UserRef
+from bb_auth_contract.profile import PRESENCE_WINDOW_SECONDS
 
 from .chat_app_ids import user_id
+from .storage import FRESH_SESSION, read_valid_session
+
+CALL_LOCAL_HEARTBEAT_STALE = "call_local_heartbeat_stale"
 
 
 def fail(status, code):
@@ -71,9 +75,9 @@ def account(db, user_id):
 
 def online(db, state, ref, side, now):
     rows = db.execute(
-        """SELECT s.token_hash FROM sessions s JOIN users u ON u.account=s.account
-        WHERE u.federation_id=? AND u.deleted_at IS NULL AND s.last_seen_at>?""",
-        (ref.user_id, now - 90),
+        f"""SELECT s.token_hash FROM sessions s JOIN users u ON u.account=s.account
+        WHERE u.federation_id=? AND u.deleted_at IS NULL AND {FRESH_SESSION}""",
+        (ref.user_id, now - PRESENCE_WINDOW_SECONDS),
     ).fetchall()
     selected = state[side + "_session"]
     return (
@@ -81,3 +85,18 @@ def online(db, state, ref, side, now):
         if selected is None
         else any(session_id(row[0]) == selected for row in rows)
     )
+
+
+def invite_session_fresh(db, identity, now):
+    row = read_valid_session(db, identity["digest"], now)
+    if row is None or row["account"] != identity["account"]:
+        fail(401, "unauthenticated")
+    return (
+        row["status"] == "online"
+        and row["last_seen_at"] > now - PRESENCE_WINDOW_SECONDS
+    )
+
+
+def require_invite_session(db, identity, now):
+    if not invite_session_fresh(db, identity, now):
+        fail(409, CALL_LOCAL_HEARTBEAT_STALE)
