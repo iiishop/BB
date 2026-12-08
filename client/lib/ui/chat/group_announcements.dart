@@ -5,6 +5,8 @@ import 'package:dart_markdown/dart_markdown.dart' as md;
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/anchored_focus_menu.dart';
+import '../widgets/anchored_menu_actions.dart';
 import '../../models/auth_models.dart';
 import '../../models/chat_models.dart';
 import '../../services/chat_api_client.dart';
@@ -325,25 +327,7 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
   }
 
   Future<void> _delete(GroupAnnouncement item) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除群公告？'),
-        content: const Text('删除后群成员将无法再查看此公告和配图。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    if (!widget.owner || _mutating || _selected?.id != item.id) return;
     setState(() => _mutating = true);
     try {
       await _request({
@@ -437,6 +421,31 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
         leading is md.Element &&
         (leading.type == 'atxHeading' || leading.type == 'setextHeading') &&
         leading.attributes['level'] == '1';
+    Widget article(Widget? trigger) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (trigger != null)
+          Align(alignment: AlignmentDirectional.centerEnd, child: trigger),
+        if (hasHeading)
+          ChatMarkdown(nodes: [leading], style: theme.bodyLarge!)
+        else
+          Text(item.title, style: theme.titleLarge),
+        Text(item.createdAt.split('T').first, style: theme.bodySmall),
+        const SizedBox(height: AppSpacing.md),
+        ChatMarkdown(
+          nodes: hasHeading ? nodes.sublist(1) : nodes,
+          style: theme.bodyLarge!,
+        ),
+        for (final image in item.images)
+          _AnnouncementPicture(
+            key: ValueKey((item.id, item.updatedAt, image.mediaId)),
+            chat: widget.chat,
+            conversation: widget.conversation,
+            announcementId: item.id,
+            image: image,
+          ),
+      ],
+    );
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
@@ -444,39 +453,60 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
           key: ValueKey(item.id),
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
-            if (hasHeading)
-              ChatMarkdown(nodes: [leading], style: theme.bodyLarge!)
+            if (!widget.owner)
+              article(null)
             else
-              Text(item.title, style: theme.titleLarge),
-            Text(item.createdAt.split('T').first, style: theme.bodySmall),
-            if (widget.owner)
-              Wrap(
-                children: [
-                  TextButton(
-                    onPressed: _mutating ? null : () => _edit(item),
-                    child: const Text('编辑'),
-                  ),
-                  TextButton(
-                    onPressed: _mutating ? null : () => _delete(item),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.danger,
-                    ),
-                    child: const Text('删除'),
-                  ),
-                ],
-              ),
-            const SizedBox(height: AppSpacing.md),
-            ChatMarkdown(
-              nodes: hasHeading ? nodes.sublist(1) : nodes,
-              style: theme.bodyLarge!,
-            ),
-            for (final image in item.images)
-              _AnnouncementPicture(
-                key: ValueKey((item.id, item.updatedAt, image.mediaId)),
-                chat: widget.chat,
-                conversation: widget.conversation,
-                announcementId: item.id,
-                image: image,
+              AnchoredFocusMenu<_AnnouncementPanel>(
+                label: '公告管理',
+                focusRadius: BorderRadius.circular(AppRadius.card),
+                focusColor: AppColors.paper,
+                dangerPanel: _AnnouncementPanel.delete,
+                objectBuilder: (_, trigger, _) => article(trigger),
+                triggerBuilder: (_, focus, menu) => OutlinedButton.icon(
+                  key: const Key('group-announcement-actions'),
+                  focusNode: focus,
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  label: const Text('管理公告'),
+                  onPressed: _mutating ? null : menu.toggle,
+                ),
+                panelBuilder: (_, panel, menu) =>
+                    panel == _AnnouncementPanel.delete
+                    ? AnchoredMenuConfirmation(
+                        title: '删除群公告？',
+                        message: '删除后群成员将无法再查看此公告和配图。',
+                        confirmLabel: '删除',
+                        danger: true,
+                        onBack: menu.back,
+                        onConfirm: _mutating
+                            ? null
+                            : () {
+                                menu.dismiss();
+                                unawaited(_delete(item));
+                              },
+                      )
+                    : Column(
+                        children: [
+                          AnchoredMenuAction(
+                            label: '编辑',
+                            icon: Icons.edit_outlined,
+                            onPressed: _mutating
+                                ? null
+                                : () {
+                                    menu.dismiss(restoreFocus: false);
+                                    unawaited(_edit(item));
+                                  },
+                          ),
+                          AnchoredMenuAction(
+                            label: '删除',
+                            icon: Icons.delete_outline,
+                            danger: true,
+                            onPressed: _mutating
+                                ? null
+                                : () =>
+                                      menu.showPanel(_AnnouncementPanel.delete),
+                          ),
+                        ],
+                      ),
               ),
           ],
         ),
@@ -484,6 +514,8 @@ class _GroupAnnouncementsPageState extends State<_GroupAnnouncementsPage> {
     );
   }
 }
+
+enum _AnnouncementPanel { delete }
 
 class _AnnouncementPicture extends StatefulWidget {
   const _AnnouncementPicture({

@@ -1,13 +1,19 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show listEquals, precisionErrorTolerance;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import '../widgets/app_status.dart';
+import '../widgets/anchored_focus_menu.dart';
+import '../widgets/anchored_menu_actions.dart';
+import '../notifications/os_notification_settings.dart';
+import '../profile/group_profile_host.dart';
+import '../profile/profile_details.dart';
+import 'voice_call_view.dart';
 
 import '../../app.dart';
 import '../../models/auth_models.dart';
@@ -19,6 +25,7 @@ import '../../services/group_mention_controller.dart';
 import '../../services/group_service.dart';
 import '../../services/avatar_reads.dart';
 import '../../services/presence_directory.dart';
+import '../../services/notification_preferences.dart';
 import '../../services/profile_service.dart';
 import '../widgets/app_list_row.dart';
 import '../widgets/profile_avatar.dart';
@@ -45,6 +52,13 @@ typedef _ConversationRowDetails = ({
   String? conversationId,
 });
 
+typedef _ConversationActions = ({
+  ConversationRef? ref,
+  NotificationPreferences? preferences,
+  VoidCallback? profile,
+  VoidCallback? voice,
+});
+
 /// Default signed-in home: every registered user on the connected server,
 /// including people this account has never chatted with.
 ///
@@ -64,6 +78,7 @@ class UsersListView extends StatefulWidget {
     this.onOpenGroup,
     this.onSelectGroup,
     this.onGroupsLoaded,
+    this.onRefreshGroups,
     this.refreshTrigger,
     this.presence,
     this.onSessionExpired,
@@ -85,6 +100,7 @@ class UsersListView extends StatefulWidget {
   final void Function(GroupConversationItem group)? onSelectGroup;
   final void Function(List<GroupConversationItem> groups)? onGroupsLoaded;
   final Listenable? refreshTrigger;
+  final VoidCallback? onRefreshGroups;
 
   /// Last-confirmed presence shared with the open conversation; when absent
   /// the page falls back to the presence each list page carried.
@@ -956,13 +972,7 @@ class _UsersListViewState extends State<UsersListView>
     }
     final ChatUser user = entry as ChatUser;
     final String self = widget.chat.selfAccount;
-    final String? id =
-        user.conversation?.id ??
-        ((user.account != self &&
-                isValidAccount(self) &&
-                isValidAccount(user.account))
-            ? ConversationRef.direct(self, user.account).id
-            : null);
+    final String? id = _conversationFor(user)?.id;
     return (
       name: user.username,
       number: user.account,
@@ -982,13 +992,48 @@ class _UsersListViewState extends State<UsersListView>
     );
   }
 
+  ConversationRef? _conversationFor(ChatUser user) {
+    if (user.conversation != null) return user.conversation;
+    final self = widget.chat.selfAccount;
+    if (user.account == self ||
+        !isValidAccount(self) ||
+        !isValidAccount(user.account)) {
+      return null;
+    }
+    return ConversationRef.direct(self, user.account);
+  }
+
   Widget _buildRow(
     Object entry,
     _ConversationRowDetails details, {
     required bool compact,
   }) {
+    final preferences = NotificationScope.of(context)?.preferences;
     if (entry is GroupConversationItem) {
+      final groups = widget.groups;
       return _GroupRow(
+        actions: (
+          ref: entry.conversation,
+          preferences: preferences,
+          voice: null,
+          profile: groups == null
+              ? null
+              : () => unawaited(
+                  openGroupProfileByNumber(
+                    context,
+                    groupNumber: entry.groupNumber,
+                    conversation: entry.conversation,
+                    groups: groups,
+                    chat: widget.chat,
+                    profile: widget.profile,
+                    onOpenDirectChat: widget.onOpenChat,
+                    onGroupsChanged:
+                        widget.onRefreshGroups ??
+                        () => unawaited(_refresh(silent: true)),
+                    onSessionExpired: widget.onSessionExpired,
+                  ),
+                ),
+        ),
         key: _rowKey(entry),
         group: entry,
         details: details,
@@ -1004,7 +1049,38 @@ class _UsersListViewState extends State<UsersListView>
       );
     }
     final ChatUser user = entry as ChatUser;
+    final ref =
+        user.conversation ??
+        (widget.chat.api.application ? null : _conversationFor(user));
+    final voice = VoiceCallScope.of(context);
+    final userId = user.userId;
     return _UserRow(
+      actions: (
+        ref: ref,
+        preferences: preferences,
+        profile: () => unawaited(
+          openPersonProfile(
+            context,
+            account: user.account,
+            gateway: widget.profile,
+            directoryUser: userId == null ? null : user,
+            conversationPreference: preferences == null || ref == null
+                ? null
+                : ConversationMuteControl(
+                    preferences: preferences,
+                    conversation: ref,
+                  ),
+          ),
+        ),
+        voice:
+            voice == null ||
+                userId == null ||
+                userId == _selfUserId ||
+                voice.call != null ||
+                voice.inviting
+            ? null
+            : () => unawaited(voice.inviteUser(userId, ref, user.username)),
+      ),
       key: _rowKey(user),
       user: user,
       presence: _presenceOf(user),
@@ -1260,6 +1336,7 @@ class _UserRow extends StatelessWidget {
     required this.current,
     required this.compact,
     required this.onTap,
+    required this.actions,
   });
 
   final ChatUser user;
@@ -1274,6 +1351,7 @@ class _UserRow extends StatelessWidget {
   final bool current;
   final bool compact;
   final VoidCallback onTap;
+  final _ConversationActions actions;
 
   @override
   Widget build(BuildContext context) {
@@ -1312,6 +1390,7 @@ class _UserRow extends StatelessWidget {
       current: current,
       compact: compact,
       onTap: onTap,
+      actions: actions,
       avatar: UserIdentityAvatar(
         user: user,
         profile: profile,
@@ -1334,6 +1413,7 @@ class _ConversationRow extends StatelessWidget {
     required this.current,
     required this.compact,
     required this.onTap,
+    required this.actions,
     required this.avatar,
   });
 
@@ -1345,6 +1425,7 @@ class _ConversationRow extends StatelessWidget {
   final bool current;
   final bool compact;
   final VoidCallback onTap;
+  final _ConversationActions actions;
   final Widget avatar;
 
   @override
@@ -1450,7 +1531,7 @@ class _ConversationRow extends StatelessWidget {
                   ),
                 ],
               );
-              final Widget timestamp = Text(
+              final Widget time = Text(
                 timeLabel,
                 textAlign: TextAlign.right,
                 style: text.labelMedium?.copyWith(
@@ -1459,6 +1540,7 @@ class _ConversationRow extends StatelessWidget {
                       : AppColors.chatTime,
                 ),
               );
+              final Widget timestamp = _timestamp(time);
               final Widget? badge = unreadLabel == null
                   ? null
                   : _UnreadBadge(
@@ -1543,7 +1625,7 @@ class _ConversationRow extends StatelessWidget {
         ],
       ),
     );
-    return Semantics(
+    final row = Semantics(
       selected: current,
       child: Material(
         type: MaterialType.transparency,
@@ -1566,6 +1648,154 @@ class _ConversationRow extends StatelessWidget {
         ),
       ),
     );
+    final ref = actions.ref;
+    final preferences = actions.preferences;
+    final hasMute = ref != null && preferences != null;
+    if (!hasMute && actions.profile == null && actions.voice == null) {
+      return row;
+    }
+    return AnchoredFocusMenu<String>.gesture(
+      label: '会话管理',
+      focusRadius: BorderRadius.circular(AppRadius.card),
+      focusColor: AppColors.surface,
+      gestureBuilder: (_, focus, menu) {
+        void open() {
+          menu.open();
+          if (ref != null && preferences != null) {
+            unawaited(preferences.load(ref));
+          }
+        }
+
+        return Focus(
+          focusNode: focus,
+          skipTraversal: true,
+          onKeyEvent: (node, event) {
+            if (isAnchoredMenuKey(event)) {
+              open();
+              return KeyEventResult.handled;
+            }
+            if (node.hasPrimaryFocus &&
+                event is KeyDownEvent &&
+                (event.logicalKey == LogicalKeyboardKey.enter ||
+                    event.logicalKey == LogicalKeyboardKey.space)) {
+              onTap();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: GestureDetector(
+            onLongPress: open,
+            onSecondaryTap: open,
+            child: row,
+          ),
+        );
+      },
+      panelBuilder: (_, _, menu) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        child: Column(
+          children: [
+            if (ref != null && preferences != null)
+              ListenableBuilder(
+                listenable: preferences,
+                builder: (context, _) {
+                  final error = preferences.error(ref);
+                  final loaded = preferences.loaded(ref);
+                  final muted = preferences.muted(ref);
+                  return Column(
+                    children: [
+                      AnchoredMenuAction(
+                        label: muted ? '取消免打扰' : '消息免打扰',
+                        icon: Icons.notifications_off_outlined,
+                        onPressed: !loaded || preferences.loading(ref)
+                            ? null
+                            : () {
+                                menu.dismiss();
+                                unawaited(
+                                  _setMuted(context, preferences, ref, !muted),
+                                );
+                              },
+                      ),
+                      if (!loaded && error != null)
+                        AnchoredMenuAction(
+                          label: '重试读取免打扰设置',
+                          onPressed: () => unawaited(preferences.load(ref)),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            if (actions.voice case final voice?)
+              AnchoredMenuAction(
+                label: '发起语音',
+                icon: Icons.call_outlined,
+                onPressed: () {
+                  menu.dismiss();
+                  voice();
+                },
+              ),
+            if (actions.profile case final profile?)
+              AnchoredMenuAction(
+                label: '查看资料',
+                icon: Icons.person_outline,
+                onPressed: () {
+                  menu.dismiss(restoreFocus: false);
+                  profile();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _timestamp(Widget time) {
+    final ref = actions.ref;
+    final preferences = actions.preferences;
+    if (ref == null || preferences == null) return time;
+    return ListenableBuilder(
+      listenable: preferences,
+      builder: (context, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          AnimatedSwitcher(
+            duration: AppMotion.duration(
+              context,
+              AppMotion.micro,
+              allowReducedFade: true,
+            ),
+            child: preferences.muted(ref)
+                ? const Padding(
+                    padding: EdgeInsetsDirectional.only(end: AppSpacing.xs),
+                    child: Icon(
+                      Icons.notifications_off_outlined,
+                      size: 14,
+                      color: AppColors.inkMuted,
+                      semanticLabel: '消息免打扰',
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Flexible(child: time),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setMuted(
+    BuildContext context,
+    NotificationPreferences preferences,
+    ConversationRef ref,
+    bool value,
+  ) async {
+    // The overlay can disappear before the preference completes; keep the
+    // messenger from the active conversation surface for the result.
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    await preferences.setMuted(ref, value);
+    final error = preferences.error(ref);
+    if (error != null && messenger != null && messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 }
 
@@ -1656,6 +1886,7 @@ class _GroupRow extends StatefulWidget {
     required this.current,
     required this.compact,
     required this.onTap,
+    required this.actions,
     this.groups,
   });
 
@@ -1668,6 +1899,7 @@ class _GroupRow extends StatefulWidget {
   final bool current;
   final bool compact;
   final VoidCallback onTap;
+  final _ConversationActions actions;
 
   @override
   State<_GroupRow> createState() => _GroupRowState();
@@ -1772,6 +2004,7 @@ class _GroupRowState extends State<_GroupRow> {
       current: widget.current,
       compact: widget.compact,
       onTap: widget.onTap,
+      actions: widget.actions,
       avatar: ProfileAvatar(
         bytes: _avatar,
         size: _conversationAvatarSize,

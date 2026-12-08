@@ -185,12 +185,12 @@ void main() {
     final Rect rest = tester.getRect(find.byKey(_object));
     await tester.tap(find.byKey(_trigger));
     await tester.pump();
-    final Rect firstFrame = tester.getRect(find.byType(AnimatedSize));
+    final Rect firstFrame = tester.getRect(_menuSurface());
     expect(_opacity(tester), 0);
     await tester.pump(AppMotion.reducedFade ~/ 2);
     expect(_opacity(tester), allOf(greaterThan(0), lessThan(1)));
     expect(tester.getRect(find.byKey(_object)), rest);
-    expect(tester.getRect(find.byType(AnimatedSize)), firstFrame);
+    expect(tester.getRect(_menuSurface()), firstFrame);
     await tester.pump(AppMotion.reducedFade ~/ 2);
     expect(_opacity(tester), 1);
 
@@ -320,11 +320,13 @@ Future<void> _open(WidgetTester tester) async {
 double _opacity(WidgetTester tester) => tester
     .widget<FadeTransition>(
       find
-          .ancestor(
-            of: find.byType(AnimatedSize),
-            matching: find.byType(FadeTransition),
-          )
+          .ancestor(of: _menuSurface(), matching: find.byType(FadeTransition))
           .first,
     )
     .opacity
     .value;
+
+Finder _menuSurface() => find.byWidgetPredicate(
+  (widget) =>
+      widget is Semantics && widget.properties.label == 'Object actions',
+);

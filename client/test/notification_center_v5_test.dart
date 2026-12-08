@@ -20,6 +20,7 @@ import 'package:bb_client/ui/widgets/app_menu_button.dart';
 import 'package:bb_client/ui/widgets/app_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_auth_gateway.dart';
@@ -339,6 +340,23 @@ class _FakeNoticeLoopbackServer {
   }
 }
 
+Future<void> _confirmNoticeAction(
+  WidgetTester tester,
+  String id,
+  String action,
+) async {
+  final button = find.byKey(NotificationCenter.actionKey(id, action));
+  await tester.tap(button);
+  await tester.pump();
+  await tester.pump(AppMotion.popoverEnter);
+  final confirm = find.descendant(
+    of: find.byKey(NotificationCenter.confirmActionKey(id, action)),
+    matching: find.text('确认'),
+  );
+  expect(confirm.hitTestable(), findsOneWidget);
+  await tester.tap(confirm);
+}
+
 void main() {
   Future<void> pumpNotificationCenter(
     WidgetTester tester,
@@ -364,6 +382,93 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'approval stays local, fades in reduced motion and updates from the snapshot',
+    (tester) async {
+      final entries = ValueNotifier<List<NotificationEntry>>([]);
+      addTearDown(entries.dispose);
+      var calls = 0;
+      entries.value = [
+        NotificationEntry(
+          id: 'approval',
+          title: '申请加入群聊',
+          body: '请核实成员资料',
+          timeLabel: '刚刚',
+          read: false,
+          actions: [
+            NotificationEntryAction(
+              id: 'approve',
+              label: '同意',
+              onPressed: () {
+                calls++;
+                entries.value = const [
+                  NotificationEntry(
+                    id: 'approval',
+                    title: '申请加入群聊',
+                    body: '请核实成员资料',
+                    timeLabel: '刚刚',
+                    statusLabel: '已处理',
+                    read: true,
+                  ),
+                ];
+              },
+            ),
+          ],
+        ),
+      ];
+      await pumpNotificationCenter(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: entries,
+          builder: (_, value, _) => NotificationCenter(entries: value),
+        ),
+        size: const Size(390, 844),
+        textScale: 2,
+      );
+      final card = find.byKey(NotificationCenter.entryKey('approval'));
+      await tester.ensureVisible(card);
+      await tester.pump();
+      final before = tester.getTopLeft(card);
+      final action = find.byKey(
+        NotificationCenter.actionKey('approval', 'approve'),
+      );
+      await tester.tap(action.hitTestable());
+      await tester.pump();
+      final confirmation = find.byKey(
+        NotificationCenter.confirmActionKey('approval', 'approve'),
+      );
+      expect(confirmation, findsOneWidget);
+      await tester.pump(AppMotion.reducedFade ~/ 2);
+      expect(calls, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(
+        AppMotion.reducedFade + const Duration(milliseconds: 16),
+      );
+      expect(confirmation.hitTestable(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(
+        AppMotion.reducedFade + const Duration(milliseconds: 16),
+      );
+      expect(action.hitTestable(), findsOneWidget);
+      expect(calls, 0);
+
+      await _confirmNoticeAction(tester, 'approval', 'approve');
+      await tester.pump();
+      expect(calls, 1);
+      final processed = find.descendant(of: card, matching: find.text('已处理'));
+      expect(processed, findsOneWidget);
+      expect(tester.getTopLeft(card), before);
+      expect(action.hitTestable(), findsNothing);
+      await tester.pump(
+        AppMotion.reducedFade + const Duration(milliseconds: 16),
+      );
+      expect(processed, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('1440x900 desktop preserves the split and inline actions', (
     WidgetTester tester,
@@ -884,16 +989,12 @@ void main() {
       expect(find.textContaining('2 条未读'), findsOneWidget);
 
       // Accept invitation and reject application -> clears pending section.
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey('n-invite', 'accept')),
-      );
+      await _confirmNoticeAction(tester, 'n-invite', 'accept');
       await settleHttp();
       expect(server.executed, contains('n-invite:accept'));
       expect(find.textContaining('1 条需要你处理'), findsOneWidget);
 
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey('n-apply', 'reject')),
-      );
+      await _confirmNoticeAction(tester, 'n-apply', 'reject');
       await settleHttp();
       expect(server.executed, contains('n-apply:reject'));
       expect(find.textContaining('待处理已清空'), findsAtLeastNWidgets(1));
@@ -1077,9 +1178,7 @@ void main() {
         find.byKey(NotificationCenter.entryKey('invite-101')),
         findsNothing,
       );
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey('invite-first', 'accept')),
-      );
+      await _confirmNoticeAction(tester, 'invite-first', 'accept');
       await settleHttp();
       expect(server.executed, ['invite-first:accept']);
       expect(find.textContaining('1 条需要你处理'), findsOneWidget);
@@ -1096,9 +1195,7 @@ void main() {
         find.byKey(NotificationCenter.entryKey('invite-101')),
         findsOneWidget,
       );
-      await tester.tap(
-        find.byKey(NotificationCenter.actionKey('invite-101', 'accept')),
-      );
+      await _confirmNoticeAction(tester, 'invite-101', 'accept');
       await settleHttp();
       expect(server.executed, ['invite-first:accept', 'invite-101:accept']);
       expect(find.text('待处理已清空'), findsAtLeastNWidgets(1));

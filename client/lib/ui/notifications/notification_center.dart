@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show DisplayFeature;
 
@@ -6,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../../app.dart';
 import '../display_features.dart';
 import '../widgets/app_list_row.dart';
+import '../widgets/anchored_focus_menu.dart';
+import '../widgets/anchored_menu_actions.dart';
 import '../widgets/app_menu_button.dart';
 import '../widgets/app_status.dart';
 import '../widgets/app_tooltip.dart';
@@ -91,6 +94,9 @@ class NotificationCenter extends StatefulWidget {
 
   static const Key loadMoreKey = Key('notifications-load-more');
   static Key entryKey(String id) => ValueKey('notification-$id');
+  static Key confirmActionKey(String id, String action) =>
+      ValueKey('notification-$id-confirm-$action');
+
   static Key actionKey(String id, String action) =>
       ValueKey('notification-$id-action-$action');
   static Key moreKey(String id) => ValueKey('notification-$id-more');
@@ -128,8 +134,42 @@ class _NotificationCenterState extends State<NotificationCenter> {
   final GlobalKey _leftColumnKey = GlobalKey();
   final GlobalKey _rightColumnKey = GlobalKey();
 
+  final _finishing = <String>{};
+  Timer? _finishTransition;
+
+  @override
+  void didUpdateWidget(covariant NotificationCenter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final formerlyPending = {
+      for (final entry in oldWidget.entries)
+        if (entry.pending) entry.id,
+    };
+    final justProcessed = {
+      for (final entry in widget.entries)
+        if (formerlyPending.contains(entry.id) &&
+            entry.statusLabel == '已处理' &&
+            !entry.pending &&
+            !entry.invalidated)
+          entry.id,
+    };
+    if (justProcessed.isEmpty) return;
+    _finishing.addAll(justProcessed);
+    _finishTransition?.cancel();
+    _finishTransition = Timer(
+      AppMotion.duration(context, AppMotion.state, allowReducedFade: true),
+      () => setState(_finishing.clear),
+    );
+  }
+
+  bool _showInPending(NotificationEntry entry) =>
+      entry.pending ||
+      (_finishing.contains(entry.id) &&
+          !entry.invalidated &&
+          entry.statusLabel == '已处理');
+
   @override
   void dispose() {
+    _finishTransition?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -246,13 +286,14 @@ class _NotificationCenterState extends State<NotificationCenter> {
   Widget build(BuildContext context) {
     final List<NotificationEntry> entries = widget.entries;
     final List<NotificationEntry> pendingEntries = entries
-        .where((e) => e.pending)
+        .where(_showInPending)
         .toList(growable: false);
     final List<NotificationEntry> historyEntries = entries
-        .where((e) => !e.pending)
+        .where((e) => !_showInPending(e))
         .toList(growable: false);
 
-    final int pendingCount = widget.pendingCount ?? pendingEntries.length;
+    final int pendingCount =
+        widget.pendingCount ?? entries.where((e) => e.pending).length;
     final int unreadCount =
         widget.unreadCount ??
         widget.entries.where((NotificationEntry e) => !e.read).length;
@@ -467,7 +508,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     }
 
     final int pendingSectionCount = math.max(
-      pendingEntries.length,
+      pendingEntries.where((entry) => entry.pending).length,
       totalPendingCount,
     );
     final bool confirmedCleared =
@@ -710,7 +751,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         .toList(growable: false);
     final List<_SecondaryAction> secondary = _secondaryActions(entry);
 
-    return Container(
+    Widget card(ValueChanged<NotificationEntryAction> pick) => Container(
       key: NotificationCenter.entryKey(entry.id),
       padding: EdgeInsets.all(isMobile ? AppSpacing.smPlus : AppSpacing.md),
       decoration: BoxDecoration(
@@ -729,6 +770,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                   context,
                   entry,
                   availableActions: availableActions,
+                  onPick: pick,
                   secondary: secondary,
                   textScale: textScale,
                 )
@@ -736,23 +778,103 @@ class _NotificationCenterState extends State<NotificationCenter> {
                   context,
                   entry,
                   availableActions: availableActions,
+                  onPick: pick,
                   secondary: secondary,
                 ),
         ),
         trailing: isMobile ? null : _buildTime(context, entry),
       ),
     );
+
+    return AnchoredFocusMenu<String>.gesture(
+      key: ValueKey('notification-menu-${entry.id}'),
+      label: '通知处理',
+      focusRadius: BorderRadius.circular(AppRadius.card),
+      dangerPanel: 'reject',
+      gestureBuilder: (_, focus, menu) => Focus(
+        focusNode: focus,
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (!isAnchoredMenuKey(event) ||
+              !availableActions.any((action) => action.onPressed != null)) {
+            return KeyEventResult.ignored;
+          }
+          menu.open();
+          return KeyEventResult.handled;
+        },
+        child: GestureDetector(
+          onTap: availableActions.any((action) => action.onPressed != null)
+              ? () => menu.open()
+              : null,
+          child: card((action) => _pickAction(action, menu, initial: true)),
+        ),
+      ),
+      panelBuilder: (_, panel, menu) {
+        if (panel == null) {
+          return Padding(
+            padding: const EdgeInsets.all(AppSpacing.xs),
+            child: Column(
+              children: [
+                for (final action in availableActions)
+                  AnchoredMenuAction(
+                    label: action.label,
+                    danger: action.id == 'reject',
+                    onPressed: action.onPressed == null
+                        ? null
+                        : () => _pickAction(action, menu),
+                  ),
+              ],
+            ),
+          );
+        }
+        final selected = availableActions
+            .where((action) => action.id == panel)
+            .firstOrNull;
+        return AnchoredMenuConfirmation(
+          title: selected == null ? '此操作已不可用' : '${selected.label}这个请求？',
+          message: entry.title,
+          confirmLabel: '确认',
+          danger: panel == 'reject',
+          onBack: menu.back,
+          onConfirm: selected?.onPressed == null
+              ? null
+              : () {
+                  menu.dismiss();
+                  selected!.onPressed!();
+                },
+          key: NotificationCenter.confirmActionKey(entry.id, panel),
+        );
+      },
+    );
+  }
+
+  void _pickAction(
+    NotificationEntryAction action,
+    AnchoredFocusMenuController<String> menu, {
+    bool initial = false,
+  }) {
+    if (const {'approve', 'accept', 'reject'}.contains(action.id)) {
+      if (initial) {
+        menu.open(panel: action.id);
+      } else {
+        menu.showPanel(action.id);
+      }
+    } else {
+      menu.dismiss();
+      action.onPressed?.call();
+    }
   }
 
   Widget _buildDesktopCardActions(
     BuildContext context,
     NotificationEntry entry, {
     required List<NotificationEntryAction> availableActions,
+    required ValueChanged<NotificationEntryAction> onPick,
     required List<_SecondaryAction> secondary,
   }) {
     final List<Widget> primaryButtons = <Widget>[
       for (final NotificationEntryAction action in availableActions)
-        _buildActionButton(context, entry.id, action, compact: false),
+        _buildActionButton(context, entry.id, action, onPick, compact: false),
     ];
     final List<Widget> linkWidgets = <Widget>[
       for (final _SecondaryAction item in secondary)
@@ -779,6 +901,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     BuildContext context,
     NotificationEntry entry, {
     required List<NotificationEntryAction> availableActions,
+    required ValueChanged<NotificationEntryAction> onPick,
     required List<_SecondaryAction> secondary,
     required double textScale,
   }) {
@@ -801,6 +924,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                       context,
                       entry.id,
                       action,
+                      onPick,
                       compact: true,
                     ),
                 ],
@@ -832,6 +956,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
                           context,
                           entry.id,
                           availableActions[i],
+                          onPick,
                           compact: true,
                         ),
                       ),
@@ -852,7 +977,8 @@ class _NotificationCenterState extends State<NotificationCenter> {
   Widget _buildActionButton(
     BuildContext context,
     String entryId,
-    NotificationEntryAction action, {
+    NotificationEntryAction action,
+    ValueChanged<NotificationEntryAction> onPick, {
     required bool compact,
   }) {
     final bool isReject = action.id == 'reject';
@@ -879,7 +1005,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
           ),
           textStyle: labelStyle,
         ),
-        onPressed: action.onPressed,
+        onPressed: action.onPressed == null ? null : () => onPick(action),
         child: Text(action.label),
       );
     }
@@ -895,7 +1021,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: labelStyle,
       ),
-      onPressed: action.onPressed,
+      onPressed: action.onPressed == null ? null : () => onPick(action),
       child: Text(action.label),
     );
   }
@@ -1023,7 +1149,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
           runSpacing: AppSpacing.xs,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _buildLifecycleTag(entry),
+            _buildLifecycleTag(context, entry),
             _buildReadTag(context, entry),
             if (showInlineTime) _buildTime(context, entry, inline: true),
           ],
@@ -1085,7 +1211,7 @@ class _NotificationCenterState extends State<NotificationCenter> {
     );
   }
 
-  Widget _buildLifecycleTag(NotificationEntry entry) {
+  Widget _buildLifecycleTag(BuildContext context, NotificationEntry entry) {
     final (
       String label,
       IconData icon,
@@ -1124,22 +1250,32 @@ class _NotificationCenterState extends State<NotificationCenter> {
             AppColors.inkMuted,
           );
 
-    return _buildTagPill(
-      bg: bg,
-      border: border,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 12, color: fg),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: fg),
-            ),
+    return AnimatedSwitcher(
+      duration: AppMotion.duration(
+        context,
+        AppMotion.state,
+        allowReducedFade: true,
+      ),
+      child: KeyedSubtree(
+        key: ValueKey(label),
+        child: _buildTagPill(
+          bg: bg,
+          border: border,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 12, color: fg),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(color: fg),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

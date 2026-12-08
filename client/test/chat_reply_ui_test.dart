@@ -574,6 +574,76 @@ void main() {
     });
   }
 
+  testWidgets(
+    'recall confirmation reverses and commits once using the existing re-edit flow',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _RecallApi();
+      final chat = FakeChatService(
+        self: _alice,
+        users: [_bob],
+        api: api,
+        conversations: {
+          _bob.account: [
+            ChatMessage(
+              id: 'recall-current',
+              position: 1,
+              senderAccount: _alice.account,
+              targetAccount: _bob.account,
+              createdAt: DateTime.now(),
+              kind: ChatMessageKind.body,
+              parts: const [TextPart('留作重新编辑')],
+            ),
+          ],
+        },
+      );
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(
+        find.byKey(const ValueKey('chat-bubble-actions-recall-current@1')),
+      );
+      await tester.pump();
+      await tester.pump(AppMotion.popoverEnter);
+      await tester.tap(find.text('撤回'));
+      await tester.pump();
+      await tester.pump(AppMotion.local ~/ 2);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(AppMotion.local + const Duration(milliseconds: 16));
+      expect(api.recalls, 0);
+      expect(find.text('撤回').hitTestable(), findsOneWidget);
+      expect(find.text('确认撤回').hitTestable(), findsNothing);
+
+      await tester.tap(find.text('撤回'));
+      await tester.pump();
+      await tester.pump(AppMotion.local);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.text('确认撤回').hitTestable());
+      await tester.pump();
+      await tester.pump(
+        AppMotion.popoverExit + const Duration(milliseconds: 16),
+      );
+      expect(api.recalls, 1);
+      final reedit = find
+          .textContaining('重新编辑', findRichText: true)
+          .hitTestable();
+      expect(reedit, findsOneWidget);
+      await tester.tap(reedit);
+      await tester.pump();
+      final input = tester.widget<TextField>(find.byKey(ChatComposer.inputKey));
+      expect(input.controller!.text, '留作重新编辑');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('recall disappears while a two-minute menu stays open', (
     WidgetTester tester,
   ) async {
@@ -1688,4 +1758,30 @@ void main() {
     expect(jump, findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _RecallApi extends ChatApiClient {
+  _RecallApi() : super(baseUri: Uri.parse('http://127.0.0.1:1'));
+  int recalls = 0;
+
+  @override
+  Future<Map<String, dynamic>> recallMessage({
+    required String token,
+    required ConversationRef conversation,
+    required String messageId,
+  }) async {
+    expect(conversation, ConversationRef.direct(_alice.account, _bob.account));
+    expect(messageId, 'recall-current');
+    recalls++;
+    return {
+      'recall': ChatRecallInfo(
+        by: _alice.account,
+        byName: _alice.username,
+        at: DateTime.now(),
+      ).toJson(),
+      'reedit_until': DateTime.now()
+          .add(const Duration(minutes: 2))
+          .toIso8601String(),
+    };
+  }
 }

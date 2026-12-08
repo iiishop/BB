@@ -10,11 +10,11 @@ import '../../app.dart';
 /// Controls one low-frequency, object-local menu. The root panel is `null`.
 abstract interface class AnchoredFocusMenuController<T extends Object> {
   bool get isOpen;
-  void open();
+  void open({Offset? globalPosition, T? panel});
   void toggle();
   void showPanel(T panel);
   void back();
-  void dismiss();
+  void dismiss({bool restoreFocus = true});
 }
 
 /// Keeps the focused object in its list and paints the operation panel on the
@@ -30,7 +30,23 @@ class AnchoredFocusMenu<T extends Object> extends StatefulWidget {
     required this.triggerBuilder,
     required this.panelBuilder,
     this.dangerPanel,
-  });
+    this.focusColor,
+  }) : gestureBuilder = null,
+       keepWithinViewport = false;
+
+  /// Uses the object itself as the anchor and focus target. The builder places
+  /// [FocusNode] on the existing interactive surface.
+  const AnchoredFocusMenu.gesture({
+    super.key,
+    required this.label,
+    required this.focusRadius,
+    required this.gestureBuilder,
+    required this.panelBuilder,
+    this.dangerPanel,
+    this.focusColor,
+    this.keepWithinViewport = false,
+  }) : objectBuilder = null,
+       triggerBuilder = null;
 
   final String label;
   final BorderRadius focusRadius;
@@ -38,14 +54,20 @@ class AnchoredFocusMenu<T extends Object> extends StatefulWidget {
     BuildContext context,
     Widget trigger,
     AnchoredFocusMenuController<T> menu,
-  )
+  )?
   objectBuilder;
   final Widget Function(
     BuildContext context,
     FocusNode focusNode,
     AnchoredFocusMenuController<T> menu,
-  )
+  )?
   triggerBuilder;
+  final Widget Function(
+    BuildContext context,
+    FocusNode focusNode,
+    AnchoredFocusMenuController<T> menu,
+  )?
+  gestureBuilder;
   final Widget Function(
     BuildContext context,
     T? panel,
@@ -53,6 +75,8 @@ class AnchoredFocusMenu<T extends Object> extends StatefulWidget {
   )
   panelBuilder;
   final T? dangerPanel;
+  final Color? focusColor;
+  final bool keepWithinViewport;
 
   @override
   State<AnchoredFocusMenu<T>> createState() => _AnchoredFocusMenuState<T>();
@@ -65,7 +89,12 @@ class _AnchoredFocusMenuState<T extends Object>
   final _portal = OverlayPortalController();
   final _objectKey = GlobalKey();
   final _triggerKey = GlobalKey();
-  final _triggerFocus = FocusNode(debugLabel: 'Anchored menu trigger');
+  late final _triggerFocus = FocusNode(
+    debugLabel: switch (widget.key) {
+      ValueKey<String>(:final value) => value,
+      _ => 'Anchored menu trigger',
+    },
+  );
   final _menuFocus = FocusScopeNode(
     debugLabel: 'Anchored menu panel',
     traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
@@ -84,6 +113,8 @@ class _AnchoredFocusMenuState<T extends Object>
   LocalHistoryEntry? _rootHistory;
   LocalHistoryEntry? _panelHistory;
   T? _panel;
+  Offset? _localPointer;
+  FocusNode? _originFocus;
   bool _open = false;
 
   @override
@@ -144,13 +175,25 @@ class _AnchoredFocusMenuState<T extends Object>
   }
 
   @override
-  void open() {
-    if (_open || _triggerKey.currentContext == null) return;
+  void open({Offset? globalPosition, T? panel}) {
+    final object = _objectKey.currentContext?.findRenderObject();
+    if (_open || object is! RenderBox || !object.hasSize) return;
+    if (widget.gestureBuilder == null && _triggerKey.currentContext == null) {
+      return;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    _originFocus = focus != null && focus.ancestors.contains(_triggerFocus)
+        ? focus
+        : null;
     setState(() {
-      _panel = null;
+      _panel = panel;
+      _localPointer = globalPosition == null
+          ? null
+          : object.globalToLocal(globalPosition);
       _open = true;
     });
     _rootHistory = _addHistory(root: true);
+    if (panel != null) _panelHistory = _addHistory(root: false);
     _portal.show();
     _animation.forward();
     _focusPanel();
@@ -180,7 +223,7 @@ class _AnchoredFocusMenuState<T extends Object>
   }
 
   @override
-  void dismiss() {
+  void dismiss({bool restoreFocus = true}) {
     if (!_open) return;
     setState(() => _open = false);
     _removePanelHistory();
@@ -192,9 +235,16 @@ class _AnchoredFocusMenuState<T extends Object>
     } else {
       _animation.reverse();
     }
+    if (!restoreFocus) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_open && (ModalRoute.of(context)?.isCurrent ?? true)) {
-        _triggerFocus.requestFocus();
+        final origin = _originFocus;
+        _originFocus = null;
+        if (origin?.context != null && origin!.canRequestFocus) {
+          origin.requestFocus();
+        } else {
+          _triggerFocus.requestFocus();
+        }
       }
     });
   }
@@ -225,22 +275,25 @@ class _AnchoredFocusMenuState<T extends Object>
         excluding: _open,
         child: AnimatedBuilder(
           animation: _progress,
-          child: widget.objectBuilder(
-            context,
-            SizedBox(
-              key: _triggerKey,
-              child: Semantics(
-                expanded: _open,
-                child: widget.triggerBuilder(context, _triggerFocus, this),
+          child:
+              widget.gestureBuilder?.call(context, _triggerFocus, this) ??
+              widget.objectBuilder!(
+                context,
+                SizedBox(
+                  key: _triggerKey,
+                  child: Semantics(
+                    expanded: _open,
+                    child: widget.triggerBuilder!(context, _triggerFocus, this),
+                  ),
+                ),
+                this,
               ),
-            ),
-            this,
-          ),
           builder: (context, child) => Transform.translate(
             offset: Offset(0, AppMotion.isReduced(context) ? 0 : _lift),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: widget.focusRadius,
+                color: widget.focusColor?.withValues(alpha: _progress.value),
                 boxShadow: [
                   if (_progress.value > 0)
                     BoxShadow(
@@ -263,7 +316,7 @@ class _AnchoredFocusMenuState<T extends Object>
   Widget _buildOverlay(BuildContext context, OverlayChildLayoutInfo info) {
     final object = _objectKey.currentContext!.findRenderObject()! as RenderBox;
     final trigger =
-        _triggerKey.currentContext!.findRenderObject()! as RenderBox;
+        _triggerKey.currentContext?.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context, rootOverlay: true);
     final bounds = Offset.zero & info.overlaySize;
     final bool reduced = AppMotion.isReduced(context);
@@ -271,19 +324,51 @@ class _AnchoredFocusMenuState<T extends Object>
       info.childPaintTransform,
       Offset.zero & info.childSize,
     );
-    final Rect anchor = MatrixUtils.transformRect(
-      info.childPaintTransform,
-      MatrixUtils.transformRect(
-        trigger.getTransformTo(object),
-        Offset.zero & trigger.size,
-      ).translate(0, reduced ? 0 : -_lift),
-    );
     final Rect visible = _visibleBounds(
       object,
       overlay.context.findRenderObject()!,
       bounds,
     );
-    if (_open && !visible.overlaps(anchor)) {
+    final Rect anchor;
+    if (trigger != null) {
+      anchor = MatrixUtils.transformRect(
+        info.childPaintTransform,
+        MatrixUtils.transformRect(
+          trigger.getTransformTo(object),
+          Offset.zero & trigger.size,
+        ).translate(0, reduced ? 0 : -_lift),
+      );
+    } else {
+      final target = focused.intersect(visible);
+      if (target.isEmpty) {
+        anchor = target;
+      } else {
+        final pointer = _localPointer == null
+            ? target.center
+            : MatrixUtils.transformPoint(
+                info.childPaintTransform,
+                _localPointer!,
+              );
+        final x = pointer.dx.clamp(target.left + .5, target.right);
+        final y = pointer.dy.clamp(target.top + .5, target.bottom);
+        final fitsBeside =
+            target.top - visible.top >= 140 ||
+            visible.bottom - target.bottom >= 140;
+        anchor = fitsBeside
+            ? Rect.fromLTRB(
+                _localPointer == null ? target.left : x - 1,
+                target.top,
+                _localPointer == null ? target.right : x,
+                target.bottom,
+              )
+            : Rect.fromCenter(
+                center: Offset(x - .5, y - .5),
+                width: 1,
+                height: 1,
+              );
+      }
+    }
+    if (_open && (anchor.isEmpty || !visible.overlaps(anchor))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) dismiss();
       });
@@ -291,7 +376,14 @@ class _AnchoredFocusMenuState<T extends Object>
     }
 
     final media = MediaQuery.of(overlay.context);
-    final position = _PanelPosition(_safeBounds(media, bounds, anchor), anchor);
+    final systemSafe = _safeBounds(media, bounds, anchor);
+    final viewportSafe = systemSafe.intersect(visible);
+    final position = _PanelPosition(
+      widget.keepWithinViewport && !viewportSafe.isEmpty
+          ? viewportSafe
+          : systemSafe,
+      anchor,
+    );
     return ExcludeSemantics(
       excluding: !_open,
       child: IgnorePointer(
@@ -335,6 +427,40 @@ class _AnchoredFocusMenuState<T extends Object>
         : Alignment.topRight;
     final duration = reduced ? AppMotion.reducedFade : AppMotion.local;
     final danger = _panel != null && _panel == widget.dangerPanel;
+    final panels = AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: AppMotion.standard,
+      switchOutCurve: AppMotion.standard,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: alignment,
+        children: [
+          for (final child in previous)
+            Positioned.fill(
+              child: ExcludeFocus(
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: OverflowBox(
+                      alignment: alignment,
+                      minHeight: 0,
+                      maxHeight: position.height,
+                      child: child,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ?current,
+        ],
+      ),
+      child: Material(
+        key: ValueKey<T?>(_panel),
+        type: MaterialType.transparency,
+        child: SingleChildScrollView(
+          primary: false,
+          child: widget.panelBuilder(context, _panel, this),
+        ),
+      ),
+    );
     return AnimatedBuilder(
       animation: _progress,
       builder: (context, child) => Transform.scale(
@@ -376,45 +502,14 @@ class _AnchoredFocusMenuState<T extends Object>
                     borderRadius: BorderRadius.circular(AppRadius.media),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: AnimatedSize(
-                    duration: reduced ? Duration.zero : duration,
-                    curve: AppMotion.standard,
-                    alignment: alignment,
-                    child: AnimatedSwitcher(
-                      duration: duration,
-                      switchInCurve: AppMotion.standard,
-                      switchOutCurve: AppMotion.standard,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: alignment,
-                        children: [
-                          for (final child in previous)
-                            Positioned.fill(
-                              child: ExcludeFocus(
-                                child: ExcludeSemantics(
-                                  child: IgnorePointer(
-                                    child: OverflowBox(
-                                      alignment: alignment,
-                                      minHeight: 0,
-                                      maxHeight: position.height,
-                                      child: child,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ?current,
-                        ],
-                      ),
-                      child: Material(
-                        key: ValueKey<T?>(_panel),
-                        type: MaterialType.transparency,
-                        child: SingleChildScrollView(
-                          primary: false,
-                          child: widget.panelBuilder(context, _panel, this),
+                  child: reduced
+                      ? panels
+                      : AnimatedSize(
+                          duration: duration,
+                          curve: AppMotion.standard,
+                          alignment: alignment,
+                          child: panels,
                         ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
             ),

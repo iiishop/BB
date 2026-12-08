@@ -1171,6 +1171,7 @@ class _HomeViewState extends State<HomeView>
                         selectedConversationId: _selectedConversationId,
                         onOpenChat: _openChat,
                         onOpenGroup: _openGroup,
+                        onRefreshGroups: _bumpGroupsRefresh,
                         onSessionExpired: widget.onSessionExpired,
                       ),
                     ),
