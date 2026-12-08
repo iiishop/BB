@@ -356,7 +356,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       toggleLike: _toggleLike,
       repost: _repost,
       openImage: _openViewer,
-      deletePost: _confirmDelete,
+      deletePost: _deletePost,
     );
   }
 
@@ -433,28 +433,7 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
     await _controller.refresh();
   }
 
-  Future<void> _confirmDelete(SpacePost post) async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('删除这条说说？'),
-        content: const Text('正文、图片和全部评论互动都会失效。别人的转发仍会保留。'),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
+  Future<void> _deletePost(SpacePost post) async {
     widget.images.observePost(post);
     final bool deleted = await _controller.deletePost(post);
     if (deleted) await widget.images.invalidatePost(post.postId);

@@ -293,30 +293,6 @@ class _SpacePageState extends State<SpacePage> {
     downloadLog: _space.downloads,
   );
 
-  Future<void> _confirmDelete(SpacePost post) async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('删除这条说说？'),
-        content: const Text('正文、图片和全部评论互动都会失效，无法恢复。别人的转发仍会保留。'),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await _space.deletePost(post);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     // HomeRailFrame carries the shell's media before translating its child.
@@ -556,6 +532,7 @@ class _SpacePageState extends State<SpacePage> {
           final SpaceFollowStore follows = widget.followStore;
           final bool ownAuthor = post.author.account == widget.gateway.account;
           return Padding(
+            key: ValueKey(post.postId),
             padding: const EdgeInsets.only(bottom: AppSpacing.lgPlus),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -565,6 +542,7 @@ class _SpacePageState extends State<SpacePage> {
                 SpacePostCard(
                   post: post,
                   feedStyle: true,
+                  showActionsMenu: true,
                   feedPadding: compact ? AppSpacing.md : AppSpacing.lgPlus,
                   loader: _space.images,
                   following: ownAuthor
@@ -588,7 +566,9 @@ class _SpacePageState extends State<SpacePage> {
                   onRepost: () => _openCompose(reference: post),
                   onOpenImage: (int imageIndex) =>
                       _openViewer(post, imageIndex),
-                  onDelete: post.canDelete ? () => _confirmDelete(post) : null,
+                  onDelete: post.canDelete
+                      ? () => _space.deletePost(post)
+                      : null,
                   onVisibilityChanged: post.canDelete
                       ? (value) => _space.updateVisibility(post, value)
                       : null,
