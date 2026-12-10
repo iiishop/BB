@@ -6,6 +6,8 @@ import 'package:bb_client/ui/space/space_controller.dart';
 import 'package:bb_client/ui/space/space_follow_store.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:bb_client/ui/space/space_page.dart';
+import 'package:bb_client/ui/widgets/app_segmented_picker.dart';
+import 'package:bb_client/app.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +34,72 @@ void main() {
     expect(find.byKey(SpacePage.followingEmptyKey), findsOneWidget);
     expect(find.text('只看已关注里还没有说说'), findsOneWidget);
   });
+
+  for (final size in [spacePhone, spaceWide]) {
+    testWidgets('scope tabs are centered and compact at $size', (tester) async {
+      await pumpSpacePage(tester, gateway: FakeSpaceGateway(), size: size);
+
+      final all = tester.getRect(find.byKey(SpacePage.scopeAllKey));
+      final following = tester.getRect(find.byKey(SpacePage.scopeFollowingKey));
+      final tabs = all.expandToInclude(following);
+      final indicator = find.byKey(AppSegmentedPicker.indicatorKey);
+      final underline = tester.getRect(indicator);
+      final allLabel = tester.getRect(find.text('全部'));
+
+      expect(tabs.center.dx, closeTo(size.width / 2, 0.5));
+      expect(tabs.width, lessThan(200));
+      expect(all.height, greaterThanOrEqualTo(48));
+      expect(following.height, greaterThanOrEqualTo(48));
+      expect(underline.height, 2);
+      expect(underline.center.dx, closeTo(allLabel.center.dx, 0.5));
+      expect(underline.bottom - allLabel.top, lessThanOrEqualTo(36));
+      expect(underline.top, greaterThanOrEqualTo(allLabel.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final reduced in [false, true]) {
+      testWidgets(
+        'scope underline follows selection at $size, reduced=$reduced',
+        (WidgetTester tester) async {
+          final FakeSpaceGateway gateway = FakeSpaceGateway();
+          await pumpSpacePage(
+            tester,
+            gateway: gateway,
+            size: size,
+            textScale: 2,
+            disableAnimations: reduced,
+          );
+          final all = find.byKey(SpacePage.scopeAllKey);
+          final following = find.byKey(SpacePage.scopeFollowingKey);
+          final underline = find.byKey(AppSegmentedPicker.indicatorKey);
+          double x(Finder finder) => tester.getCenter(finder).dx;
+          final start = x(all);
+          final end = x(following);
+          expect(x(underline), closeTo(start, 0.5));
+          expect(
+            tester.getRect(underline).top,
+            greaterThanOrEqualTo(tester.getRect(find.text('全部')).bottom),
+          );
+
+          await tester.tap(following);
+          await tester.pump();
+          if (reduced) {
+            expect(x(underline), closeTo(end, 0.5));
+          } else {
+            await tester.pump(AppMotion.micro ~/ 2);
+            final halfway = x(underline);
+            expect(halfway, inExclusiveRange(start, end));
+            await tester.tap(all);
+            await tester.pump();
+            expect(x(underline), closeTo(halfway, 0.5));
+            await tester.pumpAndSettle();
+            expect(x(underline), closeTo(start, 0.5));
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets('both scopes keep an independent scroll position', (
     WidgetTester tester,

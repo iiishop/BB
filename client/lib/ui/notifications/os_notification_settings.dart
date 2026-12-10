@@ -33,7 +33,11 @@ class OsNotificationSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final preferences = runtime.preferences;
     return Scaffold(
-      appBar: AppBar(title: const Text('通知设置')),
+      backgroundColor: AppColors.paper,
+      appBar: AppBar(
+        title: const Text('通知设置'),
+        backgroundColor: AppColors.paper,
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -46,6 +50,7 @@ class OsNotificationSettingsPage extends StatelessWidget {
                   return const Center(child: CircularProgressIndicator());
                 }
                 return ListView(
+                  padding: const EdgeInsets.all(AppSpacing.md),
                   children: [
                     if (preferences.settingsError case final error?)
                       ListTile(
@@ -149,7 +154,7 @@ class NotificationSettingsControls extends StatelessWidget {
                 ),
               ),
       ),
-      const Divider(),
+      const SizedBox(height: AppSpacing.lg),
       for (final category in NotifyCategory.values.where(
         (category) => !category.isSpace,
       ))

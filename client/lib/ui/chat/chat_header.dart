@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -30,6 +29,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     this.groupCounts,
     this.groupCountsLoading = false,
     this.peerPresence,
+    this.statusTrailing,
     this.embedded = false,
     this.toolbarHeight = headerHeight,
     this.leading,
@@ -61,6 +61,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   final GroupMemberCounts? groupCounts;
   final bool groupCountsLoading;
   final Presence? peerPresence;
+  final Widget? statusTrailing;
   final bool embedded;
   final double toolbarHeight;
   final Widget? leading;
@@ -74,7 +75,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   static double heightFor(BuildContext context) {
     final TextScaler scale = MediaQuery.textScalerOf(context);
     final TextTheme text = Theme.of(context).textTheme;
-    final TextStyle title = text.headlineSmall!;
+    final TextStyle title = text.titleLarge!;
     final TextStyle meta = text.labelMedium!;
     return math.max(
       headerHeight,
@@ -100,10 +101,8 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
       backgroundColor: AppColors.surface,
       surfaceTintColor: AppColors.surface,
       elevation: 0,
-      scrolledUnderElevation: 1,
-      shape: isGroup
-          ? const Border(bottom: BorderSide(color: AppColors.border))
-          : null,
+      scrolledUnderElevation: 0,
+      shape: const Border(bottom: BorderSide(color: AppColors.navShelfBorder)),
       automaticallyImplyLeading: !embedded && leading == null,
       leading: leading,
       leadingWidth: leading != null ? 56 : (embedded ? null : 48),
@@ -128,19 +127,42 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
               chat: chat,
               maxPillWidth: 88,
               nameKey: headerNameKey,
-              style: text.headlineSmall,
+              style: text.titleLarge,
               layout: (title, collision) => Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
+                  title,
+                  const SizedBox(height: AppSpacing.micro),
                   Row(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Flexible(child: title),
-                      if (isGroup && !collision) ...<Widget>[
-                        const SizedBox(width: AppSpacing.sm),
+                    children: [
+                      Flexible(
+                        child: Text(
+                          isGroup
+                              ? '群号 ${groupNumber ?? ''}'
+                              : [
+                                  if (collision && peerNumber != null)
+                                    'BB 号 $peerNumber',
+                                  switch (peerPresence) {
+                                    Presence.online => '在线',
+                                    Presence.offline => '离线',
+                                    _ => '待确认',
+                                  },
+                                ].join(' · '),
+                          key: headerStatusKey,
+                          style: text.labelMedium?.copyWith(
+                            color: !isGroup && peerPresence == Presence.online
+                                ? AppColors.accent
+                                : AppColors.inkMuted,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isGroup) ...[
+                        const SizedBox(width: AppSpacing.xs),
                         Flexible(
                           child: GroupCountBadge(
                             key: headerGroupCountKey,
@@ -149,53 +171,9 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                           ),
                         ),
                       ],
+                      ?statusTrailing,
                     ],
                   ),
-                  const SizedBox(height: AppSpacing.micro),
-                  if (isGroup)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '群号 ${groupNumber ?? ''}',
-                            key: headerStatusKey,
-                            style: text.labelMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (collision) ...[
-                          const SizedBox(width: AppSpacing.sm),
-                          Flexible(
-                            child: GroupCountBadge(
-                              key: headerGroupCountKey,
-                              counts: groupCounts,
-                              loading: groupCountsLoading,
-                            ),
-                          ),
-                        ],
-                      ],
-                    )
-                  else
-                    Text(
-                      [
-                        if (collision && peerNumber != null) 'BB 号 $peerNumber',
-                        switch (peerPresence) {
-                          Presence.online => '在线',
-                          Presence.offline => '离线',
-                          _ => '待确认',
-                        },
-                      ].join(' · '),
-                      key: headerStatusKey,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.labelMedium?.copyWith(
-                        color: peerPresence == Presence.online
-                            ? AppColors.accent
-                            : AppColors.inkMuted,
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -224,13 +202,14 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
               ),
             ),
           ),
-          IconButton.filledTonal(
+          IconButton(
+            color: AppColors.accentDeep,
             tooltip: '语音通话',
             onPressed: onVoiceCall,
             icon: const Icon(Icons.call_outlined),
           ),
-          const SizedBox(width: 6),
         ],
+        const SizedBox(width: AppSpacing.xs),
       ],
     );
   }
@@ -308,22 +287,12 @@ class GroupCountBadge extends StatelessWidget {
       ),
     );
 
-    final Widget framed = isUnknown
-        ? CustomPaint(
-            painter: const _DashedRRectPainter(
-              color: AppColors.controlOutline,
-              radius: 7,
-              strokeWidth: 1,
-              dashWidth: 3.5,
-              dashGap: 2.5,
-            ),
-          )
-        : DecoratedBox(
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(7),
-            ),
-          );
+    final Widget framed = DecoratedBox(
+      decoration: BoxDecoration(
+        color: isUnknown ? AppColors.paper : background,
+        borderRadius: BorderRadius.circular(AppRadius.compact),
+      ),
+    );
 
     return Semantics(
       container: true,
@@ -421,55 +390,5 @@ class _HeaderRefreshButtonState extends State<_HeaderRefreshButton>
       onPressed: widget.onPressed,
       icon: icon,
     );
-  }
-}
-
-class _DashedRRectPainter extends CustomPainter {
-  const _DashedRRectPainter({
-    required this.color,
-    required this.radius,
-    required this.strokeWidth,
-    required this.dashWidth,
-    required this.dashGap,
-  });
-
-  final Color color;
-  final double radius;
-  final double strokeWidth;
-  final double dashWidth;
-  final double dashGap;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Rect rect = (Offset.zero & size).deflate(strokeWidth / 2);
-    if (rect.width <= 0 || rect.height <= 0) {
-      return;
-    }
-    final RRect rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(math.max(0, radius - strokeWidth / 2)),
-    );
-    final Path outline = Path()..addRRect(rrect);
-    final Paint paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    for (final ui.PathMetric metric in outline.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final double next = math.min(distance + dashWidth, metric.length);
-        canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance += dashWidth + dashGap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) {
-    return oldDelegate.color != color ||
-        oldDelegate.radius != radius ||
-        oldDelegate.strokeWidth != strokeWidth ||
-        oldDelegate.dashWidth != dashWidth ||
-        oldDelegate.dashGap != dashGap;
   }
 }

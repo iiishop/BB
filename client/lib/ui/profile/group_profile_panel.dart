@@ -155,98 +155,105 @@ class _GroupProfilePanelState extends State<GroupProfilePanel> {
             onBack: () => Navigator.of(context).pop(),
           ),
           Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                horizontalPadding,
-                6,
-                horizontalPadding,
-                28,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    6,
+                    horizontalPadding,
+                    28,
+                  ),
+                  children: <Widget>[
+                    _IdentityHeader(
+                      name: widget.name,
+                      number: widget.number,
+                      avatar: widget.avatar,
+                      role: widget.role,
+                      dissolved: widget.dissolved,
+                      totalMembers: widget.dissolved ? null : _totalMemberCount,
+                      onCopyNumber: _copiedNumber,
+                    ),
+                    ?widget.announcementSummary,
+                    ?widget.conversationPreference,
+                    if (widget.dissolved)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: const _DissolvedBanner(),
+                      ),
+                    if (!widget.dissolved &&
+                        widget.role == GroupProfileRole.visitor)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: AppPrimaryButton(
+                          onPressed: widget.onApply,
+                          label: '申请加入',
+                        ),
+                      ),
+                    if (!widget.dissolved &&
+                        widget.role != GroupProfileRole.visitor)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: _MemberSummaryCard(
+                          members: widget.members,
+                          totalCount: _totalMemberCount,
+                          onlineCount: _onlineMemberCount,
+                          loading: widget.membersLoading,
+                          error: widget.membersError,
+                          canInvite:
+                              widget.role == GroupProfileRole.owner ||
+                              widget.canInvite,
+                          profileGateway: widget.profileGateway,
+                          reducedMotion: reducedMotion,
+                          onOpenMembers: widget.onMembers,
+                          onInvite: widget.onInvite,
+                          onRetry: widget.onRetryMembers,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 24),
+                      child: _GroupIntroSection(
+                        description: widget.description,
+                        expanded: _descriptionExpanded,
+                        reducedMotion: reducedMotion,
+                        onToggle: () => setState(
+                          () => _descriptionExpanded = !_descriptionExpanded,
+                        ),
+                      ),
+                    ),
+                    if (!widget.dissolved &&
+                        widget.role == GroupProfileRole.owner)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.lg),
+                        child: _OwnerManageSection(
+                          allowMemberInvites: widget.allowMemberInvites,
+                          reducedMotion: reducedMotion,
+                          onEdit: widget.onEdit,
+                          onAllowMemberInvitesChanged:
+                              widget.onAllowMemberInvitesChanged,
+                          onDisband: widget.onDisband,
+                        ),
+                      ),
+                    if (!widget.dissolved &&
+                        widget.role == GroupProfileRole.member)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 28, bottom: 6),
+                        child: _LeaveGroupButton(
+                          reducedMotion: reducedMotion,
+                          onPressed: widget.onLeave,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: _RoleFootnote(
+                        role: widget.role,
+                        dissolved: widget.dissolved,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              children: <Widget>[
-                _IdentityHeader(
-                  name: widget.name,
-                  number: widget.number,
-                  avatar: widget.avatar,
-                  role: widget.role,
-                  dissolved: widget.dissolved,
-                  totalMembers: widget.dissolved ? null : _totalMemberCount,
-                  onCopyNumber: _copiedNumber,
-                ),
-                ?widget.announcementSummary,
-                ?widget.conversationPreference,
-                if (widget.dissolved)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: const _DissolvedBanner(),
-                  ),
-                if (!widget.dissolved &&
-                    widget.role == GroupProfileRole.visitor)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: AppPrimaryButton(
-                      onPressed: widget.onApply,
-                      label: '申请加入',
-                    ),
-                  ),
-                if (!widget.dissolved &&
-                    widget.role != GroupProfileRole.visitor)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: _MemberSummaryCard(
-                      members: widget.members,
-                      totalCount: _totalMemberCount,
-                      onlineCount: _onlineMemberCount,
-                      loading: widget.membersLoading,
-                      error: widget.membersError,
-                      canInvite:
-                          widget.role == GroupProfileRole.owner ||
-                          widget.canInvite,
-                      profileGateway: widget.profileGateway,
-                      reducedMotion: reducedMotion,
-                      onOpenMembers: widget.onMembers,
-                      onInvite: widget.onInvite,
-                      onRetry: widget.onRetryMembers,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 24),
-                  child: _GroupIntroSection(
-                    description: widget.description,
-                    expanded: _descriptionExpanded,
-                    reducedMotion: reducedMotion,
-                    onToggle: () => setState(
-                      () => _descriptionExpanded = !_descriptionExpanded,
-                    ),
-                  ),
-                ),
-                if (!widget.dissolved && widget.role == GroupProfileRole.owner)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 26),
-                    child: _OwnerManageSection(
-                      allowMemberInvites: widget.allowMemberInvites,
-                      reducedMotion: reducedMotion,
-                      onEdit: widget.onEdit,
-                      onAllowMemberInvitesChanged:
-                          widget.onAllowMemberInvitesChanged,
-                      onDisband: widget.onDisband,
-                    ),
-                  ),
-                if (!widget.dissolved && widget.role == GroupProfileRole.member)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 28, bottom: 6),
-                    child: _LeaveGroupButton(
-                      reducedMotion: reducedMotion,
-                      onPressed: widget.onLeave,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 4),
-                  child: _RoleFootnote(
-                    role: widget.role,
-                    dissolved: widget.dissolved,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -807,13 +814,6 @@ class _MemberSummaryCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: AppColors.ink.withAlpha(17),
-            blurRadius: 28,
-            offset: Offset(0, 12),
-          ),
-        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1442,13 +1442,6 @@ class _OwnerManageSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadius.card),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: AppColors.ink.withAlpha(17),
-                blurRadius: 28,
-                offset: Offset(0, 12),
-              ),
-            ],
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(

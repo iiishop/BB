@@ -501,7 +501,14 @@ class _NotificationCenterState extends State<NotificationCenter> {
           if (widget.extraSection != null)
             widget.extraSection!
           else if (!showFooter)
-            const AppStatusView(message: '暂无通知'),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+              child: AppEmptyState(
+                icon: Icons.notifications_none_rounded,
+                title: '暂无通知',
+                message: '新通知会显示在这里。',
+              ),
+            ),
           if (showFooter) _buildLoadMoreFooter(),
         ],
       );

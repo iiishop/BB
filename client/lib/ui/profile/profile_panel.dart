@@ -6,6 +6,7 @@ import 'dart:ui' show DisplayFeature, ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../widgets/app_segmented_picker.dart';
 import '../../models/auth_models.dart';
 import '../../models/profile_models.dart';
 import '../../services/avatar_source.dart';
@@ -1840,8 +1841,7 @@ class _AvatarSourceDialogState extends State<_AvatarSourceDialog> {
     super.dispose();
   }
 
-  void _selectKind(Set<_AvatarSourceKind> selection) {
-    final _AvatarSourceKind kind = selection.first;
+  void _selectKind(_AvatarSourceKind kind) {
     if (kind == _kind) {
       return;
     }
@@ -2124,19 +2124,11 @@ class _AvatarSourceDialogState extends State<_AvatarSourceDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              SegmentedButton<_AvatarSourceKind>(
-                segments: _AvatarSourceKind.values
-                    .map(
-                      (_AvatarSourceKind kind) =>
-                          ButtonSegment<_AvatarSourceKind>(
-                            value: kind,
-                            label: Text(_labelFor(kind)),
-                          ),
-                    )
-                    .toList(growable: false),
-                selected: <_AvatarSourceKind>{_kind},
-                showSelectedIcon: false,
-                onSelectionChanged: _selectKind,
+              AppSegmentedPicker<_AvatarSourceKind>(
+                values: _AvatarSourceKind.values,
+                selected: _kind,
+                labelFor: _labelFor,
+                onSelected: _selectKind,
               ),
               const SizedBox(height: AppSpacing.md),
               if (_isPathKind)
@@ -2253,7 +2245,6 @@ class _AvatarSourceDialogState extends State<_AvatarSourceDialog> {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: AppColors.accentSoft,
-            border: Border.all(color: AppColors.border),
           ),
           child: _reading
               ? Semantics(

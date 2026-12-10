@@ -883,6 +883,9 @@ void main() {
 
   for (final size in [
     const Size(1280, 801),
+    const Size(704, 420),
+    const Size(704, 340),
+    const Size(704, 312),
     const Size(704, 260),
     const Size(704, 256),
     const Size(704, 224),
@@ -959,26 +962,71 @@ void main() {
             )
           : find.text(name);
       expect(control('挂断').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'before opening devices');
       final devices = control('音频设备');
+      final dialog = find.byKey(const Key('voice-inline-devices'));
       await tester.ensureVisible(devices);
       await tester.tap(devices);
+      if (size.width == 1280) {
+        await tester.pump();
+        await tester.pump(AppMotion.local ~/ 2);
+        final transition = find.byKey(
+          const Key('voice-inline-device-transition'),
+        );
+        final opening = tester.getSize(transition).height;
+        await tester.tap(devices);
+        await tester.pump();
+        await tester.pump(AppMotion.popoverExit ~/ 4);
+        final closing = tester.getSize(transition).height;
+        expect(closing, inExclusiveRange(0, opening));
+        await tester.tap(devices);
+      }
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'after opening devices');
+      expect(control('挂断').hitTestable(), findsOneWidget);
+      if (size.width == 704 && size.height >= 312) {
+        expect(find.text('输入 · Microphone').hitTestable(), findsOneWidget);
+      }
       await tester.ensureVisible(find.text('输出 · Headset'));
       expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
+      if (size.width == 1280) {
+        final duration = find.descendant(of: panel, matching: find.text('通话中'));
+        expect(duration.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(duration).bottom,
+          lessThan(tester.getRect(devices).top),
+        );
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      final dialog = find.byType(AlertDialog);
-      final focused = FocusManager.instance.primaryFocus!.context!;
-      expect(ModalRoute.of(focused)?.isCurrent, isTrue);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        ModalRoute.of(tester.element(dialog)),
+        same(ModalRoute.of(tester.element(panel))),
+      );
+      final focusedRoute = ModalRoute.of(
+        FocusManager.instance.primaryFocus!.context!,
+      );
+      expect(focusedRoute?.isCurrent, isTrue);
       expect(dialog, findsOneWidget);
       if (size.width == 1280) {
         final picker = tester.element(dialog);
-        for (final width in [690.0, size.width]) {
-          tester.view.physicalSize = Size(width, size.height);
+        for (final viewport in [
+          const Size(704, 312),
+          Size(690, size.height),
+          size,
+        ]) {
+          tester.view.physicalSize = viewport;
           await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(control('挂断').hitTestable(), findsOneWidget);
+          await tester.ensureVisible(find.text('输出 · Headset'));
           expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
           expect(tester.element(dialog), same(picker));
-          expect(FocusManager.instance.primaryFocus?.context, same(focused));
+          expect(
+            ModalRoute.of(FocusManager.instance.primaryFocus!.context!),
+            same(focusedRoute),
+          );
         }
       }
       if (size.width >= 700) {

@@ -109,7 +109,7 @@ class UpdateSettingsPage extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(
                         top: AppSpacing.xs,
-                        bottom: AppSpacing.sm,
+                        bottom: AppSpacing.lg,
                       ),
                       child: compact
                           ? info
@@ -120,7 +120,6 @@ class UpdateSettingsPage extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(
                                   AppRadius.card,
                                 ),
-                                border: Border.all(color: AppColors.border),
                               ),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,

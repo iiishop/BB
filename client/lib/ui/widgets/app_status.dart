@@ -163,3 +163,68 @@ class AppBusyIndicator extends StatelessWidget {
     );
   }
 }
+
+/// Quiet empty state for a pane or a scrollable section.
+class AppEmptyState extends StatelessWidget {
+  const AppEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.titleKey,
+    this.message,
+    this.action,
+    this.tone = AppColors.inkMuted,
+  });
+
+  final IconData icon;
+  final String title;
+  final Key? titleKey;
+  final String? message;
+  final Widget? action;
+  final Color tone;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      primary: false,
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DecoratedBox(
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.accentSoft,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.smPlus),
+                child: Icon(icon, size: 24, color: tone),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              title,
+              key: titleKey,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (message != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                message!,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (action != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              action!,
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}

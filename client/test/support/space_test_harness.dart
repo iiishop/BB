@@ -44,6 +44,8 @@ Future<void> pumpSpacePage(
   SpaceFollowStore? followStore,
   bool active = true,
   bool remount = true,
+  double? textScale,
+  bool? disableAnimations,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -57,8 +59,12 @@ Future<void> pumpSpacePage(
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(size: size, displayFeatures: features),
+        data: MediaQuery.of(context).copyWith(
+          size: size,
+          displayFeatures: features,
+          textScaler: textScale == null ? null : TextScaler.linear(textScale),
+          disableAnimations: disableAnimations,
+        ),
         child: child!,
       ),
       home: Scaffold(
