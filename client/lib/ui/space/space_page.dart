@@ -607,14 +607,13 @@ class _ScopeSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(inset, AppSpacing.smPlus, inset, 0),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 320),
+      padding: EdgeInsets.symmetric(horizontal: inset),
+      child: Center(
+        child: IntrinsicWidth(
           child: AppSegmentedPicker<SpaceFeedScope>(
             values: SpaceFeedScope.values,
             selected: scope,
+            underlined: true,
             labelFor: (value) => value.label,
             keyFor: (value) => value == SpaceFeedScope.all
                 ? SpacePage.scopeAllKey

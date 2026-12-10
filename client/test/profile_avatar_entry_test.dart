@@ -1,6 +1,7 @@
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/ui/profile/profile_panel.dart';
+import 'package:bb_client/ui/widgets/app_segmented_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,21 @@ void main() {
       expect(find.byKey(const Key('avatar-source-field')), findsOneWidget);
       expect(find.byKey(const Key('avatar-pick-file')), findsOneWidget);
       expect(find.text('选择图片'), findsOneWidget);
+
+      final indicator = find.byKey(AppSegmentedPicker.indicatorKey);
+      final base64 = find.widgetWithText(TextButton, 'Base64');
+      expect(tester.getSize(indicator).height, lessThan(36));
+      expect(tester.getSize(base64).height, greaterThanOrEqualTo(48));
+
+      final start = tester.getCenter(indicator).dx;
+      final end = tester.getCenter(base64).dx;
+      await tester.tap(base64);
+      await tester.pump();
+      await tester.pump(AppMotion.micro ~/ 2);
+      expect(tester.getCenter(indicator).dx, inExclusiveRange(start, end));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(indicator).dx, closeTo(end, 0.5));
+      expect(find.byKey(const Key('avatar-source-field')), findsOneWidget);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

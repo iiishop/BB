@@ -36,9 +36,30 @@ void main() {
   });
 
   for (final size in [spacePhone, spaceWide]) {
+    testWidgets('scope tabs are centered and compact at $size', (tester) async {
+      await pumpSpacePage(tester, gateway: FakeSpaceGateway(), size: size);
+
+      final all = tester.getRect(find.byKey(SpacePage.scopeAllKey));
+      final following = tester.getRect(find.byKey(SpacePage.scopeFollowingKey));
+      final tabs = all.expandToInclude(following);
+      final indicator = find.byKey(AppSegmentedPicker.indicatorKey);
+      final underline = tester.getRect(indicator);
+      final allLabel = tester.getRect(find.text('全部'));
+
+      expect(tabs.center.dx, closeTo(size.width / 2, 0.5));
+      expect(tabs.width, lessThan(200));
+      expect(all.height, greaterThanOrEqualTo(48));
+      expect(following.height, greaterThanOrEqualTo(48));
+      expect(underline.height, 2);
+      expect(underline.center.dx, closeTo(allLabel.center.dx, 0.5));
+      expect(underline.bottom - allLabel.top, lessThanOrEqualTo(36));
+      expect(underline.top, greaterThanOrEqualTo(allLabel.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
     for (final reduced in [false, true]) {
       testWidgets(
-        'scope capsule follows selection at $size, reduced=$reduced',
+        'scope underline follows selection at $size, reduced=$reduced',
         (WidgetTester tester) async {
           final FakeSpaceGateway gateway = FakeSpaceGateway();
           await pumpSpacePage(
@@ -50,25 +71,29 @@ void main() {
           );
           final all = find.byKey(SpacePage.scopeAllKey);
           final following = find.byKey(SpacePage.scopeFollowingKey);
-          final capsule = find.byKey(AppSegmentedPicker.indicatorKey);
+          final underline = find.byKey(AppSegmentedPicker.indicatorKey);
           double x(Finder finder) => tester.getCenter(finder).dx;
           final start = x(all);
           final end = x(following);
-          expect(x(capsule), closeTo(start, 0.5));
+          expect(x(underline), closeTo(start, 0.5));
+          expect(
+            tester.getRect(underline).top,
+            greaterThanOrEqualTo(tester.getRect(find.text('全部')).bottom),
+          );
 
           await tester.tap(following);
           await tester.pump();
           if (reduced) {
-            expect(x(capsule), closeTo(end, 0.5));
+            expect(x(underline), closeTo(end, 0.5));
           } else {
             await tester.pump(AppMotion.micro ~/ 2);
-            final halfway = x(capsule);
+            final halfway = x(underline);
             expect(halfway, inExclusiveRange(start, end));
             await tester.tap(all);
             await tester.pump();
-            expect(x(capsule), closeTo(halfway, 0.5));
+            expect(x(underline), closeTo(halfway, 0.5));
             await tester.pumpAndSettle();
-            expect(x(capsule), closeTo(start, 0.5));
+            expect(x(underline), closeTo(start, 0.5));
           }
           expect(tester.takeException(), isNull);
         },
