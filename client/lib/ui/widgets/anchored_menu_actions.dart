@@ -16,12 +16,14 @@ class AnchoredMenuAction extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
+    this.leading,
     this.danger = false,
-  });
+  }) : assert(icon == null || leading == null);
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
+  final Widget? leading;
   final bool danger;
 
   @override
@@ -40,8 +42,8 @@ class AnchoredMenuAction extends StatelessWidget {
       ),
       child: Row(
         children: [
-          if (icon != null) ...[
-            Icon(icon, size: 18),
+          if (leading != null || icon != null) ...[
+            leading ?? Icon(icon, size: 18),
             const SizedBox(width: AppSpacing.sm),
           ],
           Expanded(child: Text(label)),

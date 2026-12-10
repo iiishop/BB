@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/ui/home_navigation.dart';
 import 'package:bb_client/ui/widgets/app_copy_button.dart';
@@ -83,6 +85,111 @@ void main() {
     expect(check, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'repeat copy expires from the last tap even with a delayed clipboard acknowledgment',
+    (tester) async {
+      final ack = Completer<void>();
+      int writes = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData' && ++writes == 2)
+            await ack.future;
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.pumpWidget(
+        _shell(const AppCopyButton(text: 'a', tooltip: '复制'), reduced: true),
+      );
+      final button = find.byType(IconButton);
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 400));
+      ack.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1099));
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(
+        find.byIcon(Icons.copy_rounded),
+        findsOneWidget,
+        reason: 'last tap + 1500 ms',
+      );
+    },
+  );
+
+  testWidgets(
+    'late, failed and stale clipboard writes do not set confirmation',
+    (tester) async {
+      final first = Completer<void>();
+      final stale = Completer<void>();
+      final disposed = Completer<void>();
+      final pending = [
+        () => first.future,
+        () => Future<void>.error(PlatformException(code: 'rejected')),
+        () => stale.future,
+        () => disposed.future,
+      ];
+      var writes = 0;
+      var successes = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') await pending[writes++]();
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      Widget view(String text) => _shell(
+        AppCopyButton(text: text, tooltip: '复制', onCopied: () => successes++),
+        reduced: true,
+      );
+      final button = find.byType(IconButton);
+      final check = find.byIcon(Icons.check_rounded);
+      await tester.pumpWidget(view('a'));
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 1500));
+      first.complete();
+      await tester.pump();
+      expect(check, findsNothing);
+      expect(successes, 1, reason: 'a slow success still writes the clipboard');
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(check, findsNothing);
+      expect(successes, 1);
+
+      await tester.tap(button);
+      await tester.pumpWidget(view('b'));
+      stale.complete();
+      await tester.pump();
+      expect(check, findsNothing);
+      expect(successes, 1);
+
+      await tester.tap(button);
+      await tester.pumpWidget(const SizedBox.shrink());
+      disposed.complete();
+      await tester.pump();
+      expect(successes, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('copy confirmation changes immediately with reduced motion', (
     tester,

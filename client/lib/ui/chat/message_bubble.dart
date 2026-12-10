@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/app_copy_button.dart';
 import '../widgets/app_overlays.dart';
 import '../widgets/app_status.dart';
 import '../widgets/anchored_focus_menu.dart';
@@ -1148,6 +1149,7 @@ class _BubbleActionSurface extends StatefulWidget {
 class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     with SingleTickerProviderStateMixin {
   final _markdownDrag = MarkdownDrag();
+  final _copyFeedback = AppCopyFeedback();
   bool get _hasHorizontalDrag =>
       widget.onReply != null || widget.message.bodyFormat == 'markdown';
 
@@ -1178,8 +1180,18 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
   }
 
   @override
+  void didUpdateWidget(_BubbleActionSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.identity != widget.message.identity ||
+        copyableMessageBodyText(oldWidget.message) != _copyText) {
+      _copyFeedback.reset();
+    }
+  }
+
+  @override
   void dispose() {
     _swipePosition.dispose();
+    _copyFeedback.dispose();
     _recallTimer?.cancel();
     super.dispose();
   }
@@ -1236,13 +1248,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
 
   Future<void> _copyWholeText() async {
     final String? text = _copyText;
-    if (text == null) {
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) {
-      return;
-    }
+    if (text == null || !await _copyFeedback.copy(text) || !mounted) return;
     showAppToast(
       context,
       '已复制整条 · ${text.length} 字',
@@ -1309,7 +1315,13 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             AnchoredMenuAction(
               key: MessageBubble.copyActionKey,
               label: '复制整条',
-              icon: Icons.copy_rounded,
+              leading: ValueListenableBuilder<bool>(
+                valueListenable: _copyFeedback,
+                builder: (context, copied, _) => Semantics(
+                  label: copied ? '已复制' : null,
+                  child: AppCopyIcon(copied: copied),
+                ),
+              ),
               onPressed: () {
                 menu.dismiss();
                 unawaited(_copyWholeText());

@@ -5,6 +5,74 @@ import 'package:flutter/services.dart';
 
 import '../../app.dart';
 
+/// Clipboard confirmation owned by the surface that survives menu closure.
+class AppCopyFeedback extends ValueNotifier<bool> {
+  AppCopyFeedback() : super(false);
+
+  Timer? _reset;
+  int _request = 0;
+
+  Future<bool> copy(String text) async {
+    final request = ++_request;
+    _reset?.cancel();
+    final deadline = _reset = Timer(
+      const Duration(milliseconds: 1500),
+      () => value = false,
+    );
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException {
+      return false;
+    }
+    if (request != _request) return false;
+    if (deadline.isActive) value = true;
+    return true;
+  }
+
+  void reset() {
+    _request++;
+    _reset?.cancel();
+    value = false;
+  }
+
+  @override
+  void dispose() {
+    _request++;
+    _reset?.cancel();
+    super.dispose();
+  }
+}
+
+/// The same reversible icon transition for standalone and menu copy actions.
+class AppCopyIcon extends StatelessWidget {
+  const AppCopyIcon({super.key, required this.copied, this.size = 18});
+
+  final bool copied;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = Icon(Icons.copy_rounded, size: size);
+    final check = Icon(Icons.check_rounded, size: size);
+    return ExcludeSemantics(
+      child: AppMotion.isReduced(context)
+          ? (copied ? check : copy)
+          : TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: copied ? 1 : 0),
+              duration: AppMotion.micro,
+              curve: AppMotion.standard,
+              builder: (context, value, _) => Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (value < 1) Opacity(opacity: 1 - value, child: copy),
+                  if (value > 0) Opacity(opacity: value, child: check),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
 /// A clipboard action with immediate, reversible confirmation.
 class AppCopyButton extends StatefulWidget {
   const AppCopyButton({
@@ -32,83 +100,46 @@ class AppCopyButton extends StatefulWidget {
 }
 
 class _AppCopyButtonState extends State<AppCopyButton> {
-  Timer? _reset;
-  bool _copied = false;
-  int _request = 0;
+  final _feedback = AppCopyFeedback();
 
   @override
   void didUpdateWidget(AppCopyButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text) {
-      _reset?.cancel();
-      _request++;
-      _copied = false;
-    }
-  }
-
-  void _expire() {
-    _reset?.cancel();
-    _reset = Timer(const Duration(milliseconds: 1500), () {
-      setState(() => _copied = false);
-    });
+    if (oldWidget.text != widget.text) _feedback.reset();
   }
 
   Future<void> _copy() async {
-    final int request = ++_request;
-    if (_copied) _expire();
-    try {
-      await Clipboard.setData(ClipboardData(text: widget.text));
-    } on PlatformException {
-      return;
-    }
-    if (!mounted || request != _request) return;
-    if (!_copied) setState(() => _copied = true);
-    _expire();
-    widget.onCopied?.call();
+    if (await _feedback.copy(widget.text) && mounted) widget.onCopied?.call();
   }
 
   @override
   void dispose() {
-    _reset?.cancel();
+    _feedback.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final bool reduced = AppMotion.isReduced(context);
-    final copy = Icon(Icons.copy_rounded, size: widget.iconSize);
-    final check = Icon(Icons.check_rounded, size: widget.iconSize);
-    final Widget icon = ExcludeSemantics(
-      child: reduced
-          ? (_copied ? check : copy)
-          : TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: _copied ? 1 : 0),
-              duration: AppMotion.micro,
-              curve: AppMotion.standard,
-              builder: (context, value, _) => Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (value < 1) Opacity(opacity: 1 - value, child: copy),
-                  if (value > 0) Opacity(opacity: value, child: check),
-                ],
-              ),
-            ),
-    );
-    final content =
-        widget.builder?.call(context, _copy, icon) ??
-        IconButton(onPressed: _copy, icon: icon, style: widget.style);
-    return Semantics(
-      liveRegion: _copied,
-      label: _copied ? widget.copiedTooltip : widget.tooltip,
-      child: Tooltip(
-        message: _copied ? widget.copiedTooltip : widget.tooltip,
-        excludeFromSemantics: true,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: _feedback,
+    builder: (context, copied, _) {
+      final icon = AppCopyIcon(copied: copied, size: widget.iconSize);
+      final content =
+          widget.builder?.call(context, _copy, icon) ??
+          IconButton(onPressed: _copy, icon: icon, style: widget.style);
+      final tooltip = copied ? widget.copiedTooltip : widget.tooltip;
+      return Semantics(
+        liveRegion: copied,
+        label: tooltip,
+        child: Tooltip(
+          message: tooltip,
+          excludeFromSemantics: true,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          child: content,
         ),
-        child: content,
-      ),
-    );
-  }
+      );
+    },
+  );
 }
