@@ -648,16 +648,19 @@ class _CallPanelState extends State<_CallPanel>
           ),
         ),
         builder: (context, child) {
-          if (_picker.isDismissed && !_devicesOpen)
+          if (_picker.isDismissed && !_devicesOpen) {
             return const SizedBox.shrink();
-          final transition = SizeTransition(
-            key: const Key('voice-inline-device-transition'),
-            sizeFactor: _pickerProgress,
-            alignment: Alignment.topCenter,
-            child: FadeTransition(opacity: _pickerProgress, child: child),
-          );
+          }
           // Allocate the picker after the dock and hang-up control have been measured.
-          return Flexible(flex: flex, child: transition);
+          return Flexible(
+            flex: flex,
+            child: SizeTransition(
+              key: const Key('voice-inline-device-transition'),
+              sizeFactor: _pickerProgress,
+              alignment: Alignment.topCenter,
+              child: FadeTransition(opacity: _pickerProgress, child: child),
+            ),
+          );
         },
       );
 
