@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../app.dart';
 import 'display_features.dart';
+import 'notifications/pending_notice_count.dart';
 
 /// Optional custom icon builder for a shell navigation destination.
 typedef HomeNavIconBuilder = Widget Function(
@@ -376,6 +377,10 @@ class _HomeBottomNavBarState extends State<HomeBottomNavBar> {
                                                   child: _BottomNavLabel(
                                                     label: item.label,
                                                     count: item.badgeCount,
+                                                    reserveBadge:
+                                                        item.itemKey ==
+                                                        HomeNavItem
+                                                            .notificationsKey,
                                                     color: inkColor,
                                                     selected: selected,
                                                   ),
@@ -407,12 +412,14 @@ class _BottomNavLabel extends StatelessWidget {
   const _BottomNavLabel({
     required this.label,
     required this.count,
+    required this.reserveBadge,
     required this.color,
     required this.selected,
   });
 
   final String label;
   final int count;
+  final bool reserveBadge;
   final Color color;
   final bool selected;
 
@@ -433,25 +440,28 @@ class _BottomNavLabel extends StatelessWidget {
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
-        if (count > 0) ...[
+        if (reserveBadge || count > 0) ...[
           const SizedBox(width: 7),
           ExcludeSemantics(
-            child: Container(
-              key: HomeBottomNavBar.pendingBadgeKey,
-              constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 5),
-              decoration: BoxDecoration(
-                color: AppColors.accentDeep,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Text(
-                count > 99 ? '99+' : '$count',
-                style: const TextStyle(
-                  color: AppColors.onAccent,
-                  fontSize: AppFontSize.badge,
-                  fontWeight: FontWeight.w700,
-                  height: 1,
+            child: Opacity(
+              opacity: count > 0 ? 1 : 0,
+              child: Container(
+                key: count > 0 ? HomeBottomNavBar.pendingBadgeKey : null,
+                constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                decoration: BoxDecoration(
+                  color: AppColors.accentDeep,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: PendingNoticeDigits(
+                  count: count,
+                  style: const TextStyle(
+                    color: AppColors.onAccent,
+                    fontSize: AppFontSize.badge,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                  ),
                 ),
               ),
             ),

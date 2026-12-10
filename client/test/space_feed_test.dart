@@ -57,7 +57,7 @@ void main() {
                 onLike: forbidden,
                 onComment: forbidden,
                 onRepost: forbidden,
-                onOpenImage: (_) => forbidden(),
+                onOpenImage: (_, _) => forbidden(),
               ),
             ),
           ),

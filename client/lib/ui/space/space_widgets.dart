@@ -11,6 +11,8 @@ import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
 import '../chat/directory_name.dart';
 import '../widgets/profile_avatar.dart';
+import '../media/photo_format.dart' show imageAspectRatioOf;
+import '../media/photo_transition.dart';
 import '../media/thumbnail_image.dart';
 import 'space_avatars.dart';
 import 'space_follow_button.dart';
@@ -186,7 +188,7 @@ class _SpaceAvatarState extends State<SpaceAvatar> {
 
 /// Ordered image preview: three columns, at most nine tiles, the ninth carries
 /// the hidden count. Seven or eight images simply leave the last row short.
-class SpaceImageGrid extends StatelessWidget {
+class SpaceImageGrid extends StatefulWidget {
   const SpaceImageGrid({
     super.key,
     required this.images,
@@ -197,20 +199,39 @@ class SpaceImageGrid extends StatelessWidget {
 
   final List<SpaceImage> images;
   final SpaceImageLoader loader;
-  final void Function(int index) onOpen;
+  final void Function(int index, List<PhotoOrigin> origins) onOpen;
 
   final bool feedStyle;
 
   static const int previewLimit = 9;
 
   @override
+  State<SpaceImageGrid> createState() => _SpaceImageGridState();
+}
+
+class _SpaceImageGridState extends State<SpaceImageGrid> {
+  final _origins = <(String, int), PhotoOrigin>{};
+
+  @override
   Widget build(BuildContext context) {
+    final images = widget.images;
+    final feedStyle = widget.feedStyle;
     if (images.isEmpty) {
       return const SizedBox.shrink();
     }
+    const previewLimit = SpaceImageGrid.previewLimit;
     final int shown = images.length < previewLimit
         ? images.length
         : previewLimit;
+    final slots = [for (int i = 0; i < shown; i++) (images[i].imageId, i)];
+    _origins.removeWhere((slot, _) => !slots.contains(slot));
+    final origins = [
+      for (final slot in slots)
+        _origins.putIfAbsent(
+          slot,
+          () => PhotoOrigin('space:${slot.$1}:${slot.$2}'),
+        ),
+    ];
     final int hidden = images.length - shown;
     final int columns = feedStyle
         ? switch (shown) {
@@ -239,12 +260,14 @@ class SpaceImageGrid extends StatelessWidget {
       children: List<Widget>.generate(shown, (int index) {
         final SpaceImage image = images[index];
         final Key key = Key('space-image-${image.imageId}');
+        void open() => widget.onOpen(index, origins);
         final Widget tile = Stack(
           fit: StackFit.expand,
           children: <Widget>[
             _SpaceThumb(
               image: image,
-              loader: loader,
+              loader: widget.loader,
+              origin: origins[index],
               radius: feedStyle
                   ? BorderRadius.zero
                   : BorderRadius.circular(AppRadius.brand),
@@ -263,12 +286,8 @@ class SpaceImageGrid extends StatelessWidget {
           ],
         );
         return feedStyle
-            ? InkWell(key: key, onTap: () => onOpen(index), child: tile)
-            : GestureDetector(
-                key: key,
-                onTap: () => onOpen(index),
-                child: tile,
-              );
+            ? InkWell(key: key, onTap: open, child: tile)
+            : GestureDetector(key: key, onTap: open, child: tile);
       }),
     );
   }
@@ -279,11 +298,13 @@ class _SpaceThumb extends StatefulWidget {
     required this.image,
     required this.loader,
     required this.radius,
+    required this.origin,
   });
 
   final SpaceImage image;
   final SpaceImageLoader loader;
   final BorderRadius radius;
+  final PhotoOrigin origin;
 
   @override
   State<_SpaceThumb> createState() => _SpaceThumbState();
@@ -319,10 +340,10 @@ class _SpaceThumbState extends State<_SpaceThumb> {
     return ListenableBuilder(
       listenable: widget.loader,
       builder: (context, _) {
-        final available = widget.loader.canDisplay(
-          widget.image.imageId,
-          _epoch,
-        );
+        final epoch = _epoch;
+        bool canDisplay() =>
+            mounted && widget.loader.canDisplay(widget.image.imageId, epoch);
+        final available = canDisplay();
         return FutureBuilder<Uint8List>(
           key: ObjectKey(_thumbnail),
           future: _thumbnail,
@@ -334,16 +355,28 @@ class _SpaceThumbState extends State<_SpaceThumb> {
                 color: AppColors.paper,
                 child: bytes != null
                     ? LayoutBuilder(
-                        builder: (context, constraints) => Image(
-                          image: thumbnailImage(
+                        builder: (context, constraints) {
+                          final provider = thumbnailImage(
                             context,
                             bytes,
                             width: constraints.maxWidth,
                             height: constraints.maxHeight,
-                          ),
-                          fit: BoxFit.cover,
-                          semanticLabel: widget.image.filename,
-                        ),
+                          );
+                          return PhotoOriginTile(
+                            origin: widget.origin,
+                            thumbnail: (
+                              image: provider,
+                              aspectRatio: imageAspectRatioOf(bytes),
+                            ),
+                            radius: widget.radius,
+                            canDisplay: canDisplay,
+                            child: Image(
+                              image: provider,
+                              fit: BoxFit.cover,
+                              semanticLabel: widget.image.filename,
+                            ),
+                          );
+                        },
                       )
                     : Center(
                         child: !available || snapshot.hasError
@@ -494,7 +527,7 @@ class SpacePostCard extends StatelessWidget {
   final void Function() onLike;
   final void Function() onComment;
   final void Function() onRepost;
-  final void Function(int index) onOpenImage;
+  final void Function(int index, List<PhotoOrigin> origins) onOpenImage;
   final void Function()? onDelete;
   final ValueChanged<String>? onVisibilityChanged;
   final void Function()? onOpenVisitors;

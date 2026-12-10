@@ -18,12 +18,14 @@ import '../../services/conversation_access.dart';
 import '../../services/media_disk_cache.dart';
 import '../../services/private_cache_scope.dart';
 import '../media/photo_source.dart';
+import '../media/photo_transition.dart';
 
 class ChatPhotoSource implements PhotoSource {
   ChatPhotoSource({
     required this.item,
     required this.chat,
     this.heldBytes,
+    this._openingThumbnail,
     MediaDiskCache? disk,
     String? account,
     ConversationRef? conversation,
@@ -45,6 +47,10 @@ class ChatPhotoSource implements PhotoSource {
   final ChatMediaItem item;
   final ChatService chat;
   final Uint8List? heldBytes;
+  final PhotoThumbnail? _openingThumbnail;
+
+  PhotoThumbnail? get openingThumbnail =>
+      invalidated ? null : _openingThumbnail;
   final ChatMediaAccess _scope;
   final _SourceNotifier _changes = _SourceNotifier();
   int? _size;

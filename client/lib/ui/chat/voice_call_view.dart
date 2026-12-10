@@ -7,6 +7,7 @@ import '../../app.dart';
 import '../../models/voice_call.dart';
 import '../../services/voice_call_controller.dart';
 import '../../services/voice_media.dart';
+import '../widgets/app_rolling_counter.dart';
 
 class VoiceCallScope extends InheritedNotifier<VoiceCallController> {
   const VoiceCallScope({
@@ -913,13 +914,12 @@ class _Duration extends StatelessWidget {
     spacing: 6,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      Text(
-        voiceDuration(calls.durationSeconds),
-        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-          fontSize: 28,
-          fontWeight: FontWeight.w700,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
+      AppRollingCounter(
+        value: calls.durationSeconds,
+        format: voiceDuration,
+        reserve: '000:00',
+        style: Theme.of(context).textTheme.headlineSmall
+            ?.copyWith(fontSize: 28, fontWeight: FontWeight.w700),
       ),
       Text(status, style: Theme.of(context).textTheme.labelMedium),
     ],
@@ -1051,8 +1051,10 @@ class VoiceCallStrip extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    voiceDuration(calls.durationSeconds),
+                  AppRollingCounter(
+                    value: calls.durationSeconds,
+                    format: voiceDuration,
+                    reserve: '000:00',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
                   const SizedBox(width: 5),

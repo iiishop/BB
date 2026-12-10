@@ -21,6 +21,7 @@ import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
 import '../media/photo_page.dart';
 import '../media/photo_pager.dart';
+import '../media/photo_transition.dart';
 import '../media/photo_format.dart';
 import 'chat_format.dart';
 import 'chat_photo_source.dart';
@@ -50,6 +51,7 @@ class MediaViewer extends StatefulWidget {
     this.inlineVideoSupported,
     this.conversation,
     this.access,
+    this.originFor,
   });
 
   final List<ChatMediaItem> items;
@@ -61,6 +63,7 @@ class MediaViewer extends StatefulWidget {
   /// revocation.
   final ConversationRef? conversation;
   final ConversationAccessController? access;
+  final PhotoOrigin? Function(ChatMediaItem item)? originFor;
 
   /// Reuses the chat page's existing online-stream play action.
   final Future<void> Function(ChatMediaItem item)? onPlayVideo;
@@ -112,6 +115,7 @@ class _MediaViewerState extends State<MediaViewer> {
   /// it has already fetched from refetching when the pager rebuilds it.
   final PhotoPageRegistry _pages = PhotoPageRegistry();
   final _photoSources = <ChatPhotoSource>[];
+  final _dragProgress = ValueNotifier<double>(0);
 
   @override
   void initState() {
@@ -137,6 +141,7 @@ class _MediaViewerState extends State<MediaViewer> {
   void dispose() {
     widget.access?.removeListener(_onAccessChanged);
     _pages.dispose();
+    _dragProgress.dispose();
     for (final source in _photoSources) {
       source.dispose();
     }
@@ -173,6 +178,7 @@ class _MediaViewerState extends State<MediaViewer> {
         item: item,
         chat: widget.chat,
         heldBytes: widget.localPreviewFor?.call(item.mediaId),
+        openingThumbnail: widget.originFor?.call(item)?.thumbnail,
         conversation: widget.conversation,
         access: widget.access,
       );
@@ -181,9 +187,7 @@ class _MediaViewerState extends State<MediaViewer> {
     });
   }
 
-  void _close() {
-    Navigator.of(context).maybePop();
-  }
+  Future<bool> _close() => Navigator.of(context).maybePop();
 
   Future<void> _save() async {
     if (_saving) {
@@ -260,6 +264,7 @@ class _MediaViewerState extends State<MediaViewer> {
       initialIndex: _index,
       itemCount: _items.length,
       keys: MediaViewer.keys,
+      dragProgress: _dragProgress,
       onDismiss: _close,
       onPageChanged: (int index) {
         if (index == _index) return;
@@ -275,26 +280,30 @@ class _MediaViewerState extends State<MediaViewer> {
       itemBuilder:
           (BuildContext context, int index, PhotoPagerHandlers handlers) {
             final ChatMediaItem item = _items[index];
-            return item.isVideo
-                ? _ViewerVideo(
-                    key: _videoKeys.putIfAbsent(
-                      item.key,
-                      () => GlobalKey<_ViewerVideoState>(),
-                    ),
-                    item: item,
-                    chat: widget.chat,
-                    onPlay: widget.onPlayVideo,
-                    sessionFactory: widget.videoSessionFactory,
-                    inlineSupportedOverride: widget.inlineVideoSupported,
-                  )
-                : PhotoPage(
-                    key: ValueKey<String>(item.key),
-                    controller: _pageFor(index),
-                    onZoomChanged: handlers.onZoom,
-                    onPanDelta: handlers.onPanDelta,
-                    onPanEnd: handlers.onPanEnd,
-                    retryKey: MediaViewer.keys.previewRetry,
-                  );
+            if (item.isVideo) {
+              return _ViewerVideo(
+                key: _videoKeys.putIfAbsent(
+                  item.key,
+                  () => GlobalKey<_ViewerVideoState>(),
+                ),
+                item: item,
+                chat: widget.chat,
+                onPlay: widget.onPlayVideo,
+                sessionFactory: widget.videoSessionFactory,
+                inlineSupportedOverride: widget.inlineVideoSupported,
+              );
+            }
+            final page = _pageFor(index);
+            return PhotoPage(
+              key: ValueKey<String>(item.key),
+              controller: page,
+              origin: index == _index ? widget.originFor?.call(item) : null,
+              thumbnail: (page.source as ChatPhotoSource).openingThumbnail,
+              onZoomChanged: handlers.onZoom,
+              onPanDelta: handlers.onPanDelta,
+              onPanEnd: handlers.onPanEnd,
+              retryKey: MediaViewer.keys.previewRetry,
+            );
           },
     );
     // The original-download affordance belongs to the current page, so the
@@ -355,13 +364,15 @@ class _MediaViewerState extends State<MediaViewer> {
             },
           );
     return Scaffold(
-      backgroundColor: AppColors.mediaBackdrop,
-      // No drag-to-dismiss here: a downward swipe is how people pan a zoomed
-      // picture and how they scroll while reading, so it kept closing the
-      // viewer by accident. Only the close button, Escape and the system back
-      // gesture leave the viewer.
+      backgroundColor: Colors.transparent,
       body: Stack(
         children: <Widget>[
+          Positioned.fill(
+            child: PhotoViewerBackdrop(
+              progress: _dragProgress,
+              color: AppColors.mediaBackdrop,
+            ),
+          ),
           Positioned.fill(child: pages),
           Positioned(
             left: 0,

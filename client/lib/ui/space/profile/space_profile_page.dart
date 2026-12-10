@@ -3,6 +3,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+
+import '../../media/photo_transition.dart';
+
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart' show HardwareKeyboard;
 
@@ -401,12 +404,17 @@ class _SpaceProfilePageState extends State<SpaceProfilePage> {
       ..showSnackBar(SnackBar(content: Text(_controller.actionError!)));
   }
 
-  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+  Future<void> _openViewer(
+    SpacePost post,
+    int index,
+    List<PhotoOrigin> origins,
+  ) => openSpaceImageViewer(
     context,
     images: post.images,
     initialIndex: index,
     loader: widget.images,
     downloadLog: _downloads(),
+    origins: origins,
   );
 
   Future<void> _repost(SpacePost post) async {

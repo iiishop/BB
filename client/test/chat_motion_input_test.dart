@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
+import 'package:bb_client/ui/chat/clipboard_paste.dart';
+import 'package:bb_client/ui/chat/media_actions.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 
@@ -38,6 +43,15 @@ ChatMessage _text(int position, {required String sender, String? text}) {
   );
 }
 
+class _ClipboardFiles implements ClipboardMediaReader {
+  _ClipboardFiles(this.files);
+
+  final List<PickedMedia> files;
+
+  @override
+  Future<ClipboardPaste> read() async => ClipboardPaste(files: files);
+}
+
 void main() {
   late FakeChatService chat;
 
@@ -61,6 +75,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     bool reducedMotion = false,
+    TargetPlatform? platform,
+    ClipboardMediaReader clipboard = const PlatformClipboardMediaReader(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -69,13 +85,18 @@ void main() {
     addTearDown(() => tester.view.resetViewInsets());
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(),
+        theme: buildAppTheme().copyWith(platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(disableAnimations: reducedMotion),
           child: child!,
         ),
-        home: ChatPage(peer: _bob, chat: chat, profile: FakeProfileGateway()),
+        home: ChatPage(
+          peer: _bob,
+          chat: chat,
+          profile: FakeProfileGateway(),
+          clipboard: clipboard,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -153,6 +174,120 @@ void main() {
     expect(listOffset(tester), closeTo(offset, 0.5));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'mobile attachment panel trades height with the keyboard in history',
+    (tester) async {
+      await pumpChat(tester, platform: TargetPlatform.android);
+      final list = find.byKey(ChatPage.listKey);
+      await tester.drag(list, const Offset(0, 470));
+      await tester.pumpAndSettle();
+      final reading = listOffset(tester);
+      final input = find.byKey(ChatComposer.inputKey);
+      await tester.enterText(input, '还在写的草稿');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+      await tester.pump();
+      final bottom = tester.getRect(list).bottom;
+      expect(listOffset(tester), closeTo(reading, 0.5));
+
+      await tester.tap(find.byKey(ChatComposer.attachMenuKey));
+      await tester.pump();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 140);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(tester.getRect(list).bottom, closeTo(bottom, 0.5));
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(find.byKey(ChatComposer.imageKey).hitTestable(), findsOneWidget);
+      expect(tester.getRect(list).bottom, closeTo(bottom, 0.5));
+      expect(listOffset(tester), closeTo(reading, 0.5));
+
+      await tester.tap(input);
+      await tester.pump();
+      expect(find.byKey(ChatComposer.imageKey).hitTestable(), findsNothing);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 135);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(tester.getRect(list).bottom, closeTo(bottom, 0.5));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(tester.getRect(list).bottom, closeTo(bottom, 0.5));
+      expect(listOffset(tester), closeTo(reading, 0.5));
+      expect(find.text('还在写的草稿'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'draft chips retract beside neighbors and send starts before the strip settles',
+    (tester) async {
+      await pumpChat(
+        tester,
+        clipboard: _ClipboardFiles([
+          PickedMedia(
+            bytes: chat.pngBytes,
+            filename: 'photo.png',
+            mimeType: 'image/png',
+          ),
+          PickedMedia(
+            bytes: Uint8List.fromList([65]),
+            filename: 'note.txt',
+            mimeType: 'text/plain',
+          ),
+        ]),
+      );
+      final list = find.byKey(ChatPage.listKey);
+      await tester.drag(list, const Offset(0, 460));
+      await tester.pumpAndSettle();
+      final reading = listOffset(tester);
+      final composer = find.byType(ChatComposer);
+      final originalHeight = tester.getSize(composer).height;
+      await tester.tap(find.byKey(ChatComposer.inputKey));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await tester.pump(AppMotion.micro ~/ 2);
+      expect(
+        tester.getSize(composer).height,
+        inExclusiveRange(originalHeight, originalHeight + 64),
+      );
+      await tester.pump(AppMotion.micro ~/ 2);
+      expect(tester.getSize(composer).height, originalHeight + 64);
+      expect(listOffset(tester), closeTo(reading, 0.5));
+
+      final note = find.text('note.txt');
+      final before = tester.getTopLeft(note).dx;
+      final remove = find.descendant(
+        of: composer,
+        matching: find.byIcon(Icons.close),
+      );
+      expect(remove, findsNWidgets(2));
+      await tester.tap(remove.first);
+      await tester.pump();
+      await tester.pump(AppMotion.micro ~/ 2);
+      final intermediate = tester.getTopLeft(note).dx;
+      expect(intermediate, lessThan(before));
+      await tester.pump(AppMotion.micro ~/ 2);
+      expect(tester.getTopLeft(note).dx, lessThan(intermediate));
+      expect(remove, findsOneWidget);
+      expect(listOffset(tester), closeTo(reading, 0.5));
+
+      final gate = Completer<void>();
+      chat.sendGate = gate;
+      await tester.tap(find.byKey(ChatComposer.sendKey));
+      await tester.pump();
+      expect(chat.sendCalls, 1);
+      expect(tester.getSize(composer).height, originalHeight + 64);
+      await tester.pump(AppMotion.micro ~/ 2);
+      expect(
+        tester.getSize(composer).height,
+        inExclusiveRange(originalHeight, originalHeight + 64),
+      );
+      gate.complete();
+      await tester.pump(AppMotion.micro);
+      expect(tester.getSize(composer).height, originalHeight);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('manual refresh preserves a reader parked in history', (
     WidgetTester tester,
@@ -444,7 +579,7 @@ void main() {
       await tester.tap(tile);
       await tester.pump();
       expect(find.byType(MediaViewer), findsOneWidget);
-      expect(find.byKey(ChatPage.mediaTransitionKey), findsNothing);
+      expect(find.byKey(const Key('photo-hero-flight')), findsNothing);
       await tester.tap(find.byKey(MediaViewer.closeKey));
       await tester.pump();
       expect(find.byType(MediaViewer), findsNothing);
@@ -471,11 +606,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     // The origin frame is on screen while the viewer is still fading in.
-    expect(find.byKey(ChatPage.mediaTransitionKey), findsOneWidget);
+    expect(find.byKey(const Key('photo-hero-flight')), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.byType(MediaViewer), findsOneWidget);
-    await tester.tap(find.byKey(MediaViewer.closeKey));
-    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byKey(const Key('photo-hero-flight')), findsOneWidget);
+    await tester.pump(AppMotion.sharedMediaExit);
+    await tester.pump();
     expect(find.byType(MediaViewer), findsNothing);
     expect(find.text('看图'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -508,18 +647,12 @@ void main() {
       expect(tiles, findsNWidgets(2));
       expect(tester.takeException(), isNull);
 
-      // Tapping either tile must expand from *that* rectangle. The transition
-      // overlay paints the captured frame in the last RawImage of the route.
+      // Both tiles share a media ID but own distinct rendered origins.
       Future<Rect> openFrom(int index) async {
         await tester.tap(tiles.at(index));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 1));
-        final Finder overlay = find
-            .descendant(
-              of: find.byKey(ChatPage.mediaTransitionKey),
-              matching: find.byType(RawImage),
-            )
-            .last;
+        final overlay = find.byKey(const Key('photo-hero-flight'));
         expect(overlay, findsOneWidget);
         final Rect origin = tester.getRect(overlay);
         await tester.pumpAndSettle();

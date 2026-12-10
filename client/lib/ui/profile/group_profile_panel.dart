@@ -11,6 +11,8 @@ import '../../models/group_models.dart';
 import '../../services/profile_service.dart';
 import '../chat/chat_format.dart';
 import '../chat/user_identity_row.dart';
+import '../widgets/app_copy_button.dart';
+import '../widgets/app_overlays.dart';
 import '../widgets/app_primary_button.dart';
 import '../widgets/profile_avatar.dart';
 import 'profile_details.dart';
@@ -96,45 +98,20 @@ class GroupProfilePanel extends StatefulWidget {
 
 class _GroupProfilePanelState extends State<GroupProfilePanel> {
   bool _descriptionExpanded = false;
-  bool _copied = false;
-  Timer? _copyResetTimer;
 
   @override
   void didUpdateWidget(covariant GroupProfilePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.number != widget.number) {
       _descriptionExpanded = false;
-      _copied = false;
-      _copyResetTimer?.cancel();
     } else if (oldWidget.description != widget.description) {
       _descriptionExpanded = false;
     }
   }
 
-  @override
-  void dispose() {
-    _copyResetTimer?.cancel();
-    super.dispose();
-  }
-
-  void _copyNumber() {
-    unawaited(Clipboard.setData(ClipboardData(text: widget.number)));
+  void _copiedNumber() {
     widget.onCopyNumber?.call();
-    setState(() => _copied = true);
-    _copyResetTimer?.cancel();
-    _copyResetTimer = Timer(const Duration(milliseconds: 1600), () {
-      if (mounted) {
-        setState(() => _copied = false);
-      }
-    });
-    final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
-      context,
-    );
-    if (messenger != null) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('群号已复制')));
-    }
+    showAppToast(context, '群号已复制');
   }
 
   int? get _totalMemberCount {
@@ -193,9 +170,7 @@ class _GroupProfilePanelState extends State<GroupProfilePanel> {
                   role: widget.role,
                   dissolved: widget.dissolved,
                   totalMembers: widget.dissolved ? null : _totalMemberCount,
-                  copied: _copied,
-                  reducedMotion: reducedMotion,
-                  onCopyNumber: _copyNumber,
+                  onCopyNumber: _copiedNumber,
                 ),
                 ?widget.announcementSummary,
                 ?widget.conversationPreference,
@@ -348,8 +323,6 @@ class _IdentityHeader extends StatelessWidget {
     required this.role,
     required this.dissolved,
     required this.totalMembers,
-    required this.copied,
-    required this.reducedMotion,
     required this.onCopyNumber,
   });
 
@@ -359,8 +332,6 @@ class _IdentityHeader extends StatelessWidget {
   final GroupProfileRole role;
   final bool dissolved;
   final int? totalMembers;
-  final bool copied;
-  final bool reducedMotion;
   final VoidCallback onCopyNumber;
 
   @override
@@ -447,12 +418,7 @@ class _IdentityHeader extends StatelessWidget {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        _CopyNumberButton(
-                          number: number,
-                          copied: copied,
-                          reducedMotion: reducedMotion,
-                          onTap: onCopyNumber,
-                        ),
+                        _CopyNumberButton(number: number, onTap: onCopyNumber),
                         if (totalMembers != null) ...<Widget>[
                           const _DotSeparator(),
                           Text(
@@ -630,80 +596,53 @@ class _GroupEmblemPainter extends CustomPainter {
   bool shouldRepaint(covariant _GroupEmblemPainter oldDelegate) => false;
 }
 
-class _CopyNumberButton extends StatefulWidget {
-  const _CopyNumberButton({
-    required this.number,
-    required this.copied,
-    required this.reducedMotion,
-    required this.onTap,
-  });
+class _CopyNumberButton extends StatelessWidget {
+  const _CopyNumberButton({required this.number, required this.onTap});
 
   final String number;
-  final bool copied;
-  final bool reducedMotion;
   final VoidCallback onTap;
 
   @override
-  State<_CopyNumberButton> createState() => _CopyNumberButtonState();
-}
-
-class _CopyNumberButtonState extends State<_CopyNumberButton> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final bool active = widget.copied || _hovered;
-    final Duration duration = widget.reducedMotion
-        ? Duration.zero
-        : AppMotion.state;
-
-    return Semantics(
-      button: true,
-      label: '复制群号 ${widget.number}',
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: GroupProfilePanel.copyNumberKey,
-            onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(9),
-            child: AnimatedContainer(
-              duration: duration,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: active ? AppColors.accentSoft : Colors.transparent,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      '群号 ${widget.number}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: AppFontSize.meta,
-                        height: 1.4,
-                        color: active
-                            ? AppColors.accentDeep
-                            : AppColors.inkMuted,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
+    return AppCopyButton(
+      text: number,
+      tooltip: '复制群号 $number',
+      copiedTooltip: '群号已复制',
+      onCopied: onTap,
+      iconSize: 13,
+      builder: (context, copy, icon) => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: GroupProfilePanel.copyNumberKey,
+          onTap: copy,
+          borderRadius: BorderRadius.circular(AppRadius.compact),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.micro,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    '群号 $number',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: AppFontSize.meta,
+                      height: 1.4,
+                      color: AppColors.inkMuted,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    widget.copied ? Icons.check_rounded : Icons.copy_rounded,
-                    size: 13,
-                    color: active ? AppColors.accentDeep : AppColors.inkMuted,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                IconTheme.merge(
+                  data: const IconThemeData(color: AppColors.inkMuted),
+                  child: icon,
+                ),
+              ],
             ),
           ),
         ),

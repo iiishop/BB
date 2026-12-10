@@ -240,7 +240,7 @@ void main() {
                 onLike: () {},
                 onComment: () {},
                 onRepost: () {},
-                onOpenImage: (_) {},
+                onOpenImage: (_, _) {},
               ),
             ),
           );

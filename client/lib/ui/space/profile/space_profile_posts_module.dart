@@ -247,8 +247,8 @@ class _SpaceProfilePostsModuleState extends State<SpaceProfilePostsModule> {
               onLike: () => actions?.toggleLike?.call(post),
               onComment: () => actions?.openComments?.call(post),
               onRepost: () => actions?.repost?.call(post),
-              onOpenImage: (int imageIndex) =>
-                  actions?.openImage?.call(post, imageIndex),
+              onOpenImage: (imageIndex, origins) =>
+                  actions?.openImage?.call(post, imageIndex, origins),
               onDelete: post.canDelete && actions?.deletePost != null
                   ? () => actions!.deletePost!.call(post)
                   : null,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ import '../../services/media_source.dart';
 import '../../services/profile_service.dart';
 import 'chat_drafts.dart';
 import '../media/photo_format.dart';
+import '../widgets/app_overlays.dart';
 import 'chat_format.dart';
 import 'chat_reply_helpers.dart';
 import 'clipboard_paste.dart';
@@ -189,7 +191,8 @@ class ChatComposer extends StatefulWidget {
   State<ChatComposer> createState() => _ChatComposerState();
 }
 
-class _ChatComposerState extends State<ChatComposer> {
+class _ChatComposerState extends State<ChatComposer>
+    with WidgetsBindingObserver {
   late final _MentionTextEditingController _controller =
       _MentionTextEditingController(
         mentionsProvider: () => _mentionController,
@@ -197,6 +200,13 @@ class _ChatComposerState extends State<ChatComposer> {
       );
   final TextEditingController _disabledInput = TextEditingController();
   final FocusNode _focus = FocusNode();
+  final ValueNotifier<double> _keyboard = ValueNotifier(0);
+  bool _attachOpen = false;
+  bool _restoreInput = false;
+  bool _dockToKeyboard = false;
+  bool _waitingForKeyboard = false;
+  Timer? _keyboardHandoff;
+  double _attachHeight = 0;
   final GroupMentionComposerController _mentionController =
       GroupMentionComposerController();
   final OverlayPortalController _pickerOverlay = OverlayPortalController();
@@ -265,6 +275,8 @@ class _ChatComposerState extends State<ChatComposer> {
     super.initState();
     _draftSession = ChatDrafts.instance.key(widget.chat);
     _focus.onKeyEvent = _onKeyEvent;
+    _focus.addListener(_onInputFocus);
+    WidgetsBinding.instance.addObserver(this);
     widget.controller?._attach(this);
     _mentionController.addListener(_onMentionStateChanged);
     final ChatDraft? stored = ChatDrafts.instance.read(
@@ -309,7 +321,12 @@ class _ChatComposerState extends State<ChatComposer> {
   void didUpdateWidget(covariant ChatComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled != widget.enabled) {
-      if (!widget.enabled) _focus.unfocus();
+      if (!widget.enabled) {
+        _attachOpen = false;
+        _waitingForKeyboard = false;
+        _keyboardHandoff?.cancel();
+        _focus.unfocus();
+      }
       if (_expanded) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _expanded) _focusPageRevision.value++;
@@ -341,6 +358,10 @@ class _ChatComposerState extends State<ChatComposer> {
       });
     }
     _focusPageRevision.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _keyboardHandoff?.cancel();
+    _keyboard.dispose();
+    _focus.removeListener(_onInputFocus);
     _focus.onKeyEvent = null;
     widget.controller?._detach(this);
     InstallSafetyGate.instance.removeListener(_onSafetyGateChanged);
@@ -687,39 +708,180 @@ class _ChatComposerState extends State<ChatComposer> {
     _change(() {});
   }
 
-  /// The round "+" menu: the same two entries the bar used to show.
+  double _viewKeyboardInset() {
+    final view = View.of(context);
+    return view.viewInsets.bottom / view.devicePixelRatio;
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted || _attachHeight == 0) return;
+    _keyboard.value = _viewKeyboardInset();
+    if (!_waitingForKeyboard) return;
+    if (_keyboard.value >= _attachHeight - 1) {
+      _releaseKeyboardHandoff();
+    } else {
+      _scheduleKeyboardHandoff();
+    }
+  }
+
+  void _scheduleKeyboardHandoff() {
+    _keyboardHandoff?.cancel();
+    // A hardware keyboard or a different IME height can leave part of the
+    // reserved space unused. Release it after the platform stops resizing.
+    _keyboardHandoff = Timer(AppMotion.local, _releaseKeyboardHandoff);
+  }
+
+  void _releaseKeyboardHandoff() {
+    _keyboardHandoff?.cancel();
+    if (mounted && _waitingForKeyboard) {
+      _change(() => _waitingForKeyboard = false);
+    }
+  }
+
+  void _onInputFocus() {
+    if (_focus.hasFocus && _attachOpen) _closeAttachments(toKeyboard: true);
+  }
+
+  void _closeAttachments({bool restoreInput = false, bool toKeyboard = false}) {
+    if (!_attachOpen) return;
+    _change(() {
+      _attachOpen = false;
+      _waitingForKeyboard = _dockToKeyboard && (restoreInput || toKeyboard);
+    });
+    if (_waitingForKeyboard) _scheduleKeyboardHandoff();
+    if (restoreInput && widget.enabled) _focus.requestFocus();
+  }
+
+  /// On touch platforms the panel occupies the space handed back by the IME.
   Future<void> _openAttachSheet() async {
     final BuildContext context = _actionContext;
-    await showModalBottomSheet<void>(
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
+      if (_attachOpen) {
+        _closeAttachments(restoreInput: _restoreInput);
+        return;
+      }
+      _keyboard.value = _viewKeyboardInset();
+      final double available = MediaQuery.sizeOf(context).height;
+      final double tileHeight = MediaQuery.textScalerOf(context).scale(16) + 40;
+      _restoreInput = _focus.hasFocus;
+      _keyboardHandoff?.cancel();
+      _change(() {
+        _waitingForKeyboard = false;
+        _dockToKeyboard = _keyboard.value > 0;
+        _attachHeight = math.min(
+          math.max(tileHeight * 2, _keyboard.value),
+          available * 0.44,
+        );
+        _attachOpen = true;
+      });
+      if (_restoreInput) _focus.unfocus();
+      return;
+    }
+    await showAppSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppRadius.card),
+        ),
       ),
-      builder: (BuildContext sheetContext) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         key: ChatComposer.attachSheetKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              key: ChatComposer.imageKey,
-              leading: const Icon(Icons.image_outlined),
-              title: const Text('图片'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                unawaited(_addImage());
-              },
+        child: _attachmentActions(
+          onChoose: () => Navigator.of(sheetContext).pop(),
+        ),
+      ),
+    );
+  }
+
+  Widget _attachmentActions({required VoidCallback onChoose}) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ListTile(
+        key: ChatComposer.imageKey,
+        leading: const Icon(Icons.image_outlined),
+        title: const Text('图片'),
+        onTap: () {
+          onChoose();
+          unawaited(_addImage());
+        },
+      ),
+      ListTile(
+        key: ChatComposer.fileKey,
+        leading: const Icon(Icons.attach_file_rounded),
+        title: const Text('附件'),
+        onTap: () {
+          onChoose();
+          unawaited(_addFile());
+        },
+      ),
+    ],
+  );
+
+  Widget _inlineAttachments(BuildContext context) {
+    if (_attachHeight == 0) return const SizedBox.shrink();
+    final bool reduced = AppMotion.isReduced(context);
+    return PopScope(
+      canPop: !_attachOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeAttachments(restoreInput: _restoreInput);
+      },
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(
+          begin: 0,
+          end: _attachOpen || _waitingForKeyboard ? _attachHeight : 0,
+        ),
+        duration: _attachOpen && _dockToKeyboard
+            ? AppMotion.instant
+            : AppMotion.duration(context, AppMotion.local),
+        curve: AppMotion.standard,
+        child: ExcludeFocus(
+          excluding: !_attachOpen,
+          child: IgnorePointer(
+            ignoring: !_attachOpen,
+            child: ExcludeSemantics(
+              excluding: !_attachOpen,
+              child: AnimatedOpacity(
+                opacity: _attachOpen ? 1 : 0,
+                duration: AppMotion.duration(
+                  context,
+                  AppMotion.micro,
+                  allowReducedFade: true,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SingleChildScrollView(
+                    key: ChatComposer.attachSheetKey,
+                    child: _attachmentActions(onChoose: _closeAttachments),
+                  ),
+                ),
+              ),
             ),
-            ListTile(
-              key: ChatComposer.fileKey,
-              leading: const Icon(Icons.attach_file_rounded),
-              title: const Text('附件'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                unawaited(_addFile());
-              },
-            ),
-          ],
+          ),
+        ),
+        builder: (context, height, child) => ValueListenableBuilder<double>(
+          valueListenable: _keyboard,
+          child: child,
+          builder: (context, keyboard, child) {
+            final visible = math.max(0.0, height - keyboard);
+            if (visible == 0) return const SizedBox.shrink();
+            return ClipRect(
+              child: SizedBox(
+                height: visible,
+                child: OverflowBox(
+                  alignment: Alignment.topCenter,
+                  minHeight: _attachHeight,
+                  maxHeight: _attachHeight,
+                  child: Opacity(
+                    opacity: reduced ? 1 : (height / _attachHeight).clamp(0, 1),
+                    child: child,
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -1176,6 +1338,7 @@ class _ChatComposerState extends State<ChatComposer> {
     final List<ChatDraftAttachment> attachments = List<ChatDraftAttachment>.of(
       _attachments,
     );
+    _closeAttachments();
     final ReplyQuote? replyTarget = _replyTarget;
     final String? replyToMessageId = replyTarget?.messageId;
     final String seed = newOperationId('x');
@@ -1900,8 +2063,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_parts.isNotEmpty || _attachments.isNotEmpty)
-                        _draftStrip(),
+                      _draftStrip(),
                       Row(
                         children: [
                           _CircleButton(
@@ -1938,6 +2100,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           ),
                         ],
                       ),
+                      _inlineAttachments(context),
                     ],
                   ),
                 ),
@@ -1960,7 +2123,6 @@ class _ChatComposerState extends State<ChatComposer> {
         _controller.text.trim().isNotEmpty ||
         _parts.isNotEmpty ||
         _attachments.isNotEmpty;
-    final bool hasStaged = _parts.isNotEmpty || _attachments.isNotEmpty;
     final ReplyQuote? replyTarget = _replyTarget;
     final String hint = !widget.enabled
         ? '无法发送消息'
@@ -1979,7 +2141,9 @@ class _ChatComposerState extends State<ChatComposer> {
           overlayChildBuilder: _buildDesktopPickerOverlay,
           child: TapRegion(
             groupId: _mentionTapGroup,
+            consumeOutsideTaps: _attachOpen,
             onTapOutside: (_) {
+              if (_attachOpen) _closeAttachments();
               if (_isDesktopMentionPickerOpen) {
                 _mentionController.dismissPicker();
               }
@@ -2011,7 +2175,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           ),
                           onCancel: _clearReplyTarget,
                         ),
-                      if (hasStaged) _draftStrip(),
+                      _draftStrip(),
                       if (_failed.isNotEmpty)
                         TextButton(
                           onPressed: _discardFailed,
@@ -2163,6 +2327,7 @@ class _ChatComposerState extends State<ChatComposer> {
                           ),
                         ],
                       ),
+                      _inlineAttachments(context),
                     ],
                   ),
                 ),
@@ -2174,22 +2339,16 @@ class _ChatComposerState extends State<ChatComposer> {
     );
   }
 
-  Widget _draftStrip() {
-    return SizedBox(
-      height: 64,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-        children: <Widget>[
-          for (int i = 0; i < _parts.length; i++) _partChip(i, _parts[i]),
-          for (int i = 0; i < _attachments.length; i++)
-            _attachmentChip(i, _attachments[i]),
-        ],
-      ),
-    );
-  }
+  Widget _draftStrip() => _DraftStrip(
+    items: <Object>[..._parts, ..._attachments],
+    chip: (item) => switch (item) {
+      final ChatDraftPart part => _partChip(part),
+      final ChatDraftAttachment attachment => _attachmentChip(attachment),
+      _ => throw StateError('Unexpected draft item'),
+    },
+  );
 
-  Widget _partChip(int index, ChatDraftPart part) {
+  Widget _partChip(ChatDraftPart part) {
     final Widget content = part.bytes == null
         ? Container(
             constraints: const BoxConstraints(maxWidth: 180),
@@ -2235,7 +2394,7 @@ class _ChatComposerState extends State<ChatComposer> {
             top: -6,
             child: InkWell(
               onTap: () {
-                _change(() => _parts.removeAt(index));
+                _change(() => _parts.remove(part));
                 _persistDraft();
               },
               child: Container(
@@ -2258,7 +2417,7 @@ class _ChatComposerState extends State<ChatComposer> {
     );
   }
 
-  Widget _attachmentChip(int index, ChatDraftAttachment attachment) {
+  Widget _attachmentChip(ChatDraftAttachment attachment) {
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.sm),
       child: Stack(
@@ -2329,7 +2488,7 @@ class _ChatComposerState extends State<ChatComposer> {
             top: -6,
             child: InkWell(
               onTap: () {
-                _change(() => _attachments.removeAt(index));
+                _change(() => _attachments.remove(attachment));
                 _persistDraft();
               },
               child: Container(
@@ -2596,5 +2755,119 @@ class _MentionTextEditingController extends TextEditingController {
       children.add(TextSpan(text: text.substring(cursor), style: style));
     }
     return TextSpan(style: style, children: children);
+  }
+}
+
+/// AnimatedList preserves each surviving thumbnail's position as a removed
+/// chip gives back its width. Draft contents remain owned by the composer.
+class _DraftStrip extends StatefulWidget {
+  const _DraftStrip({required this.items, required this.chip});
+
+  final List<Object> items;
+  final Widget Function(Object) chip;
+
+  @override
+  State<_DraftStrip> createState() => _DraftStripState();
+}
+
+class _DraftStripState extends State<_DraftStrip> {
+  static const double _height = 64;
+
+  final _listKey = GlobalKey<AnimatedListState>();
+  late final List<Object> _items = List.of(widget.items);
+
+  @override
+  void didUpdateWidget(_DraftStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final list = _listKey.currentState;
+    if (list == null || AppMotion.isReduced(context)) {
+      _items
+        ..clear()
+        ..addAll(widget.items);
+      return;
+    }
+    for (int i = _items.length - 1; i >= 0; i--) {
+      final item = _items[i];
+      if (widget.items.contains(item)) continue;
+      _items.removeAt(i);
+      list.removeItem(
+        i,
+        (context, animation) => _transition(item, animation, removing: true),
+        duration: AppMotion.micro,
+      );
+    }
+    for (int i = 0; i < widget.items.length; i++) {
+      final item = widget.items[i];
+      if (i < _items.length && identical(_items[i], item)) continue;
+      _items.insert(i, item);
+      list.insertItem(i, duration: AppMotion.micro);
+    }
+  }
+
+  Widget _transition(
+    Object item,
+    Animation<double> animation, {
+    bool removing = false,
+  }) {
+    final Animation<double> progress = animation.drive(
+      CurveTween(curve: AppMotion.standard),
+    );
+    return SizeTransition(
+      axis: Axis.horizontal,
+      alignment: Alignment.centerLeft,
+      sizeFactor: progress,
+      child: FadeTransition(
+        opacity: progress,
+        child: IgnorePointer(
+          ignoring: removing,
+          child: ExcludeSemantics(
+            excluding: removing,
+            child: KeyedSubtree(key: ObjectKey(item), child: widget.chip(item)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool reduced = AppMotion.isReduced(context);
+    const padding = EdgeInsets.only(bottom: AppSpacing.sm);
+    if (reduced) {
+      return SizedBox(
+        height: widget.items.isEmpty ? 0 : _height,
+        child: ListView(
+          padding: padding,
+          scrollDirection: Axis.horizontal,
+          children: [for (final item in widget.items) widget.chip(item)],
+        ),
+      );
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: widget.items.isEmpty ? 0 : 1),
+      duration: AppMotion.micro,
+      curve: AppMotion.standard,
+      builder: (context, value, child) => value <= 0
+          ? const SizedBox.shrink()
+          : ClipRect(
+              child: SizedBox(
+                height: _height * value,
+                child: OverflowBox(
+                  alignment: Alignment.bottomCenter,
+                  minHeight: _height,
+                  maxHeight: _height,
+                  child: Opacity(opacity: value, child: child),
+                ),
+              ),
+            ),
+      child: AnimatedList(
+        key: _listKey,
+        padding: padding,
+        scrollDirection: Axis.horizontal,
+        initialItemCount: _items.length,
+        itemBuilder: (context, index, animation) =>
+            _transition(_items[index], animation),
+      ),
+    );
   }
 }

@@ -872,10 +872,34 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(MessageBubble.copyActionKey));
-      await tester.pumpAndSettle();
-
+      final action = find.byKey(MessageBubble.copyActionKey);
+      final check = find.descendant(
+        of: action,
+        matching: find.byIcon(Icons.check_rounded),
+      );
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pump();
+      expect(action, findsNothing);
+      expect(FocusManager.instance.primaryFocus, restoredFocus);
       expect(copiedClipboard, '我发的回复正文 B');
+
+      await tester.tapAt(
+        tester.getCenter(find.text('我发的回复正文 B')),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(action.hitTestable(), findsOneWidget);
+      expect(check, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1040));
+      await tester.pump(AppMotion.micro);
+      expect(check, findsNothing);
+      expect(
+        find.descendant(of: action, matching: find.byIcon(Icons.copy_rounded)),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

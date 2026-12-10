@@ -70,7 +70,7 @@ void main() {
             body: SpaceImageGrid(
               images: [image],
               loader: loader,
-              onOpen: (_) {},
+              onOpen: (_, _) {},
             ),
           ),
         ),

@@ -6,6 +6,8 @@ import 'package:bb_client/models/chat_media.dart';
 import 'package:bb_client/models/chat_models.dart';
 import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
+import 'package:bb_client/ui/media/photo_page.dart';
+import 'package:bb_client/ui/media/photo_transition.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -438,12 +440,9 @@ void main() {
     expect(find.byKey(MediaViewer.boundaryKey), findsNothing);
   });
 
-  testWidgets('a downward swipe no longer closes the viewer', (
+  testWidgets('downward photo drag tracks, cancels, then commits', (
     WidgetTester tester,
   ) async {
-    // Swiping down was how people panned a zoomed picture, so it kept closing
-    // the viewer by accident (reported on device). Only the close button,
-    // Escape and the system back gesture may leave now.
     final List<ChatMediaItem> items = <ChatMediaItem>[
       _item(position: 1, mediaId: 'img-1'),
     ];
@@ -454,8 +453,9 @@ void main() {
             body: Center(
               child: TextButton(
                 onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (BuildContext context) => MediaViewer(
+                  PhotoViewerRoute(
+                    reduced: false,
+                    pageBuilder: (_, _, _) => MediaViewer(
                       items: items,
                       initialIndex: 0,
                       chat: chat,
@@ -474,22 +474,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(MediaViewer.closeKey), findsOneWidget);
 
+    const key = Key('photo-viewer-pull');
+    final pager = find.byKey(key);
+    double dy() => tester.widget<Transform>(pager).transform.getTranslation().y;
+    final start = tester.getCenter(find.byKey(MediaViewer.pageViewKey));
+    final first = await tester.startGesture(start);
+    await first.moveBy(const Offset(0, 25));
+    await first.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(dy(), greaterThan(50));
+    await first.cancel();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(dy(), inExclusiveRange(0, 85));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(dy(), 0);
+    expect(find.byKey(MediaViewer.closeKey), findsOneWidget);
+
+    final left = await tester.startGesture(start.translate(-25, 0));
+    final right = await tester.startGesture(start.translate(25, 0));
+    for (int step = 0; step < 3; step++) {
+      await left.moveBy(const Offset(-40, 0));
+      await right.moveBy(const Offset(40, 0));
+      await tester.pump();
+    }
+    await left.up();
+    await right.up();
+    await tester.pump();
+    final zoomKey = find.byKey(PhotoPage.zoomKey).first;
+    expect(
+      tester.widget<Transform>(zoomKey).transform.getMaxScaleOnAxis(),
+      greaterThan(1),
+    );
     await tester.drag(
       find.byKey(MediaViewer.pageViewKey),
       const Offset(0, 220),
     );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(MediaViewer.closeKey),
-      findsOneWidget,
-      reason: '下拉不该关闭查看器',
-    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dy(), 0);
+    expect(find.byKey(MediaViewer.closeKey), findsOneWidget);
 
-    // The close button still works.
     await tester.tap(find.byKey(MediaViewer.closeKey));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(
+      AppMotion.sharedMediaExit + const Duration(milliseconds: 16),
+    );
+    await tester.pump();
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.pump(AppMotion.sharedMedia);
+    // A slow short pull also springs back; crossing the threshold dismisses.
+    final short = await tester.startGesture(start);
+    await short.moveBy(const Offset(0, 70));
+    await tester.pump(const Duration(milliseconds: 120));
+    await short.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(dy(), 0);
+
+    final long = await tester.startGesture(start);
+    await long.moveBy(const Offset(0, 25));
+    await long.moveBy(const Offset(0, 220));
+    await tester.pump(const Duration(milliseconds: 120));
+    await long.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
     expect(find.byKey(MediaViewer.closeKey), findsNothing);
-    expect(find.text('打开'), findsOneWidget);
+    expect(find.text('打开').hitTestable(), findsOneWidget);
   });
 
   testWidgets(
