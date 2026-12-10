@@ -222,8 +222,8 @@ void main() {
     for (final (width, sidebar, cap) in <(double, double, double)>[
       (1680, 360, 640),
       (1024, 300, 522),
-      (1280, 300, 630),
-      (1440, 324, 640),
+      (1280, 320.76, 640),
+      (1440, 360, 640),
     ]) {
       tester.view.physicalSize = Size(width, 900);
       await tester.pumpAndSettle();

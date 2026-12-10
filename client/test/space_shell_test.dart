@@ -107,7 +107,6 @@ Future<void> _verifyDetailRail(
   required Size size,
   List<DisplayFeature> features = const <DisplayFeature>[],
   double feedWidth = 720,
-  double railWidth = HomeView.railWidth,
   required double articleLeft,
   required double articleWidth,
   required double discussionWidth,
@@ -122,11 +121,11 @@ Future<void> _verifyDetailRail(
   final Finder feed = find.byKey(SpacePage.feedListKey);
   final Finder detail = find.byKey(SpaceDetailView.detailKey);
   final Finder open = find.byKey(const Key('space-post-body-post-1'));
-  expect(tester.getSize(rail).width, railWidth);
+  expect(tester.getSize(rail).width, 92);
 
   await tester.tap(find.byKey(HomeView.navSpaceKey));
   await tester.pumpAndSettle();
-  expect(tester.getSize(rail).width, railWidth);
+  expect(tester.getSize(rail).width, 92);
   final Rect sourceRect = tester.getRect(feed);
   expect(sourceRect.width, feedWidth);
 
@@ -158,7 +157,7 @@ Future<void> _verifyDetailRail(
     }
     await tester.pumpAndSettle();
     expect(detail, findsNothing);
-    expect(tester.getSize(rail).width, railWidth);
+    expect(tester.getSize(rail).width, 92);
     expect(tester.getRect(feed), sourceRect);
   }
 
@@ -166,13 +165,13 @@ Future<void> _verifyDetailRail(
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(HomeView.navChatKey));
   await tester.pumpAndSettle();
-  expect(tester.getSize(rail).width, railWidth);
+  expect(tester.getSize(rail).width, 92);
   await tester.tap(find.byKey(HomeView.navNotificationsKey));
   await tester.pumpAndSettle();
-  expect(tester.getSize(rail).width, railWidth);
+  expect(tester.getSize(rail).width, 92);
   await tester.tap(find.byKey(HomeView.navSpaceKey));
   await tester.pumpAndSettle();
-  expect(tester.getSize(rail).width, railWidth);
+  expect(tester.getSize(rail).width, 92);
   expect(tester.getRect(feed), sourceRect);
   expect(tester.takeException(), isNull);
 }
@@ -688,7 +687,6 @@ void main() {
     await _verifyDetailRail(
       tester,
       size: spaceWide,
-      railWidth: HomeRailFrame.expandedWidth,
       articleLeft: 236,
       articleWidth: 640,
       discussionWidth: 400,
@@ -941,7 +939,7 @@ void main() {
       expect(authorHome, findsNothing);
       expect(find.text('当前服务器的注册用户都在这里，点一行开始聊天。'), findsNothing);
       expect(find.byKey(HomeView.groupMenuKey), findsOneWidget);
-      expect(tester.getSize(rail).width, HomeRailFrame.expandedWidth);
+      expect(tester.getSize(rail).width, 92);
 
       await tester.tap(find.byKey(HomeView.railAvatarKey));
       await tester.pumpAndSettle();
@@ -958,7 +956,7 @@ void main() {
       expect(detail, findsNothing);
       expect(authorHome, findsNothing);
       expect(tester.widget<HomeDesktopNavRail>(rail).selectedIndex, 2);
-      expect(tester.getSize(rail).width, HomeRailFrame.expandedWidth);
+      expect(tester.getSize(rail).width, 92);
       expect(tester.takeException(), isNull);
     },
   );

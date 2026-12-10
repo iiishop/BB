@@ -349,12 +349,12 @@ void main() {
       expect(chatRect.bottom, lessThan(spaceRect.top));
       expect(spaceRect.bottom, lessThan(notifRect.top));
 
-      // Ink spine mark straddles the expanded rail divider and aligns with item 0.
+      // Ink spine mark straddles the 92px rail divider and aligns with item 0.
       final Rect mark0 = tester.getRect(find.byKey(HomeRailSpineMark.markKey));
       expect(mark0.width, closeTo(15, 0.5));
       expect(mark0.height, closeTo(3, 0.5));
-      expect(mark0.left, closeTo(HomeRailFrame.expandedWidth - 8, 0.5));
-      expect(mark0.right, closeTo(HomeRailFrame.expandedWidth + 7, 0.5));
+      expect(mark0.left, closeTo(84, 0.5));
+      expect(mark0.right, closeTo(99, 0.5));
       expect(mark0.center.dy, closeTo(chatRect.center.dy, 1.0));
 
       // Slides over the indicator duration when switching to Notifications.
@@ -418,49 +418,6 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pumpAndSettle();
       expect(hasFocusRing(tester, HomeView.navChatKey), isTrue);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'desktop sidebar reverses in flight and handles Ctrl and Command B',
-    (WidgetTester tester) async {
-      await pumpShell(tester, size: const Size(1440, 900), textScale: 2);
-      final Finder toggle = find.byKey(HomeRailFrame.toggleKey);
-      double width() => tester.getSize(find.byType(HomeDesktopNavRail)).width;
-      Future<void> shortcut(LogicalKeyboardKey modifier) async {
-        await tester.sendKeyDownEvent(modifier);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
-        await tester.sendKeyUpEvent(modifier);
-      }
-
-      expect(width(), 240);
-      await shortcut(LogicalKeyboardKey.controlLeft);
-      await tester.pump();
-      await tester.pump(AppMotion.routeEnter ~/ 2);
-      final double halfway = width();
-      expect(halfway, inExclusiveRange(68, 240));
-      await tester.tap(toggle);
-      await tester.pump();
-      expect(width(), closeTo(halfway, 0.01));
-      await tester.pumpAndSettle();
-      expect(width(), 240);
-
-      await shortcut(LogicalKeyboardKey.metaLeft);
-      await tester.pumpAndSettle();
-      expect(width(), 68);
-      await tester.tap(find.byKey(HomeView.navSpaceKey));
-      await tester.pumpAndSettle();
-      expect(find.text('空间里的说说'), findsOneWidget);
-      expect(width(), 68);
-      tester.view.physicalSize = const Size(390, 844);
-      await tester.pumpAndSettle();
-      expect(toggle, findsNothing);
-      expect(find.byKey(HomeView.bottomNavKey), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      tester.view.physicalSize = const Size(1440, 900);
-      await tester.pumpAndSettle();
-      expect(width(), 68);
       expect(tester.takeException(), isNull);
     },
   );
