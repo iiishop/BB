@@ -720,10 +720,9 @@ class SpacePostCard extends StatelessWidget {
                       children: <Widget>[
                         SpaceAvatar(
                           author: post.author,
-                          size: feedStyle ? 34 : 40,
-                          framed: feedStyle,
+                          size: feedStyle ? 36 : 40,
                         ),
-                        const SizedBox(width: AppSpacing.sm + 2),
+                        const SizedBox(width: AppSpacing.smPlus),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -734,7 +733,21 @@ class SpacePostCard extends StatelessWidget {
                                 style: text.titleMedium,
                                 maxLines: feedStyle ? 1 : null,
                               ),
-                              authorTime,
+                              const SizedBox(height: AppSpacing.micro),
+                              Wrap(
+                                spacing: AppSpacing.sm,
+                                runSpacing: AppSpacing.xs,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  authorTime,
+                                  if (!locked &&
+                                      (post.visibility != 'public' ||
+                                          isOwnPost))
+                                    SpaceVisibilityBadge(
+                                      value: post.visibility,
+                                    ),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -743,8 +756,6 @@ class SpacePostCard extends StatelessWidget {
                   ),
                 ),
                 if (!locked && followButton != null) followButton,
-                if (!locked && (post.visibility != 'public' || isOwnPost))
-                  SpaceVisibilityBadge(value: post.visibility),
                 ?menuTrigger,
               ],
             ),
@@ -1239,31 +1250,15 @@ class SpaceStateView extends StatelessWidget {
   final Color tone;
 
   @override
-  Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(icon, size: 40, color: tone),
-              const SizedBox(height: AppSpacing.md),
-              Text(title, style: text.titleMedium, textAlign: TextAlign.center),
-              const SizedBox(height: AppSpacing.sm),
-              Text(message, style: text.bodySmall, textAlign: TextAlign.center),
-              if (actionLabel != null && onAction != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.md),
-                OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppEmptyState(
+    icon: icon,
+    title: title,
+    message: message,
+    tone: tone,
+    action: actionLabel == null || onAction == null
+        ? null
+        : OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
+  );
 }
 
 class SpaceInlineBanner extends StatelessWidget {

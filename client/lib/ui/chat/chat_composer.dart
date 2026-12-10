@@ -2123,6 +2123,14 @@ class _ChatComposerState extends State<ChatComposer>
         _controller.text.trim().isNotEmpty ||
         _parts.isNotEmpty ||
         _attachments.isNotEmpty;
+    final bool spacious = MediaQuery.sizeOf(context).width >= 560;
+    final bool staged = _parts.isNotEmpty || _attachments.isNotEmpty;
+    final Radius fieldRadius = Radius.circular(
+      spacious || staged ? AppRadius.button : 22,
+    );
+    final Color sendFill = spacious || staged
+        ? AppColors.accent
+        : AppColors.accentDeep;
     final ReplyQuote? replyTarget = _replyTarget;
     final String hint = !widget.enabled
         ? '无法发送消息'
@@ -2156,11 +2164,11 @@ class _ChatComposerState extends State<ChatComposer>
               child: SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
+                  padding: EdgeInsets.fromLTRB(
                     AppSpacing.md,
-                    AppSpacing.sm,
-                    AppSpacing.sm,
-                    AppSpacing.sm,
+                    spacious ? AppSpacing.smPlus : AppSpacing.sm,
+                    spacious ? AppSpacing.md : AppSpacing.sm,
+                    spacious ? AppSpacing.smPlus : AppSpacing.sm,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -2205,10 +2213,12 @@ class _ChatComposerState extends State<ChatComposer>
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
                                     color: widget.enabled
-                                        ? AppColors.surface
+                                        ? (spacious || staged
+                                              ? AppColors.navShelf
+                                              : AppColors.surface)
                                         : Theme.of(context).disabledColor
                                               .withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(22),
+                                    borderRadius: BorderRadius.all(fieldRadius),
                                     border: Border.all(
                                       color: Colors.transparent,
                                     ),
@@ -2289,8 +2299,8 @@ class _ChatComposerState extends State<ChatComposer>
                                       listenable: _focus,
                                       builder: (context, _) => DecoratedBox(
                                         decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(
-                                            22,
+                                          borderRadius: BorderRadius.all(
+                                            fieldRadius,
                                           ),
                                           border: Border.all(
                                             color: _focus.hasFocus
@@ -2317,11 +2327,9 @@ class _ChatComposerState extends State<ChatComposer>
                                   ? AppColors.surface
                                   : AppColors.inkMuted,
                               background: hasSendable
-                                  ? AppColors.accentDeep
+                                  ? sendFill
                                   : AppColors.surface,
-                              border: hasSendable
-                                  ? AppColors.accentDeep
-                                  : AppColors.border,
+                              border: hasSendable ? sendFill : AppColors.border,
                               onTap: widget.enabled ? _send : null,
                             ),
                           ),

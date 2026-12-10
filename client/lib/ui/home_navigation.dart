@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
 
 import '../app.dart';
@@ -488,11 +489,21 @@ class HomeRailFrame extends StatefulWidget {
     required this.onSelected,
     required this.child,
     this.cover = 0,
+    this.expansion,
+    this.onToggle,
+    this.collapsed = false,
     this.media,
     this.footer = const SizedBox.shrink(),
   });
 
   static const double spaceDetailWidth = 72;
+  static const double expandedWidth = 240;
+  static const double collapsedWidth = 68;
+  static const Key toggleKey = Key('home-rail-toggle');
+
+  final double? expansion;
+  final VoidCallback? onToggle;
+  final bool collapsed;
 
   final double width;
   final double cover;
@@ -546,6 +557,9 @@ class _HomeRailFrameState extends State<HomeRailFrame> {
                   onKeyboardSelected: (index) => _select(index, keyboard: true),
                   navLink: _navLink,
                   footer: widget.footer,
+                  expansion: widget.expansion,
+                  onToggle: widget.onToggle,
+                  collapsed: widget.collapsed,
                 ),
         ),
         Positioned(
@@ -612,6 +626,9 @@ class HomeDesktopNavRail extends StatefulWidget {
     required this.navLink,
     required this.footer,
     this.onKeyboardSelected,
+    this.expansion,
+    this.onToggle,
+    this.collapsed = false,
   });
 
   final double width;
@@ -621,6 +638,10 @@ class HomeDesktopNavRail extends StatefulWidget {
   final ValueChanged<int>? onKeyboardSelected;
   final LayerLink navLink;
   final Widget footer;
+
+  final double? expansion;
+  final VoidCallback? onToggle;
+  final bool collapsed;
 
   static const double itemHeight = 60;
   static const double itemGap = 6;
@@ -677,13 +698,27 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
     Widget insetContent(Widget child) =>
         SafeArea(top: false, right: false, bottom: false, child: child);
 
+    final double? expansion = widget.expansion;
+    final Widget brand = Text(
+      'BB',
+      style: (text.labelLarge ?? const TextStyle()).copyWith(
+        color: AppColors.accentDeep,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 3.6,
+      ),
+    );
+    final String toggleLabel = widget.collapsed ? '展开侧栏' : '收起侧栏';
+
     return Container(
       width: widget.width,
-      decoration: const BoxDecoration(
-        color: AppColors.paper,
+      decoration: BoxDecoration(
+        color: expansion == null ? AppColors.paper : AppColors.navShelf,
         border: Border(
           right: BorderSide(
-            color: AppColors.border,
+            color: expansion == null
+                ? AppColors.border
+                : AppColors.navShelfBorder,
             width: HomeDesktopNavRail._borderWidth,
           ),
         ),
@@ -694,19 +729,37 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
         child: Column(
           children: <Widget>[
             insetContent(
-              Padding(
-                padding: const EdgeInsets.only(top: 22, bottom: 16),
-                child: Text(
-                  'BB',
-                  textAlign: TextAlign.center,
-                  style: (text.labelLarge ?? const TextStyle()).copyWith(
-                    color: AppColors.accentDeep,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 3.6,
-                  ),
-                ),
-              ),
+              expansion == null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 22, bottom: 16),
+                      child: brand,
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _RailLabel(
+                              expansion: expansion,
+                              child: brand,
+                            ),
+                          ),
+                          Semantics(
+                            expanded: !widget.collapsed,
+                            child: IconButton(
+                              key: HomeRailFrame.toggleKey,
+                              tooltip: toggleLabel,
+                              onPressed: widget.onToggle,
+                              icon: const Icon(Icons.view_sidebar_outlined),
+                            ),
+                          ),
+                          SizedBox(width: AppSpacing.xs * expansion),
+                        ],
+                      ),
+                    ),
             ),
             // Keep the overlay anchor at the rail's x origin. Only the
             // interactive content moves inside the left safe area.
@@ -726,7 +779,12 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                           index: i,
                           count: count,
                           axis: Axis.vertical,
-                          label: widget.items[i].label,
+                          label:
+                              expansion != null &&
+                                  widget.items[i].badgeCount > 0
+                              ? '${widget.items[i].label}，待处理 ${widget.items[i].badgeCount} 条'
+                              : widget.items[i].label,
+                          railItem: expansion != null,
                           selected: i == widget.selectedIndex,
                           reduceMotion: reduceMotion,
                           focusNode: _focusNodes[i],
@@ -743,6 +801,17 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
                           builder: (BuildContext context, Color inkColor) {
                             final bool selected = i == widget.selectedIndex;
                             final HomeNavItem item = widget.items[i];
+                            if (expansion != null) {
+                              return ExcludeSemantics(
+                                child: _sidebarItem(
+                                  context,
+                                  item,
+                                  inkColor,
+                                  selected,
+                                  expansion,
+                                ),
+                              );
+                            }
                             return SizedBox(
                               height: HomeDesktopNavRail.itemHeight,
                               width: double.infinity,
@@ -806,6 +875,107 @@ class _HomeDesktopNavRailState extends State<HomeDesktopNavRail> {
       ),
     );
   }
+
+  Widget _sidebarItem(
+    BuildContext context,
+    HomeNavItem item,
+    Color color,
+    bool selected,
+    double expansion,
+  ) {
+    final Widget label = Text(
+      item.label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: color,
+        fontSize: AppFontSize.body,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+    );
+    return Tooltip(
+      message: item.badgeCount > 0
+          ? '${item.label}，待处理 ${item.badgeCount} 条'
+          : item.label,
+      excludeFromSemantics: true,
+      child: SizedBox(
+        height: HomeDesktopNavRail.itemHeight,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final double width = math.min(
+                constraints.maxWidth,
+                48 +
+                    (constraints.maxWidth - 48).clamp(0.0, double.infinity) *
+                        expansion,
+              );
+              return Container(
+                width: width,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? Color.lerp(
+                          AppColors.accentSoft,
+                          AppColors.surface,
+                          expansion,
+                        )
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppRadius.brand),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: math.min(width, 48),
+                      child: Center(
+                        child: Badge(
+                          isLabelVisible: item.badgeCount > 0,
+                          backgroundColor: AppColors.accentDeep,
+                          label: Text(
+                            item.badgeCount > 99 ? '99+' : '${item.badgeCount}',
+                          ),
+                          child: item.buildIcon(
+                            context,
+                            color: color,
+                            selected: selected,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _RailLabel(expansion: expansion, child: label),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RailLabel extends StatelessWidget {
+  const _RailLabel({required this.expansion, required this.child});
+
+  final double expansion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: OverflowBox(
+      fit: OverflowBoxFit.deferToChild,
+      alignment: Alignment.centerLeft,
+      maxWidth: 144,
+      minWidth: 144,
+      child: Opacity(
+        opacity: ((expansion - 0.22) / 0.78).clamp(0.0, 1.0),
+        child: child,
+      ),
+    ),
+  );
 }
 
 /// Sliding ink spine mark straddling the desktop rail's right border.
@@ -902,6 +1072,7 @@ class _NavInteractionTarget extends StatefulWidget {
     required this.onTap,
     required this.onMoveAndSelect,
     required this.builder,
+    this.railItem = false,
   });
 
   final int index;
@@ -909,6 +1080,7 @@ class _NavInteractionTarget extends StatefulWidget {
   final Axis axis;
   final String label;
   final bool selected;
+  final bool railItem;
   final bool reduceMotion;
   final FocusNode focusNode;
   final Color hoverColor;
@@ -986,6 +1158,7 @@ class _NavInteractionTargetState extends State<_NavInteractionTarget> {
 
     return Semantics(
       button: true,
+      label: widget.railItem ? widget.label : null,
       selected: widget.selected,
       inMutuallyExclusiveGroup: true,
       onTap: widget.onTap,

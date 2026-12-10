@@ -192,7 +192,7 @@ class SpaceProfileHeader extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: AppSpacing.sm + 4),
+            const SizedBox(width: AppSpacing.smPlus),
             Expanded(
               child: Padding(
                 padding: EdgeInsets.only(top: details ? AppSpacing.sm : 0),
@@ -210,6 +210,7 @@ class SpaceProfileHeader extends StatelessWidget {
                       maxLines: details ? 2 : 1,
                     ),
                     if (details) ...<Widget>[
+                      const SizedBox(height: AppSpacing.micro),
                       Text(
                         author.account,
                         style: text.labelMedium,

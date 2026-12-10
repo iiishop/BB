@@ -960,14 +960,33 @@ void main() {
           : find.text(name);
       expect(control('挂断').hitTestable(), findsOneWidget);
       final devices = control('音频设备');
+      final dialog = find.byKey(const Key('voice-inline-devices'));
       await tester.ensureVisible(devices);
       await tester.tap(devices);
+      if (size.width == 1280) {
+        await tester.pump();
+        await tester.pump(AppMotion.local ~/ 2);
+        final transition = find.byKey(
+          const Key('voice-inline-device-transition'),
+        );
+        final opening = tester.getSize(transition).height;
+        await tester.tap(devices);
+        await tester.pump();
+        await tester.pump(AppMotion.popoverExit ~/ 4);
+        final closing = tester.getSize(transition).height;
+        expect(closing, inExclusiveRange(0, opening));
+        await tester.tap(devices);
+      }
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('输出 · Headset'));
       expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      final dialog = find.byType(AlertDialog);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        ModalRoute.of(tester.element(dialog)),
+        same(ModalRoute.of(tester.element(panel))),
+      );
       final focused = FocusManager.instance.primaryFocus!.context!;
       expect(ModalRoute.of(focused)?.isCurrent, isTrue);
       expect(dialog, findsOneWidget);
@@ -978,7 +997,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
           expect(tester.element(dialog), same(picker));
-          expect(FocusManager.instance.primaryFocus?.context, same(focused));
+          expect(
+            ModalRoute.of(FocusManager.instance.primaryFocus!.context!),
+            same(ModalRoute.of(focused)),
+          );
         }
       }
       if (size.width >= 700) {

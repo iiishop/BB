@@ -7,6 +7,7 @@ import '../media/photo_transition.dart';
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
+import '../widgets/app_segmented_picker.dart';
 import '../../models/os_notification.dart';
 import '../../models/space_models.dart';
 import '../../services/chat_api_client.dart' show ServerEvent;
@@ -491,7 +492,7 @@ class _SpacePageState extends State<SpacePage> {
           key: SpacePage.followingEmptyKey,
           icon: Icons.person_search_rounded,
           title: '只看已关注里还没有说说',
-          message: '这里只显示已关注用户的原创和主动转发，包括关注前的历史；没有内容时不会退回全部。',
+          message: '关注后，就能在这里看到对方的说说。',
         ),
         _ => const SpaceStateView(
           icon: Icons.forum_outlined,
@@ -605,53 +606,21 @@ class _ScopeSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(inset, inset == 24 ? 14 : 12, inset, 0),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: AppColors.border)),
-        ),
-        child: Wrap(
-          spacing: 22,
-          children: <Widget>[
-            for (final SpaceFeedScope value in SpaceFeedScope.values)
-              Semantics(
-                selected: scope == value,
-                child: InkWell(
-                  key: value == SpaceFeedScope.all
-                      ? SpacePage.scopeAllKey
-                      : SpacePage.scopeFollowingKey,
-                  onTap: () => onChanged(value),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          color: scope == value
-                              ? AppColors.accent
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.smPlus,
-                      ),
-                      child: Text(
-                        value.label,
-                        style: text.labelLarge?.copyWith(
-                          color: scope == value
-                              ? AppColors.ink
-                              : AppColors.inkMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+      padding: EdgeInsets.fromLTRB(inset, AppSpacing.smPlus, inset, 0),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: AppSegmentedPicker<SpaceFeedScope>(
+            values: SpaceFeedScope.values,
+            selected: scope,
+            labelFor: (value) => value.label,
+            keyFor: (value) => value == SpaceFeedScope.all
+                ? SpacePage.scopeAllKey
+                : SpacePage.scopeFollowingKey,
+            onSelected: onChanged,
+          ),
         ),
       ),
     );

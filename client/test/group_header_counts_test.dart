@@ -374,7 +374,9 @@ void main() {
           find.byKey(ChatPage.refreshKey),
         );
 
-        expect(nameRect.right, lessThanOrEqualTo(badgeRect.left));
+        expect(nameRect.bottom, lessThanOrEqualTo(badgeRect.top));
+        expect(statusRect.right, lessThanOrEqualTo(badgeRect.left));
+        expect(statusRect.center.dy, closeTo(badgeRect.center.dy, 1));
         expect(badgeRect.right, lessThanOrEqualTo(refreshRect.left));
         expect(badgeRect.right, lessThanOrEqualTo(320));
         expect(refreshRect.right, lessThanOrEqualTo(320));
@@ -415,13 +417,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(badgeText(tester), '—/—');
-        expect(
-          find.descendant(
-            of: find.byKey(ChatPage.headerGroupCountKey),
-            matching: find.byType(CustomPaint),
-          ),
-          findsOneWidget,
-        );
         expect(
           tester.getSemantics(find.byKey(ChatPage.headerGroupCountKey)).label,
           '在线人数暂时未知',

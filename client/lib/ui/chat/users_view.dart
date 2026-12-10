@@ -852,35 +852,22 @@ class _UsersListViewState extends State<UsersListView>
     // Filter precedence: with the phone switch on, an empty result is the
     // online-empty state even when the directory itself has no other users.
     if (filtering && visible.isEmpty) {
-      return _directoryStatus(<Widget>[
-        const Icon(
-          Icons.people_outline_rounded,
-          size: 36,
-          color: AppColors.inkMuted,
-        ),
-        const SizedBox(height: AppSpacing.md),
-        Text(
-          '暂无在线联系人',
-          key: UsersListView.onlineEmptyKey,
-          style: const TextStyle(color: AppColors.inkMuted),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        TextButton(onPressed: _refresh, child: const Text('刷新')),
-      ]);
+      return AppEmptyState(
+        icon: Icons.people_outline_rounded,
+        title: '暂无在线联系人',
+        titleKey: UsersListView.onlineEmptyKey,
+        action: TextButton(onPressed: _refresh, child: const Text('刷新')),
+      );
     }
     if (_users.isEmpty && _groups.isEmpty) {
-      return _directoryStatus(<Widget>[
-        const Icon(Icons.group_outlined, size: 36, color: AppColors.inkMuted),
-        const SizedBox(height: AppSpacing.md),
-        Text(
-          '服务器上还没有其他注册用户',
-          key: UsersListView.emptyKey,
-          style: const TextStyle(color: AppColors.inkMuted),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        TextButton(onPressed: _refresh, child: const Text('刷新')),
-      ]);
+      return AppEmptyState(
+        icon: Icons.group_outlined,
+        title: '服务器上还没有其他注册用户',
+        titleKey: UsersListView.emptyKey,
+        action: TextButton(onPressed: _refresh, child: const Text('刷新')),
+      );
     }
+
     final List<GroupConversationItem> visibleGroups = filtering
         ? const <GroupConversationItem>[]
         : _groups;

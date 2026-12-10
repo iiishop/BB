@@ -6,6 +6,8 @@ import 'package:bb_client/ui/space/space_controller.dart';
 import 'package:bb_client/ui/space/space_follow_store.dart';
 import 'package:bb_client/ui/space/space_local_store.dart';
 import 'package:bb_client/ui/space/space_page.dart';
+import 'package:bb_client/ui/widgets/app_segmented_picker.dart';
+import 'package:bb_client/app.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +34,47 @@ void main() {
     expect(find.byKey(SpacePage.followingEmptyKey), findsOneWidget);
     expect(find.text('只看已关注里还没有说说'), findsOneWidget);
   });
+
+  for (final size in [spacePhone, spaceWide]) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+        'scope capsule follows selection at $size, reduced=$reduced',
+        (WidgetTester tester) async {
+          final FakeSpaceGateway gateway = FakeSpaceGateway();
+          await pumpSpacePage(
+            tester,
+            gateway: gateway,
+            size: size,
+            textScale: 2,
+            disableAnimations: reduced,
+          );
+          final all = find.byKey(SpacePage.scopeAllKey);
+          final following = find.byKey(SpacePage.scopeFollowingKey);
+          final capsule = find.byKey(AppSegmentedPicker.indicatorKey);
+          double x(Finder finder) => tester.getCenter(finder).dx;
+          final start = x(all);
+          final end = x(following);
+          expect(x(capsule), closeTo(start, 0.5));
+
+          await tester.tap(following);
+          await tester.pump();
+          if (reduced) {
+            expect(x(capsule), closeTo(end, 0.5));
+          } else {
+            await tester.pump(AppMotion.micro ~/ 2);
+            final halfway = x(capsule);
+            expect(halfway, inExclusiveRange(start, end));
+            await tester.tap(all);
+            await tester.pump();
+            expect(x(capsule), closeTo(halfway, 0.5));
+            await tester.pumpAndSettle();
+            expect(x(capsule), closeTo(start, 0.5));
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets('both scopes keep an independent scroll position', (
     WidgetTester tester,

@@ -328,16 +328,27 @@ class MessageBubble extends StatelessWidget {
             width: 1.5,
           )
         : null;
+    const round = Radius.circular(AppRadius.bubble);
+    final Radius adjoining = Radius.circular(
+      isRunEnd ? AppRadius.bubble : AppRadius.media,
+    );
+    final BorderRadius radius = BorderRadius.only(
+      topLeft: !mine && !showAvatar
+          ? const Radius.circular(AppRadius.media)
+          : round,
+      topRight: mine && !showAvatar
+          ? const Radius.circular(AppRadius.media)
+          : round,
+      bottomLeft: mine ? round : adjoining,
+      bottomRight: mine ? adjoining : round,
+    );
     final markdown = message.bodyFormat == 'markdown';
     final Widget content = Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.md,
         vertical: AppSpacing.sm,
       ),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(18),
-      ),
+      decoration: BoxDecoration(color: fill, borderRadius: radius),
       child: Material(
         type: MaterialType.transparency,
         child: Column(
@@ -417,7 +428,7 @@ class MessageBubble extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: bubbleBorder,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: radius,
                 ),
               ),
             ),
@@ -1005,16 +1016,22 @@ class _BubbleReplyQuote extends StatelessWidget {
     if (quote.recalled) {
       return Padding(
         key: quoteKey,
-        padding: const EdgeInsets.only(bottom: 5),
+        padding: const EdgeInsets.only(bottom: AppSpacing.xs),
         child: DecoratedBox(
           decoration: const BoxDecoration(
             color: AppColors.paper,
             border: Border(
-              left: BorderSide(color: AppColors.chatTime, width: 2.5),
+              left: BorderSide(
+                color: AppColors.chatTime,
+                width: AppSpacing.micro,
+              ),
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
             child: Text(
               '引用消息已撤回',
               style: Theme.of(context).textTheme.labelMedium,
@@ -1031,7 +1048,7 @@ class _BubbleReplyQuote extends StatelessWidget {
     );
     final String preview = quote.preview.isEmpty ? '[消息]' : quote.preview;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: Semantics(
         button: onTap != null,
         label: '跳转到原消息：$author，$preview',
@@ -1050,13 +1067,13 @@ class _BubbleReplyQuote extends StatelessWidget {
                 children: <Widget>[
                   ColoredBox(
                     color: mine ? AppColors.accent : AppColors.chatTime,
-                    child: const SizedBox(width: 2.5),
+                    child: const SizedBox(width: AppSpacing.micro),
                   ),
                   Flexible(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 4,
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,

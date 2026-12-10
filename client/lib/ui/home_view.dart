@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException, PlatformException;
+    show
+        LogicalKeyboardKey,
+        MethodChannel,
+        MissingPluginException,
+        PlatformException,
+        Uint8List;
 
 import '../app.dart';
 import '../models/auth_models.dart';
@@ -146,6 +151,9 @@ class _HomeViewState extends State<HomeView>
   final ValueNotifier<int> _groupsRefresh = ValueNotifier<int>(0);
   static const MethodChannel _desktopBadge = MethodChannel('bb/desktop_badge');
   PendingNoticeCount? _pendingNoticeCount;
+  bool _railCollapsed = false;
+
+  void _toggleRail() => setState(() => _railCollapsed = !_railCollapsed);
   Timer? _groupEventsTimer;
   WebSocket? _groupEventsSocket;
   StreamSubscription<dynamic>? _groupEventsSub;
@@ -1264,9 +1272,15 @@ class _HomeViewState extends State<HomeView>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool compact = constraints.maxWidth < 720;
+        final bool hasSplitFeature =
+            ChatWorkspace.splitFeatureOf(context) != null;
+        final bool desktopSidebar =
+            constraints.maxWidth >=
+                ChatWorkspace.splitMinWidth + HomeRailFrame.expandedWidth &&
+            !hasSplitFeature;
         final bool foldCapable =
             !compact &&
-            ChatWorkspace.splitFeatureOf(context) != null &&
+            hasSplitFeature &&
             // Device width, not the pane width: the 92 px rail must not push
             // an 800 px unfolded screen below the 720 px split breakpoint.
             constraints.maxWidth >= ChatWorkspace.foldedSplitMinWidth;
@@ -1284,9 +1298,16 @@ class _HomeViewState extends State<HomeView>
             final double cover = compact || _section != 0 || !foldCapable
                 ? 0.0
                 : foldProgress;
-            final double railWidth = _section == 1 && _spaceDetailOpen
-                ? HomeRailFrame.spaceDetailWidth
+            final bool spaceDetail = _section == 1 && _spaceDetailOpen;
+            final double defaultRailWidth = desktopSidebar
+                ? (_railCollapsed
+                      ? HomeRailFrame.collapsedWidth
+                      : HomeRailFrame.expandedWidth)
                 : HomeView.railWidth;
+            final double railWidth = spaceDetail
+                ? HomeRailFrame.spaceDetailWidth
+                : defaultRailWidth;
+            final bool collapsible = desktopSidebar && !spaceDetail;
             final Widget pages = Builder(
               builder: (BuildContext context) => IndexedStack(
                 index: _section,
@@ -1311,7 +1332,7 @@ class _HomeViewState extends State<HomeView>
                           active: _section == 1,
                           sourceLeadingInset: compact
                               ? 0
-                              : HomeView.railWidth - railWidth,
+                              : math.max(0, defaultRailWidth - railWidth),
                         ),
                   widget.notificationBuilder?.call(context, _section == 2) ??
                       (widget.groups != null
@@ -1328,19 +1349,80 @@ class _HomeViewState extends State<HomeView>
                 ],
               ),
             );
-            return Scaffold(
+            final PendingNoticeCount? count = _pendingNoticeCount;
+
+            Widget frame(double? expansion, Widget pages, int pendingCount) =>
+                HomeRailFrame(
+                  width: compact
+                      ? 0
+                      : expansion == null
+                      ? railWidth
+                      : HomeRailFrame.collapsedWidth +
+                            (HomeRailFrame.expandedWidth -
+                                    HomeRailFrame.collapsedWidth) *
+                                expansion,
+                  cover: cover,
+                  media: MediaQuery.of(context),
+                  expansion: expansion,
+                  collapsed: _railCollapsed,
+                  onToggle: collapsible ? _toggleRail : null,
+                  items: HomeNavItem.primary(pendingCount),
+                  selectedIndex: _section,
+                  onSelected: _selectSection,
+                  footer: _railFooter(),
+                  child: pages,
+                );
+
+            final Widget scaffold = Scaffold(
               backgroundColor: AppColors.paper,
-              body: HomeRailFrame(
-                width: compact ? 0 : railWidth,
-                cover: cover,
-                media: MediaQuery.of(context),
-                items: HomeNavItem.primary(),
-                selectedIndex: _section,
-                onSelected: _selectSection,
-                footer: _railFooter(),
+              body: TweenAnimationBuilder<double>(
+                tween: Tween(end: _railCollapsed ? 0.0 : 1.0),
+                curve: AppMotion.out,
+                duration: collapsible
+                    ? AppMotion.duration(context, AppMotion.routeEnter)
+                    : AppMotion.instant,
                 child: pages,
+                builder: (context, value, child) {
+                  final double? expansion = collapsible
+                      ? (AppMotion.isReduced(context)
+                            ? (_railCollapsed ? 0 : 1)
+                            : value)
+                      : null;
+                  return count == null
+                      ? frame(expansion, child!, 0)
+                      : ValueListenableBuilder<int?>(
+                          valueListenable: count,
+                          child: child,
+                          builder: (context, pendingCount, pages) => frame(
+                            expansion,
+                            pages!,
+                            desktopSidebar ? pendingCount ?? 0 : 0,
+                          ),
+                        );
+                },
               ),
               bottomNavigationBar: compact ? _bottomNav() : null,
+            );
+            return CallbackShortcuts(
+              bindings: collapsible
+                  ? {
+                      const SingleActivator(
+                        LogicalKeyboardKey.keyB,
+                        control: true,
+                        includeRepeats: false,
+                      ): _toggleRail,
+                      const SingleActivator(
+                        LogicalKeyboardKey.keyB,
+                        meta: true,
+                        includeRepeats: false,
+                      ): _toggleRail,
+                    }
+                  : const {},
+              child: Focus(
+                autofocus: true,
+                skipTraversal: true,
+                child: scaffold,
+              ),
             );
           },
         );

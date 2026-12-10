@@ -3643,6 +3643,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         announcement != null &&
         !_revoked &&
         widget.chat.dismissedGroupAnnouncements[_scopeId] != announcement.id;
+    final preferences = _notifications?.preferences;
     return Scaffold(
       backgroundColor: AppColors.chatPaper,
       // The inset is applied to the whole chat column below, not by resizing
@@ -3700,6 +3701,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         groupCounts: _groupCounts,
         groupCountsLoading: _groupCountsLoading,
         peerPresence: _isGroup ? null : _presenceOfPeer,
+        statusTrailing: preferences == null || alertConv == null
+            ? null
+            : ListenableBuilder(
+                listenable: preferences,
+                builder: (context, child) => preferences.muted(alertConv)
+                    ? child!
+                    : const SizedBox.shrink(),
+                child: const Padding(
+                  padding: EdgeInsetsDirectional.only(start: AppSpacing.xs),
+                  child: Icon(
+                    Icons.notifications_off_outlined,
+                    color: AppColors.inkMuted,
+                    size: AppSpacing.md,
+                    semanticLabel: '消息免打扰',
+                  ),
+                ),
+              ),
         embedded: widget.embedded,
         leading: widget.leading,
       ),
@@ -3895,23 +3913,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       (PendingSend item) => !_committedOperations.contains(item.operationId),
     );
     if (_messages.isEmpty && !hasVisiblePending) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Icon(
-              Icons.waving_hand_outlined,
-              size: 34,
-              color: AppColors.inkMuted,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              _isGroup ? '$_displayName 还没有消息' : '和 $_displayName 还没有消息',
-              key: ChatPage.emptyKey,
-              style: const TextStyle(color: AppColors.inkMuted),
-            ),
-          ],
-        ),
+      return AppEmptyState(
+        icon: Icons.chat_bubble_outline_rounded,
+        title: _isGroup ? '$_displayName 还没有消息' : '和 $_displayName 还没有消息',
+        titleKey: ChatPage.emptyKey,
+        message: _canSend ? '发一条消息，开始聊天。' : null,
       );
     }
     final List<_TimelineEntry> entries = <_TimelineEntry>[
@@ -4088,9 +4094,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   key: ValueKey<String>('chat-time-column-${message.identity}'),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.only(top: 12, bottom: 4),
+                      padding: const EdgeInsets.only(
+                        top: AppSpacing.smPlus,
+                        bottom: AppSpacing.xs,
+                      ),
                       child: Text(
                         label,
+                        textAlign: TextAlign.center,
                         key: ChatPage.groupTimeKey,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(color: AppColors.chatTime),
