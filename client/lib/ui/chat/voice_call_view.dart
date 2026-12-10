@@ -626,7 +626,10 @@ class _CallPanelState extends State<_CallPanel>
     super.dispose();
   }
 
-  Widget _inlineDevices(double maxHeight) => AnimatedBuilder(
+  Widget _inlineDevices(
+    double maxHeight, {
+    required bool short,
+  }) => AnimatedBuilder(
     animation: _picker,
     child: ExcludeFocus(
       excluding: !_devicesOpen,
@@ -646,17 +649,18 @@ class _CallPanelState extends State<_CallPanel>
         ),
       ),
     ),
-    builder: (context, child) => _picker.isDismissed && !_devicesOpen
-        ? const SizedBox.shrink()
-        : Flexible(
-            flex: 3,
-            child: SizeTransition(
-              key: const Key('voice-inline-device-transition'),
-              sizeFactor: _pickerProgress,
-              alignment: Alignment.topCenter,
-              child: FadeTransition(opacity: _pickerProgress, child: child),
-            ),
-          ),
+    builder: (context, child) {
+      if (_picker.isDismissed && !_devicesOpen) return const SizedBox.shrink();
+      final transition = SizeTransition(
+        key: const Key('voice-inline-device-transition'),
+        sizeFactor: _pickerProgress,
+        alignment: Alignment.topCenter,
+        child: FadeTransition(opacity: _pickerProgress, child: child),
+      );
+      // In short windows the details and picker must share the space left by
+      // the controls. In taller windows the details can use all unused space.
+      return short ? Flexible(flex: 3, child: transition) : transition;
+    },
   );
 
   Widget _controlDock(double contentWidth, {required bool compact}) {
@@ -871,7 +875,7 @@ class _CallPanelState extends State<_CallPanel>
                     constraints.maxWidth - padding * 2,
                     compact: compact,
                   ),
-                  _inlineDevices(constraints.maxHeight * 0.40),
+                  _inlineDevices(constraints.maxHeight * 0.40, short: short),
                   if (!compact) ...[
                     const SizedBox(height: AppSpacing.sm),
                     if (short)

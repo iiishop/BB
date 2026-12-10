@@ -980,6 +980,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('输出 · Headset'));
       expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
+      if (size.width == 1280) {
+        final duration = find.descendant(of: panel, matching: find.text('通话中'));
+        expect(duration.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(duration).bottom,
+          lessThan(tester.getRect(devices).top),
+        );
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(find.byType(AlertDialog), findsNothing);
