@@ -5,6 +5,7 @@ import 'package:bb_client/app.dart';
 import 'package:bb_client/models/space_models.dart';
 import 'package:bb_client/services/space_download_log.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
+import 'package:bb_client/ui/space/space_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -175,6 +176,113 @@ void main() {
     expect(closeRoute, findsNothing);
     expect(openRoute.hitTestable(), findsOneWidget);
   });
+
+  testWidgets(
+    'Space grids isolate equal media IDs and return to the visible slot',
+    (tester) async {
+      final gallery = [
+        spaceImage(imageId: 'img-1'),
+        spaceImage(imageId: 'img-2'),
+      ];
+      final gateway = FakeSpaceGateway();
+      for (final image in gallery) {
+        gateway.imageBytes[image.imageId] = spaceTinyPng;
+      }
+      final loader = SpaceImageLoader(gateway);
+      addTearDown(loader.dispose);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final downloads = SpaceDownloadLog(scopeKey: 'hero-grid-test');
+      final hero = find.byKey(const Key('photo-hero-flight'));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme().copyWith(platform: TargetPlatform.linux),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ListView(
+                controller: scroll,
+                children: [
+                  for (int grid = 1; grid <= 2; grid++)
+                    Center(
+                      child: SizedBox(
+                        key: ValueKey(grid),
+                        width: 360,
+                        child: SpaceImageGrid(
+                          images: gallery,
+                          loader: loader,
+                          onOpen: (index, origins) => openSpaceImageViewer(
+                            context,
+                            images: gallery,
+                            initialIndex: index,
+                            loader: loader,
+                            downloadLog: downloads,
+                            origins: origins,
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 1000),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder tile(int grid, int photo) => find.descendant(
+        of: find.byKey(ValueKey(grid)),
+        matching: find.byKey(Key('space-image-img-$photo')),
+      );
+      final secondGrid = tester.getCenter(tile(2, 1));
+      expect(tester.getCenter(tile(1, 1)).dy, lessThan(secondGrid.dy));
+      await tester.tap(tile(2, 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(hero, findsOneWidget);
+      expect(tester.getCenter(hero).dy, closeTo(secondGrid.dy, 8));
+      await tester.pump(AppMotion.sharedMedia);
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('2 / 2'), findsOneWidget);
+      final pull = await tester.startGesture(
+        tester.getCenter(find.byKey(SpaceImageViewer.pagesKey)),
+      );
+      await pull.moveBy(const Offset(0, 25));
+      await pull.moveBy(const Offset(0, 210));
+      await tester.pump(const Duration(milliseconds: 100));
+      await pull.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(hero, findsOneWidget);
+      await tester.pump(AppMotion.sharedMediaExit);
+      await tester.pump();
+      expect(tile(2, 2).hitTestable(), findsOneWidget);
+      expect(scroll.offset, 0);
+
+      // A source moved out of the viewport while the viewer was open fades
+      // through without scrolling back to rediscover the tile.
+      await tester.tap(tile(2, 1));
+      await tester.pump();
+      await tester.pump(AppMotion.sharedMedia);
+      await tester.pump();
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+      final afterResize = scroll.offset;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(hero, findsNothing);
+      expect(find.byKey(SpaceImageViewer.closeKey), findsOneWidget);
+      await tester.pump(AppMotion.sharedMediaExit);
+      await tester.pump();
+      expect(find.byKey(SpaceImageViewer.closeKey), findsNothing);
+      expect(scroll.offset, afterResize);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('desktop shows paging arrows and they page the viewer', (
     WidgetTester tester,

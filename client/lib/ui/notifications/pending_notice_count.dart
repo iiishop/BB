@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import '../../services/auth_session.dart';
 import '../../services/group_service.dart';
+import '../widgets/app_rolling_counter.dart';
 
 /// Last confirmed count for this sign-in. A failed read keeps the last value.
 class PendingNoticeCount extends ChangeNotifier
@@ -73,4 +75,21 @@ class PendingNoticeCount extends ChangeNotifier
     unawaited(_noticeChanges.cancel());
     super.dispose();
   }
+}
+
+/// Visual representation of the confirmed pending total.
+class PendingNoticeDigits extends StatelessWidget {
+  const PendingNoticeDigits({super.key, required this.count, this.style});
+  final int count;
+  final TextStyle? style;
+
+  static String _format(int count) => count > 99 ? '99+' : '$count';
+
+  @override
+  Widget build(BuildContext context) => AppRollingCounter(
+    value: count,
+    format: _format,
+    reserve: '00+',
+    style: style,
+  );
 }

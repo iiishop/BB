@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app.dart';
 import '../../services/chat_markdown_syntax.dart';
 import '../../services/mermaid_snapshot.dart';
+import '../widgets/app_copy_button.dart';
 
 /// Keeps trusted attachments and mentions out of the Markdown language itself.
 class MarkdownObjects {
@@ -428,15 +429,14 @@ class _CodeBlock extends StatelessWidget {
                       ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
-              IconButton(
+              AppCopyButton(
+                text: code,
                 tooltip: '复制本块',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints.tightFor(
-                  width: 36,
-                  height: 34,
+                iconSize: 15,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(36, 34),
+                  visualDensity: VisualDensity.compact,
                 ),
-                icon: const Icon(Icons.copy_rounded, size: 15),
-                onPressed: () => Clipboard.setData(ClipboardData(text: code)),
               ),
             ],
           ),
@@ -680,11 +680,12 @@ class _MermaidNoticeBlock extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Tooltip(
-                    message: '复制本块',
-                    child: OutlinedButton(
-                      onPressed: () =>
-                          Clipboard.setData(ClipboardData(text: code)),
+                  AppCopyButton(
+                    text: code,
+                    tooltip: '复制本块',
+                    builder: (context, copy, icon) => OutlinedButton.icon(
+                      onPressed: copy,
+                      icon: icon,
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -706,7 +707,7 @@ class _MermaidNoticeBlock extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      child: const Text('复制源码'),
+                      label: const Text('复制源码'),
                     ),
                   ),
                 ],

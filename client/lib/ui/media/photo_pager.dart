@@ -7,6 +7,8 @@
 /// surfaces, so they live here once.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -80,7 +82,7 @@ class PhotoPager extends StatefulWidget {
     required this.keys,
     this.onPageChanged,
     this.onDismiss,
-    this.onZoomChanged,
+    this.dragProgress,
     this.desktopArrows = true,
   });
 
@@ -96,12 +98,11 @@ class PhotoPager extends StatefulWidget {
   /// Fired after the pager settles on a new page.
   final ValueChanged<int>? onPageChanged;
 
-  /// Escape. Null keeps Escape inert (the chat viewer closes on drag).
-  final VoidCallback? onDismiss;
+  /// Handles Escape and a committed downward pull on an unzoomed photo.
+  final Future<bool> Function()? onDismiss;
 
-  /// Pinch state of the page on screen, for chrome that must stand down while a
-  /// picture is zoomed (the chat viewer's downward-drag-to-close).
-  final ValueChanged<bool>? onZoomChanged;
+  /// The same normalized pull drives the surrounding backdrop and photo scale.
+  final ValueNotifier<double>? dragProgress;
 
   /// Desktop-only chevrons; mobile stays swipe-only because a persistent arrow
   /// would sit on the photo with no hover to reveal it.
@@ -118,7 +119,8 @@ class PhotoPager extends StatefulWidget {
   State<PhotoPager> createState() => _PhotoPagerState();
 }
 
-class _PhotoPagerState extends State<PhotoPager> {
+class _PhotoPagerState extends State<PhotoPager>
+    with SingleTickerProviderStateMixin {
   late int _index;
 
   /// Where the current swipe started: pixel offset and page. Snapping compares
@@ -129,7 +131,27 @@ class _PhotoPagerState extends State<PhotoPager> {
   int? _targetPage;
   int? _pointer;
   VelocityTracker? _tracker;
-  double _releaseSpeed = 0;
+  Offset _releaseVelocity = Offset.zero;
+  Axis? _photoAxis;
+  bool _dismissRequested = false;
+  bool _pulling = false;
+  double _pullThreshold = 160;
+  late final AnimationController _pull = AnimationController.unbounded(
+    vsync: this,
+    animationBehavior: AnimationBehavior.preserve,
+  )..addListener(_publishPull);
+
+  double get _pullProgress => (_pull.value / _pullThreshold).clamp(0.0, 1.0);
+
+  void _publishPull() {
+    widget.dragProgress?.value = _pullProgress;
+  }
+
+  @override
+  void dispose() {
+    _pull.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -142,12 +164,11 @@ class _PhotoPagerState extends State<PhotoPager> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (AppMotion.isReduced(context) && _targetPage != null) {
+    if (AppMotion.isReduced(context)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final int? target = _targetPage;
-        if (mounted && target != null && AppMotion.isReduced(context)) {
-          _goToPage(target, immediate: true);
-        }
+        if (!mounted || !AppMotion.isReduced(context)) return;
+        if (_targetPage case final target?) _goToPage(target, immediate: true);
+        if (_pull.isAnimating) _pull.value = 0;
       });
     }
   }
@@ -168,7 +189,8 @@ class _PhotoPagerState extends State<PhotoPager> {
       return;
     }
     _pointer = event.pointer;
-    _releaseSpeed = 0;
+    _releaseVelocity = Offset.zero;
+    if (!_dismissRequested) _pull.stop();
     _tracker = VelocityTracker.withKind(event.kind)
       ..addPosition(event.timeStamp, event.position);
     if (_targetPage != null && widget.controller.hasClients) {
@@ -180,14 +202,20 @@ class _PhotoPagerState extends State<PhotoPager> {
 
   void _onPointerUp(PointerEvent event) {
     if (_pointer != event.pointer) return;
-    _releaseSpeed = -(_tracker?.getVelocity().pixelsPerSecond.dx ?? 0);
+    _releaseVelocity = _tracker?.getVelocity().pixelsPerSecond ?? Offset.zero;
     _pointer = null;
     _tracker = null;
     // The gesture recognizer handles release after the raw pointer event.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pointer != null) return;
+      if (!_dismissRequested &&
+          !_pulling &&
+          !_pull.isAnimating &&
+          _pull.value > 0) {
+        _restorePull();
+      }
       final int? target = _targetPage;
-      if (mounted &&
-          target != null &&
+      if (target != null &&
           _pointer == null &&
           !_dragging &&
           widget.controller.hasClients &&
@@ -199,6 +227,11 @@ class _PhotoPagerState extends State<PhotoPager> {
   }
 
   void _cancelDrag() {
+    _photoAxis = null;
+    if (_pulling || (_pull.value > 0 && !_dismissRequested)) {
+      _pulling = false;
+      _restorePull();
+    }
     if (_dragging) {
       _dragging = false;
       _goToPage(_dragStartPage);
@@ -208,7 +241,7 @@ class _PhotoPagerState extends State<PhotoPager> {
   /// Single-finger swipe relayed by a page. The `PageView` keeps
   /// `NeverScrollableScrollPhysics` because a page's scale recognizer wins that
   /// arena, so this is the only thing that moves pages by finger.
-  void _onPanDelta(Offset delta) {
+  void _onHorizontalDelta(Offset delta) {
     final PageController controller = widget.controller;
     if (!controller.hasClients || delta.dx == 0) {
       return;
@@ -255,7 +288,64 @@ class _PhotoPagerState extends State<PhotoPager> {
     } else if (moved < -0.25) {
       target -= 1;
     }
-    _goToPage(target, velocity: _releaseSpeed);
+    _goToPage(target, velocity: -_releaseVelocity.dx);
+  }
+
+  void _onPhotoDelta(Offset delta) {
+    if (_dismissRequested || delta == Offset.zero) return;
+    _photoAxis ??= _pull.value > 0 || delta.dy.abs() > delta.dx.abs()
+        ? Axis.vertical
+        : Axis.horizontal;
+    if (_photoAxis == Axis.horizontal) {
+      _onHorizontalDelta(delta);
+    } else if (widget.onDismiss != null) {
+      final height = context.size?.height ?? 600.0;
+      _pullThreshold = (height * 0.29).clamp(96.0, 180.0);
+      _pulling = true;
+      _pull.value = (_pull.value + delta.dy).clamp(0.0, height);
+    }
+  }
+
+  void _onPhotoEnd() {
+    final Axis? axis = _photoAxis;
+    _photoAxis = null;
+    if (axis == Axis.horizontal) {
+      _onPanEnd();
+      return;
+    }
+    if (!_pulling) return;
+    _pulling = false;
+    final double velocity = _releaseVelocity.dy;
+    if ((_pull.value >= _pullThreshold && velocity > -450) ||
+        (_pull.value >= AppSpacing.xl && velocity >= 850)) {
+      _dismissRequested = true;
+      unawaited(
+        widget.onDismiss!().then((dismissed) {
+          if (mounted && !dismissed) {
+            _dismissRequested = false;
+            _restorePull();
+          }
+        }),
+      );
+    } else {
+      _restorePull(velocity);
+    }
+  }
+
+  void _restorePull([double velocity = 0]) {
+    if (_pull.value <= 0 || AppMotion.isReduced(context)) {
+      _pull.value = 0;
+      return;
+    }
+    _pull.animateWith(
+      ScrollSpringSimulation(
+        AppMotion.springSettle,
+        _pull.value,
+        0,
+        velocity.clamp(-_pull.value * 18, _pull.value * 4),
+        tolerance: const Tolerance(distance: 0.5, velocity: 5),
+      ),
+    );
   }
 
   void _goToPage(int target, {bool immediate = false, double velocity = 0}) {
@@ -293,7 +383,8 @@ class _PhotoPagerState extends State<PhotoPager> {
   }
 
   void _step(int delta, {bool keyboard = false}) {
-    if (widget.itemCount == 0) return;
+    if (widget.itemCount == 0 || _dismissRequested) return;
+    if (_pull.value > 0) _restorePull();
     final int index = _targetPage ?? _index;
     final int next = (index + delta).clamp(0, widget.itemCount - 1);
     if (next == index) return;
@@ -330,7 +421,7 @@ class _PhotoPagerState extends State<PhotoPager> {
   @override
   Widget build(BuildContext context) {
     final bool arrows = widget.desktopArrows && PhotoPager.desktopOf(context);
-    final VoidCallback? dismiss = widget.onDismiss;
+    final dismiss = widget.onDismiss;
     return Shortcuts(
       shortcuts: <ShortcutActivator, Intent>{
         const SingleActivator(LogicalKeyboardKey.arrowLeft): const _StepIntent(
@@ -354,7 +445,7 @@ class _PhotoPagerState extends State<PhotoPager> {
           ),
           DismissIntent: CallbackAction<DismissIntent>(
             onInvoke: (_) {
-              dismiss?.call();
+              unawaited(dismiss?.call());
               return null;
             },
           ),
@@ -379,53 +470,66 @@ class _PhotoPagerState extends State<PhotoPager> {
               // pixels and wins the arena, so this never fires there.
               behavior: HitTestBehavior.opaque,
               onHorizontalDragUpdate: (DragUpdateDetails details) =>
-                  _onPanDelta(Offset(details.delta.dx, 0)),
+                  _onHorizontalDelta(Offset(details.delta.dx, 0)),
               onHorizontalDragEnd: (DragEndDetails details) {
-                _releaseSpeed = -(details.primaryVelocity ?? 0);
+                _releaseVelocity = details.velocity.pixelsPerSecond;
                 _onPanEnd();
               },
               onHorizontalDragCancel: _cancelDrag,
               child: Stack(
                 alignment: Alignment.center,
                 children: <Widget>[
-                  NotificationListener<ScrollEndNotification>(
-                    onNotification: (notification) {
-                      final int? target = _targetPage;
-                      if (notification.depth == 0 &&
-                          target != null &&
-                          widget.controller.hasClients &&
-                          ((widget.controller.page ?? target) - target).abs() <
-                              0.001) {
-                        _targetPage = null;
-                      }
-                      return false;
-                    },
-                    child: PageView.builder(
-                      key: widget.keys.pages,
-                      controller: widget.controller,
-                      // Pages drive paging themselves (single-finger swipes are
-                      // relayed by the page's scale recognizer), so the view never
-                      // scrolls on its own.
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: widget.itemCount,
-                      onPageChanged: (int value) {
-                        setState(() => _index = value);
-                        widget.onPageChanged?.call(value);
+                  AnimatedBuilder(
+                    animation: _pull,
+                    builder: (context, child) => Transform.translate(
+                      key: const Key('photo-viewer-pull'),
+                      offset: Offset(0, _pull.value < 0 ? 0 : _pull.value),
+                      child: Transform.scale(
+                        scale: AppMotion.isReduced(context)
+                            ? 1
+                            : 1 - 0.24 * _pullProgress,
+                        child: child,
+                      ),
+                    ),
+                    child: NotificationListener<ScrollEndNotification>(
+                      onNotification: (notification) {
+                        final int? target = _targetPage;
+                        if (notification.depth == 0 &&
+                            target != null &&
+                            widget.controller.hasClients &&
+                            ((widget.controller.page ?? target) - target)
+                                    .abs() <
+                                0.001) {
+                          _targetPage = null;
+                        }
+                        return false;
                       },
-                      itemBuilder: (BuildContext context, int index) {
-                        return widget.itemBuilder(
-                          context,
-                          index,
-                          PhotoPagerHandlers(
-                            onZoom: (bool zoomed) {
-                              if (zoomed) _cancelDrag();
-                              widget.onZoomChanged?.call(zoomed);
-                            },
-                            onPanDelta: _onPanDelta,
-                            onPanEnd: _onPanEnd,
-                          ),
-                        );
-                      },
+                      child: PageView.builder(
+                        key: widget.keys.pages,
+                        controller: widget.controller,
+                        // Pages drive paging themselves (single-finger swipes are
+                        // relayed by the page's scale recognizer), so the view never
+                        // scrolls on its own.
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: widget.itemCount,
+                        onPageChanged: (int value) {
+                          setState(() => _index = value);
+                          widget.onPageChanged?.call(value);
+                        },
+                        itemBuilder: (BuildContext context, int index) {
+                          return widget.itemBuilder(
+                            context,
+                            index,
+                            PhotoPagerHandlers(
+                              onZoom: (bool zoomed) {
+                                if (zoomed) _cancelDrag();
+                              },
+                              onPanDelta: _onPhotoDelta,
+                              onPanEnd: _onPhotoEnd,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                   if (arrows && _index > 0)

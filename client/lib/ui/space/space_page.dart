@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../media/photo_transition.dart';
+
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
@@ -285,12 +287,17 @@ class _SpacePageState extends State<SpacePage> {
     }
   }
 
-  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+  Future<void> _openViewer(
+    SpacePost post,
+    int index,
+    List<PhotoOrigin> origins,
+  ) => openSpaceImageViewer(
     context,
     images: post.images,
     initialIndex: index,
     loader: _space.images,
     downloadLog: _space.downloads,
+    origins: origins,
   );
 
   @override
@@ -565,8 +572,8 @@ class _SpacePageState extends State<SpacePage> {
                   onLike: () => _space.togglePostLike(post),
                   onComment: () => _space.openPost(post.postId),
                   onRepost: () => _openCompose(reference: post),
-                  onOpenImage: (int imageIndex) =>
-                      _openViewer(post, imageIndex),
+                  onOpenImage: (imageIndex, origins) =>
+                      _openViewer(post, imageIndex, origins),
                   onDelete: post.canDelete
                       ? () => _space.deletePost(post)
                       : null,

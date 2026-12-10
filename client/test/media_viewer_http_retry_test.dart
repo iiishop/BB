@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_media.dart';
 import 'package:bb_client/models/chat_models.dart';
@@ -13,6 +14,7 @@ import 'package:bb_client/services/chat_ledger.dart';
 import 'package:bb_client/services/chat_service.dart';
 import 'package:bb_client/ui/chat/media_save.dart';
 import 'package:bb_client/ui/chat/media_viewer.dart';
+import 'package:bb_client/ui/media/photo_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -146,7 +148,8 @@ void main() {
 
         void imageIs(Uint8List bytes, int size) {
           final provider =
-              tester.widget<Image>(find.byType(Image)).image as MemoryImage;
+              tester.widget<Image>(find.byKey(PhotoPage.imageKey)).image
+                  as MemoryImage;
           expect(provider.bytes, orderedEquals(bytes));
           final decoded = tester.widget<RawImage>(find.byType(RawImage)).image;
           expect(decoded, isNotNull);
@@ -207,12 +210,19 @@ void main() {
           );
           expect(originals, 1);
           await tester.tap(find.byKey(button));
+          Iterable<int> decodedWidths() => tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .map((widget) => widget.image?.width)
+              .whereType<int>();
           await until(
             () =>
                 find.byKey(button).evaluate().isEmpty &&
-                tester.widget<RawImage>(find.byType(RawImage)).image?.width ==
-                    256,
+                decodedWidths().contains(256),
           );
+          await tester.pump(AppMotion.micro ~/ 2);
+          expect(decodedWidths(), unorderedEquals([16, 256]));
+          await tester.pump(AppMotion.micro ~/ 2);
+          await tester.pump();
           imageIs(original, 256);
           expect(find.byKey(progress), findsNothing);
           expect(find.byType(CircularProgressIndicator), findsNothing);

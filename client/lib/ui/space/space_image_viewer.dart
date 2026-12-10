@@ -16,9 +16,11 @@ import '../../services/private_cache_scope.dart';
 import '../../services/space_download_log.dart';
 import '../../ui/chat/media_actions.dart';
 import '../../ui/chat/media_save.dart';
+import '../../ui/media/photo_format.dart';
 import '../../ui/media/photo_page.dart';
 import '../../ui/media/photo_pager.dart';
 import '../../ui/media/photo_source.dart';
+import '../../ui/media/photo_transition.dart';
 import '../widgets/app_overlays.dart';
 import '../widgets/app_status.dart';
 import 'space_gateway.dart';
@@ -448,69 +450,28 @@ class SpacePhotoSource implements PhotoSource {
       loader.load(image.imageId, variant: 'original');
 }
 
-/// Space can open the viewer from three reading surfaces. Fade through the
-/// current route because paging, zooming and resizing can change the target
-/// geometry while the viewer is open.
 Future<void> openSpaceImageViewer(
   BuildContext context, {
   required List<SpaceImage> images,
   required int initialIndex,
   required SpaceImageLoader loader,
   required SpaceDownloadLog downloadLog,
+  List<PhotoOrigin> origins = const [],
 }) {
+  final previews = [for (final origin in origins) origin.thumbnail];
   return Navigator.of(context).push<void>(
-    _SpaceImageRoute(
+    PhotoViewerRoute(
       reduced: AppMotion.isReduced(context),
       pageBuilder: (_, _, _) => SpaceImageViewer(
         images: images,
         initialIndex: initialIndex,
         loader: loader,
         downloadLog: downloadLog,
+        origins: origins,
+        previews: previews,
       ),
     ),
   );
-}
-
-class _SpaceImageRoute extends PageRouteBuilder<void> {
-  _SpaceImageRoute({required bool reduced, required super.pageBuilder})
-    : super(
-        transitionDuration: reduced ? AppMotion.instant : AppMotion.sharedMedia,
-        reverseTransitionDuration: reduced
-            ? AppMotion.instant
-            : AppMotion.sharedMediaExit,
-      );
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    final bool reduced = AppMotion.isReduced(context);
-    final AnimationController routeController = controller!;
-    routeController.duration = reduced
-        ? AppMotion.instant
-        : AppMotion.sharedMedia;
-    routeController.reverseDuration = reduced
-        ? AppMotion.instant
-        : AppMotion.sharedMediaExit;
-    if (reduced && routeController.isAnimating) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted &&
-            AppMotion.isReduced(context) &&
-            routeController.isAnimating) {
-          routeController.value =
-              routeController.status == AnimationStatus.reverse ? 0 : 1;
-        }
-      });
-    }
-    // Keep the current opacity until the controller settles in either direction.
-    return FadeTransition(
-      opacity: animation.drive(CurveTween(curve: AppMotion.standard)),
-      child: child,
-    );
-  }
 }
 
 /// Full-screen viewer for the current post's ordered images only.
@@ -528,12 +489,16 @@ class SpaceImageViewer extends StatefulWidget {
     required this.loader,
     this.saver,
     this.downloadLog,
+    this.origins = const [],
+    this.previews = const [],
   });
 
   final List<SpaceImage> images;
   final int initialIndex;
   final SpaceImageLoader loader;
   final SpaceImageSaver? saver;
+  final List<PhotoOrigin> origins;
+  final List<PhotoThumbnail?> previews;
 
   /// Remembers earlier downloads so re-saving the same picture asks first.
   final SpaceDownloadLog? downloadLog;
@@ -558,6 +523,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
   bool _saving = false;
   String? _notice;
   final PhotoPageRegistry _pages = PhotoPageRegistry();
+  final _dragProgress = ValueNotifier<double>(0);
 
   @override
   void initState() {
@@ -571,6 +537,7 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
   @override
   void dispose() {
     _pages.dispose();
+    _dragProgress.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -729,129 +696,130 @@ class _SpaceImageViewerState extends State<SpaceImageViewer> {
       initialIndex: _index,
       itemCount: widget.images.length,
       keys: SpaceImageViewer.keys,
+      dragProgress: _dragProgress,
       onPageChanged: (int value) => setState(() => _index = value),
       onDismiss: () => Navigator.of(context).maybePop(),
       itemBuilder:
           (BuildContext context, int index, PhotoPagerHandlers handlers) {
             final String imageId = widget.images[index].imageId;
             final PhotoPageController page = _pageFor(index);
-            final Widget photo = PhotoPage(
+            final origin = widget.origins.elementAtOrNull(index);
+            final cached = widget.loader.cached(imageId);
+            final preview =
+                origin?.thumbnail ??
+                widget.previews.elementAtOrNull(index) ??
+                (cached == null
+                    ? null
+                    : (
+                        image: MemoryImage(cached),
+                        aspectRatio: imageAspectRatioOf(cached),
+                      ));
+            return PhotoPage(
               key: ValueKey<String>(imageId),
               controller: page,
+              thumbnail: preview,
+              origin: index == _index ? origin : null,
               onZoomChanged: handlers.onZoom,
               onPanDelta: handlers.onPanDelta,
               onPanEnd: handlers.onPanEnd,
               retryKey: SpaceImageViewer.keys.previewRetry,
               failureLabel: '原图加载失败',
             );
-            return ListenableBuilder(
-              listenable: page,
-              child: photo,
-              builder: (context, child) {
-                final Uint8List? thumbnail = widget.loader.cached(imageId);
-                if (thumbnail == null ||
-                    page.source.invalidated ||
-                    page.phase != PhotoPhase.loadingPreview) {
-                  return child!;
-                }
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    child!,
-                    IgnorePointer(
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: Image.memory(thumbnail, fit: BoxFit.contain),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            );
           },
     );
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Column(
-          children: <Widget>[
-            _topBar(),
-            Expanded(
-              child: AnimatedBuilder(
-                animation: current,
-                child: pager,
-                builder: (BuildContext context, Widget? child) {
-                  return Stack(
-                    alignment: Alignment.center,
-                    children: <Widget>[
-                      child!,
-                      if (current.offersOriginal)
-                        Positioned(
-                          left: AppSpacing.md,
-                          bottom: AppSpacing.lg,
-                          child: SafeArea(
-                            right: false,
-                            top: false,
-                            child: OutlinedButton.icon(
-                              key: SpaceImageViewer.keys.original,
-                              onPressed: current.isDownloading
-                                  ? null
-                                  : () => unawaited(current.loadOriginal()),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                backgroundColor: AppColors.mediaControlScrim,
-                                side: const BorderSide(color: Colors.white24),
-                                minimumSize: const Size(0, 44),
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PhotoViewerBackdrop(progress: _dragProgress, color: Colors.black),
+          SafeArea(
+            child: Column(
+              children: <Widget>[
+                _topBar(),
+                Expanded(
+                  child: AnimatedBuilder(
+                    animation: current,
+                    child: pager,
+                    builder: (BuildContext context, Widget? child) {
+                      return Stack(
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          child!,
+                          if (current.offersOriginal)
+                            Positioned(
+                              left: AppSpacing.md,
+                              bottom: AppSpacing.lg,
+                              child: SafeArea(
+                                right: false,
+                                top: false,
+                                child: OutlinedButton.icon(
+                                  key: SpaceImageViewer.keys.original,
+                                  onPressed: current.isDownloading
+                                      ? null
+                                      : () => unawaited(current.loadOriginal()),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    backgroundColor:
+                                        AppColors.mediaControlScrim,
+                                    side: const BorderSide(
+                                      color: Colors.white24,
+                                    ),
+                                    minimumSize: const Size(0, 44),
+                                  ),
+                                  icon: current.isDownloading
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: AppBusyIndicator(
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(Icons.hd_outlined, size: 18),
+                                  label: Text(current.originalLabel),
+                                ),
                               ),
-                              icon: current.isDownloading
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: AppBusyIndicator(
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.hd_outlined, size: 18),
-                              label: Text(current.originalLabel),
                             ),
-                          ),
-                        ),
-                      if (current.isDownloading)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: LinearProgressIndicator(
-                            key: SpaceImageViewer.keys.originalProgress,
-                            value: current.progress,
-                            minHeight: 3,
-                            backgroundColor: Colors.white12,
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: AppSpacing.xxl),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                child: Center(
-                  heightFactor: 1,
-                  child: Text(
-                    _notice ?? '',
-                    key: SpaceImageViewer.statusKey,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: Colors.white70),
+                          if (current.isDownloading)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: LinearProgressIndicator(
+                                key: SpaceImageViewer.keys.originalProgress,
+                                value: current.progress,
+                                minHeight: 3,
+                                backgroundColor: Colors.white12,
+                              ),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                 ),
-              ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: AppSpacing.xxl),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                    ),
+                    child: Center(
+                      heightFactor: 1,
+                      child: Text(
+                        _notice ?? '',
+                        key: SpaceImageViewer.statusKey,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: Colors.white70),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

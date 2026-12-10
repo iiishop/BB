@@ -190,7 +190,7 @@ void main() {
                 onLike: () {},
                 onComment: () {},
                 onRepost: () {},
-                onOpenImage: (_) {},
+                onOpenImage: (_, _) {},
               ),
             ),
             width: 320,

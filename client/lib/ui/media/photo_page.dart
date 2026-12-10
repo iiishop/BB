@@ -26,6 +26,7 @@ import '../../app.dart';
 import '../../config/media_policy.dart';
 import 'photo_format.dart';
 import 'photo_source.dart';
+import 'photo_transition.dart';
 
 enum PhotoPhase {
   /// Asking the source for a bounded preview.
@@ -58,7 +59,9 @@ class PhotoPageController extends ChangeNotifier {
 
   int _generation = 0;
   bool _disposed = false;
+  bool _invalidated = false;
   Uint8List? _bytes;
+  Uint8List? _derivative;
   bool _isOriginal = false;
   PhotoPhase _phase = PhotoPhase.loadingPreview;
   int _received = 0;
@@ -66,6 +69,9 @@ class PhotoPageController extends ChangeNotifier {
   bool _originalFailed = false;
 
   Uint8List? get bytes => _bytes;
+
+  /// The bounded image stays available until the downloaded original decodes.
+  Uint8List? get derivative => _derivative;
 
   /// True when [_bytes] are the original, so no "查看原图" affordance applies.
   bool get isOriginal => _isOriginal;
@@ -115,6 +121,7 @@ class PhotoPageController extends ChangeNotifier {
         _onSourceChanged();
         return;
       }
+      _invalidated = false;
       final held = source.heldOriginal;
       final local = held != null && held.isNotEmpty
           ? held
@@ -134,6 +141,7 @@ class PhotoPageController extends ChangeNotifier {
       final PhotoPreview preview = await source.loadPreview();
       if (_isStale(generation)) return;
       _bytes = preview.bytes;
+      _derivative = preview.isDerivative ? preview.bytes : null;
       _isOriginal = !preview.isDerivative;
       _phase = _isOriginal ? PhotoPhase.ready : PhotoPhase.showingPreview;
       _emit();
@@ -192,12 +200,13 @@ class PhotoPageController extends ChangeNotifier {
   /// The post was deleted or the cache was cleared: whatever is on screen is no
   /// longer allowed to be, so drop it rather than keep showing stale bytes.
   void _onSourceChanged() {
-    if (!source.invalidated ||
-        (_phase == PhotoPhase.failed && _bytes == null)) {
+    if (!source.invalidated || _invalidated) {
       return;
     }
+    _invalidated = true;
     _generation += 1;
     _bytes = null;
+    _derivative = null;
     _isOriginal = false;
     _originalFailed = false;
     _phase = PhotoPhase.failed;
@@ -258,11 +267,15 @@ class PhotoPage extends StatefulWidget {
     this.onZoomChanged,
     this.onPanDelta,
     this.onPanEnd,
+    this.thumbnail,
+    this.origin,
     this.retryKey,
     this.failureLabel = '图片加载失败',
   });
 
   final PhotoPageController controller;
+  final PhotoThumbnail? thumbnail;
+  final PhotoOrigin? origin;
 
   /// Reports pinch-zoom so the enclosing [PageView] can stop stealing
   /// horizontal drags while a picture is zoomed in.
@@ -288,6 +301,7 @@ class PhotoPage extends StatefulWidget {
   /// The transform that carries the current zoom, so a test can read it back
   /// instead of guessing from pixels.
   static const Key zoomKey = Key('photo-viewer-zoom');
+  static const Key imageKey = Key('photo-viewer-image');
 
   @override
   State<PhotoPage> createState() => _PhotoPageState();
@@ -402,57 +416,138 @@ class _PhotoPageState extends State<PhotoPage> {
     return AnimatedBuilder(
       animation: widget.controller,
       builder: (BuildContext context, Widget? child) {
-        final Uint8List? bytes = widget.controller.bytes;
-        if (bytes != null) {
-          return LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              _viewport = constraints.biggest;
-              return ClipRect(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onScaleStart: _onScaleStart,
-                  onScaleUpdate: _onScaleUpdate,
-                  onScaleEnd: _onScaleEnd,
-                  child: Center(
-                    child: Transform(
-                      key: PhotoPage.zoomKey,
-                      alignment: Alignment.center,
-                      transform: Matrix4.identity()
-                        ..translateByDouble(_offset.dx, _offset.dy, 0, 1)
-                        ..scaleByDouble(_scale, _scale, 1, 1),
-                      child: Image.memory(
-                        bytes,
-                        fit: BoxFit.contain,
-                        filterQuality: FilterQuality.medium,
-                        gaplessPlayback: true,
-                        errorBuilder: (
-                          BuildContext context,
-                          Object error,
-                          StackTrace? stackTrace,
-                        ) => const _PhotoBroken(label: '图片无法显示'),
-                      ),
-                    ),
-                  ),
+        final controller = widget.controller;
+        final bytes = controller.bytes;
+        final derivative = controller.derivative;
+        final invalidated = controller.source.invalidated;
+        final thumbnail = invalidated
+            ? null
+            : derivative != null && !identical(derivative, bytes)
+            ? (
+                image: MemoryImage(derivative),
+                aspectRatio: imageAspectRatioOf(derivative),
+              )
+            : widget.thumbnail;
+        final Widget content;
+        if (!invalidated && (bytes != null || thumbnail != null)) {
+          final pixels = _PhotoPixels(bytes: bytes, thumbnail: thumbnail);
+          if (controller.phase == PhotoPhase.failed) {
+            content = Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                pixels,
+                FilledButton.tonal(
+                  key: widget.retryKey,
+                  onPressed: () => unawaited(controller.start()),
+                  child: Text('${widget.failureLabel}，重试'),
                 ),
-              );
-            },
-          );
-        }
-        if (widget.controller.phase == PhotoPhase.failed) {
-          return _PhotoBroken(
+              ],
+            );
+          } else {
+            content = pixels;
+          }
+        } else if (controller.phase == PhotoPhase.failed) {
+          content = _PhotoBroken(
             label: widget.failureLabel,
             retryKey: widget.retryKey,
-            onRetry: () => unawaited(widget.controller.start()),
+            onRetry: () => unawaited(controller.start()),
+          );
+        } else {
+          content = const Center(
+            child: SizedBox(
+              width: 26,
+              height: 26,
+              child: AppBusyIndicator(color: Colors.white70),
+            ),
           );
         }
-        return const Center(
-          child: SizedBox(
-            width: 26,
-            height: 26,
-            child: AppBusyIndicator(color: Colors.white70),
-          ),
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            _viewport = constraints.biggest;
+            final origin = invalidated ? null : widget.origin;
+            final Widget picture = origin != null && thumbnail != null
+                ? origin.destination(
+                    context,
+                    AspectRatio(
+                      aspectRatio: thumbnail.aspectRatio,
+                      child: content,
+                    ),
+                  )
+                : content;
+            return ClipRect(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: _onScaleStart,
+                onScaleUpdate: _onScaleUpdate,
+                onScaleEnd: _onScaleEnd,
+                child: Center(
+                  child: Transform(
+                    key: PhotoPage.zoomKey,
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..translateByDouble(_offset.dx, _offset.dy, 0, 1)
+                      ..scaleByDouble(_scale, _scale, 1, 1),
+                    child: picture,
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
+    );
+  }
+}
+
+/// Keep the decoded thumbnail under the original until its first decoded frame
+/// has faded in. No old pixels survive the controller's invalidation boundary.
+class _PhotoPixels extends StatelessWidget {
+  const _PhotoPixels({required this.bytes, required this.thumbnail});
+
+  final Uint8List? bytes;
+  final PhotoThumbnail? thumbnail;
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = thumbnail?.image;
+    final original = bytes == null ? null : MemoryImage(bytes!);
+    final hasReplacement =
+        preview != null && original != null && preview != original;
+    return Image(
+      key: PhotoPage.imageKey,
+      image: original ?? preview!,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: !hasReplacement,
+      errorBuilder: (context, error, stack) => hasReplacement
+          ? Image(image: preview, fit: BoxFit.contain)
+          : const _PhotoBroken(label: '图片无法显示'),
+      frameBuilder: hasReplacement
+          ? (context, child, frame, synchronouslyLoaded) {
+              final placeholder = Image(image: preview, fit: BoxFit.contain);
+              if (frame == null) return placeholder;
+              return TweenAnimationBuilder<double>(
+                key: ObjectKey(bytes),
+                tween: Tween(begin: 0, end: 1),
+                duration: AppMotion.duration(
+                  context,
+                  AppMotion.micro,
+                  allowReducedFade: true,
+                ),
+                builder: (context, value, child) => value >= 1
+                    ? child!
+                    : Stack(
+                        alignment: Alignment.center,
+                        fit: StackFit.passthrough,
+                        children: [
+                          placeholder,
+                          Opacity(opacity: value, child: child),
+                        ],
+                      ),
+                child: child,
+              );
+            }
+          : null,
     );
   }
 }

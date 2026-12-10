@@ -35,6 +35,7 @@ import '../notifications/os_notification_settings.dart';
 import '../../services/notification_runtime.dart';
 import '../profile/profile_details.dart';
 import '../widgets/app_status.dart';
+import '../media/photo_transition.dart';
 import 'chat_avatars.dart';
 import 'chat_composer.dart';
 import 'chat_format.dart';
@@ -227,6 +228,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Immutable page-level keys for the media thumbnails, so the viewer route
   /// can capture the tapped tile and expand it from its real position.
   final Map<String, GlobalKey> _mediaOriginKeys = <String, GlobalKey>{};
+  final _photoOrigins = <String, PhotoOrigin>{};
 
   /// New server messages that arrived while the reader was parked in history.
   /// They are announced by the pill instead of moving the list.
@@ -3212,6 +3214,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return 'media:${message.id}:${partIndex ?? 'attachment'}';
   }
 
+  PhotoOrigin _photoOrigin(ChatMessage message, int partIndex) {
+    final token = _mediaOriginToken(message, partIndex);
+    return _photoOrigins.putIfAbsent(token, () => PhotoOrigin('chat:$token'));
+  }
+
   GlobalKey _mediaOriginKey(String token) => _mediaOriginKeys.putIfAbsent(
     token,
     () => GlobalKey(debugLabel: 'chat-media-origin-$token'),
@@ -3279,9 +3286,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final String token = _mediaOriginToken(message, partIndex);
     _openingMedia = true;
     try {
-      final captured = AppMotion.isReduced(context)
-          ? null
-          : await _captureOrigin(token);
+      final bool reduced = AppMotion.isReduced(context);
+      final bool video = items[index].isVideo;
+      final captured = !video || reduced ? null : await _captureOrigin(token);
       if (!mounted ||
           _revoked ||
           originAccess.invalidated ||
@@ -3306,28 +3313,41 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         conversation: _alertConversation,
         access: _access,
         onItemChanged: (item) => currentKey = item.key,
+        originFor: (item) {
+          final part = item.partIndex;
+          return part == null || _revoked || epoch != _pageEpoch
+              ? null
+              : _photoOrigins[_mediaOriginToken(item.message, part)];
+        },
       );
       await _runCoveringRoute(
         () => Navigator.of(context).push<void>(
-          _ChatMediaRoute(
-            viewer: viewer,
-            captured: captured,
-            reduced: AppMotion.isReduced(context),
-            originValid: () {
-              if (!mounted ||
-                  _revoked ||
-                  originAccess.invalidated ||
-                  epoch != _pageEpoch ||
-                  currentKey != initialKey ||
-                  !_messages.any((item) => item.identity == message.identity)) {
-                return false;
-              }
-              final RenderBox? origin = _visibleMediaOrigin(token);
-              return origin != null &&
-                  (origin.localToGlobal(Offset.zero) & origin.size) ==
-                      captured?.rect;
-            },
-          ),
+          !video
+              ? PhotoViewerRoute(
+                  reduced: reduced,
+                  pageBuilder: (_, _, _) => viewer,
+                )
+              : _ChatMediaRoute(
+                  viewer: viewer,
+                  captured: captured,
+                  reduced: AppMotion.isReduced(context),
+                  originValid: () {
+                    if (!mounted ||
+                        _revoked ||
+                        originAccess.invalidated ||
+                        epoch != _pageEpoch ||
+                        currentKey != initialKey ||
+                        !_messages.any(
+                          (item) => item.identity == message.identity,
+                        )) {
+                      return false;
+                    }
+                    final RenderBox? origin = _visibleMediaOrigin(token);
+                    return origin != null &&
+                        (origin.localToGlobal(Offset.zero) & origin.size) ==
+                            captured?.rect;
+                  },
+                ),
         ),
       );
     } finally {
@@ -4159,7 +4179,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   showAvatar: runStart,
                   isRunEnd: runEnd,
                   originKeyFor: (ChatMessage message, int? partIndex) =>
-                      _mediaOriginKey(_mediaOriginToken(message, partIndex)),
+                      partIndex == null
+                      ? _mediaOriginKey(_mediaOriginToken(message, partIndex))
+                      : null,
+                  photoOriginFor: committed ? _photoOrigin : null,
                   onSaveAs: committed && attachment != null
                       ? () => _saveAs(message)
                       : null,
@@ -4443,13 +4466,43 @@ class _ChatTimeline extends ListView {
     super.padding,
     required super.children,
     required this.sliverKey,
-  });
+  }) : super(physics: const _ChatViewportPhysics());
 
   final GlobalKey sliverKey;
 
   @override
   Widget buildChildLayout(BuildContext context) =>
       SliverList(key: sliverKey, delegate: childrenDelegate);
+}
+
+/// A composer/IME resize keeps the end pinned only when it was the anchor.
+class _ChatViewportPhysics extends ScrollPhysics {
+  const _ChatViewportPhysics({super.parent});
+
+  @override
+  _ChatViewportPhysics applyTo(ScrollPhysics? ancestor) =>
+      _ChatViewportPhysics(parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    if (!isScrolling &&
+        oldPosition.viewportDimension != newPosition.viewportDimension &&
+        oldPosition.extentAfter <= 0.5 &&
+        !oldPosition.outOfRange) {
+      return newPosition.maxScrollExtent;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
+    );
+  }
 }
 
 typedef _TimeLabelSeed = ({

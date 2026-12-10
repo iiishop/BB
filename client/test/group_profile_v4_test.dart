@@ -494,7 +494,7 @@ void main() {
         members: _sampleMembers(),
       );
 
-      // Copy group number -> copies text, shows checkmark & snackbar.
+      // Copy group number -> copies text, shows checkmark & toast.
       await tester.tap(find.byKey(GroupProfilePanel.copyNumberKey));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -502,8 +502,8 @@ void main() {
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       expect(find.text('群号已复制'), findsOneWidget);
 
-      // Let copy icon reset after 1.6s so no pending timer remains.
       await tester.pump(const Duration(seconds: 2));
+      await tester.pump(AppMotion.micro);
       expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
 
       // Intro expand/collapse.

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../media/photo_transition.dart';
+
 import '../widgets/app_status.dart';
 
 import '../../app.dart';
@@ -322,12 +324,17 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
     }
   }
 
-  Future<void> _openViewer(SpacePost post, int index) => openSpaceImageViewer(
+  Future<void> _openViewer(
+    SpacePost post,
+    int index,
+    List<PhotoOrigin> origins,
+  ) => openSpaceImageViewer(
     context,
     images: post.images,
     initialIndex: index,
     loader: widget.images,
     downloadLog: widget.downloads,
+    origins: origins,
   );
 
   Future<void> _openVisitors() async {
@@ -625,7 +632,7 @@ class _SpaceDetailViewState extends State<SpaceDetailView> {
           SpaceImageGrid(
             images: post.images,
             loader: widget.images,
-            onOpen: (int index) => _openViewer(post, index),
+            onOpen: (index, origins) => _openViewer(post, index, origins),
           ),
         ],
         if (post.reference != null) ...<Widget>[

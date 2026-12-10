@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../media/photo_transition.dart';
 import '../../../models/space_models.dart';
 import '../../../services/space_download_log.dart';
 import '../space_image_viewer.dart';
@@ -27,7 +28,8 @@ class SpaceProfileActions {
   final void Function(SpacePost post)? toggleLike;
   final void Function(SpacePost post)? openComments;
   final void Function(SpacePost post)? repost;
-  final void Function(SpacePost post, int index)? openImage;
+  final void Function(SpacePost post, int index, List<PhotoOrigin> origins)?
+  openImage;
   final void Function(SpacePost post)? deletePost;
 }
 

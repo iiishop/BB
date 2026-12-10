@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/space_models.dart';
+import 'package:bb_client/ui/media/photo_page.dart';
 import 'package:bb_client/ui/space/profile/space_profile_gateway.dart';
 import 'package:bb_client/ui/space/space_detail_view.dart';
 import 'package:bb_client/ui/space/space_image_viewer.dart';
@@ -669,7 +670,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     final Finder viewerImage = find.descendant(
       of: find.byType(SpaceImageViewer),
-      matching: find.byType(Image),
+      matching: find.byKey(PhotoPage.imageKey),
     );
     expect(viewerImage, findsOneWidget);
 
