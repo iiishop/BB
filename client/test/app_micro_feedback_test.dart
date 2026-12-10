@@ -94,8 +94,9 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
         (call) async {
-          if (call.method == 'Clipboard.setData' && ++writes == 2)
+          if (call.method == 'Clipboard.setData' && ++writes == 2) {
             await ack.future;
+          }
           return null;
         },
       );
