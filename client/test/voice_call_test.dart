@@ -883,6 +883,9 @@ void main() {
 
   for (final size in [
     const Size(1280, 801),
+    const Size(704, 420),
+    const Size(704, 340),
+    const Size(704, 312),
     const Size(704, 260),
     const Size(704, 256),
     const Size(704, 224),
@@ -959,6 +962,7 @@ void main() {
             )
           : find.text(name);
       expect(control('挂断').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'before opening devices');
       final devices = control('音频设备');
       final dialog = find.byKey(const Key('voice-inline-devices'));
       await tester.ensureVisible(devices);
@@ -978,6 +982,8 @@ void main() {
         await tester.tap(devices);
       }
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'after opening devices');
+      expect(control('挂断').hitTestable(), findsOneWidget);
       await tester.ensureVisible(find.text('输出 · Headset'));
       expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
       if (size.width == 1280) {
@@ -1000,9 +1006,16 @@ void main() {
       expect(dialog, findsOneWidget);
       if (size.width == 1280) {
         final picker = tester.element(dialog);
-        for (final width in [690.0, size.width]) {
-          tester.view.physicalSize = Size(width, size.height);
+        for (final viewport in [
+          const Size(704, 312),
+          Size(690, size.height),
+          size,
+        ]) {
+          tester.view.physicalSize = viewport;
           await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(control('挂断').hitTestable(), findsOneWidget);
+          await tester.ensureVisible(find.text('输出 · Headset'));
           expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
           expect(tester.element(dialog), same(picker));
           expect(
