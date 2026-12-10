@@ -984,6 +984,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'after opening devices');
       expect(control('挂断').hitTestable(), findsOneWidget);
+      if (size.width == 704 && size.height >= 312) {
+        expect(find.text('输入 · Microphone').hitTestable(), findsOneWidget);
+      }
       await tester.ensureVisible(find.text('输出 · Headset'));
       expect(find.text('输出 · Headset').hitTestable(), findsOneWidget);
       if (size.width == 1280) {
@@ -1001,8 +1004,10 @@ void main() {
         ModalRoute.of(tester.element(dialog)),
         same(ModalRoute.of(tester.element(panel))),
       );
-      final focused = FocusManager.instance.primaryFocus!.context!;
-      expect(ModalRoute.of(focused)?.isCurrent, isTrue);
+      final focusedRoute = ModalRoute.of(
+        FocusManager.instance.primaryFocus!.context!,
+      );
+      expect(focusedRoute?.isCurrent, isTrue);
       expect(dialog, findsOneWidget);
       if (size.width == 1280) {
         final picker = tester.element(dialog);
@@ -1020,7 +1025,7 @@ void main() {
           expect(tester.element(dialog), same(picker));
           expect(
             ModalRoute.of(FocusManager.instance.primaryFocus!.context!),
-            same(ModalRoute.of(focused)),
+            same(focusedRoute),
           );
         }
       }

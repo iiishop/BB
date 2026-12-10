@@ -628,6 +628,7 @@ class _CallPanelState extends State<_CallPanel>
 
   Widget _inlineDevices(double maxHeight, {required int flex}) =>
       AnimatedBuilder(
+        key: const Key('voice-inline-device-slot'),
         animation: _picker,
         child: ExcludeFocus(
           excluding: !_devicesOpen,
@@ -749,7 +750,7 @@ class _CallPanelState extends State<_CallPanel>
             // Leave room for the labeled actions and a readable details area at 2×.
             final compact =
                 constraints.maxHeight < 224 || constraints.maxWidth < 320;
-            final bool short = constraints.maxHeight < 280;
+            final bool short = constraints.maxHeight < 320;
             final padding = short ? AppSpacing.sm : AppSpacing.md;
             final collapse = IconButton(
               tooltip: '收起通话面板',
