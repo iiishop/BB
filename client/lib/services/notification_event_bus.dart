@@ -389,15 +389,19 @@ class NotificationEventBus {
 
   Future<void> open(String id) => _open(id, initial: false);
 
+  int _activationTicket = 0;
+
   Future<void> _open(String id, {required bool initial}) async {
     final generation = _generation;
     final event = _activationEvent(id, initial);
     if (generation == null || event == null || !_activationUnexpired(event)) {
       return;
     }
+    final ticket = ++_activationTicket;
     try {
       final valid = await activationAllowed(event);
       if (valid &&
+          ticket == _activationTicket &&
           generation == _generation &&
           _activationUnexpired(event) &&
           _activationEvent(id, initial) != null) {

@@ -277,6 +277,9 @@ class ProfileService implements ProfileGateway {
     );
   }
 
+  static String projectedAvatarUrl(String userId) =>
+      '/chat/app/users/${Uri.encodeComponent(userId)}/avatar';
+
   Future<AvatarImage> loadProjectedAvatar(
     String userId,
     String account,
@@ -290,7 +293,7 @@ class ProfileService implements ProfileGateway {
         identity,
         account,
         false,
-        avatarUrl: '/chat/app/users/${Uri.encodeComponent(userId)}/avatar',
+        avatarUrl: projectedAvatarUrl(userId),
       ),
     );
     _ensureCurrent(identity);

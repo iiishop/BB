@@ -441,6 +441,21 @@ void main() {
     },
   );
 
+  test('later click supersedes a slow initial permission check', () async {
+    final f = _Fixture();
+    addTearDown(f.dispose);
+    await f.login('a');
+    await f.bus.dispatch([_message(1), _message(2, group: false)], 'a');
+    final gate = Completer<bool>();
+    f.allowed = (event) =>
+        event.conversation == _group ? gate.future : Future.value(true);
+    final first = f.bus.openInitial(f.sink.shown.first.id);
+    await f.bus.open(f.sink.shown.last.id);
+    gate.complete(true);
+    await first;
+    expect(f.opened.map((e) => e.conversation), [_direct]);
+  });
+
   test(
     'in-flight permission recheck cannot open old login after account rotation',
     () async {
