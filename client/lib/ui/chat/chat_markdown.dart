@@ -12,6 +12,7 @@ import '../../app.dart';
 import '../../services/chat_markdown_syntax.dart';
 import '../../services/mermaid_snapshot.dart';
 import '../widgets/app_copy_button.dart';
+import 'bubble_text.dart';
 
 /// Keeps trusted attachments and mentions out of the Markdown language itself.
 class MarkdownObjects {
@@ -240,13 +241,15 @@ class ChatMarkdown extends StatelessWidget {
     Iterable<md.Node> nodes,
     TextStyle style, {
     bool softWrap = true,
-  }) => Text.rich(
-    TextSpan(
-      style: style,
-      children: [for (final node in nodes) _inline(node, style)],
+  }) => BubbleText(
+    child: Text.rich(
+      TextSpan(
+        style: style,
+        children: [for (final node in nodes) _inline(node, style)],
+      ),
+      softWrap: softWrap,
+      textAlign: TextAlign.left,
     ),
-    softWrap: softWrap,
-    textAlign: TextAlign.left,
   );
 
   InlineSpan _inline(md.Node node, TextStyle style) {
@@ -291,9 +294,11 @@ class ChatMarkdown extends StatelessWidget {
             link: true,
             child: InkWell(
               onTap: () => unawaited(_openExternal(uri)),
-              child: Text(
-                label.isEmpty ? destination : label,
-                style: linkStyle,
+              child: BubbleText(
+                child: Text(
+                  label.isEmpty ? destination : label,
+                  style: linkStyle,
+                ),
               ),
             ),
           ),
@@ -444,14 +449,16 @@ class _CodeBlock extends StatelessWidget {
           MarkdownHorizontal(
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Text.rich(
-                TextSpan(
-                  style: codeStyle,
-                  text: tokens == null ? displayed : null,
-                  children: tokens?.map(_token).toList(),
+              child: BubbleText(
+                child: Text.rich(
+                  TextSpan(
+                    style: codeStyle,
+                    text: tokens == null ? displayed : null,
+                    children: tokens?.map(_token).toList(),
+                  ),
+                  softWrap: false,
+                  textAlign: TextAlign.left,
                 ),
-                softWrap: false,
-                textAlign: TextAlign.left,
               ),
             ),
           ),
@@ -822,6 +829,9 @@ class MarkdownDrag {
   bool _left = false;
   bool _right = false;
   bool? _claimed;
+
+  bool hitsViewport(Offset global) =>
+      _viewports.any((viewport) => viewport.hit(global));
 
   void begin(Offset global) {
     _claimed = null;

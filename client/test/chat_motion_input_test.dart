@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/ui/chat/bubble_text.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/clipboard_paste.dart';
@@ -339,7 +340,18 @@ void main() {
     scale.value = 1.3;
     await tester.pumpAndSettle();
     expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
-    expect(find.text('消息 $_historyLength').hitTestable(), findsOneWidget);
+    final latest = find.ancestor(
+      of: find.text('消息 $_historyLength'),
+      matching: find.byType(BubbleText),
+    );
+    expect(latest.hitTestable(), findsOneWidget);
+    // The center of "消息 42" is the space, which opens message actions.
+    await tester.longPressAt(
+      tester.getRect(latest).centerLeft + const Offset(8, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制所选').hitTestable(), findsOneWidget);
+    expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
   });
 
   testWidgets('new messages in history show a counted pill instead of moving '
