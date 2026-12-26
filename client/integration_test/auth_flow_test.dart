@@ -28,6 +28,7 @@ import 'package:bb_client/services/session_store.dart';
 import 'package:bb_client/services/voice_media.dart';
 import 'package:bb_client/services/webrtc_peer.dart';
 import 'package:bb_client/ui/auth_shell.dart';
+import 'package:bb_client/ui/chat/bubble_text.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/clipboard_paste.dart';
 import 'package:bb_client/ui/chat/media_actions.dart';
@@ -1743,7 +1744,9 @@ void main() {
     expect(find.text('跳到回复 + @'), findsOneWidget);
     await tester.tap(find.byKey(ChatPage.alertJumpKey));
     await tester.pumpAndSettle();
-    final Finder received = find.text('mixed-inbound-reply');
+    Finder selectableBody(String text) =>
+        find.ancestor(of: find.text(text), matching: find.byType(BubbleText));
+    final Finder received = selectableBody('mixed-inbound-reply');
     expect(received.hitTestable(), findsOneWidget);
     expect((await unread()).single['message_id'], olderReply['id']);
     expect(find.text('跳到回复'), findsOneWidget);
@@ -1766,7 +1769,7 @@ void main() {
       find
           .descendant(
             of: originalBubble,
-            matching: find.text('old-authored-anchor'),
+            matching: selectableBody('old-authored-anchor'),
           )
           .hitTestable(),
       findsOneWidget,

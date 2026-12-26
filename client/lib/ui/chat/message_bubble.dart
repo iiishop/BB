@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -21,6 +21,8 @@ import '../../models/mention_models.dart';
 import '../../services/chat_service.dart';
 import '../../services/conversation_access.dart';
 import '../widgets/profile_avatar.dart';
+import 'bubble_selection.dart';
+import 'bubble_text.dart';
 import 'chat_avatars.dart';
 import '../media/photo_format.dart';
 import '../media/photo_transition.dart';
@@ -699,13 +701,6 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  bool _useMobileSheet(BuildContext context) {
-    final bool compactViewport = MediaQuery.sizeOf(context).width < 600;
-    final bool touchPlatform =
-        !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    return compactViewport || touchPlatform;
-  }
-
   TextStyle _readingStyle(BuildContext context, Color color) =>
       Theme.of(context).textTheme.bodyLarge!.copyWith(
         color: color,
@@ -800,7 +795,6 @@ class MessageBubble extends StatelessWidget {
     Color textColor,
     bool interactive,
   ) {
-    final bool allowTextSelection = interactive && !_useMobileSheet(context);
     final TextStyle textStyle = _readingStyle(context, textColor);
     final List<Widget> children = <Widget>[];
     for (int index = 0; index < message.parts.length; index += 1) {
@@ -811,18 +805,15 @@ class MessageBubble extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 2),
             child:
                 part.mentions.isNotEmpty && interactive && onMentionTap != null
-                ? _mentionedText(part, index, textStyle, allowTextSelection)
-                : IgnorePointer(
-                    ignoring: !allowTextSelection,
-                    child: SelectableText(
-                      part.text,
-                      enableInteractiveSelection: allowTextSelection,
-                      contextMenuBuilder: (
-                        BuildContext _,
-                        EditableTextState _,
-                      ) => const SizedBox.shrink(),
-                      style: textStyle,
-                      textAlign: TextAlign.left,
+                ? _mentionedText(part, index, textStyle)
+                : BubbleText(
+                    child: IgnorePointer(
+                      child: SelectableText(
+                        part.text,
+                        enableInteractiveSelection: false,
+                        style: textStyle,
+                        textAlign: TextAlign.left,
+                      ),
                     ),
                   ),
           ),
@@ -834,12 +825,7 @@ class MessageBubble extends StatelessWidget {
     return children;
   }
 
-  Widget _mentionedText(
-    TextPart part,
-    int partIndex,
-    TextStyle style,
-    bool allowTextSelection,
-  ) {
+  Widget _mentionedText(TextPart part, int partIndex, TextStyle style) {
     final List<InlineSpan> spans = <InlineSpan>[];
     int cursor = 0;
     for (final MessageMention mention in part.mentions) {
@@ -878,13 +864,7 @@ class MessageBubble extends StatelessWidget {
     }
     spans.add(TextSpan(text: part.text.substring(cursor)));
     final Widget paragraph = Text.rich(TextSpan(style: style, children: spans));
-    return allowTextSelection
-        ? SelectionArea(
-            contextMenuBuilder: (BuildContext _, SelectableRegionState _) =>
-                const SizedBox.shrink(),
-            child: paragraph,
-          )
-        : paragraph;
+    return BubbleText(child: paragraph);
   }
 }
 
@@ -1165,6 +1145,7 @@ class _BubbleActionSurface extends StatefulWidget {
 
 class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     with SingleTickerProviderStateMixin {
+  final _selection = GlobalKey<BubbleSelectionState>();
   final _markdownDrag = MarkdownDrag();
   final _copyFeedback = AppCopyFeedback();
   bool get _hasHorizontalDrag =>
@@ -1308,6 +1289,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
             ? null
             : () {
                 if (!_canRecall) return;
+                _selection.currentState?.clear();
                 menu.dismiss();
                 widget.onRecall?.call();
               },
@@ -1324,6 +1306,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
               label: '回复',
               icon: Icons.reply_rounded,
               onPressed: () {
+                _selection.currentState?.clear();
                 menu.dismiss(restoreFocus: false);
                 reply();
               },
@@ -1331,7 +1314,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
           if (_copyText != null)
             AnchoredMenuAction(
               key: MessageBubble.copyActionKey,
-              label: '复制整条',
+              label: '复制全文',
               leading: ValueListenableBuilder<bool>(
                 valueListenable: _copyFeedback,
                 builder: (context, copied, _) => Semantics(
@@ -1340,6 +1323,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                 ),
               ),
               onPressed: () {
+                _selection.currentState?.clear();
                 menu.dismiss();
                 unawaited(_copyWholeText());
               },
@@ -1354,6 +1338,7 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                 label: label,
                 icon: icon,
                 onPressed: () {
+                  _selection.currentState?.clear();
                   menu.dismiss();
                   action();
                 },
@@ -1388,6 +1373,11 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
     FocusNode focus,
     AnchoredFocusMenuController<_BubblePanel> menu,
   ) {
+    final body =
+        widget.message.kind == ChatMessageKind.body &&
+            widget.semanticsLabel == null
+        ? _copyText
+        : null;
     final bool showSwipeIcon = _swiping;
     return Focus(
       focusNode: focus,
@@ -1434,8 +1424,9 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          onLongPressStart: (details) =>
-              _openMenu(menu, details.globalPosition),
+          onLongPressStart: body != null
+              ? null
+              : (details) => _openMenu(menu, details.globalPosition),
           onHorizontalDragStart: !_hasHorizontalDrag
               ? null
               : (_) {
@@ -1507,7 +1498,15 @@ class _BubbleActionSurfaceState extends State<_BubbleActionSurface>
                   animation: _swipePosition,
                   child: MarkdownDragScope(
                     drag: _markdownDrag,
-                    child: widget.child,
+                    child: body == null
+                        ? widget.child
+                        : BubbleSelection(
+                            key: _selection,
+                            body: body,
+                            menuOpen: menu.isOpen,
+                            openMenu: (position) => _openMenu(menu, position),
+                            child: widget.child,
+                          ),
                   ),
                   builder: (context, child) => Transform.translate(
                     offset: Offset(

@@ -7,6 +7,7 @@ import 'package:bb_client/services/chat_api_client.dart';
 import 'package:bb_client/services/conversation_access.dart';
 import 'package:bb_client/services/group_mention_controller.dart';
 import 'package:bb_client/services/group_service.dart';
+import 'package:bb_client/ui/chat/bubble_text.dart';
 import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_drafts.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
@@ -296,6 +297,12 @@ class _InMemorySharedService extends SharedConversationService {
   }
 }
 
+Future<void> _holdForActions(WidgetTester tester, Offset point) async {
+  final press = await tester.startGesture(point);
+  await tester.pump(const Duration(milliseconds: 1200));
+  await press.up();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -465,7 +472,7 @@ void main() {
     final anchor = tester.getRect(find.text(text)).intersect(viewport).center;
     for (final longPress in [false, true]) {
       if (longPress) {
-        await tester.longPressAt(anchor);
+        await _holdForActions(tester, anchor);
       } else {
         await tester.tapAt(anchor, buttons: kSecondaryMouseButton);
       }
@@ -607,8 +614,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.longPress(
-        find.byKey(const ValueKey('chat-bubble-actions-recall-current@1')),
+      await _holdForActions(
+        tester,
+        tester.getCenter(
+          find.byKey(const ValueKey('chat-bubble-actions-recall-current@1')),
+        ),
       );
       await tester.pump();
       await tester.pump(AppMotion.popoverEnter);
@@ -760,9 +770,7 @@ void main() {
     scroll.jumpTo(scroll.minScrollExtent);
     await tester.pump();
     final message = find.text('Message 3');
-    final object = find
-        .ancestor(of: message, matching: find.byType(OverlayPortal))
-        .first;
+    final object = find.byKey(const ValueKey('chat-bubble-actions-m-3@3'));
     final viewportTop = tester.getTopLeft(viewport).dy;
     final offscreenOffset =
         scroll.pixels + tester.getBottomLeft(object).dy - viewportTop;
@@ -1063,7 +1071,7 @@ void main() {
       final Finder selfBubble = find.byKey(
         const ValueKey<String>('chat-bubble-m-2@2'),
       );
-      await tester.longPress(peerBubble);
+      await _holdForActions(tester, tester.getCenter(peerBubble));
       await tester.pumpAndSettle();
       expect(find.byKey(MessageBubble.replyActionKey), findsOneWidget);
       expect(find.byKey(MessageBubble.copyActionKey), findsOneWidget);
@@ -1079,7 +1087,7 @@ void main() {
       expect(find.byKey(MessageBubble.replyActionKey), findsNothing);
       expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
 
-      await tester.longPress(peerBubble);
+      await _holdForActions(tester, tester.getCenter(peerBubble));
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(100, 100));
       await tester.pumpAndSettle();
@@ -1158,7 +1166,7 @@ void main() {
       // Long preview quote bar at 360px also triggers via long-press -> 回复 without overflow.
       await tester.tap(find.byKey(ChatComposer.replyCancelKey));
       await tester.pumpAndSettle();
-      await tester.longPress(peerBubble);
+      await _holdForActions(tester, tester.getCenter(peerBubble));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(MessageBubble.replyActionKey));
       await tester.pumpAndSettle();
@@ -1802,7 +1810,10 @@ void main() {
     Finder visibleBody(int position) => find
         .descendant(
           of: find.byKey(ValueKey<String>('chat-bubble-m-$position@$position')),
-          matching: find.text('row $position'),
+          matching: find.ancestor(
+            of: find.text('row $position'),
+            matching: find.byType(BubbleText),
+          ),
         )
         .hitTestable();
     final Finder original = visibleBody(50);

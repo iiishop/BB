@@ -342,7 +342,9 @@ Future<void> runMarkdownProbe(WidgetTester tester) async {
     () => binary.setMockMethodCallHandler(SystemChannels.platform, null),
   );
   final blockCopy = find.byTooltip('复制本块').first;
-  await tester.ensureVisible(blockCopy);
+  await Scrollable.ensureVisible(tester.element(blockCopy), alignment: 0.45);
+  await tester.pumpAndSettle();
+  expect(blockCopy.hitTestable(), findsOneWidget);
   await tester.tap(blockCopy);
   await tester.pumpAndSettle();
   final editedCode = _code.replaceRange(12, 12, '\n');
@@ -357,7 +359,20 @@ Future<void> runMarkdownProbe(WidgetTester tester) async {
   final copyTarget = find.text('周末看展 · 行块样例').first;
   await Scrollable.ensureVisible(tester.element(copyTarget), alignment: 0.45);
   await tester.pumpAndSettle();
-  await tester.longPress(copyTarget);
+  final title = tester.renderObject<RenderParagraph>(copyTarget);
+  final glyph = title
+      .getBoxesForSelection(const TextSelection(baseOffset: 1, extentOffset: 2))
+      .first;
+  final letter = title.localToGlobal(glyph.toRect().center);
+  await tester.longPressAt(letter);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('复制所选'));
+  await tester.pumpAndSettle();
+  expect(clipboard.last, '末');
+
+  final hold = await tester.startGesture(letter);
+  await tester.pump(const Duration(milliseconds: 1300));
+  await hold.up();
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(MessageBubble.copyActionKey));
   await tester.pumpAndSettle();
