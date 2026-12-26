@@ -76,6 +76,9 @@ class ApplicationChatFixture extends HttpTransport {
   final Set<String> gone = <String>{};
   final List<({String method, Uri url, Map<String, dynamic> body})> requests =
       [];
+  Future<void> Function()? beforeConversations;
+  Future<void> Function(String)? beforeAvatar;
+  bool includeDirect = false;
   bool denyNextSend = false;
   bool noticeApproved = false;
   int historySize = 1;
@@ -275,6 +278,17 @@ class ApplicationChatFixture extends HttpTransport {
         throw StateError('Unexpected profile user ID: $userId');
       }
       final bool local = userId == appLocalUser;
+      if (segments.last == 'avatar' && includeDirect) {
+        await beforeAvatar?.call(userId);
+        return TransportResponse(
+          200,
+          local ? peerReplacedAvatar : peerIdenticon,
+          {
+            HttpHeaders.contentTypeHeader: 'image/png',
+            HttpHeaders.etagHeader: '"$userId-thumb"',
+          },
+        );
+      }
       if (segments.last == 'profile') {
         final card = user(userId);
         return _json({
@@ -314,8 +328,19 @@ class ApplicationChatFixture extends HttpTransport {
       });
     }
     if (method == 'GET' && path == '/chat/app/conversations') {
+      await beforeConversations?.call();
       return _json({
         'items': [
+          if (includeDirect)
+            for (final id in [appDirect, appLocalDirect])
+              {
+                'conversation': reference(id),
+                'peer_account': '10000002',
+                'peer_user_id': id == appDirect ? appOtherUser : appLocalUser,
+                'last_activity_at': '2026-04-09T10:45:00Z',
+                'latest_position': 1,
+                'last_message': message(id),
+              },
           for (final String id in [appLocalGroup, appOtherGroup])
             if (!gone.contains(id)) group(id),
         ],

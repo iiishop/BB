@@ -32,6 +32,8 @@ void main() {
       expect(running['sdk'], isIn([34, 35, 36]));
       expect(running['isSpecialUse'], isTrue);
       expect(running['importance'], 2);
+      // Run on a clean install. Existing channels belong to the user.
+      expect(running['silent'], isTrue);
       expect(await change('start', 1), isTrue);
       expect(await change('start', 2), isTrue);
       expect((await waitFor(2))['isSpecialUse'], isTrue);

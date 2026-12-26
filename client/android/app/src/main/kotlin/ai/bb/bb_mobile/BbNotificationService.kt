@@ -26,9 +26,16 @@ class BbNotificationService : Service() {
 
         val manager = getSystemService(NotificationManager::class.java)
         val notification = if (Build.VERSION.SDK_INT >= 26) {
+            // MIN can trigger an extra system warning for foreground services.
+            // Keep the channel ID so installed users retain their settings.
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "后台消息连接", NotificationManager.IMPORTANCE_LOW)
-                    .apply { setShowBadge(false) },
+                    .apply {
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        setShowBadge(false)
+                    },
             )
             Notification.Builder(this, CHANNEL_ID)
         } else {
@@ -41,9 +48,10 @@ class BbNotificationService : Service() {
         )
         val status = notification
             .setContentTitle("BB")
-            .setContentText("正在后台接收消息和语音来电")
+            .setContentText("后台连接中")
             .setSmallIcon(R.drawable.ic_notification_probe)
             .setCategory(Notification.CATEGORY_SERVICE)
+            .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(openApp)
@@ -103,6 +111,9 @@ class BbNotificationService : Service() {
                 "isSpecialUse" to (Build.VERSION.SDK_INT >= 34 &&
                     runningType == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE),
                 "importance" to channel?.importance,
+                "silent" to (Build.VERSION.SDK_INT >= 26 && channel != null &&
+                    channel.sound == null && !channel.shouldVibrate() &&
+                    !channel.shouldShowLights() && !channel.canShowBadge()),
                 "sdk" to Build.VERSION.SDK_INT,
             )
         }

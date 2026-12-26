@@ -152,6 +152,7 @@ class _HomeViewState extends State<HomeView>
   StreamSubscription<(AuthIdentity, ServerEvent)>? _notificationEvents;
   StreamSubscription<NotifyEvent>? _notificationClicks;
   NotificationRuntime? _notifications;
+  int _navigationTicket = 0;
   NotifyEvent? _spaceNotificationTarget;
   SpaceNotification? _validatedSpaceTarget;
   bool _groupSocketConnecting = false;
@@ -202,6 +203,7 @@ class _HomeViewState extends State<HomeView>
     _notifications?.validateNotice = null;
     unawaited(_notificationEvents?.cancel());
     unawaited(_notificationClicks?.cancel());
+    _navigationTicket++;
     _notifications = runtime;
     if (runtime == null) return;
     _notificationEvents = runtime.events
@@ -257,6 +259,7 @@ class _HomeViewState extends State<HomeView>
 
   Future<void> _openNotification(NotifyEvent event) async {
     if (!mounted) return;
+    final ticket = ++_navigationTicket;
     if (event.category == NotifyCategory.enrollment) {
       _selectSectionFromDetail(2);
       return;
@@ -279,12 +282,17 @@ class _HomeViewState extends State<HomeView>
     final ref = event.conversation;
     if (chat == null || owner == null || ref == null) return;
     String cursor = '';
-    while (mounted && chat.session.isCurrent(owner)) {
+    bool current() =>
+        mounted &&
+        ticket == _navigationTicket &&
+        widget.chat == chat &&
+        chat.session.isCurrent(owner);
+    while (current()) {
       final page = await chat.api.sharedConversations(
         token: owner.token,
         afterId: cursor,
       );
-      if (!mounted || !chat.session.isCurrent(owner)) return;
+      if (!current()) return;
       for (final item in page.items) {
         if (item.conversation != ref) continue;
         _selectSectionFromDetail(0);
@@ -295,7 +303,13 @@ class _HomeViewState extends State<HomeView>
             ChatUser(
               account: item.peerAccount,
               username: item.displayName,
-              avatarUrl: '',
+              // The summary can omit the avatar even for a known directory
+              // user. Resolve by stable ID, never by a federated BB number.
+              avatarUrl: switch (item.peerUserId) {
+                final String id when id.isNotEmpty =>
+                  ProfileService.projectedAvatarUrl(id),
+                _ => '',
+              },
               avatarVersion: '',
               presence: Presence.offline,
               userId: item.peerUserId,
@@ -792,8 +806,17 @@ class _HomeViewState extends State<HomeView>
     if (chat == null) {
       return;
     }
+    final ticket = ++_navigationTicket;
+    final owner = chat.session.identity;
     final ChatUser? contact = await chat.resolveDirectoryContact(user);
-    if (!mounted || contact == null) return;
+    if (!mounted ||
+        ticket != _navigationTicket ||
+        widget.chat != chat ||
+        owner == null ||
+        !chat.session.isCurrent(owner) ||
+        contact == null) {
+      return;
+    }
     final Future<void> viewed = contact.conversation != null
         ? Future<void>.value()
         : chat
@@ -836,6 +859,7 @@ class _HomeViewState extends State<HomeView>
   }
 
   Future<void> _openGroup(GroupConversationItem group) async {
+    _navigationTicket++;
     final ChatService? chat = widget.chat;
     if (chat == null) {
       return;
@@ -1035,6 +1059,7 @@ class _HomeViewState extends State<HomeView>
                   : const SizedBox.shrink(),
               Expanded(
                 child: ChatWorkspace(
+                  onExplicitSelection: () => _navigationTicket++,
                   chat: chat,
                   profile: widget.profile,
                   shared: widget.shared,
@@ -1379,6 +1404,7 @@ class _HomeViewState extends State<HomeView>
   }
 
   void _selectSection(int index) {
+    _navigationTicket++;
     if (_section == index) {
       return;
     }
