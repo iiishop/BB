@@ -12,6 +12,17 @@ class BubbleText extends SingleChildRenderObjectWidget {
   RenderProxyBox createRenderObject(BuildContext context) => _BodyText();
 }
 
+/// Include only the displayed name when a range crosses a mention. Its own
+/// tap and long press remain profile and message actions respectively.
+class BubbleMentionLabel extends BubbleText {
+  const BubbleMentionLabel({super.key, required super.child});
+
+  @override
+  RenderProxyBox createRenderObject(BuildContext context) => _MentionLabel();
+}
+
+class _MentionLabel extends _BodyText {}
+
 class _BodyText extends RenderProxyBox {
   @override
   bool hitTestSelf(Offset position) => true;
@@ -114,20 +125,20 @@ class BubbleDocument {
     if (_buffer.isNotEmpty) _buffer.write('\n\n');
     span.visitChildren((part) {
       if (part is PlaceholderSpan) {
-        // A link has its own layout inside the WidgetSpan. Other inline
-        // objects are opaque and must never leak U+FFFC to the clipboard.
+        // Links and mention labels have their own layout. Only read marked
+        // text, never semantics, avatar fallbacks or placeholder characters.
         if (child < children.length) {
-          void link(RenderObject object) {
+          void inlineText(RenderObject object) {
             if (object is _BodyText) {
               if (object.child case final RenderParagraph p) {
                 _add(p, 0, p.text.toPlainText(includeSemanticsLabels: false));
               }
             } else {
-              object.visitChildren(link);
+              object.visitChildren(inlineText);
             }
           }
 
-          link(children[child++]);
+          inlineText(children[child++]);
         }
         local++;
       } else if (part is TextSpan && part.text != null) {
@@ -195,7 +206,10 @@ class BubbleDocument {
     TextRange? result;
     for (final run in _runs) {
       final bounds = run.bounds;
-      if (exact && !bounds.contains(point)) continue;
+      if (exact &&
+          (!bounds.contains(point) || run.box.parent is _MentionLabel)) {
+        continue;
+      }
       final verticalDistance =
           (point.dy - point.dy.clamp(bounds.top, bounds.bottom)).abs();
       if (verticalDistance * 1000 > best) continue;

@@ -1,8 +1,10 @@
-import "dart:async";
+import 'dart:async';
 
 import 'package:bb_client/app.dart';
 import 'package:bb_client/models/auth_models.dart';
 import 'package:bb_client/models/chat_models.dart';
+import 'package:bb_client/ui/chat/chat_avatars.dart';
+import 'package:bb_client/ui/chat/chat_composer.dart';
 import 'package:bb_client/ui/chat/chat_page.dart';
 import 'package:bb_client/ui/chat/message_bubble.dart';
 import 'package:flutter/gestures.dart';
@@ -353,6 +355,293 @@ void main() {
       await tester.tap(selected);
       await tester.pumpAndSettle();
       expect(writes, ['Neighbor']);
+    },
+  );
+
+  for (final plain in [false, true]) {
+    for (final step in [1, 2, -1, -2]) {
+      testWidgets(
+        'slow mouse drag $step dp over ${plain ? "plain" : "Markdown"} text owns the gesture',
+        (tester) async {
+          await _pump(tester);
+          final rect = tester.getRect(find.text('Neighbor'));
+          final start = plain
+              ? (step > 0
+                    ? rect.centerLeft + const Offset(4, 0)
+                    : rect.centerRight - const Offset(4, 0))
+              : _at(tester, 'AQ', step > 0 ? 1 : 4);
+          final mouse = await tester.startGesture(
+            start,
+            kind: PointerDeviceKind.mouse,
+          );
+          for (var n = 0; n < 64; n += step.abs()) {
+            await mouse.moveBy(Offset(step.toDouble(), 0));
+            await tester.pump(const Duration(milliseconds: 5));
+          }
+          await mouse.up();
+          await tester.pumpAndSettle();
+          expect(find.byKey(ChatComposer.replyBarKey), findsNothing);
+          expect(selected, findsOneWidget);
+          await tester.tap(selected);
+          await tester.pumpAndSettle();
+          expect(writes, [
+            plain ? (step > 0 ? 'Neig' : 'hbor') : (step > 0 ? 'Q7M4' : 'AQ7M'),
+          ]);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.linux),
+      );
+    }
+  }
+
+  for (final reverse in [false, true]) {
+    for (final handle in [false, true]) {
+      testWidgets('contract to anchor reverse=$reverse handle=$handle', (
+        tester,
+      ) async {
+        await _pump(tester);
+        final origin = _at(
+          tester,
+          'AQ',
+          reverse ? 4 : 1,
+          fraction: reverse ? .75 : .25,
+        );
+        final far = reverse ? _at(tester, 'AQ', 0) : _at(tester, 'Next', 2);
+        final g = await tester.startGesture(origin);
+        await tester.pump(const Duration(milliseconds: 520));
+        await g.moveTo(far);
+        await tester.pump(const Duration(milliseconds: 50));
+        if (handle) {
+          await g.up();
+          await tester.pumpAndSettle();
+          final knob = find.bySemanticsLabel(reverse ? '调整起点' : '调整终点');
+          await tester.drag(knob, origin - far);
+        } else {
+          await g.moveTo(origin);
+          await tester.pump(const Duration(milliseconds: 900));
+          await g.up();
+        }
+        await tester.pumpAndSettle();
+        expect(whole, findsNothing);
+        await tester.tap(selected);
+        await tester.pumpAndSettle();
+        expect(writes, [reverse ? '4' : 'Q']);
+      });
+    }
+  }
+
+  for (final markdown in [false, true]) {
+    for (final (width, roster) in [(390, true), (390, false), (1280, true)]) {
+      testWidgets(
+        'group mention copy markdown=$markdown width=$width roster=$roster',
+        (tester) async {
+          tester.view.physicalSize = Size(width.toDouble(), 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final chat = FakeChatService(self: _self, users: const []);
+          final avatars = ChatAvatarController(
+            profile: FakeProfileGateway(),
+            accounts: [],
+          );
+          addTearDown(chat.dispose);
+          addTearDown(avatars.dispose);
+          const parts = [
+            TextPart('请 '),
+            MentionPart('10000002', '@重名成员'),
+            TextPart(' 看图，'),
+            MentionPart('10000003', '@重名成员'),
+            TextPart(' 回复，'),
+            MentionPart('10000001', '@alice'),
+            TextPart(' 转发。手打 @重名成员'),
+          ];
+          final visible = parts.map((p) => p.text).join();
+          final mentions = <MessageMention>[];
+          var offset = 0;
+          for (final part in parts) {
+            if (part is MentionPart) {
+              mentions.add(
+                MessageMention(
+                  account: part.account,
+                  start: offset,
+                  end: offset + part.text.length,
+                ),
+              );
+            }
+            offset += part.text.length;
+          }
+          final message = ChatMessage(
+            id: 'mentions',
+            position: 1,
+            senderAccount: _peer.account,
+            conversation: ConversationRef.group('group:${'a1b2c3d4' * 4}'),
+            createdAt: DateTime.utc(2026),
+            kind: ChatMessageKind.body,
+            bodyFormat: markdown ? 'markdown' : null,
+            parts: markdown ? parts : [TextPart(visible, mentions: mentions)],
+          );
+          final opened = <String>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: MessageBubble(
+                    message: message,
+                    selfAccount: _self.account,
+                    peerUsername: 'bob',
+                    chat: chat,
+                    avatars: avatars,
+                    onReply: () {},
+                    onMentionTap: (account) async => opened.add(account),
+                    duplicateMentionNames: roster
+                        ? const {'10000002': '重名成员', '10000003': '重名成员'}
+                        : const {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final pill = find.byKey(
+            MessageBubble.mentionKeyFor(
+              message.identity,
+              markdown ? 1 : 0,
+              markdown ? 0 : 2,
+            ),
+          );
+          await tester.tap(pill);
+          await tester.pumpAndSettle();
+          expect(opened, ['10000002']);
+          await tester.longPress(pill);
+          await tester.pumpAndSettle();
+          expect(whole, findsOneWidget);
+          await tester.tapAt(const Offset(12, 12));
+          await tester.pumpAndSettle();
+          final paragraph = tester.widget<RichText>(
+            find.byWidgetPredicate(
+              (w) => w is RichText && w.text.toPlainText().startsWith('请 '),
+            ),
+          );
+          final manual = _at(
+            tester,
+            '请 ',
+            paragraph.text.toPlainText().lastIndexOf('@'),
+            fraction: .05,
+          );
+          final g = await tester.startGesture(_at(tester, '请 ', 0));
+          await tester.pump(const Duration(milliseconds: 520));
+          await g.moveTo(manual);
+          await g.up();
+          await tester.pumpAndSettle();
+          await tester.tap(selected);
+          await tester.pumpAndSettle();
+          expect(writes, [visible.substring(0, visible.lastIndexOf('@'))]);
+          await tester.longPressAt(manual);
+          await tester.pumpAndSettle();
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+          expect(writes.last, visible);
+          expect(opened, ['10000002']);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    '200% edge scroll keeps the active handle reachable and permits one-line retraction',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 720);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final lines = List.generate(60, (i) => '第${i + 10}站取票');
+      final text = lines.join('\n');
+      final stride = lines.first.length + 1;
+      await _pump(tester, text: text);
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(ChatPage.listKey),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final view = tester.getRect(find.byWidget(scroll.widget));
+      final position = scroll.position;
+      position.jumpTo(position.maxScrollExtent * .55);
+      await tester.pumpAndSettle();
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().startsWith('第10站'),
+        ),
+      );
+      Rect glyph(int row, int column) {
+        final index = row * stride + column;
+        final local = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: index, extentOffset: index + 1),
+            )
+            .first
+            .toRect();
+        return local.shift(paragraph.localToGlobal(Offset.zero));
+      }
+
+      final rows = Iterable<int>.generate(lines.length);
+      final first = rows.firstWhere((row) => glyph(row, 0).top > view.top + 60);
+      final origin = glyph(first, 0).center;
+      final before = position.pixels;
+      final g = await tester.startGesture(origin);
+      await tester.pump(const Duration(milliseconds: 570));
+      final endPoint = Offset(glyph(first, 3).center.dx - 4, view.bottom - 3);
+      await g.moveTo(endPoint);
+      int last = -1;
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if ((position.pixels - before).abs() < 180) continue;
+        last = rows.firstWhere(
+          (row) => glyph(row, 3).contains(endPoint),
+          orElse: () => -1,
+        );
+        if (last >= 0 && glyph(last, 3).bottom > view.bottom + 6) break;
+      }
+      expect(last, greaterThan(first + 1));
+      expect(glyph(first, 0).bottom, lessThan(view.top));
+      expect(glyph(last, 3).bottom, greaterThan(view.bottom));
+      await g.up();
+      await tester.pumpAndSettle();
+      final knob = find.bySemanticsLabel('调整终点');
+      expect(knob.hitTestable(), findsOneWidget);
+      final target = tester.getRect(knob);
+      expect(glyph(last, 2).bottom, lessThanOrEqualTo(target.center.dy));
+      expect(target.bottom, lessThanOrEqualTo(view.bottom));
+      expect(
+        target.overlaps(tester.getRect(find.byKey(ChatComposer.inputKey))),
+        isFalse,
+      );
+      expect(
+        target.overlaps(
+          tester.getRect(
+            find.ancestor(of: selected, matching: find.byType(TextButton)),
+          ),
+        ),
+        isFalse,
+      );
+      final lineHeight = glyph(last, 3).top - glyph(last - 1, 3).top;
+      await tester.drag(knob, Offset(0, -lineHeight));
+      await tester.pumpAndSettle();
+      expect(knob.hitTestable(), findsOneWidget);
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      expect(writes, [text.substring(first * stride, (last - 1) * stride + 3)]);
+      await tester.longPressAt(glyph(last - 1, 0).center);
+      await tester.pumpAndSettle();
+      expect(selected, findsOneWidget);
+      await tester.dragFrom(view.center, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(selected, findsNothing);
     },
   );
 }

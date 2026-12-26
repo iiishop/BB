@@ -742,7 +742,7 @@ class MessageBubble extends StatelessWidget {
                             )
                           : null,
                     )
-                  : Text(part.text, style: style),
+                  : BubbleMentionLabel(child: Text(part.text, style: style)),
             ),
           );
         case TextPart():
@@ -947,13 +947,15 @@ class _MentionPillState extends State<_MentionPill> {
                       const SizedBox(width: 4),
                     ],
                     Flexible(
-                      child: Text(
-                        widget.text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: widget.style.copyWith(
-                          color: AppColors.accentDeep,
-                          fontWeight: FontWeight.w600,
+                      child: BubbleMentionLabel(
+                        child: Text(
+                          widget.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: widget.style.copyWith(
+                            color: AppColors.accentDeep,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),

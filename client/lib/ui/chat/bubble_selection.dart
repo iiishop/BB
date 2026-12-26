@@ -150,8 +150,15 @@ class BubbleSelectionState extends State<BubbleSelection>
   }
 
   void _extend() {
-    final index = _doc!.hit(_point + _adjust)?.start;
-    if (index != null && index != _fixed) _moving = index;
+    final doc = _doc!;
+    final index = doc.hit(_point + _adjust)?.start;
+    if (index == _fixed && _moving != _fixed) {
+      // A collapsed drag keeps one grapheme on the side we came from.
+      final step = _moving > _fixed ? 1 : -1;
+      _moving = doc.boundaries[doc.boundary(_fixed) + step];
+    } else if (index != null) {
+      _moving = index;
+    }
     setState(() {});
   }
 
@@ -183,20 +190,42 @@ class BubbleSelectionState extends State<BubbleSelection>
         : rect.top >= view.top + AppSpacing.lg) {
       return;
     }
-    final sign = scroll.axisDirection == AxisDirection.up ? -1 : 1;
-    final target = (scroll.pixels + sign * dy.clamp(-edge, edge) * .12).clamp(
-      scroll.minScrollExtent,
-      scroll.maxScrollExtent,
-    );
-    if (target == scroll.pixels) return;
-    scroll.jumpTo(target);
+    if (!_scrollBy(scroll, dy.clamp(-edge, edge) * .12)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _dragging && _doc?.attached == true) _extend();
     });
   }
 
+  bool _scrollBy(ScrollPosition scroll, double delta) {
+    final sign = scroll.axisDirection == AxisDirection.up ? -1 : 1;
+    final target = (scroll.pixels + sign * delta).clamp(
+      scroll.minScrollExtent,
+      scroll.maxScrollExtent,
+    );
+    if (target == scroll.pixels) return false;
+    scroll.jumpTo(target);
+    return true;
+  }
+
+  // Reveal a clipped endpoint before ending auto-scroll. Do not hit-test
+  // again after this correction: the released range is already final.
+  void _revealEdge(BubbleDocument doc, ScrollPosition scroll) {
+    final boxes = doc.boxes(_start, _end);
+    final active = _moving == _end ? boxes.lastOrNull : boxes.firstOrNull;
+    if (active == null) return;
+    final view = _viewport;
+    final above = active.top - view.top;
+    final below = active.bottom + AppSpacing.lg + 9 - view.bottom;
+    if (above < 0 || below > 0) _scrollBy(scroll, above < 0 ? above : below);
+  }
+
   void _finish() {
-    if (_doc == null) return;
+    final doc = _doc;
+    if (doc == null) return;
+    final scroll = _scroll;
+    if (_touch && _dragging && scroll != null && doc.attached) {
+      _revealEdge(doc, scroll);
+    }
     _stop();
     if (_start == _end) return clear();
     setState(() {});
@@ -372,16 +401,13 @@ class BubbleSelectionState extends State<BubbleSelection>
 
   Widget _handle(bool start, Rect rect, Rect view) {
     final edge = start ? rect.bottomLeft : rect.bottomRight;
-    final visible = view.inflate(1).contains(edge);
+    final visible = view.overlaps(rect);
     // Keep the recognizer mounted if a moving endpoint crosses the edge.
     if (!visible && !_dragging) return const SizedBox.shrink();
-    final center = Offset(
-      edge.dx + (start ? -9 : 9),
-      math.min(edge.dy + 9, view.bottom - 10),
-    );
+    final target = _handleTarget(start, rect, view);
     return Positioned(
-      left: visible ? center.dx - AppSpacing.lg : -AppSpacing.xxl,
-      top: center.dy - AppSpacing.lg,
+      left: visible ? target.left : -AppSpacing.xxl,
+      top: target.top,
       child: TapRegion(
         groupId: this,
         child: Semantics(
@@ -436,6 +462,25 @@ class _Highlight extends CustomPainter {
   bool shouldRepaint(_Highlight oldDelegate) => true;
 }
 
+// Keep the full touch target in the transcript even when the selected line
+// is partly clipped. The drag offset still uses the actual text edge.
+Rect _handleTarget(bool start, Rect rect, Rect view) {
+  final edge = start ? rect.bottomLeft : rect.bottomRight;
+  final half = AppSpacing.lg;
+  final inset = view.deflate(half);
+  final center = inset.isEmpty
+      ? view.center
+      : Offset(
+          (edge.dx + (start ? -9 : 9)).clamp(inset.left, inset.right),
+          (edge.dy + 9).clamp(inset.top, inset.bottom),
+        );
+  return Rect.fromCenter(
+    center: center,
+    width: AppSpacing.xxl,
+    height: AppSpacing.xxl,
+  );
+}
+
 class _BarLayout extends SingleChildLayoutDelegate {
   _BarLayout(this.view, this.first, this.last, this.end, this.touch);
   final Rect view, first, last;
@@ -452,11 +497,16 @@ class _BarLayout extends SingleChildLayoutDelegate {
       view.left,
       view.right - childSize.width,
     );
+    final handles = [
+      if (touch && view.overlaps(first)) _handleTarget(true, first, view),
+      if (touch && view.overlaps(last)) _handleTarget(false, last, view),
+    ];
     final candidates = [
       first.top - h - AppSpacing.sm,
       last.bottom + gap,
       active.top - h - AppSpacing.sm,
       active.bottom + gap,
+      for (final handle in handles) handle.top - h - AppSpacing.sm,
       view.top,
       view.bottom - h,
     ];
@@ -464,6 +514,7 @@ class _BarLayout extends SingleChildLayoutDelegate {
       (y) =>
           y >= view.top &&
           y + h <= view.bottom &&
+          handles.every((r) => y + h <= r.top || y >= r.bottom) &&
           [
             first,
             last,
@@ -483,6 +534,15 @@ class _BarLayout extends SingleChildLayoutDelegate {
 class _MouseSelection extends PanGestureRecognizer {
   _MouseSelection() : super(supportedDevices: const {PointerDeviceKind.mouse});
   late MarkdownDrag drag;
+
+  // Match the parent's horizontal swipe threshold. As the inner recognizer
+  // we can then win on the same event, including 1 dp mouse updates.
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? deviceTouchSlop,
+  ) => globalDistanceMoved.abs() > computeHitSlop(kind, gestureSettings);
+
   @override
   bool isPointerAllowed(PointerEvent event) =>
       super.isPointerAllowed(event) && !drag.hitsViewport(event.position);
