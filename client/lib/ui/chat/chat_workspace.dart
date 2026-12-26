@@ -32,6 +32,7 @@ class ChatWorkspace extends StatefulWidget {
     this.alerts,
     this.refreshTrigger,
     this.onGroupsChanged,
+    this.onExplicitSelection,
     this.presence,
     this.onlineFilter,
     this.onSessionExpired,
@@ -47,6 +48,10 @@ class ChatWorkspace extends StatefulWidget {
   final MentionRecipientController? alerts;
   final Listenable? refreshTrigger;
   final VoidCallback? onGroupsChanged;
+
+  /// Direct and group choices supersede pending navigation in the host.
+  /// Initial directory selection and refreshes must not cancel a notification.
+  final VoidCallback? onExplicitSelection;
 
   /// Brand/「消息」header shown above the conversation list only.
   final Widget listHeader;
@@ -262,7 +267,12 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
     super.dispose();
   }
 
-  void _select(ChatUser user, {bool markViewed = true}) {
+  void _select(ChatUser user) {
+    widget.onExplicitSelection?.call();
+    _showPeer(user, markViewed: true);
+  }
+
+  void _showPeer(ChatUser user, {required bool markViewed}) {
     final String id = user.conversation?.id ?? user.account;
     if (!_opened.contains(id)) {
       _opened.add(id);
@@ -292,6 +302,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
   }
 
   void _selectGroup(GroupConversationItem group) {
+    widget.onExplicitSelection?.call();
     final String id = group.conversation.id;
     if (!_opened.contains(id)) {
       _opened.add(id);
@@ -378,7 +389,7 @@ class _ChatWorkspaceState extends State<ChatWorkspace>
     if (changed) setState(() {});
     if (_autoSelected) return;
     _autoSelected = true;
-    _select(users.first, markViewed: false);
+    _showPeer(users.first, markViewed: false);
   }
 
   double get _paneProgress {

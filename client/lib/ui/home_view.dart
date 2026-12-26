@@ -1059,6 +1059,7 @@ class _HomeViewState extends State<HomeView>
                   : const SizedBox.shrink(),
               Expanded(
                 child: ChatWorkspace(
+                  onExplicitSelection: () => _navigationTicket++,
                   chat: chat,
                   profile: widget.profile,
                   shared: widget.shared,
